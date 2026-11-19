@@ -209,8 +209,29 @@ def fill(s, draft_id: int, files_dir: Path, tag_url: str | None, upload_files: b
         for f in draft.get("files", []):
             _call(lambda f=f: s.delete(f["links"]["self"]), f"delete {f['filename']}")
         upload(s, draft, sorted(p for p in files_dir.iterdir() if p.is_file()), False)
+    reserve_doi(s, draft_id)
     show(s, draft["id"])
     print("Draft saved, NOT published. Review it on the edit page, then publish there.")
+
+
+def reserve_doi(s, draft_id: int) -> str:
+    """Reserve the draft's DOI in the records API ("Get a DOI now!" on the upload page).
+
+    The legacy view reports a ``prereserve_doi`` that the records API has not reserved;
+    without this step the upload form still says "No, I need one"."""
+    rdm = {"Accept": "application/vnd.inveniordm.v1+json"}
+    d = _call(
+        lambda: s.get(f"{API}/records/{draft_id}/draft", headers=rdm), "read pids"
+    )
+    doi = (d.get("pids") or {}).get("doi", {}).get("identifier")
+    if not doi:
+        d = _call(
+            lambda: s.post(f"{API}/records/{draft_id}/draft/pids/doi", headers=rdm),
+            "reserve DOI",
+        )
+        doi = d["pids"]["doi"]["identifier"]
+    print(f"  DOI reserved in the records API: {doi}")
+    return doi
 
 
 def replace_files(s, draft_id: int, paths: list[Path], dry: bool):
