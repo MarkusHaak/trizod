@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Fig. 4a and 4d -- replicates differ more across pH and temperature; what strict filtering removes.
+"""Fig. 4a and Supplementary Fig. 21 -- replicates differ more across pH and temperature; what
+strict filtering removes.
 
 Fig. 4a (``fig4a.pdf``; was the left half of Fig. 3b until 12 Nov 2026): the median over
-replicate pairs of the per-pair mean |dG|, in two blocks. Replicate pairs are two non-bound
+replicate pairs of the per-pair mean |dG|, in three blocks. Replicate pairs are two non-bound
 chains of identical sequence from different BMRB entries (unfiltered labels, >= 10
 co-scored residues, chains that deposit both pH and temperature;
 ``fig3_replicates.condition_pairs``), measured under the SAME conditions (|dpH| <= 0.2 and
 |dT| <= 2 K) or under DIFFERENT conditions (|dpH| >= 1 or |dT| >= 10 K); pairs in between are
 dropped, and each class is capped at 20 seeded pairs per sequence. Different-condition pairs
 are re-weighted so that their mean |dk| profile (bins 0, 0.5, 1, 2, 4, 8, inf) matches the
-same-condition pairs (shift-count matching). Four blocks, one row each, the same-condition
-median (black) above the different-condition median (green): all pairs; without pairs whose
-two chains differ in sample state (open symbols; solid-state evidence, cosolvent evidence, a
-physical state the strict tier denies, or a membrane mimetic; :func:`state_clean_pairs`, the
-definition of the ``\\condRatioFigMatchedStateClean`` macros in ``make_numbers.py``); and,
+same-condition pairs (shift-count matching). Three blocks, one row each, the
+same-condition median (black) above the different-condition median (green): all pairs and,
 below a rule, the same pairs split by study (review pass 12 Nov 2026,
 reports/story/review/science.md): pairs whose two entries share a citation title or DOI
 ("One study") and pairs from different studies
@@ -21,19 +19,23 @@ reports/story/review/science.md): pairs whose two entries share a citation title
 definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
 class's different-condition pairs re-weighted to its own same-condition |dk| profile, the
 across-study same-condition pairs to the within-study ones). Under each row label, the pairs
-behind its two medians ("n = same / different"); the ratio different / same of each block in
-a column of its own headed "Ratio (95% CI)" (18 Nov 2026, figure review: the counts left the
-caption, the bracket that joined the two dots to the ratio went). 95 % CIs from 1,000
-sequence bootstraps; the matching weights are
+behind its two medians ("808 vs 842 pairs": same vs different conditions); the ratio of the
+two medians, different / same, of each block in a column of its own headed "Different /
+same (95% CI)". 95 % CIs from 1,000 sequence bootstraps; the matching weights are
 re-estimated inside every replicate. The residue-level r of the two classes moves to
-Supplementary Fig. 7.
+Supplementary Fig. 7. The block without pairs whose two chains differ in sample state
+(:func:`state_clean_pairs`, the definition of the ``\\condRatioFigMatchedStateClean``
+macros in ``make_numbers.py``) left the figure on 19 Nov 2026 (author review); it is still
+computed and written to ``fig3b_numbers.json``.
 
-Fig. 4d (``fig4d.pdf``; Supplementary Fig. 19 until 12 Nov 2026): annotations of the replicate
-chains that only the unfiltered tier keeps. Chains of the leave-one-entry-out analysis
-(``fig3_replicates.loo_table``) scored ONLY at the unfiltered tier, split into chains that
-deviate from the consensus of their replicates (deviation > 0.1) and chains that agree
-(<= 0.1); dots give the share of each group carrying a flag, bars 95 % sequence-bootstrap
-CIs. Flags: physical state denied at some tier by the pipeline's own rule
+Supplementary Fig. 21 (``fig4d.pdf``; Fig. 4d from 12 to 18 Nov 2026, Supplementary Fig. 19
+before): annotations of the replicate chains that only the unfiltered tier keeps. Chains of
+the leave-one-entry-out analysis (``fig3_replicates.loo_table``) scored ONLY at the
+unfiltered tier, split into chains that deviate from the consensus of their replicates
+(deviation > 0.1; filled circles) and chains that agree (<= 0.1; open squares); dots give the
+share of each group carrying a flag, bars 95 % sequence-bootstrap CIs; rows from the most to
+the least enriched among deviating chains (ratio of the two shares, :func:`flag_order`); no
+panel letter. Flags: physical state denied at some tier by the pipeline's own rule
 (``trizod.bmrb.sample_state.denied_physical_states`` with the strict deny list and the
 cosolvent corroboration rule); a perturbing cosolvent named in the entry
 (``cosolvent_evidence``); |POTENCI offset| > 3 sigma for any backbone atom (the tolerant
@@ -44,8 +46,8 @@ the tolerant range (pH 2-12, 263-333 K). ``make_numbers.py`` imports :func:`flag
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3b_conditions.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4a.pdf and fig4d.pdf (78 x 55 mm each, placed at 1:1);
-<out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted values); <out-dir>/fig3_data/
+Outputs: <out-dir>/fig4a.pdf (78 x 55 mm) and fig4d.pdf (Supplementary Fig. 21, 78 x 60 mm),
+placed at 1:1; <out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted values); <out-dir>/fig3_data/
 fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json (pair and chain tables).
 """
 
@@ -77,7 +79,7 @@ FLAGS = [
     ("solid", "Solid sample"),
     ("phT", "pH or temperature out of range"),
 ]
-# Fig. 4d row labels (two lines each, so the 78 mm cell keeps a wide plot)
+# Supplementary Fig. 21 row labels (two lines each, so the 78 mm figure keeps a wide plot)
 FLAG_LABELS = {
     "state": "Non-native\nstate",
     "cosolvent": "Cosolvent",
@@ -85,47 +87,43 @@ FLAG_LABELS = {
     "solid": "Solid\nsample",
     "phT": "pH or temperature\nout of range",
 }
-# the two chain groups of Fig. 4d: one entity (removed chains), two groups -> sp.CONTRAST
+# the two chain groups: one entity (removed chains), two groups -> sp.CONTRAST
 FLAG_STYLE = {
     "deviant": {**sp.CONTRAST["focus"], "ms": 4.0, "dy": -0.17},
     "consistent": {**sp.CONTRAST["control"], "ms": 3.6, "dy": 0.17},
 }
 FLAG_WORDS = {  # the legend's words (deviate, agree) with the threshold that defines them
-    "deviant": "Deviate (|ΔG| > 0.1)",
-    "consistent": "Agree (|ΔG| ≤ 0.1)",
+    "deviant": f"Deviate from their replicates (mean |ΔG| > {DEV_CUT:g})",
+    "consistent": f"Agree (≤ {DEV_CUT:g})",
 }
+H_FLAGS = 60.0  # mm; Supplementary Fig. 21 stands alone, so its two-line key gets room
 
 # --- Fig. 4a ---------------------------------------------------------------------------
 W, H = sp.W_SINGLE, 55.0  # mm, one cell of the 2 x 2 Fig. 4 grid
 CI_COLOR = sp.INK_SOFT
 GRID = "#E6E6E6"  # light grid along the compared axis
 MS = 5.0  # marker size, pt
-AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of all four panels sit on one line
+AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of the Fig. 4 panels sit on one line
 # Fig. 4a: the dots are medians of per-pair |dG|
-XLABEL_MEDIAN = "Median difference between replicates, |ΔG|"
-# Same-condition pairs without a state difference: the "same" entity (black) with the
-# open fill that marks "without state differences" in sp.COND["different_state_clean"].
-SAME_STATE_CLEAN = {
-    **sp.COND["same"],
-    "mfc": "white",
-    "label": "Same, without state differences",
-}
+XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # Fig. 4a blocks, top to bottom: (key, row label, same-condition style, different style).
 # One row per block: the same-condition median above, the different-condition median below.
+# The "without state differences" block left the figure on 19 Nov 2026 (author review: the
+# panel was still hard to read); condition_rows() still computes it for fig3b_numbers.json,
+# and its r stays in Supplementary Fig. 7g (supp_s7_replicates.COND_BLOCKS).
 BLOCKS = [
     ("all", "All pairs", sp.COND["same"], sp.COND["different"]),
-    ("clean", "Without state\ndifferences", SAME_STATE_CLEAN, sp.COND["different_state_clean"]),
     ("within", "One study", sp.COND["same"], sp.COND["different"]),
-    ("across", "Different\nstudies", sp.COND["same"], sp.COND["different"]),
+    ("across", "Different studies", sp.COND["same"], sp.COND["different"]),
 ]  # fmt: skip
-# row of each block; the light rule sits between "clean" and "within"
-BLOCK_Y = {"all": 0.0, "clean": 1.0, "within": 2.3, "across": 3.3}
-DODGE = 0.18  # same above (-), different below (+), in row units
-# Fig. 4a columns (mm): row labels | axes | ratio column. Axes x0, y0, w, h; its top
-# leaves room for the ratio column's header under the key.
+# row of each block; the light rule sits between "all" and "within"
+BLOCK_Y = {"all": 0.0, "within": 1.3, "across": 2.3}
+DODGE = 0.2  # same above (-), different below (+), in row units
+# Fig. 4a columns (mm): row labels | axes | ratio column. Axes x0, y0, w, h.
 A_AX = (23.0, AX_Y0, 32.0, 37.0)
 A_LABEL_GAP = 1.5  # right edge of the row labels, left of the axes
 A_RATIO_GAP = 3.0  # left edge of the ratio column, right of the axes
+A_RATIO_HEAD = "Different / same\n(95% CI)"  # header of the ratio column
 
 
 def state_signature(D: fr.Data) -> pd.DataFrame:
@@ -195,15 +193,15 @@ def condition_rows(
 
 
 def draw_conditions(R: pd.DataFrame, ratios: dict):
-    """Fig. 4a: median per-pair |dG|, same vs different conditions, four blocks, ratios.
+    """Fig. 4a: median per-pair |dG|, same vs different conditions, three blocks, ratios.
 
-    Three columns (figure review 18 Nov 2026: the panel read as convoluted). Left, the row
-    label of each block with its pair counts under it ("n = same / different", the order of
-    the key and of the two dots). Middle, one row per block: the same-condition median
-    (black) above the different-condition median (green), each with its 95 % CI. Right, a
-    column of its own under the header "Ratio (95% CI)": different / same per block, so the
-    ratio is not read on the |dG| axis. A light rule separates the two state blocks from the
-    two study blocks; the counts are drawn here, so the caption need not list them."""
+    Three columns (figure reviews 18 and 19 Nov 2026: the panel read as convoluted). Left,
+    the row label of each block (all pairs; below a light rule, one study and different
+    studies) with its pair counts under it ("808 vs 842 pairs": same vs different
+    conditions, the order of the key and of the two dots). Middle, one row per block: the
+    same-condition median (black) above the different-condition median (green), each with
+    its 95 % CI. Right, a column of its own under the header "Different / same (95% CI)":
+    the ratio of the two medians per block, so the ratio is not read on the |dG| axis."""
     from matplotlib.lines import Line2D
     from matplotlib.transforms import blended_transform_factory, offset_copy
 
@@ -226,14 +224,14 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
             ax.plot(
                 d.median_absdg, yb + dy, ms=MS, zorder=3, **sp.marker_kw(st, mew=0.9)
             )
-        # row label, and under it the pairs behind the two medians (same / different);
-        # the pair is centred on the row (the count line is ~7 pt high)
+        # row label, and under it the pairs behind the two medians (same vs different);
+        # the two lines are centred on the row
         n_same, n_diff = (int(R.loc[(bk, c), "n_pairs"]) for c in ("same", "different"))
-        t = ax.text(0, yb, lab, transform=at(-A_LABEL_GAP, 3.6), ha="right",
+        t = ax.text(0, yb, lab, transform=at(-A_LABEL_GAP, 3.8), ha="right",
                     va="center", fontsize=sp.FS_BODY, linespacing=1.1)  # fmt: skip
-        ax.annotate(f"n = {n_same:,} / {n_diff:,}", xy=(1, 0), xycoords=t,
-                    xytext=(0, -0.8), textcoords="offset points", ha="right", va="top",
-                    fontsize=sp.FS_SMALL, color=sp.INK_SOFT)  # fmt: skip
+        ax.annotate(f"{n_same:,} vs {n_diff:,} pairs", xy=(1, 0), xycoords=t,
+                    xytext=(0, -0.6), textcoords="offset points", ha="right", va="top",
+                    fontsize=sp.FS_BODY, color=sp.INK_SOFT)  # fmt: skip
         # ratio column: estimate (ink) over its 95 % CI (secondary ink)
         rr = ratios[bk]
         xr = (w + A_RATIO_GAP) / w  # axes fraction of the column's left edge
@@ -246,8 +244,8 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     ax.set_ylim(max(ys) + 0.62, min(ys) - 0.62)
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
-    # light rule between the state blocks and the study blocks, across all three columns
-    y_rule = (BLOCK_Y["clean"] + BLOCK_Y["within"]) / 2
+    # light rule between all pairs and the two study blocks, across all three columns
+    y_rule = (BLOCK_Y["all"] + BLOCK_Y["within"]) / 2
     trf = blended_transform_factory(fig.transFigure, ax.transData)
     ax.plot([1.0 / W, (W - 1.0) / W], [y_rule, y_rule], transform=trf,
             color=sp.CAT["light"], lw=0.5, clip_on=False, zorder=1)  # fmt: skip
@@ -257,11 +255,11 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
     ax.set_xlabel(XLABEL_MEDIAN)
-    # header of the ratio column (different / same; the caption says so)
-    ax.text((w + A_RATIO_GAP) / w, 1.0, "Ratio (95% CI)", transform=ax.transAxes,
-            ha="left", va="bottom", fontsize=sp.FS_BODY, clip_on=False)  # fmt: skip
-    # key above the axes, after the panel letter: the two condition classes (filled; the
-    # open symbols are named by their row label)
+    # header of the ratio column, just above the first row's ratio
+    ax.text((w + A_RATIO_GAP) / w, BLOCK_Y["all"] - 0.5, A_RATIO_HEAD, transform=trb,
+            ha="left", va="bottom", fontsize=sp.FS_BODY, linespacing=1.1,
+            clip_on=False)  # fmt: skip
+    # key above the axes, after the panel letter: the two condition classes
     y_key = 1 - 2.2 / H
     xk = 5.0
     for st, lab in ((sp.COND["same"], "Same conditions"),
@@ -333,16 +331,31 @@ def boot_shares(
     return pd.DataFrame(rows)
 
 
+def flag_order(B: pd.DataFrame) -> list[str]:
+    """Flags from the most to the least enriched among deviating chains: by the ratio of
+    the share among chains that deviate to the share among chains that agree."""
+    s = B.pivot(index="flag", columns="group", values="share")
+    ratio = s["deviant"] / s["consistent"].where(s["consistent"] > 0)
+    keys = [k for k, _ in FLAGS]
+    return sorted(
+        keys, key=lambda k: (-np.nan_to_num(ratio[k], nan=np.inf), keys.index(k))
+    )
+
+
 def draw_flags(B: pd.DataFrame):
-    """Fig. 4d: annotations of deviating versus agreeing chains that only the unfiltered tier
-    keeps. One entity (chains the stricter tiers remove), two groups: ink, filled circles
-    for the chains that deviate, open squares for those that agree (sp.CONTRAST)."""
+    """Supplementary Fig. 21 (Fig. 4d until 18 Nov 2026; file ``fig4d.pdf``): annotations of
+    deviating versus agreeing chains that only the unfiltered tier keeps. One entity (chains
+    the stricter tiers remove), two groups: ink, filled circles for the chains that deviate
+    from their replicates, open squares for those that agree (sp.CONTRAST). Rows from the
+    most to the least enriched among deviating chains (:func:`flag_order`), so the top row
+    carries the message; no panel letter (19 Nov 2026, author review)."""
     from matplotlib.lines import Line2D
 
-    fig = sp.figure(W, H)
-    x0, y0, w, h = 24.0, AX_Y0, 51.0, 41.0  # axes, mm
-    ax = fig.add_axes([x0 / W, y0 / H, w / W, h / H])
-    keys = [k for k, _ in FLAGS]
+    H_ = H_FLAGS
+    fig = sp.figure(W, H_)
+    x0, y0, w, h = 24.0, AX_Y0, 51.0, H_ - AX_Y0 - 10.0  # axes, mm; the key above
+    ax = fig.add_axes([x0 / W, y0 / H_, w / W, h / H_])
+    keys = flag_order(B)
     y = np.arange(len(keys))
     for g, st in FLAG_STYLE.items():
         sub = B[B.group == g].set_index("flag").loc[keys]
@@ -356,23 +369,19 @@ def draw_flags(B: pd.DataFrame):
     x_hi = 10 * int(np.ceil(100 * B["hi"].max() / 10 + 1e-9))
     ax.set_xlim(0, x_hi)
     ax.set_xticks(range(0, x_hi + 1, 20))
-    ax.set_xlabel("Chains with the annotation (%)")
+    ax.set_xlabel("Chains with the property (%)")
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
-    # key above the axes, after the panel letter, as in Fig. 4a (figure review item 15: it
-    # sat inside the plot next to the last row, and no row leaves room for it at the
-    # right); chain counts are in the caption
-    y_key, xk = 1 - 2.2 / H, 5.0
-    for g, st in FLAG_STYLE.items():
-        fig.add_artist(Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure,
+    # key above the axes, one group per line, in the order of the two dots of a row (the
+    # deviating chains above); chain counts are in the caption
+    for i, (g, st) in enumerate(FLAG_STYLE.items()):
+        y_key = 1 - (2.6 + 3.4 * i) / H_
+        fig.add_artist(Line2D([2.0 / W], [y_key], transform=fig.transFigure,
                               ms=st["ms"], **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        t = fig.text((xk + 2.6) / W, y_key, FLAG_WORDS[g], ha="left", va="center",
-                     fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        xk = t.get_window_extent().x1 / fig.dpi / sp.MM + 3.0
-    sp.fig_label(fig, "d", 0.0, 0.0)
+        fig.text(3.8 / W, y_key, FLAG_WORDS[g], ha="left", va="center",
+                 fontsize=sp.FS_BODY)  # fmt: skip
     return fig
 
 
@@ -397,12 +406,16 @@ def main(argv=None) -> None:
     B.to_csv(out / "fig3b2_flag_shares.csv", index=False)
     src = sp.out_dir("source_data")
     src.mkdir(parents=True, exist_ok=True)
-    R.assign(
+    # source data: the drawn blocks only (the "clean" block stays in fig3b_numbers.json)
+    R[R["block"].isin([bk for bk, *_ in BLOCKS])].assign(
         ratio_block=R["block"].map(lambda b: ratios[b]["est"]),
         ratio_block_lo=R["block"].map(lambda b: ratios[b]["lo"]),
         ratio_block_hi=R["block"].map(lambda b: ratios[b]["hi"]),
     ).to_csv(src / "fig4a.csv", index=False, float_format="%.4f")
-    B.to_csv(src / "fig4d.csv", index=False, float_format="%.4f")
+    # rows in the drawn order (most enriched among deviating chains first)
+    B.assign(_o=B["flag"].map({k: i for i, k in enumerate(flag_order(B))})).sort_values(
+        ["_o", "group"], ascending=[True, False], kind="stable"
+    ).drop(columns="_o").to_csv(src / "fig4d.csv", index=False, float_format="%.4f")
     pdf_a = sp.save(draw_conditions(R, ratios), "fig4a")
     pdf_d = sp.save(draw_flags(B), "fig4d")
 

@@ -84,16 +84,12 @@ YLIM_C, YT_C = (0.6, 1.0), [0.6, 0.7, 0.8, 0.9, 1.0]
 MS_C = 7.5  # marker size, pt (5.5 until 18 Nov 2026; figure review: larger markers)
 CI_LW = 1.0
 # Two-line direct label per tier: the tier name, and under it the replicate pairs behind r
-# (secondary ink). (dx_mm, dy_mm, ha, va of the name) from the point, clear of every marker
-# and CI bar: va "bottom" with dy ~0 centres the two lines on the point; tolerant sits lower
-# so it stays below the moderate CI bar to its upper left. No line joins the points since
-# 18 Nov 2026: it ran through the strict and moderate labels.
-LABEL_AT = {
-    "unfiltered": (2.6, 0.1, "left", "bottom"),
-    "tolerant": (-2.6, 1.0, "right", "top"),
-    "moderate": (-2.6, 0.1, "right", "bottom"),
-    "strict": (2.6, 0.1, "left", "bottom"),
-}
+# (secondary ink). (dx_mm, dy_mm, ha, va of the name) from the point: every label to the
+# right of its marker (19 Nov 2026, author review: uniform placement), va "bottom" with dy
+# ~0 centring the two lines on the point. Each label clears the CI bar of the next tier to
+# its right (moderate above the tolerant bar, tolerant above the unfiltered bar). No line
+# joins the points since 18 Nov 2026: it ran through the strict and moderate labels.
+LABEL_AT = dict.fromkeys(sp.TIERS, (2.6, 0.1, "left", "bottom"))
 
 
 def tier_sizes(D) -> dict:

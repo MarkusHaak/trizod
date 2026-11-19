@@ -166,13 +166,14 @@ commit); the output names already follow the new numbering.
 | Fig. 3 | a ubiquitin | `fig1a_ubiquitin.py` (`fig3a_ubiquitin.pdf`) |
 | | b same residue, different shift count | `fig2a_kpaired.py` (`fig3b_kpaired.pdf`) |
 | | c CheZOD reproduction | `fig2c_chezod.py` (`fig3c_chezod.pdf`) |
-| Fig. 4 | a conditions, d what strict filtering removes | `fig3b_conditions.py` (`fig4a.pdf`, `fig4d.pdf`) |
+| Fig. 4 | a conditions | `fig3b_conditions.py` (`fig4a.pdf`) |
 | | b one single-study pair | `fig4b_pair.py` (`fig4b.pdf`) |
 | | c size against agreement per tier | `fig3a_reliability.py` (`fig4c.pdf`) |
 | Fig. 5 | a held-out chains vs training, b disorder per set | `fig3c_split.py` (`fig5a_split.pdf`, `fig5b_disorder.pdf`) |
 | | c baselines against the replicate ceiling | `supp_s10_baselines.py` (`fig5c_baselines.pdf`) |
 
-Retired on 12 Nov 2026: Suppl. Fig. S19 (now Fig. 4d) and Suppl. Table T13 (now Table 1).
+Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. Fig. 21, still
+`fig4d.pdf` from `fig3b_conditions.py`) and Suppl. Table T13 (now Table 1).
 
 | Script | Makes | Main inputs | Data written |
 |---|---|---|---|
@@ -183,7 +184,7 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (now Fig. 4d) and Suppl. Table T13 (now 
 | `fig2c_chezod.py` | Fig. 3c (`fig3c_chezod.pdf`), MAE vs CheZOD1325 without and with LACS (`--potenci-only PATH`) | CheZOD1325, a LACS-off run (`--potenci-only`; the paper uses `interim/chezod_verification_2026-11-12/trizod_potenci_only.json`, run on the release code), unfiltered tier | `source_data/fig3c_chezod.csv` |
 | `fig2a_kpaired.py` | Fig. 3b (`fig3b_kpaired.pdf`), within-residue shift-count test (`--replot` redraws from the CSV) | Parquet | `source_data/fig3b_kpaired.csv` |
 | `fig1a_ubiquitin.py` | Fig. 3a (`fig3a_ubiquitin.pdf`), ubiquitin Z/G profiles of the native-condition chains | Parquet, tiers, raw BMRB (ubiquitin entries) | `source_data/fig3a_ubiquitin*.csv` |
-| `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Fig. 4d (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
+| `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Suppl. Fig. 21 (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
 | `fig4b_pair.py` | Fig. 4b (`fig4b.pdf`), the top single-study one-factor pair (`fig3_replicates.one_factor_pairs`) | Parquet, raw scan (deposited conditions, through `fig3_replicates`) | `source_data/fig4b_profiles.csv`, `fig4b_pairs.csv` (Suppl. Table T14) |
 | `fig3a_reliability.py` | Fig. 4c (`fig4c.pdf`), size against replicate agreement per tier | Parquet, tiers, train FASTAs | `source_data/fig4c.csv`; `fig3_data/fig3a*` |
 | `fig3c_split.py` | Fig. 5a (`fig5a_split.pdf`, held-out chains vs training) and Fig. 5b (`fig5b_disorder.pdf`, disorder content per set) | bundle test/train FASTAs, tiers, MMseqs2 | `fig5_data/fig5a_points.csv`, `fig5b_disorder_classes.csv`, `fig5ab_numbers.json` |
