@@ -7631,6 +7631,17 @@ def sec_params(C):
         "par",
         "2026-10",
     )
+    from trizod.dataset.release_info import DATASET_VERSION
+
+    R.add(
+        "releaseSemVer",
+        S(DATASET_VERSION),
+        "dataset version of the release (Zenodo version, semantic versioning)",
+        "trizod/dataset/release_info.py DATASET_VERSION",
+        STABLE,
+        "par",
+        "0.4.0",
+    )
     m = re.search(
         r"Written in row groups of (\d+) rows", C.pq_meta.get("sort_order", "")
     )
