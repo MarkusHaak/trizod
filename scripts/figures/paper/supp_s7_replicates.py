@@ -13,10 +13,10 @@ consensus.
 Panels (12 Nov 2026 layout, story blueprint 6.5 and 6.7):
   a-c  leave-one-entry-out deviation, share of chains deviating by > 0.1, flip rate;
   d    median deviation by tier x chain median k;
-  e    residue-level r per tier: pooled (Fig. 4c), variance-matched to the unfiltered
-       G distribution, and without identical-data re-depositions (``no_redeposition_r``;
-       the definition of the ``\\rRepFigNoRedep*`` macros in make_numbers.py
-       ``sec_front_revision``);
+  e    residue-level r per tier: pooled (Fig. 4c) and variance-matched to the unfiltered
+       G distribution (19 Nov 2026: identical-data re-depositions are no replicates in any
+       analysis, ``fig3_replicates.redeposition_pairs``, so the third series of the 12 Nov
+       layout, r without re-depositions, equals the pooled r and is no longer drawn);
   f    pooled r for other caps on pairs per sequence;
   g    residue-level r of replicate pairs under the same or different pH or temperature,
        shift-count matched, for all pairs and for pairs without a state difference
@@ -61,7 +61,8 @@ files and the prose quote the same numbers) and of the leave-pair-out test:
   chain's own tier label (only the tolerant tier differs, writing-plan fix (c)).
 * **Residue-level replicate r** (port of ``user_first/ceiling_and_baseline.py``).
   Non-bound chains with identical sequence from different entries; candidate pairs
-  shuffled once per sequence (``random.Random(0)``) and capped at 20 per sequence;
+  shuffled once per sequence (``random.Random(0)``), identical-data re-depositions
+  (``fig3_replicates.redeposition_pairs``) dropped, and capped at 20 per sequence;
   a pair needs >= 10 co-scored residues and counts at every tier that contains both
   chains. r is the pooled Pearson correlation over residues. The *variance-matched*
   r re-weights residues so that the distribution of the pair-mean G (10 bins on
@@ -69,7 +70,8 @@ files and the prose quote the same numbers) and of the leave-pair-out test:
   or wider G range. The cap sensitivity re-runs the same shuffled order with caps
   5 / 10 / 20 / 50 / none.
 * **Leave-pair-out paired-k test.** The pair sample of Fig. 3b (``fig2a_kpaired.py``:
-  non-bound chains, <= 30 pairs per sequence, seed 0, different entries), restricted
+  non-bound chains, <= 30 pairs per sequence, seed 0, different entries, no
+  re-depositions), restricted
   to sequences with >= 3 chains. Each residue's ordered (G < G_ORD) / disordered
   (G >= G_CONF; < 0.3 / > 0.7 until 17 Nov 2026) state comes either from the consensus
   over all chains of the sequence (Fig. 3b) or from the consensus over all chains EXCEPT
@@ -83,7 +85,7 @@ Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s7_replicates.py \
         --out-dir <draft>/Figures/paper
 Outputs: <out-dir>/S7.pdf and <out-dir>/suppfigs_b_data/S7_*.csv / S7_summary.json
-(``S7_condition_r.csv`` and ``S7_residue_r_no_redeposition.csv`` for panels g and e).
+(``S7_condition_r.csv`` for panel g).
 """
 
 from __future__ import annotations
@@ -247,11 +249,13 @@ def k_table(defs: dict) -> pd.DataFrame:
 
 # -------------------------------------------------------------- residue-level pairs
 def replicate_pairs(df: pd.DataFrame, cap: int | None = PAIR_CAP):
-    """Pairs as in make_numbers.py (non-bound, different entries, seeded shuffle, cap).
+    """Pairs as in make_numbers.py (non-bound, different entries, seeded shuffle,
+    re-depositions dropped, cap).
 
     Returns a list of dicts with the co-scored residues and the strictest tier both
     chains share."""
     rng = random.Random(SEED)
+    redep = fr.redeposition_pairs(df)
     out = []
     nb = df[~df["is_bound"].astype(bool)]
     for seq, sub in nb.groupby("sequence"):
@@ -265,6 +269,8 @@ def replicate_pairs(df: pd.DataFrame, cap: int | None = PAIR_CAP):
             if a["entry_id"] != b["entry_id"]
         ]
         rng.shuffle(cand)
+        # re-depositions leave the drawn order before the cap (the seeded stream is unchanged)
+        cand = [(a, b) for a, b in cand if frozenset((a["id"], b["id"])) not in redep]
         for a, b in cand if cap is None else cand[:cap]:
             ga, gb = np.asarray(a["gscores"], float), np.asarray(b["gscores"], float)
             m = ~np.isnan(ga) & ~np.isnan(gb)
@@ -413,81 +419,12 @@ def condition_r(D) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# identical-data re-depositions: >= REDEP_FRAC of >= REDEP_MIN_SHARED shared backbone
-# shifts within REDEP_TOL_PPM (the values of make_numbers.py sec_front_revision)
-REDEP_TOL_PPM, REDEP_MIN_SHARED, REDEP_FRAC = 0.005, 20, 0.9
-
-
-def no_redeposition_r(D) -> tuple[pd.DataFrame, int]:
-    """Panel e: the Fig. 4c residue-level r per cumulative tier without identical-data
-    re-depositions. Port of make_numbers.py ``sec_front_revision`` (the
-    ``\\rRepFigNoRedep*`` macros): ``fig3_replicates.pair_table``'s definition, with
-    re-deposition pairs dropped from the candidate list BEFORE the per-sequence cap.
-    Returns one row per tier and the number of re-deposition pairs."""
-    import pyarrow.parquet as pq
-
-    nb = D.nb
-    multi = nb.groupby("sequence")["entry_id"].transform("nunique") >= 2
-    ids = set(nb.loc[multi, "id"])
-    t = pq.read_table(
-        sp.PQ_SHIFTS,
-        columns=["id", "seq_id", "atom_id", "val_ppm", "is_backbone"],
-        filters=[("is_backbone", "=", True)],
-    ).to_pandas()
-    t = t[t["id"].isin(ids)].drop_duplicates(["id", "seq_id", "atom_id"])
-    SH = {
-        i: pd.Series(
-            g["val_ppm"].to_numpy(float),
-            index=pd.MultiIndex.from_arrays([g["seq_id"], g["atom_id"]]),
-        )  # fmt: skip
-        for i, g in t.groupby("id", sort=False)
-    }
-
-    def redeposit(a, b) -> bool:
-        sa, sb = SH.get(a), SH.get(b)
-        if sa is None or sb is None:
-            return False
-        j = sa.index.intersection(sb.index)
-        if len(j) < REDEP_MIN_SHARED:
-            return False
-        d = np.abs(sa.loc[j].to_numpy() - sb.loc[j].to_numpy())
-        return bool((d <= REDEP_TOL_PPM).mean() >= REDEP_FRAC)
-
-    rng = random.Random(fr.SEED)
-    rows, n_dup = [], 0
-    for seq, g in nb.groupby("sequence", sort=True):
-        if g["entry_id"].nunique() < 2:
-            continue
-        cand = []
-        for a, b in fr._seq_pairs(g, rng):
-            if redeposit(a, b):
-                n_dup += 1
-            else:
-                cand.append((a, b))
-        for tier in sp.TIERS:
-            ids_t = D.tier_ids[tier]
-            taken = 0
-            for a, b in cand:
-                if taken >= fr.PAIR_CAP:
-                    break
-                if a not in ids_t or b not in ids_t:
-                    continue
-                ga, gb = D.g(tier, a), D.g(tier, b)
-                m = np.isfinite(ga) & np.isfinite(gb)
-                if m.sum() < fr.MIN_PAIR_RES:
-                    continue
-                taken += 1
-                rows.append({"sequence": seq, "tier": tier, "a": a, "b": b,
-                             **fr._pair_stats(ga[m], gb[m])})  # fmt: skip
-    P = pd.DataFrame(rows)
-    out = [{"tier": tier, **fr.boot_pooled(P[P.tier == tier])} for tier in sp.TIERS]
-    return pd.DataFrame(out), n_dup
-
-
 # --------------------------------------------------------- leave-pair-out paired k
 def kpaired_lpo(df: pd.DataFrame) -> pd.DataFrame:
-    """Fig. 3b pair sample; per residue: dk, dZ, dG, consensus with and without the pair."""
+    """Fig. 3b pair sample; per residue: dk, dZ, dG, consensus with and without the pair.
+    Re-deposition pairs are dropped like same-entry pairs, after the seeded draw."""
     nb = df[~df["is_bound"].astype(bool)]
+    redep = fr.redeposition_pairs(df)
     rng = random.Random(SEED)
     out = []
     for _seq, g in nb.groupby("sequence"):
@@ -501,9 +438,9 @@ def kpaired_lpo(df: pd.DataFrame) -> pd.DataFrame:
         pairs = list(itertools.combinations(range(len(g)), 2))
         if len(pairs) > KP_MAX_PAIRS:
             pairs = rng.sample(pairs, KP_MAX_PAIRS)
-        ent = g.entry_id.values
+        ent, cid = g.entry_id.values, g["id"].values
         for a, b in pairs:
-            if ent[a] == ent[b]:
+            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
                 continue
             m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
             if m.sum() == 0:
@@ -568,7 +505,7 @@ G_LEFT, G_W = 104.0, 48.0  # g: condition classes (labels to the left of the axe
 EDGE = "#262626"  # marker edge, as Fig. 4c
 MS = 4.2
 DY = 0.17  # vertical offset of the two markers of one tier
-DY3 = 0.25  # the three markers of one tier in e
+DY3 = 0.25  # the markers of one tier in e
 # ordered / disordered residues exactly as Fig. 3b (fig2a_kpaired.STYLES)
 STATE_STYLE = {
     "ordered": dict(sp.CONTRAST["focus"]),
@@ -621,7 +558,7 @@ def _dot(ax, x, lo, hi, y, tier, filled=True, marker="o"):
 
 
 def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
-         KP: pd.DataFrame, CR: pd.DataFrame, NR: pd.DataFrame):  # fmt: skip
+         KP: pd.DataFrame, CR: pd.DataFrame, NR: pd.DataFrame | None = None):  # fmt: skip
     """Supplementary Fig. S7, Fig. 4 definition only (scope "fig3" of S and KT)."""
     import matplotlib as mpl
     from matplotlib.lines import Line2D
@@ -705,17 +642,19 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
             )
     sp.fig_label(fig, "d", 0.0, TOP2 - 5.0)
 
-    # ---- row 2: e residue-level r per tier (Fig. 4c), variance-matched, no re-depositions
+    # ---- row 2: e residue-level r per tier (Fig. 4c) and variance-matched (an optional
+    # third series NR, open squares, was r without re-depositions until 19 Nov 2026)
     axe = _dot_axes(fig, X_DOT[2], TOP2 + 4.0, show_labels=True)
     Ri = RF.set_index("tier").loc[sp.TIERS]
     Ni = NR.set_index("tier").loc[sp.TIERS] if NR is not None else None
+    dy = DY3 if Ni is not None else DY3 / 2  # two markers per tier: centred on the row
     for y, t in enumerate(sp.TIERS):
         # pooled: filled circle; variance-matched: a cross; without re-depositions: open
         # square (figure review item 16: open diamonds and triangles are the amino-acid
         # mean and CheZOD117 elsewhere; this is the CONTRAST pair plus a cross)
-        _dot(axe, Ri.loc[t, "r"], Ri.loc[t, "r_lo"], Ri.loc[t, "r_hi"], y - DY3, t)
-        axe.plot(Ri.loc[t, "r_varmatched_unfiltered"], y, ls="", marker="x", ms=MS - 0.6,
-                 mec=sp.INK, mew=0.9, zorder=3)  # fmt: skip
+        _dot(axe, Ri.loc[t, "r"], Ri.loc[t, "r_lo"], Ri.loc[t, "r_hi"], y - dy, t)
+        axe.plot(Ri.loc[t, "r_varmatched_unfiltered"], y if Ni is not None else y + dy,
+                 ls="", marker="x", ms=MS - 0.6, mec=sp.INK, mew=0.9, zorder=3)  # fmt: skip
         if Ni is not None:
             _dot(axe, Ni.loc[t, "r"], Ni.loc[t, "r_lo"], Ni.loc[t, "r_hi"], y + DY3, t,
                  filled=False, marker="s")  # fmt: skip
@@ -856,7 +795,6 @@ def main():
     R = kpaired_lpo(df)
     KP = summarise_kp(R)
     CR = condition_r(D)
-    NR, n_redep = no_redeposition_r(D)
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     L.drop(columns=[c for c in L.columns if c.startswith("dev_")]).to_csv(
@@ -871,7 +809,6 @@ def main():
     CS_all.to_csv(DATA_DIR / "S7_cap_sensitivity_all_chains.csv", index=False)
     KP.to_csv(DATA_DIR / "S7_kpaired_lpo.csv", index=False)
     CR.to_csv(DATA_DIR / "S7_condition_r.csv", index=False)
-    NR.to_csv(DATA_DIR / "S7_residue_r_no_redeposition.csv", index=False)
     summary = {
         "drawn": "the Fig. 4 definition (scope 'fig3'); the all-chains definition "
         "(scope 'all_chains') is written to the data files only",
@@ -886,13 +823,12 @@ def main():
         "kpaired_lpo_residue_pairs": int(R.cons_lpo.notna().sum()),
         "kpaired_all_residue_pairs": int(len(R)),
         "condition_r_panel_g": CR.round(4).to_dict("records"),
-        "n_redeposition_pairs": int(n_redep),
-        "residue_r_no_redeposition_panel_e": NR.round(4).to_dict("records"),
+        "n_redeposition_pairs_excluded_nonbound": fr.n_redeposition_pairs(D),
     }
     (DATA_DIR / "S7_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False)
     )
-    out = sp.save(plot(S, KT, RF, CS, KP, CR, NR), "S7")
+    out = sp.save(plot(S, KT, RF, CS, KP, CR), "S7")
     pd.set_option("display.width", 220)
     pd.set_option("display.max_columns", 30)
     print(out)
@@ -905,8 +841,7 @@ def main():
     print(CS_all.round(4).to_string())
     print(KP.round(4).to_string())
     print(CR.round(4).to_string())
-    print(f"re-deposition pairs: {n_redep}")
-    print(NR.round(4).to_string())
+    print(f"re-deposition pairs excluded (non-bound): {fr.n_redeposition_pairs(D)}")
 
 
 if __name__ == "__main__":

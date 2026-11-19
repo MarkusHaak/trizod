@@ -5,6 +5,16 @@ chain is another NON-BOUND chain with the identical sequence deposited in a DIFF
 BMRB entry. All analyses use only non-bound chains (``is_bound`` False), so a chain is
 never compared with a measurement of a complex.
 
+Identical-data re-depositions are not replicates (author decision N24, 19 Nov 2026): two
+chains of identical sequence from different entries that repeat one measurement
+(:func:`redeposition_pairs`, the one place that sets the rule) are treated like two chains
+of one entry. They never form a pair, and neither is in the other's consensus. Every
+replicate analysis of the paper uses this rule: the pair builders below, the paired
+shift-count test (``fig2a_kpaired.py``; Supplementary Fig. S7 h, i), the replicate ceilings
+(``supp_s7_replicates.replicate_pairs``, ``supp_s10_baselines``) and the replicate kappa
+of the threshold framework. Seeded draws are unchanged: a re-deposition pair is dropped
+from the drawn candidate order before a per-sequence cap counts it.
+
 Labels are tier-specific: a chain counted at tier t carries the G-scores of
 ``scores/<tier>/scores.json`` for that tier (they differ from the unfiltered labels only
 at tolerant, where offset rejection is per atom; checked and reported by
@@ -13,16 +23,17 @@ scored at t, so it also belongs to every more permissive tier.
 
 * :func:`loo_table` -- leave-one-entry-out deviation. For chain i at tier t, the
   per-residue consensus is the median of the unfiltered labels of its replicates from
-  the other entries (a fixed reference, identical for every tier); a residue is
+  the other entries, its re-depositions left out (a fixed reference, identical for every
+  tier); a residue is
   comparable when the chain's own tier-t label and at least two replicate values exist.
   Chains need >= 5 comparable residues; sequences need non-bound chains from >= 3
   entries. Per chain: mean |G - consensus| ("deviation"), flip rate of the binary call
   (disordered at G >= G_DIS), and
   the chain's median shift count k over comparable residues (unfiltered labels).
 * :func:`pair_table` -- residue-level pairs of replicates for Pearson r / MAE. At each
-  tier, candidate pairs (both chains in the tier, different entries) are taken in one
-  seeded random order per sequence and capped at ``cap`` pairs per sequence; a pair
-  needs >= 10 co-scored residues.
+  tier, candidate pairs (both chains in the tier, different entries, not a
+  re-deposition) are taken in one seeded random order per sequence and capped at ``cap``
+  pairs per sequence; a pair needs >= 10 co-scored residues.
 * :func:`condition_pairs` -- the same pairs at the unfiltered tier, split into
   same-condition (|dpH| <= 0.2 and |dT| <= 2 K) and different-condition
   (|dpH| >= 1 or |dT| >= 10 K) pairs, each capped per sequence, with the pair's mean
@@ -92,6 +103,14 @@ RANK_REST_MAX = (
 RANK_DK_MAX = 2.0  # median shift counts k of the two chains differ by at most 2
 ONE_FACTOR_CSV = "one_factor_pairs.csv"
 
+# Identical-data re-depositions (audit report, "Replicate depositions"; adopted for every
+# replicate analysis by author decision N24, 19 Nov 2026): two chains of identical sequence
+# from different entries repeat ONE measurement when they share >= REDEP_MIN_SHARED backbone
+# shifts (same seq_id and atom_id in trizod_shifts.parquet) and >= REDEP_FRAC of them agree
+# within REDEP_TOL_PPM of the deposited value (val_ppm). See redeposition_pairs().
+REDEP_TOL_PPM, REDEP_MIN_SHARED, REDEP_FRAC = 0.005, 20, 0.9
+_REDEP_CACHE: dict = {}
+
 COLUMNS = ["id", "entry_id", "st_id", "entity_name", "sequence", "is_bound", "gscores", "k",
            "ph", "temperature", "ionic_strength", "pressure_bar", "physical_state",
            "cosolvent_evidence", "sample_state_evidence", "membrane_mimetic",
@@ -121,6 +140,79 @@ class Data:
     def g(self, tier: str, cid: str) -> np.ndarray:
         return self.labels[tier][cid]["gscores"]
 
+    @property
+    def redep(self) -> frozenset:
+        """Identical-data re-deposition pairs among the release chains
+        (:func:`redeposition_pairs`, computed once per process)."""
+        return redeposition_pairs(self.df_all)
+
+
+# ---------------------------------------------------------------------- re-depositions
+def redeposition_pairs(chains: pd.DataFrame | None = None, shifts=None) -> frozenset:
+    """The identical-data re-depositions: unordered chain pairs ``frozenset({a, b})``.
+
+    Two chains of ``chains`` (columns ``id``, ``entry_id``, ``sequence``; default: every
+    chain of the release, bound or not) are a re-deposition when they have the identical
+    sequence, come from different entries, share >= REDEP_MIN_SHARED backbone shifts (the
+    same ``seq_id`` and ``atom_id`` in ``shifts``, the release ``trizod_shifts.parquet``;
+    default ``style_paper.PQ_SHIFTS``; the first row of a duplicated position counts) and
+    >= REDEP_FRAC of the shared shifts agree within REDEP_TOL_PPM (``val_ppm``). A chain
+    without backbone shifts is never a re-deposition. The rule is pairwise; a caller keeps
+    the pairs of its own chains. Cached per shifts file and chain set."""
+    import pyarrow.parquet as pq
+
+    shifts = Path(sp.PQ_SHIFTS if shifts is None else shifts).resolve()
+    if chains is None:
+        chains = sp.load_main(["id", "entry_id", "sequence"])
+    ch = chains[["id", "entry_id", "sequence"]]
+    ch = ch[ch.groupby("sequence")["entry_id"].transform("nunique") >= 2]
+    key = (str(shifts), frozenset(ch["id"]))
+    if key in _REDEP_CACHE:
+        return _REDEP_CACHE[key]
+    t = pq.read_table(
+        shifts,
+        columns=["id", "seq_id", "atom_id", "val_ppm", "is_backbone"],
+        filters=[("is_backbone", "=", True), ("id", "in", sorted(key[1]))],
+    ).to_pandas()
+    t = t.drop_duplicates(["id", "seq_id", "atom_id"])
+    atom = pd.factorize(t["atom_id"])[0].astype(np.int64)
+    pos = t["seq_id"].to_numpy(np.int64) * (atom.max() + 1 if len(atom) else 1) + atom
+    sh = {
+        i: (pos[ix], t["val_ppm"].to_numpy(float)[ix])
+        for i, ix in t.groupby("id", sort=False).indices.items()
+    }
+    out = set()
+    for _seq, g in ch.groupby("sequence", sort=False):
+        ids = [i for i in g["id"] if i in sh]
+        if len(ids) < 2:
+            continue
+        ent = dict(zip(g["id"], g["entry_id"]))
+        cols = np.unique(np.concatenate([sh[i][0] for i in ids]))
+        P = np.zeros((len(ids), len(cols)), bool)
+        V = np.full((len(ids), len(cols)), np.nan)
+        for r, i in enumerate(ids):
+            c = np.searchsorted(cols, sh[i][0])
+            P[r, c] = True
+            V[r, c] = sh[i][1]
+        for r in range(len(ids) - 1):
+            S = P[r] & P[r + 1 :]
+            with np.errstate(invalid="ignore"):
+                A = S & (np.abs(V[r] - V[r + 1 :]) <= REDEP_TOL_PPM)
+            n_s, n_a = S.sum(1), A.sum(1)
+            for q in np.flatnonzero(n_s >= REDEP_MIN_SHARED):
+                o = ids[r + 1 + q]
+                if ent[ids[r]] != ent[o] and n_a[q] / n_s[q] >= REDEP_FRAC:
+                    out.add(frozenset((ids[r], o)))
+    _REDEP_CACHE[key] = frozenset(out)
+    return _REDEP_CACHE[key]
+
+
+def n_redeposition_pairs(D: Data) -> int:
+    """Re-deposition pairs among the non-bound chains (the candidate replicate pairs that
+    the rule removes; ``\\nRedepositPairsFig``)."""
+    nb = set(D.nb["id"])
+    return sum(1 for p in D.redep if p <= nb)
+
 
 def label_differences(D: Data) -> dict:
     """Chains whose tier label differs from the unfiltered (Parquet) label, per tier."""
@@ -143,6 +235,7 @@ def label_differences(D: Data) -> dict:
 # ---------------------------------------------------------------------------- LOO table
 def loo_table(D: Data) -> pd.DataFrame:
     nb = D.nb
+    redep = D.redep
     rows = []
     for seq, g in nb.groupby("sequence", sort=False):
         if g["entry_id"].nunique() < 3:
@@ -151,7 +244,9 @@ def loo_table(D: Data) -> pd.DataFrame:
         ents = list(g["entry_id"])
         Gm = np.vstack([D.G_unf[i] for i in ids])
         for j, cid in enumerate(ids):
-            others = Gm[[e != ents[j] for e in ents]]
+            # replicates: other entries, without the chain's own re-depositions
+            others = Gm[[e != ents[j] and frozenset((cid, o)) not in redep
+                         for o, e in zip(ids, ents)]]  # fmt: skip
             if others.shape[0] < 2:
                 continue
             with np.errstate(all="ignore"):
@@ -258,7 +353,10 @@ def summarise_loo(L: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------- pairs
-def _seq_pairs(g: pd.DataFrame, rng: random.Random) -> list:
+def _seq_pairs(g: pd.DataFrame, rng: random.Random, redep=frozenset()) -> list:
+    """Candidate pairs of one sequence (different entries) in a seeded random order,
+    without the re-deposition pairs in ``redep``. These are dropped AFTER the shuffle, so
+    the random stream, and the order of every other pair, does not depend on them."""
     rows = g[["id", "entry_id"]].to_numpy().tolist()
     cand = [
         (a[0], b[0])
@@ -267,7 +365,7 @@ def _seq_pairs(g: pd.DataFrame, rng: random.Random) -> list:
         if a[1] != b[1]
     ]
     rng.shuffle(cand)
-    return cand
+    return [p for p in cand if frozenset(p) not in redep]
 
 
 def _pair_stats(x: np.ndarray, y: np.ndarray) -> dict:
@@ -301,14 +399,16 @@ STAT_COLS = ["n", "sx", "sy", "sxx", "syy", "sxy", "sad", "sflip"]
 
 
 def pair_table(D: Data, cap: int = PAIR_CAP) -> pd.DataFrame:
-    """Residue-level replicate pairs per cumulative tier (tier labels for both chains)."""
+    """Residue-level replicate pairs per cumulative tier (tier labels for both chains);
+    re-depositions are dropped before the cap."""
     nb = D.nb
+    redep = D.redep
     rng = random.Random(SEED)
     rows = []
     for seq, g in nb.groupby("sequence", sort=True):
         if g["entry_id"].nunique() < 2:
             continue
-        cand = _seq_pairs(g, rng)
+        cand = _seq_pairs(g, rng, redep)
         for t in sp.TIERS:
             ids_t = D.tier_ids[t]
             taken = 0
@@ -400,8 +500,10 @@ def condition_pairs(
     With ``deposited_only`` (the default, and the paper's definition since 12 Nov 2026) a
     pair is skipped, like a pair with a missing value, unless both chains deposit pH and
     temperature (:func:`deposited_conditions`). The candidate order and the seeded draw are
-    those of the earlier definition, so ``deposited_only=False`` reproduces it exactly."""
+    those of the earlier definition, so ``deposited_only=False`` reproduces it exactly
+    (re-depositions aside, which are dropped from the drawn order before the cap)."""
     nb = D.nb
+    redep = D.redep
     rng = random.Random(SEED + 1)
     ph = dict(zip(nb["id"], nb["ph"]))
     T = dict(zip(nb["id"], nb["temperature"]))
@@ -413,7 +515,7 @@ def condition_pairs(
         if g["entry_id"].nunique() < 2:
             continue
         taken = {"same": 0, "different": 0}
-        for a, b in _seq_pairs(g, rng):
+        for a, b in _seq_pairs(g, rng, redep):
             if deposited_only and not (ok[a] and ok[b]):
                 continue
             dph, dT = abs(ph[a] - ph[b]), abs(T[a] - T[b])
@@ -748,7 +850,8 @@ def one_factor_pairs(
        solid-sample evidence; not measured at >= sp.HIGH_PRESSURE_BAR bar (a missing pressure
        counts as ambient).
     2. Qualifying pairs: identical sequence, one study (same normalised ``citation_title``,
-       :func:`norm_title`), different entries, the same ``physical_state``, equal ionic
+       :func:`norm_title`), different entries, not a re-deposition
+       (:func:`redeposition_pairs`), the same ``physical_state``, equal ionic
        strength (within IONIC_ATOL M), and exactly one factor changed:
        temperature pairs |dT| >= 10 K with |dpH| <= 0.2; pH pairs |dpH| >= 1 with |dT| <= 2 K.
        At least ONE_FACTOR_MIN_RES co-scored residues (unfiltered labels of the Parquet).
@@ -778,6 +881,7 @@ def one_factor_pairs(
     clean = ~sp.is_perturbed(nb, states=False).to_numpy()
     nb["_title"] = nb["citation_title"].map(norm_title)
     sel = nb[ok & clean & nb["_title"].notna().to_numpy()]
+    redep = D.redep
     rows = []
     for (_seq, _t), g in sel.groupby(["sequence", "_title"], sort=True):
         if g["entry_id"].nunique() < 2:
@@ -786,6 +890,8 @@ def one_factor_pairs(
         for i, r1 in enumerate(recs):
             for r2 in recs[i + 1 :]:
                 if r1["entry_id"] == r2["entry_id"]:
+                    continue
+                if frozenset((r1["id"], r2["id"])) in redep:
                     continue
                 if _blank(r1["physical_state"]) != _blank(r2["physical_state"]):
                     continue

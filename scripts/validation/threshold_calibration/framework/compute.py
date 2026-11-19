@@ -33,6 +33,8 @@ ancestor of this file holding data/interim):
   --xray-labels    $TRIZOD_XRAY_LABELS      <root>/data/interim/threshold-calibration-2026-11-16/out/residues.parquet
   --xray-chains    $TRIZOD_XRAY_CHAINS      chains_filtered.parquet next to --xray-labels (label-time sequences)
   --hetnoe-labels  $TRIZOD_HETNOE_LABELS    <root>/data/interim/threshold-calibration-hetnoe-2026-11-16/out/noe_residues_primary.parquet
+  --shifts         $TRIZOD_SHIFTS_PARQUET   trizod_shifts.parquet next to --release (identical-data
+                                            re-depositions of the replicate validation)
   --out            $TRIZOD_THRESHOLD_FRAMEWORK_DIR (required)
 The label files come from scripts/validation/threshold_calibration/{xray,hetnoe}/; their residues are
 re-joined to the build by chain id and sequence (counts in results.json["join"]).
@@ -40,6 +42,14 @@ re-joined to the build by chain id and sequence (counts in results.json["join"])
 Outputs (in --out): results.json, curves_bins.csv, curves_fine.csv, thresholds.csv, lr_at_cuts.csv,
 zone_shares.csv, transport.csv, replicates.csv, replicate_kappa_curve.csv, kcheck_zone.csv,
 kcheck_replicates.csv, boot_thresholds.csv, g_histogram.csv, set_accounting.csv.
+
+Replicates (validation only; they never enter the fit): same-condition pairs of distinct entries of
+one sequence, without identical-data re-depositions (scripts/figures/paper/fig3_replicates.py
+redeposition_pairs, the paper's one rule; author decision N24, 19 Nov 2026), <= 20 per sequence.
+--replicates-from <run dir> re-runs only this validation (replicate agreement and the k >= 10 check
+that shares its replicate groups) against the calibration of an earlier run: the run's other
+outputs are copied to --out unchanged, and the estimated cuts and prevalence are read from its
+results.json.
 
 Run:
   uv run --extra figures --with pyarrow python \
@@ -353,9 +363,10 @@ def calib_summary(res) -> dict:
 
 
 # ----------------------------------------------------------------------------- validation
-def replicate_groups(b, chains, with_k=False):
+def replicate_groups(b, chains, with_k=False, redep=frozenset()):
     """Same-condition replicate pairs: distinct entries of one sequence, |dpH| <= 0.2, |dT| <= 2 K,
-    at most 20 pairs per sequence (as in the 2026-11-16 framework)."""
+    not an identical-data re-deposition (``redep``: unordered id pairs, :func:`redeposits`; dropped
+    before the cap), at most 20 pairs per sequence (as in the 2026-11-16 framework)."""
     ch = b.rel[b.rel.id.isin(chains)]
     sub = np.random.default_rng(0)
     groups, n_pairs = [], 0
@@ -374,6 +385,7 @@ def replicate_groups(b, chains, with_k=False):
             and ok[j]
             and abs(rows[i]["ph"] - rows[j]["ph"]) <= 0.2
             and abs(rows[i]["temperature"] - rows[j]["temperature"]) <= 2
+            and frozenset((rows[i]["id"], rows[j]["id"])) not in redep
         ]
         if not pairs:
             continue
@@ -394,6 +406,34 @@ def replicate_groups(b, chains, with_k=False):
             )
             n_pairs += len(pairs)
     return groups, n_pairs
+
+
+def _fig3_replicates():
+    """``scripts/figures/paper/fig3_replicates.py``: the paper's one re-deposition rule (it also
+    imports style_paper, i.e. matplotlib)."""
+    paper = Path(__file__).resolve().parents[3] / "figures" / "paper"
+    if str(paper) not in sys.path:
+        sys.path.insert(0, str(paper))
+    import fig3_replicates as fr  # noqa: E402
+
+    return fr
+
+
+def redeposits(b, shifts: Path) -> frozenset:
+    """Identical-data re-depositions among the release chains
+    (``fig3_replicates.redeposition_pairs``)."""
+    return _fig3_replicates().redeposition_pairs(b.rel, shifts)
+
+
+def redep_rule() -> dict:
+    """The re-deposition rule's parameters, for results.json."""
+    fr = _fig3_replicates()
+    return {
+        "source": "scripts/figures/paper/fig3_replicates.py redeposition_pairs",
+        "min_shared_backbone_shifts": fr.REDEP_MIN_SHARED,
+        "min_agreeing_fraction": fr.REDEP_FRAC,
+        "tolerance_ppm": fr.REDEP_TOL_PPM,
+    }
 
 
 def heldout(b, chains, xray, noe, cuts, pi, nboot, rng) -> dict:
@@ -590,6 +630,98 @@ def flat(prefix, v) -> dict:
     return {prefix: v}
 
 
+def replicate_validation(a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redep):
+    """Replicate agreement between same-condition entries (analysis set; all unbound chains) at the
+    paper values and the estimated cuts, its kappa curve, and the k >= 10 usage check that shares the
+    replicate groups; writes replicates.csv, replicate_kappa_curve.csv, kcheck_zone.csv and
+    kcheck_replicates.csv. ``redep``: identical-data re-depositions, never a replicate pair.
+    Returns (results["replicates"], results["k_check"])."""
+    # replicate agreement (same conditions): strict set and all unbound chains
+    reps = {
+        "rule_redepositions": redep_rule(),
+        "n_redeposition_pairs_release": len(redep),
+    }
+    rep_rows, kc_rows = [], []
+    grid = np.round(np.arange(1, 100) / 100, 2)
+    for setname, ids_ in (("analysis_set", S), ("all_unbound_chains", base_all)):
+        groups, n_pairs = replicate_groups(b, ids_, redep=redep)
+        reps[setname] = {"n_pairs": n_pairs}
+        for lab, cuts in (("paper_values", PAPER), ("estimated_cuts", cuts_est)):
+            if any(c is None for c in cuts):
+                continue
+            rs = tl.replicate_summary(
+                groups, cuts, a.nboot, np.random.default_rng(a.seed + 1)
+            )
+            rs["n_pairs"] = n_pairs
+            reps[setname][lab] = rs
+            rep_rows.append(
+                {
+                    "set": setname,
+                    "cuts_from": lab,
+                    **{
+                        k: (v if not isinstance(v, list) else v[0])
+                        for k, v in rs.items()
+                        if k != "cuts"
+                    },
+                    "cuts": "/".join(f"{c:.3f}" for c in cuts),
+                    "kappa_binary_lo": rs["kappa_binary"][1],
+                    "kappa_binary_hi": rs["kappa_binary"][2],
+                }
+            )
+        kc = tl.kappa_curve(groups, grid, a.nboot, np.random.default_rng(a.seed + 1))
+        kc_rows.append(
+            pd.DataFrame(
+                {
+                    "set": setname,
+                    "t": kc["t"],
+                    "kappa": kc["kappa"],
+                    "lo": kc["lo"],
+                    "hi": kc["hi"],
+                }
+            )
+        )
+    pd.DataFrame(rep_rows).to_csv(a.out / "replicates.csv", index=False)
+    pd.concat(kc_rows).to_csv(
+        a.out / "replicate_kappa_curve.csv", index=False, float_format="%.5f"
+    )
+    # k >= 10 usage check on a tier with enough low-k residues
+    kt = inp.TIERS[inp.TIERS.index(a.kcheck_tier) :]
+    K, kacc = inp.define_set(
+        b, kt, a.exclude_membrane_mimetic, ids, apply_base=not a.no_base_filter
+    )
+    gk, _ = replicate_groups(b, K, with_k=True, redep=redep)
+    ks, kz, kr = kcheck(b, K, xray, noe, pi0, a.nboot, a.seed + 3, gk)
+    allk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in b.G])
+    setk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in S])
+    ks["share_k_lt_10"] = {
+        "release_all_chains": round(float(np.mean(allk < 10)), 4),
+        "analysis_set": round(float(np.mean(setk < 10)), 4),
+    }
+    ks["tier"] = a.kcheck_tier
+    ks["chains"] = len(K)
+    pd.DataFrame(
+        [
+            {kk: (v if not isinstance(v, list) else v[0]) for kk, v in r.items()}
+            for r in kz
+        ]
+    ).to_csv(a.out / "kcheck_zone.csv", index=False)
+    pd.DataFrame(
+        [
+            {
+                kk: (v if not isinstance(v, list) else v[0])
+                for kk, v in r.items()
+                if kk != "cuts"
+            }
+            for r in kr
+        ]
+    ).to_csv(a.out / "kcheck_replicates.csv", index=False)
+    log(
+        "k check:",
+        json.dumps({r["k"]: [r["kappa_binary"], r.get("disordered_flip")] for r in kr}),
+    )
+    return reps, ks
+
+
 # ----------------------------------------------------------------------------- main
 def sha256(path: Path) -> str | None:
     if not Path(path).is_file():
@@ -605,7 +737,7 @@ def input_digests(a) -> dict:
     """SHA-256 of every input file (provenance of a run)."""
     d = {
         k: sha256(getattr(a, k))
-        for k in ("release", "xray_labels", "xray_chains", "hetnoe_labels")
+        for k in ("release", "xray_labels", "xray_chains", "hetnoe_labels", "shifts")
     }
     d.update(
         {f"scores_{t}": sha256(a.scored_dir / t / "scores.json") for t in inp.TIERS}
@@ -634,7 +766,16 @@ def parse_args(argv=None):
         "--hetnoe-labels",
         help="noe_residues_primary.parquet of hetnoe/03_analysis.py (reference C)",
     )
+    ap.add_argument(
+        "--shifts",
+        help="trizod_shifts.parquet of the same release (re-depositions; default: next to --release)",
+    )
     ap.add_argument("--out", help="output directory")
+    ap.add_argument(
+        "--replicates-from",
+        help="re-run only the replicate validation (and the k check) against the calibration "
+        "of this earlier run directory; its other outputs are copied to --out",
+    )
     ap.add_argument(
         "--tier",
         default="strict",
@@ -708,6 +849,10 @@ def parse_args(argv=None):
         / "out"
         / "noe_residues_primary.parquet",
     )
+    a.shifts_given = bool(a.shifts or os.environ.get("TRIZOD_SHIFTS_PARQUET"))
+    a.shifts = _path(
+        a.shifts, "TRIZOD_SHIFTS_PARQUET", a.release.with_name("trizod_shifts.parquet")
+    )
     out = a.out or os.environ.get("TRIZOD_THRESHOLD_FRAMEWORK_DIR")
     if not out:
         ap.error("--out (or $TRIZOD_THRESHOLD_FRAMEWORK_DIR) is required")
@@ -715,8 +860,94 @@ def parse_args(argv=None):
     return a
 
 
+def replicates_only(a) -> None:
+    """--replicates-from: re-run the replicate validation (and the k check that shares its
+    replicate groups) of an earlier run against that run's calibration, which replicates never
+    enter. Inputs and settings are the earlier run's (stops when an input file changed since);
+    its other outputs are copied to --out unchanged."""
+    import shutil
+
+    t0 = time.time()
+    src = Path(a.replicates_from).expanduser().resolve()
+    R = json.loads((src / "results.json").read_text())
+    st, inn = R["settings"], R["inputs"]
+    for k in ("scored_dir", "release", "xray_labels", "xray_chains", "hetnoe_labels"):
+        setattr(a, k, Path(inn[k]))
+    if not a.shifts_given:
+        a.shifts = a.release.with_name("trizod_shifts.parquet")
+    a.tier, a.nboot, a.seed = st["tier"], st["nboot"], st["seed"]
+    a.exclude_membrane_mimetic, a.chain_ids = (
+        st["exclude_membrane_mimetic"],
+        st["chain_ids"],
+    )
+    a.no_base_filter = not st["base_filter"]
+    a.kcheck_tier = R["k_check"]["tier"]
+    dig = input_digests(a)
+    changed = [k for k, v in R["input_sha256"].items() if dig.get(k) != v]
+    if changed:
+        raise SystemExit(f"inputs changed since the run in {src}: {changed}")
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.out.resolve() != src:
+        for f in sorted(src.iterdir()):
+            if f.is_file():
+                shutil.copy2(f, a.out / f.name)
+    log(f"replicate validation re-run from {src} | shifts {a.shifts}")
+    b = inp.Build(a.release, a.scored_dir)
+    xray, _ = inp.join_xray(b, a.xray_labels, a.xray_chains)
+    noe, _ = inp.join_hetnoe(b, a.hetnoe_labels)
+    ids = inp.read_ids(a.chain_ids) if a.chain_ids else None
+    tiers = inp.TIERS[inp.TIERS.index(a.tier) :]
+    S, _ = inp.define_set(
+        b, tiers, a.exclude_membrane_mimetic, ids, apply_base=not a.no_base_filter
+    )
+    base_all, _ = inp.base_filter(b, a.exclude_membrane_mimetic)
+    cons = R["calibration"]["estimators"][ESTIMATORS[0]]["consensus"]
+    cuts_est = tuple(cons["cuts"][f"{lv:.2f}"]["t"] for lv in LEVELS)
+    R["replicates"], R["k_check"] = replicate_validation(
+        a,
+        b,
+        S,
+        base_all,
+        xray,
+        noe,
+        ids,
+        cuts_est,
+        cons["pi"][0],
+        redeposits(b, a.shifts),
+    )
+    R["inputs"]["shifts"] = str(a.shifts)
+    R["input_sha256"]["shifts"] = dig["shifts"]
+    R["replicates_rerun"] = {
+        "from": str(src),
+        "what": "replicates, replicate_kappa_curve, k_check (kcheck_zone, kcheck_replicates); "
+        "everything else copied from the earlier run",
+        "runtime_s": round(time.time() - t0, 1),
+    }
+    (a.out / "results.json").write_text(json.dumps(clean(R), indent=1, allow_nan=False))
+    log(
+        "replicates:",
+        json.dumps(
+            {
+                k: [
+                    R["replicates"][k]["n_pairs"],
+                    R["replicates"][k]["paper_values"]["kappa_binary"],
+                ]
+                for k in ("analysis_set", "all_unbound_chains")
+            }
+        ),
+    )
+    log(
+        f"replicate validation done in {R['replicates_rerun']['runtime_s']} s -> {a.out}"
+    )
+    prev = (src / "log.txt").read_text() if (src / "log.txt").is_file() else ""
+    (a.out / "log.txt").write_text(prev + "\n".join(LOG) + "\n")
+
+
 def main(argv=None) -> None:
     a = parse_args(argv)
+    if a.replicates_from:
+        replicates_only(a)
+        return
     t0 = time.time()
     a.out.mkdir(parents=True, exist_ok=True)
     log(
@@ -761,6 +992,7 @@ def main(argv=None) -> None:
                 "xray_labels",
                 "xray_chains",
                 "hetnoe_labels",
+                "shifts",
             )
         },
         "input_sha256": input_digests(a),
@@ -826,95 +1058,14 @@ def main(argv=None) -> None:
                 **calib_summary(pres),
             }
             trows += thresholds_table(pres, f"precision_{a.precision_tier}")
-        # replicate agreement (same conditions): strict set and all unbound chains
         base_all, _ = inp.base_filter(b, a.exclude_membrane_mimetic)
-        R["replicates"] = {}
-        rep_rows, kc_rows = [], []
-        grid = np.round(np.arange(1, 100) / 100, 2)
-        for setname, ids_ in (("analysis_set", S), ("all_unbound_chains", base_all)):
-            groups, n_pairs = replicate_groups(b, ids_)
-            R["replicates"][setname] = {"n_pairs": n_pairs}
-            for lab, cuts in (("paper_values", PAPER), ("estimated_cuts", cuts_est)):
-                if any(c is None for c in cuts):
-                    continue
-                rs = tl.replicate_summary(
-                    groups, cuts, a.nboot, np.random.default_rng(a.seed + 1)
-                )
-                rs["n_pairs"] = n_pairs
-                R["replicates"][setname][lab] = rs
-                rep_rows.append(
-                    {
-                        "set": setname,
-                        "cuts_from": lab,
-                        **{
-                            k: (v if not isinstance(v, list) else v[0])
-                            for k, v in rs.items()
-                            if k != "cuts"
-                        },
-                        "cuts": "/".join(f"{c:.3f}" for c in cuts),
-                        "kappa_binary_lo": rs["kappa_binary"][1],
-                        "kappa_binary_hi": rs["kappa_binary"][2],
-                    }
-                )
-            kc = tl.kappa_curve(
-                groups, grid, a.nboot, np.random.default_rng(a.seed + 1)
-            )
-            kc_rows.append(
-                pd.DataFrame(
-                    {
-                        "set": setname,
-                        "t": kc["t"],
-                        "kappa": kc["kappa"],
-                        "lo": kc["lo"],
-                        "hi": kc["hi"],
-                    }
-                )
-            )
-        pd.DataFrame(rep_rows).to_csv(a.out / "replicates.csv", index=False)
-        pd.concat(kc_rows).to_csv(
-            a.out / "replicate_kappa_curve.csv", index=False, float_format="%.5f"
-        )
         # held-out test chains (published zones and binary cut)
         R["heldout"] = heldout(
             b, S, xray, noe, PAPER, pi0, a.nboot, np.random.default_rng(a.seed + 2)
         )
-        # k >= 10 usage check on a tier with enough low-k residues
-        kt = inp.TIERS[inp.TIERS.index(a.kcheck_tier) :]
-        K, kacc = inp.define_set(
-            b, kt, a.exclude_membrane_mimetic, ids, apply_base=not a.no_base_filter
-        )
-        gk, _ = replicate_groups(b, K, with_k=True)
-        ks, kz, kr = kcheck(b, K, xray, noe, pi0, a.nboot, a.seed + 3, gk)
-        allk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in b.G])
-        setk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in S])
-        ks["share_k_lt_10"] = {
-            "release_all_chains": round(float(np.mean(allk < 10)), 4),
-            "analysis_set": round(float(np.mean(setk < 10)), 4),
-        }
-        ks["tier"] = a.kcheck_tier
-        ks["chains"] = len(K)
-        R["k_check"] = ks
-        pd.DataFrame(
-            [
-                {kk: (v if not isinstance(v, list) else v[0]) for kk, v in r.items()}
-                for r in kz
-            ]
-        ).to_csv(a.out / "kcheck_zone.csv", index=False)
-        pd.DataFrame(
-            [
-                {
-                    kk: (v if not isinstance(v, list) else v[0])
-                    for kk, v in r.items()
-                    if kk != "cuts"
-                }
-                for r in kr
-            ]
-        ).to_csv(a.out / "kcheck_replicates.csv", index=False)
-        log(
-            "k check:",
-            json.dumps(
-                {r["k"]: [r["kappa_binary"], r.get("disordered_flip")] for r in kr}
-            ),
+        # replicate agreement (same conditions) and the k >= 10 usage check
+        R["replicates"], R["k_check"] = replicate_validation(
+            a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redeposits(b, a.shifts)
         )
         # sets for transport and zone shares
         split_ids = {

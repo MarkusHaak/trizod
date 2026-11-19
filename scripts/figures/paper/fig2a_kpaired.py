@@ -2,7 +2,9 @@
 """Fig. 3b (Fig. 2b on 11 Nov 2026, Fig. 2a before) -- same residue, different shift count.
 
 For every sequence carried by non-bound chains from at least two BMRB entries,
-draw up to 30 chain pairs (seeded), drop same-entry pairs, and compare each
+draw up to 30 chain pairs (seeded), drop same-entry pairs and identical-data
+re-depositions (``fig3_replicates.redeposition_pairs``; dropped after the seeded draw, like
+same-entry pairs, since 19 Nov 2026), and compare each
 co-scored residue: dZ and dG are the higher-k chain minus the lower-k chain at
 that residue, and dk = |k_a - k_b|. Residues are split by the replicate
 consensus (median G over all chains with that sequence) at the paper's cuts: ordered
@@ -49,6 +51,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fig3_replicates as fr  # noqa: E402
 import style_paper as sp  # noqa: E402
 
 # italic k in the same sans-serif face as the text (mathtext defaults to DejaVu)
@@ -72,13 +75,15 @@ OUT_NAME = "fig3b_kpaired"  # Fig. 3b (fig2b_kpaired.pdf on 11 Nov, fig2a.pdf be
 
 
 def residue_pairs(parquet: Path) -> pd.DataFrame:
-    """Return one row per co-scored residue of each sampled replicate pair."""
+    """Return one row per co-scored residue of each sampled replicate pair (the release
+    ``trizod_shifts.parquet`` next to ``parquet`` decides the re-depositions)."""
     import pyarrow.parquet as pq
 
     df = pq.read_table(
         parquet,
         columns=["id", "entry_id", "sequence", "gscores", "zscores", "k", "is_bound"],
     ).to_pandas()
+    redep = fr.redeposition_pairs(df, Path(parquet).with_name("trizod_shifts.parquet"))
     df = df[~df.is_bound]
     rng = random.Random(SEED)
     out = []
@@ -93,9 +98,9 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
         pairs = list(itertools.combinations(range(len(g)), 2))
         if len(pairs) > MAX_PAIRS_PER_SEQ:
             pairs = rng.sample(pairs, MAX_PAIRS_PER_SEQ)
-        ent = g.entry_id.values
+        ent, cid = g.entry_id.values, g["id"].values
         for a, b in pairs:
-            if ent[a] == ent[b]:
+            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
                 continue
             m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
             if m.sum() == 0:

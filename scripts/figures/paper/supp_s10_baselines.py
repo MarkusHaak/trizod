@@ -5,7 +5,8 @@ Fig. 5c (``draw_main``; 160 x 40 mm): pooled residue-level Spearman rho of both 
 trained on each tier (rows), on each test set (two facets), against the replicate
 ceiling sqrt(rho) of the test chains themselves (``test_ceilings``: each test chain's
 label against its non-bound identical-sequence chains from other entries outside the
-test sets and the retired test chains, <= 20 per test chain, seed 0). Whiskers and the ceiling band are 95 %
+test sets and the retired test chains, its identical-data re-depositions left out
+(``fig3_replicates.redeposition_pairs``), <= 20 per test chain, seed 0). Whiskers and the ceiling band are 95 %
 percentile bootstrap CIs over test chains (``--n-boot``, default 1,000, seed 0); for the
 ceiling a test chain is resampled with all its replicate pairs. Like-for-like check (drawn
 since the 12 Nov 2026 review, small open squares below each ridge marker): the ridge rho on
@@ -48,8 +49,8 @@ to ``S10_baselines.csv`` and Supplementary Table T9.
 
 Headroom (grey band): replicate agreement, i.e. how well ANOTHER measurement of the
 same protein predicts a label. Pairs of non-bound identical-sequence chains from
-different entries (<= 20 per sequence, seed 0; the residue-level-r sample of
-Supplementary Fig. S7), scored in the same metrics with each chain's G used as the
+different entries, re-depositions left out (<= 20 per sequence, seed 0; the residue-level-r
+sample of Supplementary Fig. S7, ``supp_s7_replicates.replicate_pairs``), scored in the same metrics with each chain's G used as the
 predictor of the other's label (both directions). The band spans the unfiltered to
 the strict cumulative tier; the dashed line marks strict. The sqrt(rho_rep) ceiling of
 the pooled rho is drawn in Fig. 5c. Replicate agreement of the test chains themselves
@@ -247,9 +248,12 @@ def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
     Returns ``{test_set: [(test_id, replicate_id, y, p, pos), ...]}``: the test chain's
     label ``y`` and one replicate's G ``p`` over their co-scored residues (positions
     ``pos``), for up to ``cap`` non-bound identical-sequence chains of other entries
-    outside the test sets and the retired test chains (seed 0).
+    outside the test sets and the retired test chains (seed 0). A re-deposition of the
+    test chain (``fig3_replicates.redeposition_pairs``) is no replicate: it leaves the
+    shuffled order before the cap, so the seeded stream is unchanged.
     """
     rng = random.Random(0)
+    redep = s7.fr.redeposition_pairs(df)
     nb = df[~df["is_bound"].astype(bool) & ~df["split"].isin(sp.HELD_OUT_SPLITS)]
     # dict(groupby) would call GroupBy.keys, which is the grouping key, not a method
     by_seq = {s: g for s, g in nb.groupby("sequence")}  # noqa: C416
@@ -262,6 +266,7 @@ def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
                 continue
             reps = [x for x in g.to_dict("records") if x["entry_id"] != r.entry_id]
             rng.shuffle(reps)
+            reps = [x for x in reps if frozenset((r["id"], x["id"])) not in redep]
             y = np.asarray(r.gscores, float)
             for x in reps[:cap]:
                 p = np.asarray(x["gscores"], float)

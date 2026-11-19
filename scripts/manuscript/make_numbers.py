@@ -103,6 +103,14 @@ RETIRED_MACROS = {
     "pctResGBelowThirtyFive": "pctOrderedScoredUnfiltered + pctAmbiguousScoredUnfiltered "
     "(or \\pctThrZoneOrdUnfiltered of numbers_threshold.tex for G < G_ORD alone)",
     "pctResGIntermediate": "pctAmbiguousScoredUnfiltered (G_ORD <= G < G_DIS; was 0.35-0.65)",
+    # 19 Nov 2026 (author decision N24): identical-data re-depositions are no replicates in
+    # any analysis (fig3_replicates.redeposition_pairs), so the sensitivity variant without
+    # them equals the main Fig. 4c values
+    "rRepFigNoRedep{T}[Short|Lo|Hi]": "rRepFig{T}[Short|Lo|Hi] ({T} = Unfiltered/Tolerant/Moderate/Strict)",
+    "rRepFigMatchedNoRedep{T}": "rRepFigMatched{T}",
+    "nRepPairsFigNoRedep{T}": "nRepPairsFig{T}",
+    "nRepPairSeqsFigNoRedep{T}": "nRepPairSeqsFig{T}",
+    "maeRepFigNoRedep{T}": "maeRepFig{T}",
 }
 Z_DIS = 8.0  # CheZOD binary cut (Z < 8 disordered); the value of \\thrDisorderZ
 UBQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
@@ -150,8 +158,7 @@ RELEASE_RERUN = [
     (r"(nKPairs|kpair|kbin|slope[ZG]PerShift)", "paired shift-count test (Fig. 3b; fig2a_kpaired.residue_pairs definition)"),
     (r"base(AaMean|Ridge)", "sequence-only baselines (supp_s10_baselines)"),
     (r"(rhoRepResidue|rhoSqrtRepResidue|aucRepResidue)", "replicate ceilings of the baseline table (supp_s10_baselines.tier_ceilings)"),
-    (r"(rRepFigNoRedep|rRepFigMatchedNoRedep|nRepPairsFigNoRedep|nRepPairSeqsFigNoRedep|maeRepFigNoRedep|nRedepositPairsFig)",
-     "replicate r without identical-data re-depositions (Fig. 4c definition otherwise)"),
+    (r"nRedepositPairsFig", "identical-data re-depositions among the candidate replicate pairs (fig3_replicates.redeposition_pairs)"),
 ]  # fmt: skip
 BUILD = {"pipeline_version": None}  # set in main() from the MANIFEST
 RESOLVED = Counter()  # (from-status) -> count of numbers re-tagged STABLE on this build
@@ -801,6 +808,13 @@ def cond_pairs(C) -> pd.DataFrame:
     """``fig3_replicates.condition_pairs`` (Fig. 4a pairs)."""
     fr = paper("fig3_replicates")
     return memo(C, "condition_pairs", lambda: fr.condition_pairs(rep_data(C))).copy()
+
+
+def redeposits(C) -> frozenset:
+    """``fig3_replicates.redeposition_pairs`` over every release chain (the one rule for
+    identical-data re-depositions, which no replicate analysis counts as replicates)."""
+    fr = paper("fig3_replicates")
+    return memo(C, "redeposits", lambda: fr.redeposition_pairs(C.df, PATHS.shifts))
 
 
 def ubq_chains(C) -> pd.DataFrame:
@@ -4697,6 +4711,7 @@ def rep_loo(C) -> pd.DataFrame:
 
 def sec_replicates(C):
     df = C.df
+    redep = redeposits(C)  # identical-data re-depositions: never a replicate pair
     src_loo = "Parquet + per-tier scores.json IDs; LOO consensus over exact-sequence groups with >= 3 entries (port of trust_first/rep_tier_k.py)"
     c = rep_loo(C)
     C.rep_chain = c
@@ -4954,6 +4969,10 @@ def sec_replicates(C):
             if a["entry_id"] != b_["entry_id"]
         ]
         rng.shuffle(cand)
+        # re-depositions leave the drawn order before the cap (seeded stream unchanged)
+        cand = [
+            (a, b_) for a, b_ in cand if frozenset((a["id"], b_["id"])) not in redep
+        ]
         for a, b_ in cand[:20]:
             pairs.append((seq, a, b_))
     res = {}
@@ -4983,7 +5002,7 @@ def sec_replicates(C):
             r_["y"].append(gb[m])
             r_["n"] += 1
             r_["seqs"].add(seq)
-    srcR = "Parquet; pairs of identical-sequence non-bound chains from different entries, <= 20 pairs per sequence, seed 0 (port of user_first/ceiling_and_baseline.py)"
+    srcR = "Parquet; pairs of identical-sequence non-bound chains from different entries, identical-data re-depositions dropped (fig3_replicates.redeposition_pairs), <= 20 pairs per sequence, seed 0 (port of user_first/ceiling_and_baseline.py)"
     R.add(
         "nRepPairsResidue",
         I(len(pairs)),
@@ -5114,6 +5133,8 @@ def sec_replicates(C):
             for a, b_ in prs:
                 if df.entry_id[a] == df.entry_id[b_]:
                     continue
+                if frozenset((df.id[a], df.id[b_])) in redep:
+                    continue  # identical-data re-deposition, dropped like a same-entry pair
                 m = np.isfinite(G[a]) & np.isfinite(G[b_])
                 if m.sum() < 10:
                     continue
@@ -5131,7 +5152,7 @@ def sec_replicates(C):
         return E[(E.dph <= 0.2) & (E.dT <= 2)], E[(E.dph >= 1) | (E.dT >= 10)]
 
     same, diff = cond_pairs(df[~df.is_bound])
-    srcE = "Parquet; non-bound replicate pairs, <= 50 pairs per sequence, seed 0; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or |dT| >= 10 K (port of one_idea/teaser.py section E)"
+    srcE = "Parquet; non-bound replicate pairs, <= 50 pairs per sequence, seed 0, identical-data re-depositions dropped after the draw; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or |dT| >= 10 K (port of one_idea/teaser.py section E)"
     R.add(
         "condMedianAbsDGSame",
         F(same.mad.median(), 3),
@@ -5288,10 +5309,10 @@ def sec_replicates(C):
         prs = list(itertools.combinations(range(len(g)), 2))
         if len(prs) > 30:
             prs = rng.sample(prs, 30)
-        ent = g.entry_id.values
+        ent, cid = g.entry_id.values, g["id"].values
         for a, b_ in prs:
-            if ent[a] == ent[b_]:
-                continue
+            if ent[a] == ent[b_] or frozenset((cid[a], cid[b_])) in redep:
+                continue  # same entry, or an identical-data re-deposition
             mm = (
                 ~np.isnan(Gm[a])
                 & ~np.isnan(Gm[b_])
@@ -5319,7 +5340,8 @@ def sec_replicates(C):
         [-0.5, 0.5, 3, 6, 9, 21],
         labels=["Zero", "OneToThree", "FourToSix", "SevenToNine", "TenPlus"],
     )
-    srcK = ("Parquet; same residue in two non-bound identical-sequence chains from different entries, <= 30 pairs per sequence, seed 0; "
+    srcK = ("Parquet; same residue in two non-bound identical-sequence chains from different entries, <= 30 pairs per sequence, seed 0, "
+            "identical-data re-depositions dropped after the draw; "
             f"ordered: replicate-consensus G < {G_ORD_TXT}, disordered: G >= {G_CONF_TXT} (port of trust_first/kpaired.py; "
             "G < 0.3 / G > 0.7 until 17 Nov 2026)")  # fmt: skip
     R.add(
@@ -5451,6 +5473,8 @@ def sec_replicates(C):
         for a, b_ in prs:
             if df.entry_id[a] == df.entry_id[b_]:
                 continue
+            if frozenset((df.id[a], df.id[b_])) in redep:
+                continue  # identical-data re-deposition, dropped like a same-entry pair
             mm = np.isfinite(G[a]) & np.isfinite(G[b_])
             if mm.sum() < 10:
                 continue
@@ -5470,7 +5494,7 @@ def sec_replicates(C):
             )
     CC = pd.concat(recs, ignore_index=True)
     oc = CC[CC.cons < G_ORD]
-    srcC = ("Parquet; non-bound replicate pairs, <= 50 per sequence, seed 0, residues with dk != 0; "
+    srcC = ("Parquet; non-bound replicate pairs, <= 50 per sequence, seed 0, identical-data re-depositions dropped, residues with dk != 0; "
             f"ordered: consensus G < {G_ORD_TXT} (port of one_idea/teaser.py section C; G < 0.2 until 17 Nov 2026)")  # fmt: skip
     R.add(
         "nKPairsBinned",
@@ -8373,98 +8397,24 @@ def candidate_record_counts(refresh: bool):
     return cached_json("candidate_records.json", run, refresh, inputs)
 
 
-# Identical-data re-deposition rule (audit report, "Replicate depositions"): two replicate
-# chains repeat one measurement when >= REDEP_FRAC of >= REDEP_MIN_SHARED shared backbone
-# shifts (same seq_id and atom_id) agree within REDEP_TOL_PPM of the deposited value.
-REDEP_TOL_PPM, REDEP_MIN_SHARED, REDEP_FRAC = 0.005, 20, 0.9
-
-
 def sec_front_revision(C):
     """Numbers added in the front.tex revision (31 Oct).
 
     (1) \\nCandidateRecordsApprox: the archive-size figure of abstract sentence 2 ('the archive
     holds shifts for about N protein chains'), rounded from \\nCandidateRecords; the earlier
     wording used \\nChainsScoredApprox, which counts scored chains, not chains with shifts.
-    (2) The Fig. 3a2 residue-level replicate r recomputed WITHOUT identical-data re-depositions:
-    fig3_replicates.pair_table's definition (non-bound chains, different entries, tier labels,
-    cumulative tiers, <= PAIR_CAP seeded pairs per sequence and tier, >= 10 co-scored residues,
-    sequence bootstrap), with re-deposition pairs dropped from the candidate list BEFORE the
-    per-sequence cap. Without the rule, this code reproduces \\rRepFig* exactly (checked 31 Oct).
-    PREVIEW until fig3_replicates.py and Methods M7 adopt the rule."""
+    (2) \\nRedepositPairsFig: the candidate replicate pairs (non-bound, identical sequence,
+    different entries) that are identical-data re-depositions (fig3_replicates.redeposition_pairs).
+    Until 19 Nov 2026 a sensitivity variant here recomputed the Fig. 4c r without them (the
+    \\rRepFigNoRedep* macros); since author decision N24 every replicate analysis drops them,
+    so that variant equals \\rRepFig* and is retired (RETIRED_MACROS)."""
     n_cand = next(int(plainify(it.value).replace(",", "")) for it in R.items if it.name == "nCandidateRecords")  # fmt: skip
     R.add("nCandidateRecordsApprox", I(int(round(n_cand, -3))), "candidate records rounded to the nearest thousand ('the archive holds shifts for about N protein chains', abstract)", "derived from \\nCandidateRecords (rebuild log pre-filter 'of N')", STABLE, "abs")  # fmt: skip
     fr = paper("fig3_replicates")
-    sp_ = paper("style_paper")
-    D = rep_data(C)
-    nb = D.nb
-    multi = nb.groupby("sequence")["entry_id"].transform("nunique") >= 2
-    ids = set(nb.loc[multi, "id"])
-    t = pq.read_table(
-        PATHS.shifts,
-        columns=["id", "seq_id", "atom_id", "val_ppm", "is_backbone"],
-        filters=[("is_backbone", "=", True), ("id", "in", sorted(ids))],
-    ).to_pandas()
-    t = t.drop_duplicates(["id", "seq_id", "atom_id"])
-    SH = {
-        i: pd.Series(
-            g["val_ppm"].to_numpy(float),
-            index=pd.MultiIndex.from_arrays([g["seq_id"], g["atom_id"]]),
-        )  # fmt: skip
-        for i, g in t.groupby("id", sort=False)
-    }
-
-    def redeposit(a, b):
-        sa, sb = SH.get(a), SH.get(b)
-        if sa is None or sb is None:
-            return False
-        j = sa.index.intersection(sb.index)
-        if len(j) < REDEP_MIN_SHARED:
-            return False
-        d = np.abs(sa.loc[j].to_numpy() - sb.loc[j].to_numpy())
-        return bool((d <= REDEP_TOL_PPM).mean() >= REDEP_FRAC)
-
-    rng = random.Random(fr.SEED)
-    rows, dup = [], set()
-    for seq, g in nb.groupby("sequence", sort=True):
-        if g["entry_id"].nunique() < 2:
-            continue
-        cand = []
-        for a, b in fr._seq_pairs(g, rng):
-            (dup.add((a, b)) if redeposit(a, b) else cand.append((a, b)))
-        for t_ in sp_.TIERS:
-            ids_t = D.tier_ids[t_]
-            taken = 0
-            for a, b in cand:
-                if taken >= fr.PAIR_CAP:
-                    break
-                if a not in ids_t or b not in ids_t:
-                    continue
-                ga, gb = D.g(t_, a), D.g(t_, b)
-                m = np.isfinite(ga) & np.isfinite(gb)
-                if m.sum() < fr.MIN_PAIR_RES:
-                    continue
-                taken += 1
-                x, y = ga[m], gb[m]
-                rows.append({"sequence": seq, "tier": t_, "a": a, "b": b, **fr._pair_stats(x, y),
-                             "hist": np.histogram((x + y) / 2, bins=10, range=(0, 1))[0]})  # fmt: skip
-    Pp = pd.DataFrame(rows)
-    ref = Pp[Pp.tier == "unfiltered"]
-    src = (f"make_numbers.py sec_front_revision: fig3_replicates.py pair_table definition minus identical-data "
-           f"re-depositions (>= {REDEP_FRAC:.0%} of >= {REDEP_MIN_SHARED} shared backbone shifts within "
-           f"{REDEP_TOL_PPM} ppm, trizod_shifts.parquet val_ppm), dropped before the per-sequence cap; boot_pooled")  # fmt: skip
-    R.add("nRedepositPairsFig", I(len(dup)), "candidate replicate pairs (non-bound, identical sequence, different entries) that are identical-data re-depositions", src, PREVIEW, "r4")  # fmt: skip
-    for t_ in TIERS:
-        T = TCAP[t_]
-        sub = Pp[Pp.tier == t_]
-        b = fr.boot_pooled(sub)
-        R.add(f"rRepFigNoRedep{T}", F(b["r"], 3), f"pooled residue-level replicate r without identical-data re-depositions, cumulative {t_} tier (Fig. 3a2 definition otherwise)", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Short", F(b["r"], 2), "same, two decimals", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Lo", F(b["r_lo"], 3), "lower 95 % sequence-bootstrap bound of that r", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Hi", F(b["r_hi"], 3), "upper 95 % sequence-bootstrap bound of that r", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigMatchedNoRedep{T}", F(fr.variance_matched_r(sub, ref), 3), f"same r re-weighted to the unfiltered tier's pair-mean G distribution, {t_}", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"nRepPairsFigNoRedep{T}", I(b["n_pairs"]), f"replicate pairs behind that r, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"nRepPairSeqsFigNoRedep{T}", I(b["n_sequences"]), f"sequences behind those pairs, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"maeRepFigNoRedep{T}", F(b["mae"], 3), f"pooled residue-level mean absolute G difference between replicates without re-depositions, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
+    src = (f"scripts/figures/paper/fig3_replicates.py redeposition_pairs (>= {fr.REDEP_FRAC:.0%} of >= {fr.REDEP_MIN_SHARED} "
+           f"shared backbone shifts within {fr.REDEP_TOL_PPM} ppm, trizod_shifts.parquet val_ppm); dropped from every replicate "
+           "analysis, before the per-sequence cap")  # fmt: skip
+    R.add("nRedepositPairsFig", I(fr.n_redeposition_pairs(rep_data(C))), "candidate replicate pairs (non-bound, identical sequence, different entries) that are identical-data re-depositions", src, PREVIEW, "r4")  # fmt: skip
 
 
 def sec_discussion_revision(C):
