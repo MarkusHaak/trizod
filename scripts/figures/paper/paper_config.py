@@ -10,8 +10,7 @@ matplotlib nor pyarrow.
 are defined here and nowhere else; ``style_paper`` re-exports them and both numbers scripts
 import them. Convention: a residue is disordered at G >= t, never G > t.
 
-**Split values** (:data:`TEST_SPLITS`, :data:`RETIRED_SPLIT`, :data:`HELD_OUT_SPLITS`): the
-release Parquet's ``split`` column. A ``test_retired`` chain is neither test nor training.
+**Split values** (:data:`TEST_SPLITS`): the release Parquet's ``split`` column.
 
 **Build selection** (:func:`resolve`). The default is the build of record, the 2026-11-11
 snapshot rebuild at ``trizod-a481315`` in ``data/interim/rebuild-2026-11-11/`` of the
@@ -83,14 +82,8 @@ G_CONF = 0.70  # disordered edge: a residue with G >= G_CONF is confidently diso
 # ----------------------------------------------------------------------------------
 # split values of the release Parquet (scripts/build_parquet_dataset.py)
 # ----------------------------------------------------------------------------------
-# train / redundant / excluded / test_trizod / test_chezod117 and, from the 2026-11-17 build
-# on, test_retired: a pinned TriZOD test chain that no longer meets the strict tier. It is not
-# in the test set, and it stays a leakage target, so it is never training either; every
-# analysis keeps it out of both (trizod/dataset/testset.py on feat/tier-rules-2026-11).
-TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets
-RETIRED_SPLIT = "test_retired"
-HELD_OUT_SPLITS = (*TEST_SPLITS, RETIRED_SPLIT)  # never training
-RETIRED_FASTA = "TriZOD_test_retired.fasta"  # bundle test/ file of the retired chains
+# train / redundant / excluded / test_trizod / test_chezod117
+TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets: never training
 
 # ----------------------------------------------------------------------------------
 # build of record

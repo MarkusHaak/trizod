@@ -1,7 +1,7 @@
 # TriZOD dataset — construction note
 
 A single end-to-end reference for how the TriZOD disorder dataset is built:
-dataset release **v0.4.0**, test set **TriZOD-test v1.0**, data licensed
+dataset release **v0.4.1**, test set **TriZOD-test v1.0**, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
 figure
 `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`
@@ -119,73 +119,76 @@ The seeded recipe (fixed seed = 42) is:
 
 **The test set is pinned**, so that recipe only runs on a deliberate redraw;
 what the pin resolves to in a release is named **TriZOD-test v1.0** (its size
-and retired count are in the release's `test_set` metadata). The
-pin holds **460** sequences at `trizod/dataset/pinned/TriZOD_test_set.fasta`
-(redrawn 2026-08-11, seed 42, sample fraction 0.25, from the final strict pool);
-`trizod dataset test-set` resolves each pinned sequence against the **current
-strict pool** and writes `TriZOD_test_set.fasta` plus
+is in the release's `test_set` metadata). The pin at
+`trizod/dataset/pinned/TriZOD_test_set.fasta` (seed 42, sample fraction 0.25,
+redrawn 2026-08-11 from the final strict pool) holds since dataset release
+v0.4.1 exactly the **400** sequences of the v0.4.0 test set (`split ==
+"test_trizod"`), matched by sequence; its provenance sidecar lists the 52
+sequences trimmed then. `trizod dataset test-set` resolves each pinned sequence
+against the **current strict pool** and writes `TriZOD_test_set.fasta` plus
 `TriZOD_test_set_labels.tsv` (`test_id`, `pinned_id`, `substituted`,
-`label_tier`, `length`, `status`, `reason`). The TriZOD test set is defined as
-strict-tier sequences (since 2026-11; from 2026-08 it was resolved against
-tolerant to keep the benchmark whole). A pinned sequence that no longer meets
-strict after a rule change or rescore is **retired**: it leaves the test set but
-is written to `TriZOD_test_retired.fasta` (header `label_tier=… pinned_id=…
-reason=not_strict`, `status = retired` in the labels table), which the
-redundancy step adds to its leakage targets. Retired chains and their
-homologues therefore stay out of every training set exactly as with the full
-pin; only the test set shrinks. The release stages the file under `test/` (the
-leakage gate checks it), the Parquet gives such chains `split = test_retired`,
-and the deploy FASTA puts them in neither set. The pin is consequently **not**
-trimmed when chains leave strict — it is what defines the retired set; only a
-pinned sequence absent from the tolerant pool too is dropped outright. Test
-metrics are comparable across releases only on the chains both test sets
-share.
+`label_tier`, `length`). The TriZOD test set is defined as strict-tier
+sequences (since 2026-11; from 2026-08 it was resolved against tolerant to keep
+the benchmark whole).
 
-Two more reasons retire a chain that is still strict (release audit
-2026-11-17), checked in this order after the resolution, both with mmseqs:
+**The test set is a fixed list; it never shrinks silently** (dataset release
+v0.4.1). A pinned chain that no longer qualifies stops `trizod dataset
+test-set` with an error that names it and says the test set needs a new
+version (e.g. TriZOD-test v1.1: a new pin with its provenance, the new name in
+`trizod/dataset/release_info.py`, a CHANGELOG entry). The step checks three
+gates, all before it writes anything, and reports every problem at once:
 
-| `reason` | when |
+| gate | fails when |
 |---|---|
-| `not_strict` | the pinned sequence is no longer in the strict pool (above) |
-| `chezod117_overlap` | the chain meets the leakage criterion (§4: ≥ 30 % identity over ≥ 80 % of either chain, ≥ 27 bits, either search direction) against a CheZOD117 sequence — a released CheZOD117 chain or one of the 117 original sequences (§4). `19481_1_1_1` contains CheZOD117 `19482` as an exact 91-residue substring, so the two test sets overlapped |
-| `within_test_duplicate` | the remaining test chains are searched against each other at ≥ 50 % identity over ≥ 80 % of **either** chain (the coverage the release uses everywhere else; until 2026-11-17 within-test redundancy was controlled only at both-chain coverage by the 50 %/80 % recluster of the draw). Of every such pair the shorter chain is retired — the contained one for an exact substring (`6439_1_1_1` inside `6440_1_1_1`), the lower entry ID kept on a tie — greedily from the longest chain down, so no two remaining test chains form a pair and no chain is retired for a partner that is itself retired |
-| `shared_construct` | the chain meets no leakage criterion on its deposited sequence but is a near-copy of training chains once its expression tag or fusion partner is set aside, so its labels are largely training labels. Decided by one written criterion (below); the chains, their training partners and the evidence are listed in `trizod/dataset/data/test_retirements.tsv` |
+| resolution | a pinned sequence is no longer in the strict pool (a rule change, a rescore, a withdrawn entry) |
+| CheZOD117 overlap | a pinned chain meets the leakage criterion (§4: ≥ 30 % identity over ≥ 80 % of either chain, ≥ 27 bits, either search direction) against a CheZOD117 sequence — a released CheZOD117 chain or one of the 117 original sequences (§4). `19481_1_1_1` contained CheZOD117 `19482` as an exact 91-residue substring |
+| within-test duplicate | two pinned chains are at ≥ 50 % identity over ≥ 80 % of **either** chain (the coverage the release uses everywhere else; the 50 % is the test set's own clustering threshold), e.g. `6439_1_1_1` inside `6440_1_1_1` |
+
+The two automatic checks run mmseqs. Until v0.4.0 such a chain was instead set
+aside as a "retired" test chain: not tested on, but kept with its homologues
+out of training as an extra leakage target (`split = test_retired`, column
+`retired_reason`). From v0.4.1 no chain is set aside: the 52 chains v0.4.0 had
+set aside are not pinned, they go through the tier, deduplication and leakage
+rules like any other chain, and the **leakage targets are the TriZOD test set
+and CheZOD117, nothing else**. Test metrics are comparable across releases on
+the chains both test sets share; the v0.4.0 and v0.4.1 test sets are the same
+chains.
 
 **The shared-construct criterion** (decision of 17 November 2026, release
-validation 2026-11-17c, E26; `trizod/dataset/shared_constructs.py`). A pinned
-test chain is retired as `shared_construct` when, after the expression tags of
-both chains are removed — an N-terminal His tag (within the first 30 residues)
-and everything before it; an N-terminal thrombin (`LVPRGS`, first 45
-residues), TEV (`ENLYFQ[GS]`) or HRV-3C (`LEVLFQGP`, first 60 residues) site
-and everything before it; the RIKEN `GSSGSSG` / `SGPSSG` flanks; a GB1 fusion
-(from 4 residues before its first strand `KL[IA]LNGKTLKGETT` to the end of
-`DDATKTFTVTE`); a C-terminal His tag (last 20 residues) with everything after
-it, the `LE` linker and a protease site in the 20 residues before it — an
-**identical run of ≥ 30 residues with a training chain** (`split` train or
-redundant) **covers ≥ 50 % of the test chain's scored residues**. Otherwise it
-stays a test chain. The run is the longest common substring of the stripped
-sequences, mapped back to the deposited test sequence; the coverage counts the
-scored residues (`mask`) inside it. The criterion was applied to every test ×
-training pair with such a run (an exhaustive 30-mer scan) and to the 35 pairs
-on 23 test chains that meet the leakage rule only after tag stripping; every
-pair's outcome (tags removed, run, scored residues, coverage, retire / keep)
-is in `trizod/dataset/data/shared_construct_review.tsv`, which finalize
-re-derives from the release and ships as `test/shared_construct_review.tsv`.
-It retires `7070_1_1_1` (Prp24 RRM1-2: an 83-residue run identical to training
-`16243_1_1_1`, Prp24 RRM2-3, holds 82 of its 158 scored residues, 51.9 %) and
-keeps every other chain: the next-longest runs are 37 residues
-(`52143_1_1_1` ~ `53627_1_1_1`, 13.7 %) and 34 (`19777_1_1_1` ~ `50256_1_1_1`,
-16.8 %), and no tag-stripped homology pair shares more than 6 identical
-residues. The four chains retired by the 2026-11-17b review meet it too.
+validation 2026-11-17c, E26; `trizod/dataset/shared_constructs.py`). A test
+chain meets it when, after the expression tags of both chains are removed — an
+N-terminal His tag (within the first 30 residues) and everything before it; an
+N-terminal thrombin (`LVPRGS`, first 45 residues), TEV (`ENLYFQ[GS]`) or
+HRV-3C (`LEVLFQGP`, first 60 residues) site and everything before it; the
+RIKEN `GSSGSSG` / `SGPSSG` flanks; a GB1 fusion (from 4 residues before its
+first strand `KL[IA]LNGKTLKGETT` to the end of `DDATKTFTVTE`); a C-terminal
+His tag (last 20 residues) with everything after it, the `LE` linker and a
+protease site in the 20 residues before it — an **identical run of ≥ 30
+residues with a training chain** (`split` train or redundant) **covers ≥ 50 %
+of the test chain's scored residues**. Such a chain is no valid test chain;
+since the test set is a fixed list, a test chain that meets the criterion is
+an error (finalize refuses the release, and the test set needs a new version).
+The run is the longest common substring of the stripped sequences, mapped back
+to the deposited test sequence; the coverage counts the scored residues
+(`mask`) inside it. The review covers every test × training pair with such a
+run (an exhaustive 30-mer scan) and the pairs that meet the leakage rule only
+after tag stripping; every pair's outcome (tags removed, run, scored residues,
+coverage, keep / fail) is in `trizod/dataset/data/shared_construct_review.tsv`,
+which finalize re-derives from the release — every listed pair, and every pair
+with such a run, so a pair the review lacks is an error too — and ships as
+`test/shared_construct_review.tsv`. Regenerate it after a rebuild with
+`python -m trizod.dataset.shared_constructs --parquet <release> --out
+trizod/dataset/data/shared_construct_review.tsv`. No TriZOD-test v1.0 chain
+meets it: the longest runs are 37 residues (`52143_1_1_1` ~ `53627_1_1_1`,
+13.7 %) and 34 (`19777_1_1_1` ~ `50256_1_1_1`, 16.8 %), and no tag-stripped
+homology pair shares more than 6 identical residues. (`7070_1_1_1`, Prp24
+RRM1-2, met it against training `16243_1_1_1`: an 83-residue run, 82 of its
+158 scored residues; it is one of the 52 chains no longer pinned.)
 
-Every retired chain, whatever the reason, stays a leakage target; the test set
-only shrinks. The per-chain hits are recorded in `build_test_set_summary.json`
-(`chezod117_overlaps`, `within_test_duplicates`, `retired_by_reason`), and the
-Parquet carries the reason as `retired_reason`. The test set is therefore
-**disjoint from CheZOD117 at the leakage criterion**; it is not
-"CheZOD-free": test chains overlap CheZOD1325 and CheZOD1174 and carry the
-flags `chezod1325_overlap` / `chezod1174_overlap` (§9; 90 and 83 of the 401
-test chains of the 2026-11-17c build).
+The test set is therefore **disjoint from CheZOD117 at the leakage
+criterion**; it is not "CheZOD-free": test chains overlap CheZOD1325 and
+CheZOD1174 and carry the flags `chezod1325_overlap` / `chezod1174_overlap`
+(§9).
 
 For the `2026-08` build (`build_test_set_summary.json`):
 
@@ -220,9 +223,8 @@ the same seed, so a redraw invalidates comparison with every previous release.
 ## 4. Redundancy reduction (two-stage leakage removal + clustering)
 
 `trizod dataset redundancy`, against the held-out test sets **CheZOD117 (115
-release chains) + the 117 original CheZOD117 sequences + the TriZOD test set +
-the retired TriZOD test chains** — CheZOD1325 is *not* a training-leakage
-target. The original CheZOD117 sequences are the ones SETH published
+release chains) + the 117 original CheZOD117 sequences + the TriZOD test set**,
+the only leakage targets — CheZOD1325 is *not* a training-leakage target. The original CheZOD117 sequences are the ones SETH published
 (`data/external/chezod/seth_github/CheZOD117_test_set_sequences.fasta`); none is
 identical to its release chain, and two ("hmbdi" and "6078") map to no release
 chain at all, so until 2026-11-17 a training chain could hold one of them
@@ -273,7 +275,7 @@ counts**: the search reports up to 10 alternative alignments per pair besides
 the best (`--alt-ali 10`) and runs with **`--min-seq-id 0`** — mmseqs computes a
 pair's alternatives only behind a best alignment that passes `--min-seq-id`, so
 at 0.3 a pair whose best alignment is below 30 % was dropped with every
-alternative (release validation 2026-11-17c, E20/E22: `36490_1_1_1` ~ retired
+alternative (release validation 2026-11-17c, E20/E22: `36490_1_1_1` ~
 `53299_1_1_1`, best 25.8 % at 38 bits, second 32.9 % over 81.9 % of 36490 at 32
 bits; `50596_1_1_1` ~ test `30007_1_1_1`, best 28.5 %, second 35.0 % over
 80.0 % of 30007 at 28 bits). The 30 % identity is applied, like the coverage
@@ -395,7 +397,7 @@ column dictionary, generated from the column contract.
 `trizod dataset finalize` collects the hand-over into one folder: the Parquet
 and the shift table; the deploy FASTA, regenerated from the bundle; the UdonPred
 v2 JSONL view and the test-set crosswalk, generated from the Parquet; the test
-FASTAs (including the retired chains and the 117 original CheZOD117 sequences)
+FASTAs (including the 117 original CheZOD117 sequences)
 with the labels table; `class_balance.tsv`;
 `known_issues.tsv` (one row per chain and issue: `chain_id`, `issue`,
 `evidence`); `bmrb_files.sha256` (the SHA-256 of every snapshot entry file);
@@ -450,8 +452,8 @@ byte-identical files in any output folder.
 ## 7. How training is separated from the test sets
 
 Every `train_<tier>` set is redundancy-reduced in two stages against
-**CheZOD117 (release chains and original sequences), the TriZOD test set and
-the retired test chains**. The stage-2 mmseqs search, in both directions, finds
+**CheZOD117 (release chains and original sequences) and the TriZOD test
+set**. The stage-2 mmseqs search, in both directions, finds
 no training chain that aligns to a test chain at ≥ 30 % identity and ≥ 27 bits
 over ≥ 80 % of the test chain (rule `test`) or of the test or the training chain
 (rule `either`), whatever the length ratio (builds since 2026-11 align every
@@ -463,8 +465,8 @@ FASTAs and every member of every `clusters*.tsv`, with sequences from
 `scores/<tier>/scores.json` — where it used to read the training FASTAs only and
 so missed 1,521 redundant rows. The two test sets are themselves disjoint at the
 leakage criterion: the TriZOD set was drawn from clusters without a CheZOD
-sequence, and a TriZOD test chain that still meets the criterion against
-CheZOD117 is retired (§3). So a model can train on any `train_<tier>` set and be
+sequence, and a pinned TriZOD test chain that meets the criterion against
+CheZOD117 stops the build (§3). So a model can train on any `train_<tier>` set and be
 evaluated on **CheZOD117** (the established hand-balanced benchmark, comparable
 to ODiNPred/SETH) and on **TriZOD-test v1.0** (the larger,
 natural-BMRB-distribution held-out set) with homology controlled at that
@@ -480,14 +482,9 @@ the test set under the leakage rule (`test/TriZOD_test_set_components.tsv`;
 342 components for the 401 test chains of the 2026-11-17c build, 311
 singletons, the largest of 10 chains).
 
-**The threshold fit and the retired chains.** The threshold calibration
+**The threshold fit.** The threshold calibration
 (`scripts/validation/threshold_calibration/framework`) holds out the test sets
-(`test_trizod`, `test_chezod117`) and fits on the rest of its strict-tier set,
-retired test chains included: the 15 `test_retired` chains of the 2026-11-17c
-build that are still strict (9 `chezod117_overlap`, 4 `shared_construct`, 2
-`within_test_duplicate`) are among its fit chains. They are not tested on, so
-the test set stays untouched; the deposit states the count of its own build
-(`threshold_fit_retired`).
+(`test_trizod`, `test_chezod117`) and fits on the rest of its strict-tier set.
 
 ## 8. Sequence alphabet
 

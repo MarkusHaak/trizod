@@ -28,7 +28,7 @@ the continuous TriZOD **G-score** (0–1, higher = more disordered) per residue.
 | `trizod_shifts.parquet` | Every assigned chemical shift on a canonical residue, backbone and side chain, raw and re-referenced: {{n_shifts}} rows over {{n_shift_chains}} chains. Joins on `id` |
 | `udonpred/` | UdonPred v2 training view generated from the Parquet: `trizod_<tier>/{train,valid,test}.jsonl` (`y` = G, 999 where masked) and `chezod117/test.jsonl`; its own README |
 | `disorder_trizod.fasta` (+ `.summary.json`) | SETH/ODiNPred-style view: tolerant training set and the test set, `SET=`, `TARGET=` (G, 999.0 where masked), `MASK=` |
-| `test/` | The test sets as FASTA: `TriZOD_test_set.fasta` ({{test_set_name}}), `TriZOD_test_retired.fasta` (retired chains, leakage targets only), `CheZOD117_test_set.fasta`, `CheZOD117_original_sequences.fasta` (the 117 sequences as SETH published them); `TriZOD_test_set_labels.tsv`; `TriZOD_test_set_components.tsv` (each test chain's homology component, the unit to resample); `test_training_shared_accessions.tsv` (test and training chains that share a UniProt accession, with the decision); `shared_construct_review.tsv` (the reviewed shared constructs); `test_residual_similarity.tsv` (each test chain's closest tolerant training representative at any identity, with identity, coverage and bit score: how close the test set comes to training below the leakage rule) |
+| `test/` | The test sets as FASTA: `TriZOD_test_set.fasta` ({{test_set_name}}), `CheZOD117_test_set.fasta`, `CheZOD117_original_sequences.fasta` (the 117 sequences as SETH published them); `TriZOD_test_set_labels.tsv`; `TriZOD_test_set_components.tsv` (each test chain's homology component, the unit to resample); `test_training_shared_accessions.tsv` (test and training chains that share a UniProt accession, with the decision); `shared_construct_review.tsv` (the reviewed shared constructs); `test_residual_similarity.tsv` (each test chain's closest tolerant training representative at any identity, with identity, coverage and bit score: how close the test set comes to training below the leakage rule) |
 | `crosswalk/` | Every TriZOD test set since 2024 and the status of its sequences in this release (`test_set_crosswalk.tsv`/`.json`, `test_set_overlap.tsv`) |
 | `class_balance.tsv` | Label distribution per split (table below, unrounded) |
 | `known_issues.tsv` | Every chain with a known issue: `chain_id`, `issue`, `evidence` ({{n_known_issues}} rows) |
@@ -124,13 +124,15 @@ Four **nested** stringency tiers (`unfiltered ⊃ tolerant ⊃ moderate ⊃ stri
   `excluded`: scored, in no training pool (bound complexes, chains under 20
   residues, chains in no tier's pool).
 - **{{test_set_name}}** (`split == "test_trizod"`, n = {{n_test}}) is drawn from
-  the strict tier and pinned; from this release on it may only shrink. A pinned
-  chain that no longer qualifies is retired (`split == "test_retired"`,
-  {{n_retired}} chains: {{retired_by_reason}}): it is not tested on, and it and
-  its homologues stay out of every training set.
+  the strict tier and pinned: a fixed list of chains. It never shrinks
+  silently. A pinned chain that no longer qualifies (it leaves the strict
+  tier, meets the leakage rule against CheZOD117, or nearly duplicates another
+  test chain) stops the build, and any change to the list is a new test-set
+  version.
 - **How training is separated from the test sets.** Every training and redundant
-  chain is separated from {{test_set_name}}, the retired chains and CheZOD117
-  (the released chains and the 117 original sequences) by a searched rule: no
+  chain is separated from {{test_set_name}} and CheZOD117 (the released chains
+  and the 117 original sequences), the only leakage targets, by a searched
+  rule: no
   alignment that mmseqs2 reports between a training chain and a test chain
   meets {{leakage_rule}}; none shares a sequence or an exact substring of 20 or
   more residues with one, and none shares a 30 %/80 % cluster with one. mmseqs2
@@ -142,7 +144,7 @@ Four **nested** stringency tiers (`unfiltered ⊃ tolerant ⊃ moderate ⊃ stri
   {{shared_constructs}}. {{residual_similarity}}. The overlap with the
   sequence corpora protein language models are pretrained on remains as well.
 - **CheZOD.** The test set is disjoint from CheZOD117 under the leakage rule
-  (overlapping chains are retired). Per-chain flags `chezod1325_overlap` and
+  (an overlapping chain stops the build). Per-chain flags `chezod1325_overlap` and
   `chezod1174_overlap` mark the {{n_test_overlap_chezod1325}} and
   {{n_test_overlap_chezod1174}} test chains with relatives in ODiNPred's
   (CheZOD1325) and SETH's or ADOPT's (CheZOD1174) training sets; benchmark such
@@ -155,10 +157,10 @@ Four **nested** stringency tiers (`unfiltered ⊃ tolerant ⊃ moderate ⊃ stri
 
 Former test chains of the published TriZOD test sets are training data in this
 release. Comparisons against **UdonPred's published Trizod348 results** and
-against the **v0.2.0** and **v{{previous_version}}** test sets are therefore
-not valid on this release. `crosswalk/` lists every earlier test set and where
-its sequences are now (exact sequence match, a lower bound on overlap); the
-published ones:
+against the **v0.2.0** and **v0.3.0** test sets are therefore not valid on this
+release. The **v{{previous_version}}** test set is {{test_set_name}}, the same
+chains. `crosswalk/` lists every earlier test set and where its sequences are
+now (exact sequence match, a lower bound on overlap); the published ones:
 
 {{crosswalk_table}}
 

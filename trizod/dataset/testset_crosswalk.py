@@ -9,7 +9,7 @@ turned former test chains into training data. This module lines the sets up
   test set (the earlier sets plus the final ``split == "test_trizod"``):
   ``in_<set>`` / ``<set>_ids`` for every set, and the sequence's status in the
   final release (``release_status``: test / chezod117 / train / redundant /
-  retired / excluded / absent, with the splits, IDs, ``train_tier`` and
+  excluded / absent, with the splits, IDs, ``train_tier`` and
   ``cluster_repr`` behind it);
 * ``test_set_overlap.tsv`` -- per set, how many of its sequences hold each
   status in the final release, training representatives broken down by tier;
@@ -32,7 +32,11 @@ The earlier sets (:func:`default_set_specs`):
 * ``trizod2024_348`` -- the 2024 figshare release test set
   (10.6084/m9.figshare.25792035), "Trizod348" in the UdonPred preprint; local
   copy ``data/external/chezod117/TriZOD_test_set.fasta``;
-* ``v0.2.0_344`` / ``v0.3.0_365`` -- the Zenodo releases' ``test_trizod`` rows.
+* ``v0.2.0_344`` / ``v0.3.0_365`` / ``v0.4.0_400`` -- the Zenodo releases'
+  ``test_trizod`` rows (v0.4.0's are TriZOD-test v1.0).
+
+A sequence of an earlier set that is no test chain now is reported with
+whatever split it has in the final release.
 
 Unpublished intermediate pins are left out; ``--set NAME=git:REV:PATH`` adds one.
 
@@ -63,12 +67,11 @@ SPLIT_STATUS = {
     "test_chezod117": "chezod117",
     "train": "train",
     "redundant": "redundant",
-    "test_retired": "retired",
     "excluded": "excluded",
 }
 #: Which status wins when release rows sharing a sequence disagree: the one
 #: that matters most for leakage first.
-STATUS_PRIORITY = ("test", "chezod117", "train", "redundant", "retired", "excluded")
+STATUS_PRIORITY = ("test", "chezod117", "train", "redundant", "excluded")
 STATUSES = (*STATUS_PRIORITY, "absent")
 FINAL_SET = "final"
 MATCH_RULE = (
@@ -171,6 +174,11 @@ def default_set_specs(root) -> list[tuple[str, str, str]]:
             "v0.3.0_365",
             f"parquet:{rel / 'trizod-dataset-v0.3.0' / 'trizod_dataset.parquet'}",
             "Zenodo v0.3.0 (2026-07), test_trizod rows",
+        ),
+        (
+            "v0.4.0_400",
+            f"parquet:{rel / 'trizod-dataset-v0.4.0' / 'trizod_dataset.parquet'}",
+            "Zenodo v0.4.0 (2026-11), test_trizod rows: TriZOD-test v1.0",
         ),
     ]
 
@@ -312,11 +320,6 @@ def run(sets, release_rows, out, release_source: dict) -> dict:
             "train": "a training representative (train_tier: strictest tier)",
             "redundant": "in a training pool, clustered (50 %/80 %) under a "
             "training representative (release_cluster_repr)",
-            "retired": "split == test_retired: pinned test chain retired "
-            "(retired_reason: not_strict, chezod117_overlap, "
-            "shared_construct or within_test_duplicate); neither test nor "
-            "training, still a "
-            "leakage target",
             "excluded": "scored but in no tier's training pool",
             "absent": "no release row has this exact sequence",
             "priority": list(STATUS_PRIORITY),
@@ -411,7 +414,6 @@ def main(argv=None) -> None:
         "train",
         "in_tolerant_training",
         "redundant",
-        "retired",
         "excluded",
         "absent",
     )

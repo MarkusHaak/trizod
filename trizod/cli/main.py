@@ -526,21 +526,16 @@ def _dataset_testset(
             "every released version and with anything already trained on them."
         ),
     ),
-    retirements: str | None = typer.Option(
-        None,
-        "--retirements",
-        help=(
-            "Reviewed retirement table: pinned test chains retired by decision "
-            "(default: the committed trizod/dataset/data/test_retirements.tsv)."
-        ),
-    ),
 ):
-    """Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes the pin."""
+    """Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes the pin.
+
+    Stops with an error when a pinned chain no longer qualifies (not in the
+    strict pool, a CheZOD117 overlap, a within-test duplicate): the test set
+    never shrinks silently, any change is a new test-set version.
+    """
     from trizod.dataset import testset
 
     argv = _wd_argv(work_dir, root)
-    if retirements is not None:
-        argv += ["--retirements", retirements]
     if redraw:
         argv.append("--redraw")
     # Without this the guard in testset.main() is unreachable from the supported

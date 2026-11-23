@@ -123,12 +123,6 @@ SPLITS = (
         "and held out from training under the leakage rule",
     ),
     (
-        "test_retired",
-        None,
-        "Former test chains that no longer qualify (retired_reason); not "
-        "tested on, kept out of training as leakage targets",
-    ),
-    (
         "test_chezod117",
         "cr:TestSplit",
         "CheZOD117, the external benchmark (BMRB-mapped chains), held out "

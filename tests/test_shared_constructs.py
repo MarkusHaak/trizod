@@ -1,9 +1,11 @@
 """The E26 criterion: a test chain that shares a construct with training once
 expression tags are set aside (release validation 2026-11-17c).
 
-A pinned test chain is retired as ``shared_construct`` when, after removing the
-expression tags of both chains, an identical run of >= 30 residues with a
-training chain covers >= 50 % of the test chain's scored residues.
+A test chain meets the criterion when, after removing the expression tags of
+both chains, an identical run of >= 30 residues with a training chain covers
+>= 50 % of the test chain's scored residues. Such a chain is no valid test
+chain; since the test set is a fixed list (dataset release 0.4.1), meeting it
+is an error, never a quiet removal from the test set.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import random
 import pytest
 
 from trizod.dataset import shared_constructs as sc
-from trizod.dataset import testset
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 
@@ -79,12 +80,12 @@ def test_longest_identical_run():
 
 
 @pytest.mark.parametrize(
-    ("run", "coverage", "retire"),
+    ("run", "coverage", "meets"),
     [(30, 0.5, True), (83, 0.519, True), (29, 0.9, False), (37, 0.137, False)],
 )
-def test_the_criterion(run, coverage, retire):
+def test_the_criterion(run, coverage, meets):
     assert sc.RUN_MIN == 30 and sc.COVERAGE_MIN == 0.5
-    assert sc.meets_criterion(run, coverage) is retire
+    assert sc.meets_criterion(run, coverage) is meets
 
 
 def test_coverage_counts_scored_residues_of_the_deposited_test_chain():
@@ -99,10 +100,10 @@ def test_coverage_counts_scored_residues_of_the_deposited_test_chain():
         mask[i] = True
     rv = sc.review_pair("T", test_seq, mask, "R", train_seq, "identical_run")
     assert rv.run >= 40 and rv.test_scored == 60 and rv.scored_in_run == 30
-    assert rv.coverage == pytest.approx(0.5) and rv.outcome == "retire"
+    assert rv.coverage == pytest.approx(0.5) and rv.outcome == sc.FAIL
     assert rv.test_tags == "RIKEN-N,RIKEN-C" and rv.training_tags == "N-His,N-thrombin"
     mask[7] = False  # 29 of 59: below half
-    assert sc.review_pair("T", test_seq, mask, "R", train_seq, "x").outcome == "keep"
+    assert sc.review_pair("T", test_seq, mask, "R", train_seq, "x").outcome == sc.KEEP
 
 
 def test_the_scan_finds_every_run_hidden_behind_tags():
@@ -115,7 +116,7 @@ def test_the_scan_finds_every_run_hidden_behind_tags():
     rows = sc.review(test, training, extra_pairs=[("T2", "R2"), ("T9", "R1")])
     got = {(r.test_id, r.training_id): (r.source, r.outcome) for r in rows}
     assert got == {
-        ("T1", "R1"): ("identical_run", "retire"),
+        ("T1", "R1"): ("identical_run", sc.FAIL),
         ("T2", "R2"): ("tag_stripped_homology", "keep"),
     }
 
@@ -125,48 +126,80 @@ def test_the_scan_finds_every_run_hidden_behind_tags():
 # --------------------------------------------------------------------------- #
 
 
-def test_the_committed_review_is_consistent_with_the_retirements():
+def test_the_committed_review_has_no_pair_meeting_the_criterion():
     rows = sc.read_review()
     assert rows, "the committed review is empty"
-    retired = {
-        r.id: r.reason
-        for r in testset.load_test_retirements(testset.TEST_RETIREMENTS_TSV)
-    }
     for r in rows:
-        retire = sc.meets_criterion(int(r["run"]), float(r["coverage"]))
-        assert (r["outcome"] == "retire") is retire, r
-        if retire:
-            assert retired.get(r["test_id"]) == "shared_construct", r["test_id"]
+        meets = sc.meets_criterion(int(r["run"]), float(r["coverage"]))
+        assert (r["outcome"] == sc.FAIL) is meets, r
+        assert r["outcome"] == sc.KEEP, r
     s = sc.summary(rows)
-    # decision 2026-11-17: 7070_1_1_1 (83-residue run with 16243_1_1_1, 51.9 %
-    # of its scored residues) is retired; no other reviewed pair meets it
-    assert s["retired"] == ["7070_1_1_1"]
-    pair = {(r["test_id"], r["training_id"]): r for r in rows}
-    assert pair[("7070_1_1_1", "16243_1_1_1")]["run"] == "83"
+    assert s["failing"] == []
+    # 7070_1_1_1, the one chain the criterion caught (decision 2026-11-17), is
+    # no TriZOD-test v1.0 chain: TriZOD-test v1.0 is the v0.4.0 test set
+    assert "7070_1_1_1" not in {r["test_id"] for r in rows}
     assert s["tag_stripped_homology"]["pairs"] >= 30
 
 
-def _release_row(cid, seq, split, mask=None, reason=None):
+def _release_row(cid, seq, split, mask=None):
     return {
         "id": cid,
         "sequence": seq,
         "mask": mask or [True] * len(seq),
         "split": split,
-        "retired_reason": reason,
     }
 
 
-def test_check_review_flags_a_stale_row():
+def _pair():
+    """A test chain whose 40-residue run with a training chain holds 40 of its
+    50 scored residues: it meets the criterion."""
     shared = _rand(40, 11)
     test_seq, train_seq = shared + _rand(10, 12), "MHHHHHH" + shared
-    rv = sc.review_pair("T", test_seq, [True] * 50, "R", train_seq, "identical_run")
-    rows = [rv.row()]
-    good = [
-        _release_row("T", test_seq, "test_retired", reason="shared_construct"),
+    mask = [True] * 50
+    rv = sc.review_pair("T", test_seq, mask, "R", train_seq, "identical_run")
+    release = [
+        _release_row("T", test_seq, "test_trizod", mask),
         _release_row("R", train_seq, "train"),
     ]
-    assert sc.check_review(rows, good) == []
-    still_test = [_release_row("T", test_seq, "test_trizod"), good[1]]
-    assert any("reviewed retire" in p for p in sc.check_review(rows, still_test))
-    other_seq = [good[0], _release_row("R", _rand(60, 13), "train")]
-    assert any("differs" in p for p in sc.check_review(rows, other_seq))
+    return rv, release
+
+
+def test_check_review_accepts_a_pair_below_the_criterion():
+    # a 40-residue run, but only 10 of the 70 scored residues lie in it
+    shared = _rand(40, 11)
+    test_seq, train_seq = shared + _rand(60, 12), "MHHHHHH" + shared
+    mask = [False] * 30 + [True] * 70
+    rv = sc.review_pair("T", test_seq, mask, "R", train_seq, "identical_run")
+    assert rv.outcome == sc.KEEP
+    release = [
+        _release_row("T", test_seq, "test_trizod", mask),
+        _release_row("R", train_seq, "train"),
+    ]
+    assert sc.check_review([rv.row()], release) == []
+
+
+def test_a_test_chain_meeting_the_criterion_stops_the_release():
+    rv, release = _pair()
+    assert rv.outcome == sc.FAIL
+    problems = sc.check_review([rv.row()], release)
+    assert len(problems) == 1
+    assert "T shares a construct with training R" in problems[0]
+    assert "new version" in problems[0]
+
+
+def test_check_review_flags_a_stale_row():
+    rv, release = _pair()
+    not_test = [_release_row("T", release[0]["sequence"], "train"), release[1]]
+    assert any(
+        "reviewed test chain, but split train" in p
+        for p in sc.check_review([rv.row()], not_test)
+    )
+    other_seq = [release[0], _release_row("R", _rand(60, 13), "train")]
+    assert any("differs" in p for p in sc.check_review([rv.row()], other_seq))
+
+
+def test_check_review_flags_a_pair_the_review_lacks():
+    _, release = _pair()
+    problems = sc.check_review([], release)
+    assert len(problems) == 1
+    assert "T ~ R" in problems[0] and "does not list" in problems[0]

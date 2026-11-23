@@ -21,18 +21,26 @@ import subprocess
 from pathlib import Path
 
 #: Dataset release version (semantic versioning of the Zenodo deposit).
-DATASET_VERSION = "0.4.0"
+DATASET_VERSION = "0.4.1"
 #: The previous Zenodo version, the CHANGELOG's baseline.
-PREVIOUS_VERSION = "0.3.0"
-PREVIOUS_VERSION_DATE = "2026-07-15"
+PREVIOUS_VERSION = "0.4.0"
+PREVIOUS_VERSION_DATE = "2026-11-19"
 #: Concept DOI of the Zenodo record (all versions).
 CONCEPT_DOI = "10.5281/zenodo.21309963"
 REPOSITORY = "https://github.com/MarkusHaak/trizod"
 
-#: Name of the final TriZOD test set. From this release on it may only shrink:
-#: a chain that no longer qualifies is retired (``split == "test_retired"``)
-#: and stays a leakage target.
+#: Name of the final TriZOD test set: a fixed list of chains (the pin,
+#: ``trizod/dataset/pinned/TriZOD_test_set.fasta``). It never shrinks silently:
+#: a chain that no longer qualifies stops the build, and any change is a new
+#: test-set version (``trizod.dataset.testset``).
 TEST_SET_NAME = "TriZOD-test v1.0"
+#: The test-set policy, as the Parquet metadata ``test_set`` states it.
+TEST_SET_POLICY = (
+    "a fixed list of chains: a pinned chain that no longer qualifies (it leaves "
+    "the strict tier, meets the leakage criterion against CheZOD117, or nearly "
+    "duplicates another test chain) stops the build, and any change is a new "
+    "test-set version; the leakage targets are this test set and CheZOD117"
+)
 
 #: Licences: the data (every file of the deposit) and the code that builds it.
 DATA_LICENSE = "CC-BY-4.0"
@@ -132,85 +140,23 @@ def cut_label(c: float) -> str:
 # --------------------------------------------------------------------------- #
 
 
-#: What each ``retired_reason`` means. A reason the build emits that is not
-#: listed here is still counted and named everywhere (README, CHANGELOG,
-#: metadata); it is only explained as undescribed until an entry is added.
-RETIRED_REASONS = {
-    "not_strict": (
-        "it no longer meets the strict tier (mostly the 2026-11 condition rules)"
-    ),
-    "chezod117_overlap": (
-        "it meets the leakage criterion against a CheZOD117 sequence, so the two "
-        "test sets would overlap"
-    ),
-    "within_test_duplicate": (
-        "it is the shorter chain of a pair of test chains at >= 50 % identity "
-        "over >= 80 % of either chain"
-    ),
-    "shared_construct": (
-        "a reviewed decision, not a rule: it meets no leakage criterion on its "
-        "deposited sequence, but is a near-copy of training chains once its "
-        "expression tag or fusion partner is set aside, so its labels are "
-        "largely training labels (trizod/dataset/data/test_retirements.tsv of "
-        "the code repository lists the chains, partners and evidence)"
-    ),
-}
+def testset_label(n_test: int) -> str:
+    """The test-set label, e.g. ``TriZOD-test v1.0 (n = 400)``."""
+    return f"{TEST_SET_NAME} (n = {n_test})"
 
 
-def describe_retired_reason(reason: str) -> str:
-    """The meaning of one ``retired_reason`` (:data:`RETIRED_REASONS`)."""
-    return RETIRED_REASONS.get(
-        reason, "no description recorded in trizod.dataset.release_info"
-    )
-
-
-def retired_semantics(reasons=None) -> str:
-    """The ``test_retired_semantics`` text, explaining every reason in
-    ``reasons`` (default: :data:`RETIRED_REASONS`) and any other it is given."""
-    names = list(RETIRED_REASONS)
-    names += [r for r in (reasons or ()) if r not in RETIRED_REASONS]
-    explained = "; ".join(f"{r} ({describe_retired_reason(r)})" for r in names)
-    return (
-        "split test_retired: a pinned TriZOD test chain that is no longer tested "
-        f"on, for the reason in retired_reason: {explained}. It is not in the "
-        "TriZOD test set, but it stays a leakage target, so it and its homologues "
-        "are excluded from every training set exactly as with the full pin; the "
-        "test set only shrinks"
-    )
-
-
-def testset_label(n_test: int, n_retired: int) -> str:
-    """The test-set label, e.g. ``TriZOD-test v1.0 (n = 400; 52 retired
-    chains)`` for ``n_test=400, n_retired=52``."""
-    return f"{TEST_SET_NAME} (n = {n_test}; {n_retired} retired chains)"
-
-
-def testset_block(splits, retired_reasons) -> dict:
-    """The test-set identity from the Parquet's ``split`` and
-    ``retired_reason`` columns (equal-length sequences)."""
+def testset_block(splits) -> dict:
+    """The test-set identity from the Parquet's ``split`` column."""
     splits = list(splits)
-    reasons: dict[str, int] = {}
-    for s, r in zip(splits, retired_reasons):
-        if s == "test_retired":
-            key = r or "unknown"
-            reasons[key] = reasons.get(key, 0) + 1
     n_test = splits.count("test_trizod")
-    n_retired = splits.count("test_retired")
     return {
         "name": TEST_SET_NAME,
-        "label": testset_label(n_test, n_retired),
+        "label": testset_label(n_test),
         "split": "test_trizod",
         "n_chains": n_test,
-        "retired_split": "test_retired",
-        "n_retired": n_retired,
-        "retired_by_reason": dict(sorted(reasons.items())),
         "chezod117_split": "test_chezod117",
         "n_chezod117": splits.count("test_chezod117"),
-        "policy": (
-            "the test set may only shrink: a chain that no longer qualifies is "
-            "retired (split test_retired, reason in retired_reason), is not "
-            "tested on, and stays a leakage target"
-        ),
+        "policy": TEST_SET_POLICY,
     }
 
 

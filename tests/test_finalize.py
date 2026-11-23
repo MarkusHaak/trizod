@@ -38,7 +38,6 @@ EXPECTED_FILES = {
     "crosswalk/test_set_crosswalk.json",
     "crosswalk/test_set_overlap.tsv",
     "test/TriZOD_test_set.fasta",
-    "test/TriZOD_test_retired.fasta",
     "test/CheZOD117_test_set.fasta",
     "test/CheZOD117_original_sequences.fasta",
     "test/TriZOD_test_set_labels.tsv",
@@ -172,7 +171,8 @@ def test_manifest_records_the_release_identity(release, inputs):
     assert m["version"] == ri.DATASET_VERSION
     assert m["license"]["data"] == "CC-BY-4.0" and m["license"]["code"] == "MIT"
     assert m["test_set"]["name"] == "TriZOD-test v1.0"
-    assert m["test_set"]["n_chains"] == 2 and m["test_set"]["n_retired"] == 1
+    assert m["test_set"]["n_chains"] == 2
+    assert not any("retire" in key for key in m["test_set"])
     assert m["cuts"]["values"] == [0.15, 0.35, 0.70]
     assert m["code"]["build"]["commit"] == "c" * 40
     assert m["code"]["package_pipeline_version"] == "trizod-cccccc"
@@ -196,7 +196,14 @@ def test_manifest_records_the_release_identity(release, inputs):
     assert m["leakage"]["rule"] == "either"
     assert m["parquet"]["split_counts"]["test_trizod"] == 2
     assert m["parquet"]["training_representatives"]["tolerant"] == 3
-    assert m["parquet"]["retired_by_reason"] == {"not_strict": 1}
+    assert not any("retire" in key for key in m["parquet"])
+    assert set(m["parquet"]["split_counts"]) == {
+        "train",
+        "redundant",
+        "test_trizod",
+        "test_chezod117",
+        "excluded",
+    }
 
 
 def test_sha256sums_checks_every_file(release):
@@ -242,12 +249,12 @@ def test_rendered_docs_carry_this_builds_identity(release):
     for name in ("README.md", "datasheet.md", "CHANGELOG.md"):
         text = (out / name).read_text()
         assert "{{" not in text and "<!-- Template" not in text, name
-        assert "0.4.0" in text, name
+        assert ri.DATASET_VERSION in text, name
         assert "TriZOD-test v1.0" in text, name
         assert "CC BY 4.0" in text, name
         assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
     readme = (out / "README.md").read_text()
-    assert "TriZOD-test v1.0 (n = 2; 1 retired chains)" in readme
+    assert "TriZOD-test v1.0 (n = 2)" in readme
     assert "scored by `cccccc` (trizod-cccccc" in " ".join(readme.split())
     assert "`known_issues.tsv`" in readme and "`VALIDATION.json`" in readme
     assert "scores.json" not in readme
@@ -259,12 +266,16 @@ def test_rendered_docs_carry_this_builds_identity(release):
     assert "Trizod348" in readme and "v0.3.0" in readme
     flat = " ".join(readme.split())
     assert "(1 and 2 of the 2 test chains)" in flat  # CheZOD clean subsets
+    assert f"The **v{ri.PREVIOUS_VERSION}** test set is TriZOD-test v1.0" in flat
+    assert "test_retired" not in readme and "retired" not in readme
     changelog = (out / "CHANGELOG.md").read_text()
-    assert "| strict | 3,271 | 5 | 1,381 | 1 |" in changelog
+    # the previous published version's counts beside this build's
+    assert "| strict | 3,929 | 5 | 1,599 | 1 |" in changelog
     assert "not assessed" in changelog  # no --pkl-dir, --ionic-drivers
-    assert "`not_strict` (1): it no longer meets the strict tier" in changelog
-    assert "`membrane_mimetic_sample`) | moderate, strict | 1 |" in changelog
-    assert "1 not_strict" in changelog
+    flat = " ".join(changelog.split())
+    assert "exactly the 400 chains that formed the test set" in flat
+    assert "The leakage targets are TriZOD-test v1.0 and CheZOD117" in flat
+    assert "### Columns: 85 → " in changelog
 
 
 def test_views_carry_the_cuts_and_the_test_set_name(release):
@@ -274,7 +285,8 @@ def test_views_carry_the_cuts_and_the_test_set_name(release):
     assert deploy["dataset_version"] == ri.DATASET_VERSION
     assert deploy["test_set"].startswith("TriZOD-test v1.0")
     readme = (out / "udonpred" / "README.md").read_text()
-    assert "TriZOD-test v1.0 (n = 2; 1 retired chains)" in readme
+    assert "TriZOD-test v1.0 (n = 2)" in readme
+    assert "retired" not in readme
     assert "G >= 0.35" in readme and "k >= 10" in readme
     assert "## Class balance" in readme
     summary = json.loads((out / "udonpred" / "export_summary.json").read_text())
@@ -649,27 +661,21 @@ def test_the_readme_crosswalk_table_lists_the_published_sets_only():
     payload = {
         "overlap": [
             {"set": name, "n_sequences": 3, "test": 1, "in_tolerant_training": 1}
-            | dict.fromkeys(
-                ("train_unfiltered", "redundant", "retired", "excluded", "absent"), 0
-            )
+            | dict.fromkeys(("train_unfiltered", "redundant", "excluded", "absent"), 0)
             for name in ("v0.3.0_365", "pin_2026-08-11_460", "final")
         ]
     }
     table = finalize._crosswalk_table(payload)
     assert "`v0.3.0_365`" in table
     assert "pin_" not in table and "`final`" not in table
+    assert "Retired" not in table
 
 
-def test_retired_reasons_are_explained_generically():
-    from trizod.dataset import release_info as ri
-
-    text = ri.retired_semantics(["not_strict", "a_new_reason"])
-    for reason in ri.RETIRED_REASONS:
-        assert reason in text
-    assert "a_new_reason (no description recorded" in text
-    assert finalize._retired_explained({"a_new_reason": 2}).startswith(
-        "`a_new_reason` (2): no description recorded"
-    )
+def test_nothing_of_the_retirement_scheme_is_left():
+    for name in ("RETIRED_REASONS", "retired_semantics", "describe_retired_reason"):
+        assert not hasattr(ri, name), name
+    assert not hasattr(finalize, "_retired_explained")
+    assert ri.testset_label(400) == "TriZOD-test v1.0 (n = 400)"
 
 
 # --------------------------------------------------------------------------- #
@@ -727,8 +733,9 @@ def test_residual_similarity_is_documented_and_counted(release):
     changelog = " ".join((out / "CHANGELOG.md").read_text().split())
     assert "tolerant training representatives" in changelog
     assert "share a UniProt accession" in changelog
-    assert "decided by one criterion" in changelog
-    assert "retired test chains still in the strict tier" in changelog
+    assert "checked against one criterion" in changelog
+    assert "none meets the criterion" in changelog
+    assert block["shared_constructs"]["failing"] == []
 
 
 def test_the_residual_similarity_table_describes_the_split(release):
@@ -814,7 +821,6 @@ def test_croissant_describes_every_parquet_column_and_the_splits(release):
         "train",
         "redundant",
         "test_trizod",
-        "test_retired",
         "test_chezod117",
         "excluded",
     }
@@ -829,7 +835,7 @@ def test_croissant_describes_every_parquet_column_and_the_splits(release):
     assert any("BMRB" in s for s in [doc["rai:dataCollection"]])
     assert any(s.startswith("Score") for s in doc["rai:dataPreprocessingProtocol"])
     assert any(s.startswith("Intended.") for s in doc["rai:dataUseCases"])
-    assert "test set may only shrink" in doc["rai:dataReleaseMaintenancePlan"]
+    assert "test set is a fixed list" in doc["rai:dataReleaseMaintenancePlan"]
 
 
 def test_croissant_loads_with_mlcroissant(release):

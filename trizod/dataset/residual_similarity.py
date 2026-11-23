@@ -489,11 +489,12 @@ def remote_homolog_rows(res: dict) -> list[tuple[str, str, str]]:
 
 def shared_construct_issues(review: list[dict], rows: list[dict]) -> dict:
     """Known-issue rows and the CHANGELOG sentence of the committed review
-    (:mod:`trizod.dataset.shared_constructs`); a stale review is an error."""
+    (:mod:`trizod.dataset.shared_constructs`); a stale review, or a test chain
+    that meets the shared-construct criterion, is an error."""
     problems = sc.check_review(review, rows)
     if problems:
         raise SystemExit(
-            "shared-construct review does not match the release: "
+            "shared-construct review does not hold for the release: "
             + "; ".join(problems[:5])
         )
     s = sc.summary(review)
@@ -502,39 +503,38 @@ def shared_construct_issues(review: list[dict], rows: list[dict]) -> dict:
         per_test[r["test_id"]].append(r)
     out = []
     for cid in sorted(per_test, key=_key):
-        recs = per_test[cid]
-        retire = any(r["outcome"] == "retire" for r in recs)
         parts = "; ".join(
             f"{r['training_id']} ({r['source'].replace('_', ' ')}, tags removed: "
             f"test {r['test_tags']}, training {r['training_tags']}; identical run "
             f"{r['run']}, {r['scored_in_run']} of {r['test_scored']} scored "
             f"residues = {float(r['coverage']) * 100:.1f} %)"
-            for r in recs
+            for r in per_test[cid]
         )
         out.append(
             (
                 cid,
-                "shared_construct_retired" if retire else "shared_construct_kept",
-                f"{'retired' if retire else 'kept'} under the shared-construct "
-                f"criterion (identical run >= {sc.RUN_MIN} residues over >= "
-                f"{sc.COVERAGE_MIN * 100:g} % of the scored residues after tag "
-                f"stripping): {parts} (test/shared_construct_review.tsv)",
+                "shared_construct_kept",
+                f"below the shared-construct criterion (identical run >= "
+                f"{sc.RUN_MIN} residues over >= {sc.COVERAGE_MIN * 100:g} % of "
+                f"the scored residues after tag stripping): {parts} "
+                "(test/shared_construct_review.tsv)",
             )
         )
     tag = s["tag_stripped_homology"]
     runs = s["identical_run"]
     text = (
-        "Test chains that share a construct with training are decided by one "
-        "criterion: a test chain is retired when, after the expression tags are "
-        "removed (His tags, GB1, thrombin/TEV/HRV-3C sites, RIKEN flanks), an "
-        f"identical run of ≥ {sc.RUN_MIN} residues with a training chain covers "
-        f"≥ {sc.COVERAGE_MIN * 100:g} % of its scored residues. Reviewed: {s['pairs']:,} pairs on {s['test_chains']:,} test "
+        "Test chains that share part of a construct with training are checked "
+        "against one criterion: a test chain that, after the expression tags are "
+        "removed (His tags, GB1, thrombin/TEV/HRV-3C sites, RIKEN flanks), shares "
+        f"an identical run of ≥ {sc.RUN_MIN} residues with a training chain over "
+        f"≥ {sc.COVERAGE_MIN * 100:g} % of its scored residues is no valid test "
+        "chain, and the release is refused until the test set gets a new "
+        f"version. Reviewed: {s['pairs']:,} pairs on {s['test_chains']:,} test "
         f"chains ({tag['pairs']:,} pairs on {tag['test_chains']:,} chains that meet "
         f"the leakage rule only after tag stripping, {runs['pairs']:,} with an "
-        f"identical run of ≥ {sc.RUN_MIN} residues); retired "
-        f"{len(s['retired'])} ({', '.join(s['retired']) or 'none'}), kept "
-        f"{s['kept_test_chains']:,} (`test/shared_construct_review.tsv`; "
-        "`known_issues.tsv`, `shared_construct_kept`)"
+        f"identical run of ≥ {sc.RUN_MIN} residues); none meets the criterion "
+        "(`test/shared_construct_review.tsv`; `known_issues.tsv`, "
+        "`shared_construct_kept`)"
     )
     return {"rows": out, "text": text, "summary": s}
 

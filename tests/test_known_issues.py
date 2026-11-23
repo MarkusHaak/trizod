@@ -155,8 +155,7 @@ def test_every_placeholder_chain_gets_one_row_without_a_previous_build():
     rows = [
         {"id": "20_1_1_1", "split": "train", "temperature_placeholder": True},
         {"id": "3_1_1_1", "split": "test_chezod117", "temperature_placeholder": True},
-        {"id": "4_1_1_1", "split": "test_retired", "temperature_placeholder": True,
-         "retired_reason": "not_strict"},
+        {"id": "4_1_1_1", "split": "excluded", "temperature_placeholder": True},
         {"id": "5_1_1_1", "split": "train", "temperature_placeholder": False},
         {"id": "6_1_1_1", "split": "train"},
     ]  # fmt: skip
@@ -169,7 +168,7 @@ def test_every_placeholder_chain_gets_one_row_without_a_previous_build():
     text = ki.chezod_placeholder_text(rows)
     assert text.startswith("1 CheZOD117 chains carry `temperature_placeholder`")
     assert "(3_1_1_1)" in text
-    assert "1 retired test chains carry it (1 not_strict)" in text
+    assert text.endswith("(3_1_1_1).")
     assert "ΔG" not in text and "previous" not in text
 
 

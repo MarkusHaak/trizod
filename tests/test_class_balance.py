@@ -40,7 +40,6 @@ ROWS = [
     _row("redundant", [0.9, 0.9], [12, 12]),
     _row("test_trizod", [0.35, 0.70, 0.1499, NAN], [9, 10, 20, 0], 4),
     _row("test_chezod117", [0.9], [15], 1),
-    _row("test_retired", [0.9], [15], 1),
 ]
 
 

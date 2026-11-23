@@ -48,7 +48,7 @@ only to the best-scoring one: the search runs with ``--alt-ali``
 best). A repeat or a tandem construct can hold a second alignment that meets
 the rule while the best one does not (release re-audit 2026-11-17b, E20/E22:
 51068_1_1_1 ~ test 51080_1_1_1, best alignment 61.5 % over 49 % of 51068,
-second 43.1 % over 84 %; 4029_1_1_1 ~ 19298_1_1_1; 6280_1_1_1 ~ retired
+second 43.1 % over 84 %; 4029_1_1_1 ~ 19298_1_1_1; 6280_1_1_1 ~
 34124_1_1_1). mmseqs finds an alternative alignment after masking the target
 span of the previous one, so a pair can need either direction for its second
 alignment too. The same search serves the stage-2 removal
@@ -64,7 +64,7 @@ The 30 % identity is NOT passed to mmseqs either (``--min-seq-id 0``,
 alignments only behind a best alignment that passes ``--min-seq-id``, so with
 0.3 a pair whose best alignment is below 30 % identity was dropped with all
 its alternatives (release validation 2026-11-17c, E20/E22, decision option a:
-36490_1_1_1 ~ retired 53299_1_1_1, best 25.8 % at 38 bits, second 32.9 % over
+36490_1_1_1 ~ 53299_1_1_1, best 25.8 % at 38 bits, second 32.9 % over
 81.9 % of 36490 at 32 bits; 50596_1_1_1 ~ test 30007_1_1_1, best 28.5 %,
 second 35.0 % over 80.0 % of 30007). :func:`is_leak` applies the identity
 floor to every reported alignment instead (``pident``, printed by mmseqs to

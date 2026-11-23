@@ -36,8 +36,8 @@ computed after the freeze, once the download is approved.
 **Option (a), rebuild.** mmseqs2 computes a pair's alternative alignments only
 behind a best alignment that passes `--min-seq-id`; with 0.3, two training
 representatives met the rule on an alternative alignment the search never
-computed (36490_1_1_1 against retired 53299_1_1_1, 50596_1_1_1 against test
-chain 30007_1_1_1). Every leakage search (stage 2, the release gate, the
+computed (36490_1_1_1 against 53299_1_1_1, 50596_1_1_1 against test chain
+30007_1_1_1). Every leakage search (stage 2, the release gate, the
 CheZOD-overlap flags, the within-test check, the homology components of the
 UdonPred validation split and of the test set) now runs with
 `--min-seq-id 0` and applies the rule to every reported alignment. On the
@@ -48,17 +48,19 @@ of 8.2 s.
 **Shared accessions: kept.** {{shared_accessions}}. The three overlapping
 constructs the audit named below the rule (52143_1_1_1 ~ 53627_1_1_1, a 37-aa
 identical run; 50077_1_1_1 ~ 50079_1_1_1, 29 aa; 25975_1_1_1 ~ 6946_1_1_1,
-21 aa) are kept: none meets the rule, and the shared-construct criterion (E26)
-does not retire them.
+21 aa) are kept: none meets the rule, and none meets the shared-construct
+criterion (E26).
 
 ## E26: shared constructs
 
 **One written criterion.** {{shared_constructs}}. The criterion, the tag
 patterns and every pair's outcome are in the code repository
 (`trizod/dataset/data/shared_construct_review.tsv`,
-`docs/dataset/dataset-construction.md`). 7070_1_1_1 (Prp24 RRM1-2; an
-83-residue run identical to training 16243_1_1_1 holds 51.9 % of its scored
-residues) is retired as `shared_construct`.
+`docs/dataset/dataset-construction.md`). No test chain meets it; a test chain
+that did would stop the release, and the test set would need a new version.
+7070_1_1_1 (Prp24 RRM1-2; an 83-residue run identical to training 16243_1_1_1
+holds 51.9 % of its scored residues), which met it, is no {{test_set_name}}
+chain.
 
 ## E24: the resampling unit
 
@@ -95,7 +97,7 @@ moderate 10,779 projected against 10,690 rebuilt in 2026-11-17c (−0.83 %).
 With the deposit's own membrane flag in place of the projection's rule it is
 10,661 (+0.27 %); the remaining 39 chains are all 273 K re-scores. The strict
 per-rule losses are 3/125/43/146 against the projected 3/105/43/146. The test
-set size is the decided v1.0 size, the pin's 452 chains less the retired ones.
+set size is the decided v1.0 size: the 400 chains of the v0.4.0 test set.
 The C8 overrides and the cosolvent spellings move moderate and strict further
 (this build's counts are in the CHANGELOG); the projection is re-baselined on
 each rebuild, not carried over. Audit record only, no defect.

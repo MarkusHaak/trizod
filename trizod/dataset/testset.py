@@ -11,53 +11,38 @@ It was drawn from the strict tier, and its labels are meant to carry the
 strictest guarantees the release makes -- no membrane mimetic, no kilobar
 pressure, deposited ambient conditions. Its defining property beyond that,
 CheZOD-disjointness at 30 % id / 80 % cov, belongs to the sequences and holds
-under any filter change. Test metrics are thus only comparable across
-releases on the chains both test sets share. (From 2026-08 to 2026-11 the pin
-was resolved against the tolerant pool, to keep the v0.3.0 test set whole;
-``--resolve-tier`` still allows that.) Each resolved chain carries a
-``label_tier`` -- the strictest tier its sequence still satisfies -- which is
-``strict`` for every chain under the default.
+under any filter change. (From 2026-08 to 2026-11 the pin was resolved against
+the tolerant pool, to keep the v0.3.0 test set whole; ``--resolve-tier`` still
+allows that.) Each resolved chain carries a ``label_tier`` -- the strictest
+tier its sequence still satisfies -- which is ``strict`` for every chain under
+the default.
 
-RETIRED test chains: a pinned sequence that no longer meets strict after a rule
-change or rescore leaves the test set, but it is not forgotten. If it still
-resolves against the ``--retire-tier`` pool (default tolerant) it is RETIRED:
-written to ``TriZOD_test_retired.fasta`` (``reason=not_strict``, with its
-``label_tier``), which ``trizod.dataset.redundancy`` adds to the leakage
-targets, ``package_release`` stages under ``test/`` (so its leakage gate checks
-it) and the Parquet marks as ``split = test_retired``. Training is therefore
-exactly what it would be with the full pin; only the test set shrinks. This is
-why the committed pin is NOT trimmed when chains leave strict: the full pin is
-what defines the retired set. Only a pinned sequence absent from the retire
-pool too (e.g. a withdrawn entry with no live twin) is dropped outright.
+THE TEST SET IS A FIXED LIST (dataset release 0.4.1): TriZOD-test
+(:data:`trizod.dataset.release_info.TEST_SET_NAME`) is exactly the chains of
+the pin, and it never shrinks silently. A pinned chain that no longer
+qualifies stops this step with :class:`PinnedTestSetError` (a ``SystemExit``
+from :func:`main`) that names every problem and says the test set needs a new
+version (e.g. TriZOD-test v1.1: a new pin, a new name, a CHANGELOG entry).
+Three gates, all checked before anything is written, all problems reported at
+once:
 
-Three more reasons retire a chain that is still strict (release audits
-2026-11-17 and 2026-11-17b), in this order:
-
-* ``chezod117_overlap`` (E23): the chain meets the leakage criterion of
-  ``trizod.dataset.mmseqs`` (>= 30 % identity over >= 80 % of either chain,
-  >= 27 bits, either search direction) against a CheZOD117 sequence -- a
-  released CheZOD117 chain or one of the 117 original sequences SETH published
-  (two of which, "hmbdi" and "6078", are no release chain). 19481_1_1_1
-  contains CheZOD117 19482 as an exact 91-residue substring.
-* ``shared_construct`` (re-audit 2026-11-17b, item 9 / E26) -- a reviewed
-  decision, not a rule: the chain meets no leakage criterion on its deposited
-  sequence, but is a near-copy of training chains once its expression tag or
-  fusion partner is set aside (52047_1_1_1, a GB1 + N-myc TAD fusion whose
-  N-myc part is 97.6 % identical to training 52066_1_1_1). Such chains are
-  listed, with the evidence, in the committed table
-  ``trizod/dataset/data/test_retirements.tsv`` (:data:`TEST_RETIREMENTS_TSV`,
-  :func:`load_test_retirements`), matched to the resolved pin by sequence
-  (:func:`match_test_retirements`). The pin itself is never edited for them.
-* ``within_test_duplicate`` (E24): the remaining test chains are searched
-  against each other at 50 % identity over 80 % of EITHER chain (the coverage
-  the release uses everywhere else; the 50 % is the test set's own clustering
-  threshold). Of every such pair the shorter chain -- the contained one for an
-  exact substring, 6439_1_1_1 in 6440_1_1_1 -- is retired, the lower entry ID
-  kept on a tie, greedily from the longest chain down
-  (:func:`select_within_test_duplicates`), so no two remaining test chains
-  form a pair and no chain is retired for a partner that is itself retired.
+* a pinned sequence that does not resolve against the ``--resolve-tier`` pool
+  (strict), e.g. after a rule change, a rescore or a withdrawn entry
+  (:func:`unresolved_problems`);
+* a pinned chain that meets the leakage criterion of ``trizod.dataset.mmseqs``
+  (>= 30 % identity over >= 80 % of either chain, >= 27 bits, either search
+  direction) against a CheZOD117 sequence -- a released CheZOD117 chain or
+  one of the 117 original sequences SETH published (two of which, "hmbdi" and
+  "6078", are no release chain) (:func:`find_chezod117_overlaps`,
+  :func:`chezod117_problems`);
+* two pinned chains that are near-duplicates: >= 50 % identity over >= 80 %
+  of EITHER chain (the coverage the release uses everywhere else; the 50 % is
+  the test set's own clustering threshold) (:func:`find_within_test_pairs`,
+  :func:`within_test_problems`).
 
 The two automatic checks run mmseqs and need the original CheZOD117 FASTA.
+The leakage targets of the redundancy step are this test set and CheZOD117,
+nothing else.
 
 ``--redraw`` mode (requires ``--confirm-redraw``): reproduces the original
 TriZOD test-set recipe (Senoner & Heinzinger, 2024) on the *current* dataset
@@ -79,16 +64,12 @@ in-distribution TriZOD test set is. The result is written to
 TriZOD-test leakage target.
 
 Outputs (``<work-dir>/testset/``):
-  TriZOD_test_set.fasta      one record per representative (pinned or redrawn)
-  TriZOD_test_retired.fasta  retired pinned chains (leakage targets only),
-                             header label_tier=... pinned_id=... reason=...
+  TriZOD_test_set.fasta      one record per representative (pinned or redrawn),
+                             header label_tier=... pinned_id=...
   TriZOD_test_set_labels.tsv per chain: current ID, pinned (v0.3.0) ID,
-                             whether the ID was substituted, label_tier,
-                             status (test / retired) and the retire reason
-                             (not_strict / chezod117_overlap /
-                             shared_construct / within_test_duplicate;
-                             empty for a test chain) —
-                             this file *is* the released-ID mapping table
+                             whether the ID was substituted, label_tier and
+                             length — this file *is* the released-ID mapping
+                             table
   build_test_set_summary.json
   (``--redraw`` additionally writes TriZOD_test_set_clu.tsv: 50/80 cluster
   membership, and overwrites the committed pin + its provenance sidecar)
@@ -103,17 +84,16 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import random
 import re
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
 
 from trizod.dataset import mmseqs as mm
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
 from trizod.dataset.paths import resolve_paths
+from trizod.dataset.release_info import TEST_SET_NAME
 from trizod.io.fasta import read_fasta, write_fasta
 
 SEED = 42
@@ -124,27 +104,14 @@ CHEZOD_PREFIX = "CHEZOD__"
 TIER_ORDER = ("strict", "moderate", "tolerant", "unfiltered")
 # Tier the pin is resolved against — see the module docstring for why.
 RESOLVE_TIER = "strict"
-# Looser pool a pinned sequence that left RESOLVE_TIER is retired against: it
-# stays a leakage target (see the module docstring), written to RETIRED_FASTA.
-RETIRE_TIER = "tolerant"
-RETIRED_FASTA = "TriZOD_test_retired.fasta"
 UNKNOWN_TIER = "unknown"
-# Retire reasons beside f"not_{resolve tier}" (release audit 2026-11-17).
-CHEZOD117_OVERLAP = "chezod117_overlap"
-WITHIN_TEST_DUPLICATE = "within_test_duplicate"
-# A reviewed decision (re-audit 2026-11-17b, item 9): see TEST_RETIREMENTS_TSV.
-SHARED_CONSTRUCT = "shared_construct"
-
-#: The committed, reviewed table of pinned test chains retired by decision
-#: rather than by a rule (:func:`load_test_retirements`).
-TEST_RETIREMENTS_TSV = Path(__file__).resolve().parent / "data" / "test_retirements.tsv"
-RETIREMENT_COLUMNS = ("id", "sequence", "reason", "partners", "evidence")
-#: Reasons the table may give.
-TABLE_REASONS = (SHARED_CONSTRUCT,)
-#: The code checkout (``trizod/dataset/testset.py`` -> ``parents[2]``).
-_CODE_ROOT = Path(__file__).resolve().parents[2]
-_CHAIN_ID = re.compile(r"^\d+_\d+_\d+_\d+$")
-_SEQUENCE = re.compile(r"^[A-Z]+$")
+#: What a pinned-mode run writes; removed before the gates run, so a failed
+#: run cannot leave an older test set behind for the next step to read.
+OUTPUTS = (
+    "TriZOD_test_set.fasta",
+    "TriZOD_test_set_labels.tsv",
+    "build_test_set_summary.json",
+)
 
 REDRAW_WARNING = """\
 !! --redraw DESTROYS COMPARABILITY WITH EVERY PUBLISHED TriZOD RELEASE !!
@@ -197,7 +164,8 @@ def resolve_pinned_testset(
 
     Each pinned sequence maps to its pinned entry ID if that entry is still in
     the pool, else to the lowest-numbered current entry sharing the identical
-    sequence. A pinned sequence absent from the pool is dropped.
+    sequence. A pinned sequence absent from the pool is listed in
+    ``info["dropped"]``; :func:`main` refuses it (:func:`unresolved_problems`).
 
     ``tier_pools`` ({tier: {id: seq}}, strictest first — see
     :func:`load_tier_pools`) supplies each resolved chain's ``label_tier``: the
@@ -406,194 +374,89 @@ def _write_pin(pin_path, test_recs: dict[str, str]) -> None:
     )
 
 
-def retire_dropped(
-    pinned: dict[str, str],
-    dropped: list[str],
-    tier_pools: dict[str, dict[str, str]],
-    retire_tier: str = RETIRE_TIER,
-) -> tuple[dict[str, str], dict]:
-    """Resolve the pinned sequences the test pool dropped against the looser
-    ``retire_tier`` pool. Those found are the RETIRED test chains (same
-    ``(records, info)`` shape as :func:`resolve_pinned_testset`); those not
-    found stay in ``info["dropped"]``. No retire pool -> nothing retired."""
-    subset = {pid: pinned[pid] for pid in dropped}
-    pool = tier_pools.get(retire_tier)
-    if pool is None:
-        return {}, {"dropped": list(dropped), "label_tiers": {}, "id_map": []}
-    return resolve_pinned_testset(subset, pool, tier_pools=tier_pools)
+class PinnedTestSetError(RuntimeError):
+    """The pinned test set no longer holds as it is: it needs a new version
+    (:func:`require_unchanged`)."""
 
 
-def _write_fasta_with_attrs(path: Path, recs: dict[str, str], attrs: dict) -> None:
-    with path.open("w") as fh:
-        for rid, seq in recs.items():
-            tokens = " ".join(f"{k}={v}" for k, v in attrs[rid].items())
-            fh.write(f">{rid} {tokens}\n{seq}\n")
+def next_test_set_name(name: str = TEST_SET_NAME) -> str:
+    """``name`` with its minor version bumped: ``TriZOD-test v1.0`` ->
+    ``TriZOD-test v1.1``."""
+    m = re.search(r"v(\d+)\.(\d+)$", name)
+    if not m:
+        return f"{name} (next version)"
+    return f"{name[: m.start()]}v{m.group(1)}.{int(m.group(2)) + 1}"
 
 
-def _label_tier_counts(label_tiers) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for tier in [*TIER_ORDER, UNKNOWN_TIER]:
-        n = sum(1 for t in label_tiers if t == tier)
-        if n:
-            counts[tier] = n
-    return counts
+def require_unchanged(problems: list[str]) -> None:
+    """Raise :class:`PinnedTestSetError` listing ``problems`` (one line each)
+    unless there are none: the test set never shrinks silently."""
+    if not problems:
+        return
+    raise PinnedTestSetError(
+        f"{TEST_SET_NAME} no longer holds as pinned ({len(problems)} "
+        "problem(s)):\n  - "
+        + "\n  - ".join(problems)
+        + f"\n{TEST_SET_NAME} is a fixed list of chains and never shrinks "
+        "silently. Fix the cause, or release a new test-set version (e.g. "
+        f"{next_test_set_name()}): a new pin "
+        "(trizod/dataset/pinned/TriZOD_test_set.fasta and its provenance), "
+        "the new name in trizod/dataset/release_info.py (TEST_SET_NAME) and a "
+        "CHANGELOG entry."
+    )
 
 
-def retire_chains(
-    test_recs: dict[str, str],
-    info: dict,
-    retired_recs: dict[str, str],
-    retired_info: dict,
-    ids,
-    reason: str,
-) -> None:
-    """Move the test chains ``ids`` to the retired set, in place: their records
-    from ``test_recs`` to ``retired_recs`` and their ID-map rows, tagged with
-    ``reason``, from ``info["id_map"]`` to ``retired_info["id_map"]``. The
-    test set only shrinks; a retired chain stays a leakage target."""
-    ids = set(ids)
-    for row in [r for r in info["id_map"] if r["test_id"] in ids]:
-        info["id_map"].remove(row)
-        retired_info["id_map"].append({**row, "reason": reason})
-        retired_recs[row["test_id"]] = test_recs.pop(row["test_id"])
-        info["label_tiers"].pop(row["test_id"], None)
-    info["label_tier_counts"] = _label_tier_counts(info["label_tiers"].values())
+def unresolved_problems(
+    info: dict, pinned: dict[str, str], tier: str = RESOLVE_TIER
+) -> list[str]:
+    """One problem per pinned sequence that :func:`resolve_pinned_testset`
+    could not resolve against the ``tier`` pool (``info["dropped"]``)."""
+    return [
+        f"{pid} ({len(pinned[pid])} aa): the pinned sequence is not in the {tier} pool"
+        for pid in info["dropped"]
+    ]
 
 
-# --------------------------------------------------------------------------- #
-# reviewed retirements (re-audit 2026-11-17b, item 9)
-# --------------------------------------------------------------------------- #
+def chezod117_problems(hits) -> list[str]:
+    """One problem per test chain that meets the leakage criterion against a
+    CheZOD117 sequence (hits of :func:`find_chezod117_overlaps`: the test
+    chain is ``train_id``, the CheZOD117 sequence ``test_id``): its strongest
+    hit, and any other CheZOD117 sequence it hits (a released chain and its
+    original sequence usually both do), in a stable order."""
+    by_chain: dict[str, list] = {}
+    for h in mm.strongest_per_pair(
+        sorted(hits, key=lambda h: (_entry_sort_key(h.train_id), -h.bits, h.test_id))
+    ):
+        by_chain.setdefault(h.train_id, []).append(h)
+    out = []
+    for cid, chain_hits in by_chain.items():
+        h, others = chain_hits[0], [o.test_id for o in chain_hits[1:]]
+        out.append(
+            f"{cid} meets the leakage criterion against CheZOD117 {h.test_id} "
+            f"({h.pident:.1f} % identity over {h.train_cov * 100:.0f} % of the "
+            f"test chain / {h.test_cov * 100:.0f} % of the CheZOD117 sequence, "
+            f"{h.bits:g} bits, {h.direction} search)"
+            + (f"; also against {', '.join(others)}" if others else "")
+        )
+    return out
 
 
-@dataclass(frozen=True)
-class ReviewedRetirement:
-    """One row of the reviewed retirement table: the pinned chain ``id`` with
-    ``sequence`` is retired for ``reason``; ``partners`` are the training
-    chains it nearly copies, ``evidence`` says how."""
-
-    id: str
-    sequence: str
-    reason: str
-    partners: tuple[str, ...]
-    evidence: str
-
-
-def _display_path(path: Path) -> str:
-    """``path`` relative to the code checkout when inside it (the committed
-    table), else as given: no absolute home path in a build record."""
-    try:
-        return Path(path).resolve().relative_to(_CODE_ROOT).as_posix()
-    except ValueError:
-        return str(path)
-
-
-def load_test_retirements(path=None) -> list[ReviewedRetirement]:
-    """The rows of the reviewed retirement table (default
-    :data:`TEST_RETIREMENTS_TSV`), in file order. ``#`` lines and blank lines
-    are comments. Raises ``ValueError`` on a wrong header or field count, a
-    malformed chain ID or sequence, an unknown reason, a row without partners
-    or evidence, or a repeated ID."""
-    path = Path(TEST_RETIREMENTS_TSV if path is None else path)
-    rows: list[ReviewedRetirement] = []
-    header = None
-    for lineno, raw in enumerate(path.read_text().splitlines(), start=1):
-        if not raw.strip() or raw.startswith("#"):
-            continue
-        fields = [f.strip() for f in raw.split("\t")]
-        where = f"{path}:{lineno}"
-        if header is None:
-            if tuple(fields) != RETIREMENT_COLUMNS:
-                raise ValueError(
-                    f"{where}: header must be {RETIREMENT_COLUMNS}, got {fields}"
-                )
-            header = fields
-            continue
-        if len(fields) != len(RETIREMENT_COLUMNS):
-            raise ValueError(
-                f"{where}: expected {len(RETIREMENT_COLUMNS)} fields, got {fields}"
-            )
-        rid, seq, reason, partners, evidence = fields
-        if not _CHAIN_ID.match(rid):
-            raise ValueError(f"{where}: {rid!r} is no chain ID")
-        if not _SEQUENCE.match(seq):
-            raise ValueError(f"{where}: {rid}: malformed sequence")
-        if reason not in TABLE_REASONS:
-            raise ValueError(f"{where}: {rid}: unknown reason {reason!r}")
-        partner_ids = tuple(p.strip() for p in partners.split(",") if p.strip())
-        if not partner_ids:
-            raise ValueError(f"{where}: {rid}: no training partner given")
-        if not evidence:
-            raise ValueError(f"{where}: {rid}: no evidence given")
-        if any(r.id == rid for r in rows):
-            raise ValueError(f"{where}: duplicate id {rid}")
-        rows.append(ReviewedRetirement(rid, seq, reason, partner_ids, evidence))
-    if header is None:
-        raise ValueError(f"{path}: no header {RETIREMENT_COLUMNS}")
-    return rows
-
-
-def match_test_retirements(
-    pinned: dict[str, str], info: dict, retired_info: dict, rows
-) -> tuple[dict[str, ReviewedRetirement], dict]:
-    """Match the reviewed rows to the resolved pin (``pinned``, the
-    test chains' ``info`` and the retired chains' ``retired_info``, as
-    :func:`resolve_pinned_testset` and :func:`retire_chains` leave them), by
-    sequence.
-
-    Returns ``({test ID: row}`` of the test chains to retire now, ``report)``.
-    A row applies to the pinned chain with its sequence, under its pinned ID or
-    the ID it resolved to. The report lists the rows ``applied``, those whose
-    chain is ``already_retired`` (an earlier reason wins and is kept), those
-    whose chain was ``dropped`` (in no pool) and those ``not_in_pin`` (a row
-    for another pin: neither its ID nor its sequence is pinned). A row whose ID
-    is pinned with another sequence, or whose sequence is pinned under an ID
-    the row does not name, raises ``ValueError``: table and pin disagree."""
-    pid_of_seq = {seq: pid for pid, seq in pinned.items()}
-    resolved = {row["pinned_id"]: row["test_id"] for row in info["id_map"]}
-    retired = {
-        row["pinned_id"]: (row["test_id"], row.get("reason"))
-        for row in retired_info["id_map"]
-    }
-    apply: dict[str, ReviewedRetirement] = {}
-    report: dict[str, list] = {
-        "applied": [],
-        "already_retired": [],
-        "dropped": [],
-        "not_in_pin": [],
-    }
-    for row in rows:
-        if row.id in pinned and pinned[row.id] != row.sequence:
-            raise ValueError(
-                f"reviewed retirement {row.id}: the pin holds another sequence "
-                "under this ID; the table and the pin disagree"
-            )
-        pid = pid_of_seq.get(row.sequence)
-        if pid is None:
-            report["not_in_pin"].append(row.id)
-            continue
-        names = {pid, resolved.get(pid), retired.get(pid, (None,))[0]}
-        if row.id not in names:
-            raise ValueError(
-                f"reviewed retirement {row.id}: its sequence is pinned as {pid}, "
-                "which the row does not name"
-            )
-        entry = {
-            "pinned_id": pid,
-            "reason": row.reason,
-            "partners": list(row.partners),
-            "evidence": row.evidence,
-        }
-        if pid in resolved:
-            apply[resolved[pid]] = row
-            report["applied"].append({"test_id": resolved[pid], **entry})
-        elif pid in retired:
-            test_id, reason = retired[pid]
-            report["already_retired"].append(
-                {"test_id": test_id, "pinned_id": pid, "reason": reason}
-            )
-        else:
-            report["dropped"].append(pid)
-    return apply, report
+def within_test_problems(hits) -> list[str]:
+    """One problem per near-duplicate pair of test chains (hits of
+    :func:`find_within_test_pairs`), in a stable order."""
+    out = []
+    for h in sorted(
+        hits,
+        key=lambda h: tuple(sorted((h.train_id, h.test_id), key=_entry_sort_key)),
+    ):
+        cov = {h.train_id: h.train_cov, h.test_id: h.test_cov}
+        a, b = sorted(cov, key=_entry_sort_key)
+        out.append(
+            f"{a} and {b} are near-duplicates within the test set "
+            f"({h.pident:.1f} % identity over {cov[a] * 100:.0f} % / "
+            f"{cov[b] * 100:.0f} % of the two chains, {h.bits:g} bits)"
+        )
+    return out
 
 
 def find_chezod117_overlaps(
@@ -642,87 +505,38 @@ def find_within_test_pairs(
     return list(pairs.values())
 
 
-def select_within_test_duplicates(test_recs: dict[str, str], pairs) -> dict[str, str]:
-    """``{retired ID: kept partner}`` for near-duplicate ``pairs`` (ID pairs,
-    either order) of test chains: going from the longest chain down (lower
-    entry ID first on a tie), a chain is kept unless it pairs with a chain
-    already kept, in which case it is retired against the first such partner.
-    So the shorter chain of a pair -- the contained one of an exact substring
-    -- is retired, no two kept chains form a pair, and the result does not
-    depend on the order of ``test_recs`` or ``pairs``."""
-    partners: dict[str, set[str]] = {}
-    for a, b in pairs:
-        if a != b:
-            partners.setdefault(a, set()).add(b)
-            partners.setdefault(b, set()).add(a)
-
-    def priority(cid):
-        return (-len(test_recs[cid]), _entry_sort_key(cid))
-
-    kept: list[str] = []
-    retired: dict[str, str] = {}
-    for cid in sorted(test_recs, key=priority):
-        match = [k for k in kept if k in partners.get(cid, ())]
-        if match:
-            retired[cid] = match[0]
-        else:
-            kept.append(cid)
-    return retired
+def _write_fasta_with_attrs(path: Path, recs: dict[str, str], attrs: dict) -> None:
+    with path.open("w") as fh:
+        for rid, seq in recs.items():
+            tokens = " ".join(f"{k}={v}" for k, v in attrs[rid].items())
+            fh.write(f">{rid} {tokens}\n{seq}\n")
 
 
-def _write_testset(
-    out: Path,
-    test_recs: dict[str, str],
-    info: dict,
-    retired_recs: dict[str, str] | None = None,
-    retired_info: dict | None = None,
-    reason: str = f"not_{RESOLVE_TIER}",
-) -> None:
-    """Emit the resolved test set: annotated FASTA + the label/ID-map TSV, and
-    the retired chains' FASTA (written even when empty, so a stale one from an
-    earlier run cannot survive). A retired row's own ``reason`` wins over
-    ``reason``, the default for rows without one (``not_<resolve tier>``).
+def _write_testset(out: Path, test_recs: dict[str, str], info: dict) -> None:
+    """Emit the resolved test set: annotated FASTA + the label/ID-map TSV.
 
     The FASTA header carries ``label_tier`` and the pinned (previous-release)
     ID so the sequence file is self-describing; every consumer in the chain
     keys on the first header token, as the per-tier pool FASTAs already do.
     """
-    retired_recs = retired_recs or {}
-    retired_rows = [
-        {**row, "reason": row.get("reason") or reason}
-        for row in (retired_info or {}).get("id_map", [])
-    ]
-
-    def attrs(rows, with_reason):
-        return {
+    _write_fasta_with_attrs(
+        out / "TriZOD_test_set.fasta",
+        test_recs,
+        {
             row["test_id"]: {
                 "label_tier": row["label_tier"],
                 "pinned_id": row["pinned_id"],
-                **({"reason": row["reason"]} if with_reason else {}),
             }
-            for row in rows
-        }
-
-    _write_fasta_with_attrs(
-        out / "TriZOD_test_set.fasta", test_recs, attrs(info["id_map"], False)
-    )
-    _write_fasta_with_attrs(
-        out / RETIRED_FASTA, retired_recs, attrs(retired_rows, True)
+            for row in info["id_map"]
+        },
     )
     with (out / "TriZOD_test_set_labels.tsv").open("w") as fh:
-        fh.write(
-            "test_id\tpinned_id\tsubstituted\tlabel_tier\tlength\tstatus\treason\n"
-        )
-        for rows, recs, status in (
-            (info["id_map"], test_recs, "test"),
-            (retired_rows, retired_recs, "retired"),
-        ):
-            for row in rows:
-                fh.write(
-                    f"{row['test_id']}\t{row['pinned_id']}\t{row['substituted']}\t"
-                    f"{row['label_tier']}\t{len(recs[row['test_id']])}\t{status}\t"
-                    f"{row.get('reason', '') if status == 'retired' else ''}\n"
-                )
+        fh.write("test_id\tpinned_id\tsubstituted\tlabel_tier\tlength\n")
+        for row in info["id_map"]:
+            fh.write(
+                f"{row['test_id']}\t{row['pinned_id']}\t{row['substituted']}\t"
+                f"{row['label_tier']}\t{len(test_recs[row['test_id']])}\n"
+            )
 
 
 def main(argv=None) -> None:
@@ -757,22 +571,8 @@ def main(argv=None) -> None:
         choices=TIER_ORDER,
         default=RESOLVE_TIER,
         help=f"pool the pinned sequences are resolved against "
-        f"(default: {RESOLVE_TIER}; see the module docstring)",
-    )
-    ap.add_argument(
-        "--retire-tier",
-        choices=TIER_ORDER,
-        default=RETIRE_TIER,
-        help=f"looser pool a pinned sequence that left --resolve-tier is "
-        f"retired against: kept as a leakage target in {RETIRED_FASTA} "
-        f"(default: {RETIRE_TIER}; no retiring unless looser than --resolve-tier)",
-    )
-    ap.add_argument(
-        "--retirements",
-        type=Path,
-        default=None,
-        help="reviewed retirement table (default: the committed "
-        "trizod/dataset/data/test_retirements.tsv)",
+        f"(default: {RESOLVE_TIER}; see the module docstring). A pinned "
+        "sequence outside it stops the step: the test set needs a new version",
     )
     args = ap.parse_args(argv)
     paths = resolve_paths(args.work_dir, args.root)
@@ -786,10 +586,8 @@ def main(argv=None) -> None:
                 f"--confirm-redraw if you really mean to break comparability."
             )
         print(REDRAW_WARNING)
-        # A labels sidecar or retired list from an earlier pinned run
-        # describes the OLD set.
+        # A labels sidecar from an earlier pinned run describes the OLD set.
         (out / "TriZOD_test_set_labels.tsv").unlink(missing_ok=True)
-        (out / RETIRED_FASTA).unlink(missing_ok=True)
         test_recs = _redraw(paths, out)
         _write_pin(paths.pinned_testset, test_recs)
         print(f"Re-pinned {len(test_recs)} sequences -> {paths.pinned_testset}")
@@ -809,28 +607,14 @@ def main(argv=None) -> None:
             f"{paths.final_dataset / args.resolve_tier / f'{args.resolve_tier}.fasta'}."
             f" Run `trizod dataset build` first."
         )
+    for name in OUTPUTS:
+        (out / name).unlink(missing_ok=True)
     pinned = read_fasta(paths.pinned_testset)
     test_recs, info = resolve_pinned_testset(pinned, pool, tier_pools=tier_pools)
 
-    # Pinned sequences that left the test pool: retired (still leakage targets)
-    # when the looser retire pool holds them, dropped only when it does not.
-    retired_recs, retired_info = {}, {"dropped": info["dropped"], "id_map": []}
-    if TIER_ORDER.index(args.retire_tier) > TIER_ORDER.index(args.resolve_tier):
-        if args.retire_tier not in tier_pools and info["dropped"]:
-            print(
-                f"WARNING: no {args.retire_tier} pool -- the "
-                f"{len(info['dropped'])} pinned sequences outside "
-                f"{args.resolve_tier} cannot be retired and are dropped"
-            )
-        retired_recs, retired_info = retire_dropped(
-            pinned, info["dropped"], tier_pools, args.retire_tier
-        )
-    not_resolved = f"not_{args.resolve_tier}"
-    for row in retired_info["id_map"]:
-        row["reason"] = not_resolved
-
-    # CheZOD117 overlaps, then within-test near-duplicates (release audit
-    # E23/E24): retired, never deleted -- they stay leakage targets.
+    # The gates (release audit E23/E24; dataset release 0.4.1): CheZOD117
+    # overlaps and within-test near-duplicates stop the step like an
+    # unresolved pinned sequence does -- the test set never shrinks silently.
     if not shutil.which("mmseqs"):
         raise SystemExit("mmseqs binary not found in PATH (test-set checks)")
     for src in (paths.chezod117, paths.chezod117_original):
@@ -843,112 +627,35 @@ def main(argv=None) -> None:
     work = out / "_checks"
     if work.exists():
         shutil.rmtree(work)
-    overlaps = mm.strongest_per_pair(
-        sorted(
-            find_chezod117_overlaps(test_recs, chezod117, work),
-            key=lambda h: (h.train_id, -h.bits, h.test_id),
-        )
-    )
-    retire_chains(
-        test_recs,
-        info,
-        retired_recs,
-        retired_info,
-        {h.train_id for h in overlaps},
-        CHEZOD117_OVERLAP,
-    )
-    # Reviewed retirements (re-audit 2026-11-17b, item 9), before the
-    # within-test check, which then runs on the chains that stay test chains.
-    table = Path(args.retirements or TEST_RETIREMENTS_TSV)
-    reviewed, reviewed_report = match_test_retirements(
-        pinned, info, retired_info, load_test_retirements(table)
-    )
-    for reason in sorted({row.reason for row in reviewed.values()}):
-        retire_chains(
-            test_recs,
-            info,
-            retired_recs,
-            retired_info,
-            {tid for tid, row in reviewed.items() if row.reason == reason},
-            reason,
-        )
+    overlaps = find_chezod117_overlaps(test_recs, chezod117, work)
     pair_hits = find_within_test_pairs(test_recs, work)
-    duplicates = select_within_test_duplicates(
-        test_recs, [(h.train_id, h.test_id) for h in pair_hits]
-    )
-    retire_chains(
-        test_recs, info, retired_recs, retired_info, duplicates, WITHIN_TEST_DUPLICATE
-    )
-    hit_of = {frozenset((h.train_id, h.test_id)): h for h in pair_hits}
+    try:
+        require_unchanged(
+            unresolved_problems(info, pinned, args.resolve_tier)
+            + chezod117_problems(overlaps)
+            + within_test_problems(pair_hits)
+        )
+    except PinnedTestSetError as err:
+        raise SystemExit(str(err)) from None
 
-    retired = [row["pinned_id"] for row in retired_info["id_map"]]
-    info["dropped"] = retired_info["dropped"]
-    info["retired"] = retired
-    info["retired_id_map"] = retired_info["id_map"]
-    by_reason: dict[str, list[str]] = {}
-    for row in retired_info["id_map"]:
-        by_reason.setdefault(row["reason"], []).append(row["test_id"])
-    info["retired_by_reason"] = by_reason
-
-    _write_testset(out, test_recs, info, retired_recs, retired_info, not_resolved)
-    first_overlap: dict[str, mm.LeakageHit] = {}
-    for h in overlaps:
-        first_overlap.setdefault(h.train_id, h)
+    _write_testset(out, test_recs, info)
     summary = {
         "mode": "pinned",
         "resolve_tier": args.resolve_tier,
-        "retire_tier": args.retire_tier,
+        "test_set_name": TEST_SET_NAME,
         "test_set_size": len(test_recs),
         **info,
         "leakage_criterion": mm.describe_rule("either"),
-        "chezod117_overlaps": [
-            {
-                "test_id": h.train_id,
-                "chezod117_id": h.test_id,
-                "pident": h.pident,
-                "bits": h.bits,
-                "test_cov": round(h.train_cov, 3),
-                "chezod117_cov": round(h.test_cov, 3),
-                "direction": h.direction,
-            }
-            for h in first_overlap.values()
-        ],
-        "reviewed_retirements": {
-            "table": _display_path(table),
-            "sha256": hashlib.sha256(table.read_bytes()).hexdigest(),
-            **reviewed_report,
-        },
+        "chezod117_overlaps": [],
         "within_test_criterion": (
             f">= {mm.WITHIN_TEST_MIN_SEQ_ID * 100:g} % identity over >= "
             f"{mm.LEAKAGE_MIN_COV * 100:g} % of either chain, >= "
             f"{mm.LEAKAGE_MIN_BITS:g} bits"
         ),
-        "within_test_duplicates": [
-            [rid, kid, hit_of[frozenset((rid, kid))].pident]
-            for rid, kid in duplicates.items()
-        ],
+        "within_test_pairs": [],
     }
     (out / "build_test_set_summary.json").write_text(json.dumps(summary, indent=2))
 
-    if retired:
-        print(
-            f"NOTE: {len(retired)} pinned sequences were retired: not test chains "
-            f"any more, but written to {out / RETIRED_FASTA} as leakage targets, "
-            f"so they and their homologues stay out of training. Do not trim "
-            f"them from the pin. By reason: "
-            + "; ".join(f"{r}: {len(ids)} {ids}" for r, ids in by_reason.items())
-        )
-    if reviewed_report["not_in_pin"]:
-        print(
-            f"NOTE: {len(reviewed_report['not_in_pin'])} rows of {table} name no "
-            f"chain of this pin and were not applied: {reviewed_report['not_in_pin']}"
-        )
-    if info["dropped"]:
-        print(
-            f"WARNING: {len(info['dropped'])} pinned sequences are in neither "
-            f"the {args.resolve_tier} nor the {args.retire_tier} pool and were "
-            f"dropped: {info['dropped']}"
-        )
     if info["substitutions"]:
         print(
             f"WARNING: {len(info['substitutions'])} pinned representatives were "
@@ -966,8 +673,9 @@ def main(argv=None) -> None:
             f"strict."
         )
     print(
-        f"TriZOD test set (pinned, resolved against {args.resolve_tier}): "
-        f"{len(test_recs)} sequences -> {out / 'TriZOD_test_set.fasta'}"
+        f"{TEST_SET_NAME} (pinned, resolved against {args.resolve_tier}; no "
+        f"CheZOD117 overlap, no within-test duplicate): {len(test_recs)} "
+        f"sequences -> {out / 'TriZOD_test_set.fasta'}"
     )
 
 

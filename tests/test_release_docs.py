@@ -80,8 +80,8 @@ def test_templates_take_version_licence_and_test_set_from_the_build(path):
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.name)
 def test_templates_type_no_counts(path):
     """Counts come from the build. A thousands-separated number typed into a
-    template is a count that will go stale (the v0.3.0 column of the CHANGELOG
-    is rendered from finalize.V030, not typed)."""
+    template is a count that will go stale (the previous version's column of
+    the CHANGELOG is rendered from finalize.PREVIOUS, not typed)."""
     text = finalize._TEMPLATE_NOTE.sub("", path.read_text())
     assert not re.findall(r"\b\d{1,3},\d{3}\b", text)
 
@@ -137,7 +137,8 @@ def test_citation_cff_matches_zenodo_and_lists_every_version_doi():
         assert f'affiliation: "{creator["affiliation"]}"' in text, creator["name"]
     assert finalize.version_doi(text, "0.2.0") == "10.5281/zenodo.21309964"
     assert finalize.version_doi(text, "0.3.0") == "10.5281/zenodo.21381698"
-    # v0.4.0: the placeholder until the Zenodo draft reserves the DOI
+    assert finalize.version_doi(text, "0.4.0") == "10.5281/zenodo.24346183"
+    # v0.4.1: the placeholder until the Zenodo draft reserves the DOI
     doi = finalize.version_doi(text, ri.DATASET_VERSION)
     assert doi is None or doi.startswith("10.5281/zenodo.")
 
@@ -159,14 +160,14 @@ def test_docs_type_no_tier_counts_of_a_build():
         assert "null in `scores.json`" not in path.read_text(), path
 
 
-def test_the_readme_and_changelog_introduce_the_sequence_group():
+def test_the_readme_introduces_the_sequence_group():
     """How to overlay replicate measurements of one sequence, and what the
-    group does not cover (other constructs of the same protein)."""
+    group does not cover (other constructs of the same protein). (The v0.4.0
+    CHANGELOG introduced the columns; the CHANGELOG compares with the previous
+    published version only.)"""
     readme = (DOCS / "bundle-README.md").read_text()
     assert 'groupby("sequence_group")' in readme
     assert "`uniprot_ids`" in readme and "alignment" in readme
-    changelog = (DOCS / "CHANGELOG.md").read_text()
-    assert "`sequence_group`" in changelog and "`sequence_group_size`" in changelog
 
 
 #: Development history, internal audit names and the dropped predictor

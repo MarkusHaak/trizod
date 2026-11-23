@@ -31,7 +31,7 @@ def release():
         _rel("1_1_1_1", "AAAA", "train", "strict", "1_1_1_1"),
         _rel("1_2_2_2", "AAAA", "excluded"),  # duplicate deposition, excluded
         _rel("2_1_1_1", "CCCC", "test_trizod"),
-        _rel("4_1_1_1", "GGGG", "test_retired"),
+        _rel("4_1_1_1", "GGGG", "excluded"),  # a former test chain, now excluded
         _rel("5_1_1_1", "TTTT", "test_trizod"),  # new in the final set
         _rel("6_1_1_1", "KKKK", "redundant", None, "7_1_1_1"),
         _rel("7_1_1_1", "KKKR", "train", "tolerant", "7_1_1_1"),
@@ -77,7 +77,8 @@ def test_release_status(sets, release):
     assert by_seq["AAAA"]["release_ids"] == "1_1_1_1;1_2_2_2"
     assert by_seq["AAAA"]["release_train_tier"] == "strict"
     assert by_seq["CCCC"]["release_status"] == "test"
-    assert by_seq["GGGG"]["release_status"] == "retired"
+    # an earlier test chain is reported with whatever split it has now
+    assert by_seq["GGGG"]["release_status"] == "excluded"
     assert by_seq["WWWW"]["release_status"] == "absent"
     assert by_seq["WWWW"]["release_ids"] == ""
     assert by_seq["KKKK"]["release_status"] == "redundant"
@@ -86,12 +87,16 @@ def test_release_status(sets, release):
 
 def test_status_priority_is_total():
     assert cw.release_status([]) == "absent"
-    assert cw.release_status(["excluded", "test_retired"]) == "retired"
+    assert cw.release_status(["excluded", "redundant"]) == "redundant"
     assert cw.release_status(["redundant", "train"]) == "train"
     assert cw.release_status(["test_chezod117"]) == "chezod117"
     assert cw.release_status(["train", "test_trizod"]) == "test"
     with pytest.raises(ValueError):
         cw.release_status(["mystery"])
+    # dataset release 0.4.1: no split sets a test chain aside
+    assert "retired" not in cw.STATUSES
+    with pytest.raises(ValueError):
+        cw.release_status(["test_retired"])
 
 
 def test_overlap_summary(sets, release):
@@ -103,7 +108,13 @@ def test_overlap_summary(sets, release):
     assert old["in_tolerant_training"] == 1
     assert old["test"] == 1 and old["absent"] == 1
     mid = summ["mid"]
-    assert (mid["test"], mid["retired"], mid["redundant"], mid["train"]) == (1, 1, 1, 0)
+    assert (mid["test"], mid["excluded"], mid["redundant"], mid["train"]) == (
+        1,
+        1,
+        1,
+        0,
+    )
+    assert "retired" not in mid
     fin = summ["final"]
     assert fin["n_sequences"] == 2 and fin["test"] == 2
 
@@ -180,7 +191,7 @@ def test_parquet_source(tmp_path):
 
 def test_default_specs_name_every_published_set(tmp_path):
     names = [s[0] for s in cw.default_set_specs(tmp_path)]
-    assert names == ["trizod2024_348", "v0.2.0_344", "v0.3.0_365"]
+    assert names == ["trizod2024_348", "v0.2.0_344", "v0.3.0_365", "v0.4.0_400"]
 
 
 def test_run_writes_outputs(sets, release, tmp_path):

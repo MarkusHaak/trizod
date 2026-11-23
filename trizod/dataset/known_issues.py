@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import csv
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 from trizod.dataset import release_info as ri
@@ -115,30 +115,16 @@ def temperature_placeholder_rows(rows: list[dict]) -> list[tuple[str, str, str]]
 
 
 def chezod_placeholder_text(rows: list[dict]) -> str:
-    """The CheZOD117 and retired test chains that carry the 273 K
-    placeholder."""
+    """The CheZOD117 chains that carry the 273 K placeholder."""
     ids = [
         r["id"]
         for r in rows
         if r["split"] == "test_chezod117" and r.get("temperature_placeholder") is True
     ]
-    retired = Counter(
-        r.get("retired_reason") or "unknown"
-        for r in rows
-        if r["split"] == "test_retired" and r.get("temperature_placeholder") is True
-    )
-    text = (
+    return (
         f"{_fmt(len(ids))} CheZOD117 chains carry `temperature_placeholder` and "
         "were re-scored at 298 K" + (f" ({_ids(ids)})" if ids else "") + "."
     )
-    n_ret = sum(retired.values())
-    if n_ret:
-        text += (
-            f" {_fmt(n_ret)} retired test chains carry it ("
-            + ", ".join(f"{_fmt(n)} {k}" for k, n in sorted(retired.items()))
-            + ")."
-        )
-    return text
 
 
 # --------------------------------------------------------------------------- #

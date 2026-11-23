@@ -4,7 +4,7 @@ Release re-audit 2026-11-17b (items E19, E20, E22): the stage-2 search and the
 release gate kept mmseqs' best-scoring alignment per pair only, so a second
 alignment that meets >= 30 % identity over >= 80 % of either chain at >= 27
 bits was never seen. Three training representatives leaked that way
-(6280_1_1_1 ~ retired 34124_1_1_1, 4029_1_1_1 ~ test 19298_1_1_1, 51068_1_1_1
+(6280_1_1_1 ~ 34124_1_1_1, 4029_1_1_1 ~ test 19298_1_1_1, 51068_1_1_1
 ~ test 51080_1_1_1; a repeat or a tandem construct). Decision (option a): the
 search runs with ``--alt-ali 10`` and ``is_leak`` is applied to every reported
 alignment.
@@ -237,7 +237,7 @@ def test_the_gate_fails_on_a_pair_only_a_second_alignment_finds(tmp_path):
 #
 # Release validation 2026-11-17c (E20, E22; decision option a): with
 # ``--min-seq-id 0.3`` mmseqs drops a pair whose BEST alignment is below 30 %
-# identity and never computes its alternative alignments. 36490_1_1_1 ~ retired
+# identity and never computes its alternative alignments. 36490_1_1_1 ~
 # 53299_1_1_1 (best 25.8 %, 38 bits; second 32.9 % over 81.9 % of 36490, 32
 # bits) and 50596_1_1_1 ~ test 30007_1_1_1 (best 28.5 %, 29 bits; second
 # 35.0 % over 80.0 % of 30007, 28 bits) met the rule only on such an

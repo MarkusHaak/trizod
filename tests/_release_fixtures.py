@@ -2,8 +2,8 @@
 
 Shared by the release-metadata, class-balance and finalize tests. Ten chains
 cover every split: training representatives at each tier, a redundant member,
-two TriZOD test chains, a retired one, a CheZOD117 chain and an excluded one,
-and one chain per 2026-11 condition rule.
+two TriZOD test chains, a CheZOD117 chain and excluded ones, and one chain per
+2026-11 condition rule.
 """
 
 from __future__ import annotations
@@ -60,7 +60,6 @@ REPS = {
     "strict": ["1001_1_1_1"],
 }
 TEST = ["2001_1_1_1", "2002_1_1_1"]
-RETIRED = {"2003_1_1_1": "not_strict"}
 CHEZOD = ["3001_1_1_1"]
 
 
@@ -135,14 +134,6 @@ def write_bundle(root: Path) -> Path:
         TEST,
         {c: f"label_tier=strict pinned_id={c}" for c in TEST},
     )
-    _fasta(
-        test / "TriZOD_test_retired.fasta",
-        RETIRED,
-        {
-            c: f"label_tier=tolerant pinned_id={c} reason={r}"
-            for c, r in RETIRED.items()
-        },
-    )
     _fasta(test / "CheZOD117_test_set.fasta", CHEZOD)
     (test / "CheZOD117_original_sequences.fasta").write_text(">hmbdi\nMKVLAAGG\n")
     (test / "TriZOD_test_set_labels.tsv").write_text(
@@ -150,7 +141,7 @@ def write_bundle(root: Path) -> Path:
         + "".join(f"{c}\t{c}\tFalse\tstrict\t30\n" for c in TEST)
     )
     manifest = {
-        "version": "0.4.0",
+        "version": "0.4.1",
         "pipeline_version": "trizod-cccccc",
         "leakage": {"rule": "either", "gate": "passed", "min_bits": 27.0},
         "tiers": {

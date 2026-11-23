@@ -13,13 +13,8 @@ in the original TriZOD report (Senoner & Heinzinger, 2024):
      the combined test set (CheZOD117 as released, the 117 ORIGINAL CheZOD117
      sequences as SETH published them -- two of which, "hmbdi" and "6078", are
      no release chain, and none of which is identical to its release chain
-     (release audit E23) -- the TriZOD test set and the RETIRED TriZOD test
-     chains, ``testset/TriZOD_test_retired.fasta``: pinned test chains that
-     left the strict tier or were retired for a CheZOD117 overlap, as a
-     reviewed shared construct (``trizod/dataset/data/test_retirements.tsv``)
-     or as a within-test duplicate, no longer tested on but still kept out of
-     training, so training is what it would be with the full pin), in TWO
-     stages
+     (release audit E23) -- and the TriZOD test set; since dataset release
+     0.4.1 nothing else is a leakage target), in TWO stages
      (matching the manuscript redundancy-reduction figure):
        2a. stage-1 "remove all cluster members": cluster the unfiltered
            superset together with the test sequences at 30% id / 80%
@@ -30,10 +25,10 @@ in the original TriZOD report (Senoner & Heinzinger, 2024):
            the input is canonical: the training chains in sequence-ID order,
            then every leakage target, the files merged and sorted by ID
            (``build_combined_testset``, ``write_stage1_input``). Which file
-           a target comes from -- test, retired, CheZOD117 -- and the order of
-           the files no longer change the removed set (re-audit 2026-11-17b
-           dry run: moving four test chains to the retired file flipped
-           6514_1_1_1 and eight other chains).
+           a target comes from -- TriZOD test or CheZOD117 -- and the order
+           of the files no longer change the removed set (re-audit
+           2026-11-17b dry run: moving four test chains to another target
+           file flipped 6514_1_1_1 and eight other chains).
        2b. stage-2 "search & remove": easy-search the training sequences
            against the test sets IN BOTH DIRECTIONS (training as query, and
            test as query; release audit E22) -- once, on the unfiltered
@@ -103,7 +98,6 @@ from trizod.dataset.mmseqs import (
     write_leakage_rule,
 )
 from trizod.dataset.paths import resolve_paths
-from trizod.dataset.testset import RETIRED_FASTA
 from trizod.io.fasta import count_fasta, fasta_ids, read_fasta
 
 TIERS = ["strict", "moderate", "tolerant", "unfiltered"]
@@ -168,15 +162,11 @@ def leakage_target_sources(
 ) -> list[Path]:
     """The FASTAs every training chain is checked against: CheZOD117 as
     released, the original CheZOD117 sequences (``chezod_original``, when
-    given), the TriZOD test set and, when the test-set step wrote one, the
-    retired TriZOD test chains (``trizod.dataset.testset.RETIRED_FASTA``)."""
+    given) and the TriZOD test set -- nothing else."""
     sources = [chezod]
     if chezod_original is not None:
         sources.append(chezod_original)
     sources.append(testset_dir / "TriZOD_test_set.fasta")
-    retired = testset_dir / RETIRED_FASTA
-    if retired.exists():
-        sources.append(retired)
     return sources
 
 
@@ -378,8 +368,6 @@ def main(argv=None):
     )
     print(f"  TriZOD test:  {trizod_test}  ({count_fasta(trizod_test)} sequences)")
     sources = leakage_target_sources(chezod, paths.testset, chezod_original)
-    for src in sources[3:]:
-        print(f"  retired:      {src}  ({count_fasta(src)} sequences, leakage only)")
     for tier in TIERS:
         fa = final / tier / f"{tier}.fasta"
         print(f"  {tier:>10}: {fa}  ({count_fasta(fa)} sequences)")

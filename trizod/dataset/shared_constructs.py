@@ -10,11 +10,16 @@ protease sites, the RIKEN GSSGSSG/SGPSSG flanks -- which hides how much of a
 test chain is in fact a training construct. One written criterion decides
 (decision of 17 November 2026, ``docs/dataset/dataset-construction.md``):
 
-    a pinned test chain is retired as ``shared_construct`` when, after the
+    a test chain meets the shared-construct criterion when, after the
     expression tags of both chains are removed (:func:`strip_expression_tags`),
     an identical run of >= ``RUN_MIN`` (30) residues with a training chain
     covers >= ``COVERAGE_MIN`` (50 %) of the test chain's scored residues.
-    Otherwise it stays a test chain.
+
+Such a chain is no valid test chain. The test set is a fixed list that never
+shrinks silently (dataset release 0.4.1), so a test chain meeting the
+criterion is an error: finalize refuses the release
+(:func:`check_review`), and the test set needs a new version. A pair below
+the criterion is disclosed as a known issue (``shared_construct_kept``).
 
 "Training chain" is every training row of the release (``split`` train or
 redundant). The run is the longest common substring of the two stripped
@@ -26,8 +31,9 @@ an identical run of >= ``RUN_MIN`` residues after stripping (found through a
 k-mer index, so the scan is exhaustive), and to any extra candidate pairs
 (the tag-stripped homology pairs of the validation). The reviewed outcome of
 every pair is committed as ``trizod/dataset/data/shared_construct_review.tsv``;
-a ``retire`` outcome must have its row in ``test_retirements.tsv`` (reason
-``shared_construct``), and finalize ships the table with the deposit.
+finalize re-derives it from the release it ships -- every row, and every pair
+with such a run, so a pair the review lacks is an error too -- and ships it
+with the deposit. Regenerate it after a rebuild with the command below.
 
 Usage
 -----
@@ -65,6 +71,12 @@ REVIEW_COLUMNS = (
 #: (found by :func:`review`'s exhaustive scan), or a homology pair found only
 #: after stripping (the validation's tag-stripped search).
 SOURCES = ("identical_run", "tag_stripped_homology")
+#: A reviewed pair's outcome: below the criterion (the test chain stays, the
+#: pair is a known issue), or the criterion is met (the release is refused).
+KEEP, FAIL = "keep", "fail"
+OUTCOMES = (KEEP, FAIL)
+#: Splits whose chains are training chains.
+TRAINING_SPLITS = ("train", "redundant")
 
 # Expression tags and sites (the patterns of the 2026-11-17 validations).
 _HIS = re.compile(r"H{6,}")
@@ -228,7 +240,7 @@ def review_pair(
         test_scored=scored,
         scored_in_run=in_run,
         coverage=coverage,
-        outcome="retire" if meets_criterion(run, coverage) else "keep",
+        outcome=FAIL if meets_criterion(run, coverage) else KEEP,
     )
 
 
@@ -290,21 +302,28 @@ def read_review(path=None) -> list[dict[str, str]]:
     if rows and tuple(rows[0]) != REVIEW_COLUMNS:
         raise ValueError(f"{path}: columns must be {REVIEW_COLUMNS}")
     for r in rows:
-        if r["outcome"] not in ("retire", "keep") or r["source"] not in SOURCES:
+        if r["outcome"] not in OUTCOMES or r["source"] not in SOURCES:
             raise ValueError(f"{path}: bad row {r}")
     return rows
 
 
-def check_review(rows: list[dict[str, str]], release_rows: list[dict]) -> list[str]:
+def check_review(
+    rows: list[dict[str, str]], release_rows: list[dict], test_split="test_trizod"
+) -> list[str]:
     """Problems of the committed review against a release (empty when it
     holds): every pair is re-derived from the release sequences and masks
-    (run, scored residues, outcome); a retired test chain must be
-    ``test_retired`` with reason ``shared_construct``, a kept one
-    ``test_trizod`` (or retired for another reason)."""
+    (run, scored residues, outcome) and its test chain must be a
+    ``test_split`` chain; every test x training (``train`` or ``redundant``)
+    pair with an identical run of >= ``RUN_MIN`` residues after stripping
+    (:func:`run_pairs`) must be listed; and no pair may meet the criterion: a
+    test chain that does is no valid test chain, and the test set needs a new
+    version."""
     by_id = {r["id"]: r for r in release_rows}
     problems = []
+    listed = set()
     for rec in rows:
         t, r = rec["test_id"], rec["training_id"]
+        listed.add((t, r))
         test, train = by_id.get(t), by_id.get(r)
         if test is None or train is None:
             problems.append(f"{t} ~ {r}: not in the release")
@@ -318,29 +337,38 @@ def check_review(rows: list[dict[str, str]], release_rows: list[dict]) -> list[s
             rec["test_scored"],
         ) or got.outcome != rec["outcome"]:
             problems.append(f"{t} ~ {r}: recomputed {got.row()} differs from {rec}")
-        if rec["outcome"] == "retire" and not (
-            test["split"] == "test_retired"
-            and test.get("retired_reason") == "shared_construct"
-        ):
-            problems.append(f"{t}: reviewed retire, but split {test['split']}")
-        if rec["outcome"] == "keep" and test["split"] not in (
-            "test_trizod",
-            "test_retired",
-        ):
-            problems.append(f"{t}: reviewed keep, but split {test['split']}")
+        if test["split"] != test_split:
+            problems.append(f"{t}: reviewed test chain, but split {test['split']}")
+        if got.outcome == FAIL:
+            problems.append(
+                f"{t} shares a construct with training {r} (identical run of "
+                f"{got.run} residues over {got.coverage * 100:.1f} % of its "
+                f"scored residues after tag stripping): it meets the "
+                "shared-construct criterion, so it is no valid test chain and "
+                "the test set needs a new version"
+            )
+    test = {r["id"]: r["sequence"] for r in release_rows if r["split"] == test_split}
+    training = {
+        r["id"]: r["sequence"] for r in release_rows if r["split"] in TRAINING_SPLITS
+    }
+    for t, r in sorted(run_pairs(test, training) - listed):
+        problems.append(
+            f"{t} ~ {r}: an identical run of >= {RUN_MIN} residues after tag "
+            "stripping that the review does not list (regenerate it: python -m "
+            "trizod.dataset.shared_constructs)"
+        )
     return problems
 
 
 def summary(rows: list[dict[str, str]]) -> dict:
-    """Counts of the review: pairs and test chains per source and outcome."""
+    """Counts of the review: pairs and test chains per source, and the test
+    chains whose pair meets the criterion (``failing``: none in a release)."""
     out = {"pairs": len(rows), "test_chains": len({r["test_id"] for r in rows})}
     for src in SOURCES:
         sub = [r for r in rows if r["source"] == src]
         out[src] = {"pairs": len(sub), "test_chains": len({r["test_id"] for r in sub})}
-    retired = sorted({r["test_id"] for r in rows if r["outcome"] == "retire"}, key=_key)
-    out["retired"] = retired
-    out["kept_test_chains"] = len(
-        {r["test_id"] for r in rows if r["outcome"] == "keep"} - set(retired)
+    out["failing"] = sorted(
+        {r["test_id"] for r in rows if r["outcome"] == FAIL}, key=_key
     )
     return out
 
@@ -402,11 +430,17 @@ def main(argv=None) -> None:
     extra = [p for f in args.pairs for p in _read_pairs(f)]
     reviews = review(test, training, extra)
     write_review(reviews, args.out)
-    retired = sorted({rv.test_id for rv in reviews if rv.outcome == "retire"}, key=_key)
+    failing = sorted({rv.test_id for rv in reviews if rv.outcome == FAIL}, key=_key)
     print(
         f"{len(reviews)} pairs on {len({rv.test_id for rv in reviews})} test chains; "
-        f"retire: {retired or 'none'} -> {args.out}"
+        f"meeting the criterion: {failing or 'none'} -> {args.out}"
     )
+    if failing:
+        print(
+            "WARNING: a test chain that meets the shared-construct criterion is "
+            "no valid test chain: finalize refuses this release until the test "
+            "set gets a new version"
+        )
 
 
 if __name__ == "__main__":

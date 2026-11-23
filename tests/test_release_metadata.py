@@ -61,7 +61,7 @@ def _json(meta, key):
 
 def test_version_and_licences_are_stated(release):
     meta = release["meta"]
-    assert meta["dataset_version"] == ri.DATASET_VERSION == "0.4.0"
+    assert meta["dataset_version"] == ri.DATASET_VERSION == "0.4.1"
     assert meta["data_license"] == "CC-BY-4.0"
     assert meta["code_license"] == "MIT"
     assert "CC BY 4.0" in meta["license"] and "MIT" in meta["license"]
@@ -84,14 +84,14 @@ def test_snapshot_name_count_and_entry_list_hash(release):
     assert snap["retrieved"] == "2026-11-11T12:46:31Z"
 
 
-def test_test_set_is_named_with_its_size_and_retired_count(release):
+def test_test_set_is_named_with_its_size(release):
     ts = _json(release["meta"], "test_set")
     assert ts["name"] == "TriZOD-test v1.0"
     assert ts["n_chains"] == 2
-    assert ts["n_retired"] == 1
-    assert ts["retired_by_reason"] == {"not_strict": 1}
-    assert ts["label"] == "TriZOD-test v1.0 (n = 2; 1 retired chains)"
+    assert ts["label"] == "TriZOD-test v1.0 (n = 2)"
     assert ts["n_chezod117"] == 1
+    assert "new test-set version" in ts["policy"]
+    assert not any("retire" in key for key in ts)
 
 
 def test_cut_block_states_the_three_cuts_and_the_rule(release):
@@ -137,9 +137,9 @@ def test_mask_semantics_is_the_finite_g_rule_not_k(release):
     assert "999" in mask
 
 
-def test_null_semantics_covers_test_retired_label_tier(release):
+def test_null_semantics_covers_the_test_label_tier(release):
     null = release["meta"]["null_semantics"]
-    assert "neither test_trizod nor test_retired" in null
+    assert "label_tier is null for every row but test_trizod" in null
 
 
 def test_missing_snapshot_and_calibration_are_recorded_as_such(release):
@@ -256,14 +256,21 @@ def test_flag_semantics_state_their_nulls_from_the_data(release):
     hp = meta["high_pressure_semantics"]
     assert "without a unit" in hp and "IS NOT TRUE" in hp
     lt = meta["label_tier_semantics"]
-    assert "strict where it was retired for another reason than not_strict" in lt
+    assert lt.startswith("test_trizod rows only") and "strict" in lt
     assert "scores.json" not in meta["mask_semantics"]
 
 
-def test_retired_semantics_explains_every_known_reason(release):
-    text = release["meta"]["test_retired_semantics"]
-    for reason in ri.RETIRED_REASONS:
-        assert reason in text
+def test_no_retired_split_or_column_reaches_the_file(release):
+    """Dataset release 0.4.1: the test set is a fixed list, no chain is set
+    aside, so the Parquet has no ``test_retired`` split, no ``retired_reason``
+    column and no ``test_retired_semantics`` metadata."""
+    assert "retired_reason" not in [c.name for c in builder.COLUMNS]
+    assert "retired_reason" not in builder.COLUMN_DOCS
+    cols = builder.collect_columns(release["bundle"])
+    assert "retired_reason" not in cols
+    assert set(cols["split"]) <= set(release["meta"]["split_values"].split(","))
+    assert "test_retired" not in release["meta"]["split_values"]
+    assert "test_retired_semantics" not in release["meta"]
 
 
 def test_offset_documentation_states_zero_and_null(release):

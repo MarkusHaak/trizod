@@ -5,9 +5,9 @@ Stage 1 clusters the training superset together with every leakage target and
 removes every training chain that shares a cluster with a target. mmseqs'
 greedy set cover breaks ties by input order, so the removed set used to depend
 on the order of the target files: the 2026-11-17b dry run moved four test
-chains from ``TriZOD_test_set.fasta`` to ``TriZOD_test_retired.fasta``, and
-6514_1_1_1 (no leak under the rule) came back into training while eight other
-chains flipped the other way. Now the targets are merged and sorted by
+chains from ``TriZOD_test_set.fasta`` to another target file, and 6514_1_1_1
+(no leak under the rule) came back into training while eight other chains
+flipped the other way. Now the targets are merged and sorted by
 sequence ID before they are written, and the stage-1 input lists the training
 pool in ID order too, so the clustering input -- and the removed set -- is a
 function of the records alone.
@@ -42,7 +42,7 @@ def _records(seed: int = 7):
         "hmbdi": _rand(rng, 82),  # an original CheZOD117 name
         "6078": _rand(rng, 70),
         "100_1_1_1": _rand(rng, 120),  # TriZOD test
-        "52047_1_1_1": _rand(rng, 103),  # retired in one grouping, test in another
+        "52047_1_1_1": _rand(rng, 103),  # a file of its own in one grouping
         "9_1_1_1": _rand(rng, 60),
     }
     training = {f"{n}_1_1_1": _rand(rng, 90) for n in (12, 3, 200, 45, 7, 1000)}
@@ -59,9 +59,9 @@ def _write_groups(tmp: Path, targets: dict, groups: list[list[str]]) -> list[Pat
 
 
 GROUPINGS = [
-    # released, original, test, retired: as the build lays them out
+    # released, original, test: as the build lays them out
     [["19482_1_1_1"], ["hmbdi", "6078"], ["100_1_1_1", "52047_1_1_1", "9_1_1_1"], []],
-    # one chain moved from the test file to the retired file
+    # one chain moved from the test file to a file of its own
     [["19482_1_1_1"], ["hmbdi", "6078"], ["100_1_1_1", "9_1_1_1"], ["52047_1_1_1"]],
     # everything in one file, in another order
     [["9_1_1_1", "6078", "52047_1_1_1", "hmbdi", "100_1_1_1", "19482_1_1_1"]],

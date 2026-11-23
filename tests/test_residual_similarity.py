@@ -18,7 +18,7 @@ requires_mmseqs = pytest.mark.skipif(
 AA = "ACDEFGHIKLMNPQRSTVWY"
 
 
-def _row(cid, split, seq, *, mask=None, tier=None, acc=(), src=None, reason=None):
+def _row(cid, split, seq, *, mask=None, tier=None, acc=(), src=None):
     return {
         "id": cid,
         "split": split,
@@ -27,7 +27,6 @@ def _row(cid, split, seq, *, mask=None, tier=None, acc=(), src=None, reason=None
         "train_tier": tier,
         "uniprot_ids": list(acc),
         "uniprot_source": src,
-        "retired_reason": reason,
     }
 
 
@@ -201,27 +200,38 @@ def test_the_profile_search_is_seths_three_iteration_search(tmp_path):
 def test_shared_construct_issues_list_every_reviewed_test_chain():
     rng = random.Random(5)
     shared = _rand(40, rng)
-    t1, r1 = shared + _rand(10, rng), "MHHHHHH" + shared
+    t1, r1 = shared + _rand(60, rng), "MHHHHHH" + shared
     t2, r2 = _rand(60, rng), _rand(60, rng)
+    m1 = [False] * 30 + [True] * 70  # 10 of 70 scored residues in the run
     rows = [
-        _row("1_1_1_1", "test_retired", t1, reason="shared_construct"),
+        _row("1_1_1_1", "test_trizod", t1, mask=m1),
         _row("2_1_1_1", "train", r1),
         _row("3_1_1_1", "test_trizod", t2),
         _row("4_1_1_1", "train", r2),
     ]
     review = [
-        sc.review_pair("1_1_1_1", t1, [True] * 50, "2_1_1_1", r1, "identical_run").row(),
+        sc.review_pair("1_1_1_1", t1, m1, "2_1_1_1", r1, "identical_run").row(),
         sc.review_pair("3_1_1_1", t2, [True] * 60, "4_1_1_1", r2,
                        "tag_stripped_homology").row(),
     ]  # fmt: skip
     got = rs.shared_construct_issues(review, rows)
     assert [(c, i) for c, i, _ in got["rows"]] == [
-        ("1_1_1_1", "shared_construct_retired"),
+        ("1_1_1_1", "shared_construct_kept"),
         ("3_1_1_1", "shared_construct_kept"),
     ]
-    assert "retired 1 (1_1_1_1), kept 1" in got["text"]
-    rows[0]["split"] = "test_trizod"  # the release did not apply the retirement
-    with pytest.raises(SystemExit, match="does not match the release"):
+    assert "none meets the criterion" in got["text"]
+    assert "retire" not in got["text"]
+
+
+def test_a_test_chain_meeting_the_shared_construct_criterion_is_an_error():
+    rng = random.Random(5)
+    shared = _rand(40, rng)
+    t1, r1 = shared + _rand(10, rng), "MHHHHHH" + shared
+    rows = [_row("1_1_1_1", "test_trizod", t1), _row("2_1_1_1", "train", r1)]
+    review = [
+        sc.review_pair("1_1_1_1", t1, [True] * 50, "2_1_1_1", r1, "identical_run").row()
+    ]
+    with pytest.raises(SystemExit, match="needs a new version"):
         rs.shared_construct_issues(review, rows)
 
 

@@ -11,10 +11,7 @@ plus a handful of ordinal/categorical columns encodes every published view's
 membership:
 
   * ``split``       one of train / redundant / test_chezod117 / test_trizod /
-                    test_retired / excluded (test_retired: a pinned TriZOD
-                    test chain retired for the reason in ``retired_reason``
-                    (``release_info.RETIRED_REASONS``) -- not tested
-                    on, still a leakage target, so never train or redundant)
+                    excluded
   * ``train_tier``  strictest tier at which the chain is a training representative
   * ``pool_tier``   strictest tier whose redundancy-reduction pool contains the chain
 
@@ -126,7 +123,6 @@ from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
 from trizod.dataset.mmseqs import describe_rule
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
-from trizod.dataset.testset import RETIRED_FASTA
 from trizod.dataset.tiers import (
     LABEL_SOURCE_RULE,
     TIER_ORDER,
@@ -634,7 +630,7 @@ COLUMNS: list[Column] = [
     _composition("has_conformational_isomer", "bool", as_bool),
     _composition("is_bound", "bool", as_bool),
     # Strictest tier the test chain's sequence still satisfies. Only test_trizod
-    # and test_retired rows have one; null everywhere else.
+    # rows have one; null everywhere else.
     Column(
         "label_tier", "string", origin="testset", source="label_tier", convert=clean_str
     ),
@@ -692,11 +688,6 @@ COLUMNS: list[Column] = [
         )
         for name in co.CHEZOD_SETS
     ],
-    # Why a test_retired chain was retired (release_info.RETIRED_REASONS), from
-    # the retired FASTA header; null elsewhere.
-    Column(
-        "retired_reason", "string", origin="testset", source="reason", convert=clean_str
-    ),
     # --- appended 2026-11-17: the same-sequence link --------------------------
     # One ID per distinct sequence (sequence_group_id), shared by every chain of
     # the release whose sequence is identical, in every split, and the number of
@@ -855,8 +846,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "n_scored": _doc("Number of scored residues, `sum(mask)`"),
     "split": _doc(
-        "train / redundant / test_trizod / test_retired / test_chezod117 / "
-        "excluded (metadata `split_values`, `test_retired_semantics`)"
+        "train / redundant / test_trizod / test_chezod117 / excluded "
+        "(metadata `split_values`)"
     ),
     "train_tier": _doc(
         "Strictest tier at which the chain is a training representative. The "
@@ -991,9 +982,9 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "label_tier": _doc(
         "Strictest tier whose pool still contains the pinned test sequence: "
-        "strict for every test_trizod row; for a test_retired row any tier, "
-        "strict where it was retired for another reason than not_strict",
-        "null unless `split` is test_trizod or test_retired",
+        "strict for every test_trizod row (the test set is resolved against "
+        "the strict tier)",
+        "null unless `split` is test_trizod",
     ),
     "pressure_bar": _doc(
         "Sample pressure in bar from the shift list's sample condition list, "
@@ -1047,12 +1038,6 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         "`== False`",
     ),
     **_overlap_docs(),
-    "retired_reason": _doc(
-        "Why a pinned test chain was retired: "
-        + "; ".join(f"{k}: {v}" for k, v in ri.RETIRED_REASONS.items())
-        + " (metadata `test_retired_semantics`)",
-        "null unless `split == 'test_retired'`",
-    ),
     "sequence_group": _doc(
         f"Same-sequence link: `{SEQUENCE_GROUP_PREFIX}` + the first "
         f"{SEQUENCE_GROUP_HEX} hex characters of the SHA-256 of the upper-case "
@@ -1264,10 +1249,6 @@ def collect_columns(
     test_chezod = read_fasta_ids(in_bundle / "test" / "CheZOD117_test_set.fasta")
     trizod_test_attrs = read_fasta_attrs(in_bundle / "test" / "TriZOD_test_set.fasta")
     test_trizod = set(trizod_test_attrs)
-    # Retired TriZOD test chains (trizod.dataset.testset.RETIRED_FASTA): absent
-    # from a bundle staged before they existed, which then has none.
-    retired_fa = in_bundle / "test" / RETIRED_FASTA
-    retired_attrs = read_fasta_attrs(retired_fa) if retired_fa.exists() else {}
     if not any(a.get("label_tier") for a in trizod_test_attrs.values()):
         print(
             "  WARNING: no label_tier= on the TriZOD test FASTA headers "
@@ -1311,8 +1292,6 @@ def collect_columns(
             split = "test_chezod117"
         elif rid in test_trizod:
             split = "test_trizod"
-        elif rid in retired_attrs:
-            split = "test_retired"
         elif train_tier is not None:
             split = "train"
         elif pool_tier is not None:
@@ -1334,7 +1313,7 @@ def collect_columns(
         records = {
             "scores": rec,
             "composition": comp_row,
-            "testset": trizod_test_attrs.get(rid) or retired_attrs.get(rid),
+            "testset": trizod_test_attrs.get(rid),
         }
         ctx = {
             "id": rid,
@@ -1495,16 +1474,14 @@ def table_metadata(
     A missing snapshot, calibration or scoring commit is recorded as such, never
     left out silently.
     """
-    test_set = ri.testset_block(cols["split"], cols["retired_reason"])
-    reasons = sorted({r for r in cols["retired_reason"] if r})
+    test_set = ri.testset_block(cols["split"])
     metadata = {
         b"dataset": b"TriZOD",
         b"description": b"Per-residue protein-disorder labels from re-referenced BMRB NMR backbone chemical shifts. One row per scored chain; per-residue arrays aligned 1:1 to sequence.",
         b"tier_order_loose_to_strict": b"unfiltered,tolerant,moderate,strict",
-        b"split_values": b"train,redundant,test_chezod117,test_trizod,test_retired,excluded",
-        b"test_retired_semantics": ri.retired_semantics(reasons).encode(),
+        b"split_values": b"train,redundant,test_chezod117,test_trizod,excluded",
         b"mask_semantics": b"mask[i] is true iff residue i is scored, i.e. gscores[i] (and zscores[i]) is finite; they are NaN exactly where mask is false (999 in the UdonPred view and the deploy FASTA). A shift count k[i] > 0 does not imply a score: mask on mask, never on k",
-        b"null_semantics": b"null means unknown/not recorded, never a default: an absent composition record leaves every composition column null; train_tier is null unless split is train; pool_tier, cluster_repr and quality are null for a chain in no tier's pool; label_tier is null for every row that is neither test_trizod nor test_retired, retired_reason for every row but test_retired, and the <set>_overlap flags when the overlap was not computed. Per-row rules: the column dictionary",
+        b"null_semantics": b"null means unknown/not recorded, never a default: an absent composition record leaves every composition column null; train_tier is null unless split is train; pool_tier, cluster_repr and quality are null for a chain in no tier's pool; label_tier is null for every row but test_trizod, and the <set>_overlap flags when the overlap was not computed. Per-row rules: the column dictionary",
         b"sequence_alphabet": b"sequence holds the 20 standard residues plus X (unknown or non-standard; also an internal non-letter of the deposited sequence), U (selenocysteine) and Z (Glx). A trailing non-letter of the deposited sequence (a translation-stop '*', a typed apostrophe) is no residue and is not part of the chain; the per-residue arrays are aligned 1:1 to sequence",
         b"chezod_overlap_semantics": (
             "chezod117_overlap / chezod1325_overlap / chezod1174_overlap: the "
@@ -1527,7 +1504,7 @@ def table_metadata(
         b"temperature_placeholder_semantics": b"true when the deposited temperature was exactly 273 K (the text '273' or '273.0', unit K or none) with no statement of 0 C in the entry's own text, and was read as not deposited: temperature then holds the 298 K default and the strict tier excludes the chain. "
         + _null_note(cols, "temperature_placeholder").encode(),
         b"high_pressure_semantics": b"pressure_bar >= 400 bar, the ceiling of the tolerant, moderate and strict tiers; null when pressure_bar is null: no pressure was recorded, or it was deposited without a unit or in an unknown one (a bare '1' is not read as 1 bar). An unrecorded pressure passes as ambient, so filter with high_pressure IS NOT TRUE, not == False",
-        b"label_tier_semantics": b"test_trizod and test_retired rows only: strictest tier whose pool still contains the pinned test sequence. strict for every test_trizod row; for a test_retired row any tier: strict where it was retired for another reason than not_strict (e.g. chezod117_overlap, within_test_duplicate), moderate or tolerant where it no longer meets strict",
+        b"label_tier_semantics": b"test_trizod rows only: strictest tier whose pool still contains the pinned test sequence; strict for every test_trizod row, as the test set is resolved against the strict tier",
         b"label_source": (
             LABEL_SOURCE_RULE + " (scores.json: the build-internal per-tier score "
             "file each row is read from; it is not shipped.)"
@@ -1632,10 +1609,6 @@ def build(
     sort_keys = ",".join(name for name, _ in SORT_KEYS)
     print(f"sorted by {sort_keys}; {n_groups} row groups of <= {row_group_size}")
     print("split counts:", dict(split_counts))
-    print(
-        "retired by reason:",
-        dict(Counter(r for r in cols["retired_reason"] if r is not None)),
-    )
     print("train_tier counts (strictest):", dict(tier_counts))
     print_sequence_groups(cols)
 

@@ -635,31 +635,20 @@ def test_deploy_fasta_default_work_dir_layout(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# retired TriZOD test chains (2026-11): in neither the train nor the test set
+# dataset release 0.4.1: train and test, nothing set aside
 # --------------------------------------------------------------------------- #
 
 
-def _retire(bundle, ids):
+def test_deploy_fasta_reads_no_file_beside_the_test_set(bundle, tmp_path):
+    # a stale retired-chain file of an old work dir names a training chain:
+    # it is ignored, the chain stays in the train set
     (bundle / "test" / "TriZOD_test_retired.fasta").write_text(
-        "".join(f">{cid} label_tier=tolerant reason=not_strict\n{SEQ}\n" for cid in ids)
+        f">{TOL_TRAIN} label_tier=tolerant reason=not_strict\n{SEQ}\n"
     )
-
-
-def test_deploy_fasta_leaves_out_retired_test_chains(bundle, tmp_path):
-    _retire(bundle, [EXCLUDED_TOL])
     out = _deploy(bundle, tmp_path, "tolerant", "deploy.fasta")
-    assert EXCLUDED_TOL not in _targets(out)
+    assert TOL_TRAIN in _targets(out)
     summary = json.loads(out.with_suffix(".summary.json").read_text())
-    assert summary["n_retired"] == 1
-
-
-@pytest.mark.parametrize("where", [TOL_TRAIN, TEST])
-def test_deploy_fasta_refuses_a_retired_chain_in_train_or_test(bundle, tmp_path, where):
-    # a retired chain must have been removed from training by the redundancy
-    # step and left out of the test FASTA by the test-set step
-    _retire(bundle, [where])
-    with pytest.raises(SystemExit, match="retired"):
-        _deploy(bundle, tmp_path, "tolerant", "deploy.fasta")
+    assert not any("retire" in key for key in summary)
 
 
 def test_label_source_tier_rule():

@@ -15,8 +15,8 @@ package``), the shift table and the BMRB snapshot, and writes into ``--out``::
                                     test_set_crosswalk.{tsv,json},
                                     test_set_overlap.tsv
     test/                           the bundle's test FASTAs (TriZOD-test,
-                                    retired chains, CheZOD117 and its original
-                                    sequences) and the test-set labels table
+                                    CheZOD117 and its original sequences) and
+                                    the test-set labels table
     test/TriZOD_test_set_components.tsv
                                     homology components of the test set under
                                     the leakage rule, the resampling unit
@@ -111,7 +111,6 @@ from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
 from trizod.dataset.mmseqs import describe_rule
-from trizod.dataset.testset import RETIRED_FASTA
 from trizod.dataset.tiers import TIER_ORDER
 from trizod.io.fasta import count_fasta, read_fasta
 
@@ -128,26 +127,26 @@ VALIDATION_DECISIONS = "VALIDATION_decisions.md"
 #: Crosswalk sets named so are test-set pins of the code repository, never
 #: published: ``crosswalk/`` lists them, the README's table does not.
 UNPUBLISHED_SET_PREFIX = "pin_"
-#: The v0.3.0 layout is the first 42 columns (offset names as renamed in 2026-08).
-N_COLUMNS_V030 = 42
-#: v0.3.0 (Zenodo, 2026-07-15) counts, for the CHANGELOG: scored records and
-#: training representatives per tier, test chains. From its Parquet.
-V030 = {
-    "rows": 16851,
-    "columns": 42,
+#: Counts of the previous published version (``release_info.PREVIOUS_VERSION``,
+#: v0.4.0, Zenodo, 2026-11-19), for the CHANGELOG: rows, columns, scored
+#: records and training representatives per tier, test chains. From its
+#: Parquet and MANIFEST.
+PREVIOUS = {
+    "rows": 17403,
+    "columns": 85,
     "tier_records": {
-        "unfiltered": 16851,
-        "tolerant": 15440,
-        "moderate": 10941,
-        "strict": 3271,
+        "unfiltered": 17403,
+        "tolerant": 15270,
+        "moderate": 10663,
+        "strict": 3929,
     },
     "train_reps": {
-        "unfiltered": 5900,
-        "tolerant": 5660,
-        "moderate": 4491,
-        "strict": 1381,
+        "unfiltered": 5207,
+        "tolerant": 4868,
+        "moderate": 3816,
+        "strict": 1599,
     },
-    "test_trizod": 365,
+    "test_trizod": 400,
     "test_chezod117": 115,
 }
 #: Release Parquet columns finalize reads.
@@ -168,7 +167,6 @@ _READ = (
     "temperature_placeholder",
     "high_pressure",
     "ionic_strength",
-    "retired_reason",
     "chezod1325_overlap",
     "chezod1174_overlap",
     "label_tier",
@@ -304,28 +302,12 @@ def summarise_rows(rows: list[dict], names: list[str]) -> dict:
             ),
             "temperature_placeholder": flagged("temperature_placeholder"),
         },
-        "retired_by_reason": dict(
-            sorted(
-                Counter(
-                    r.get("retired_reason") or "unknown"
-                    for r in rows
-                    if r["split"] == "test_retired"
-                ).items()
-            )
-        ),
         "test_clean_vs": {
             name: sum(1 for r in test if r.get(f"{name}_overlap") is False)
             for name in ("chezod1325", "chezod1174")
         },
-        "retired_strict": sum(
-            1
-            for r in rows
-            if r["split"] == "test_retired"
-            and (r.get("retired_reason") or "") != "not_strict"
-        ),
         "scored_residues": scored,
         "share_k_lt_10": k_low / scored if scored else None,
-        "new_columns": names[N_COLUMNS_V030:],
     }
 
 
@@ -531,7 +513,6 @@ def _split_table(split_counts: dict) -> str:
         "train",
         "redundant",
         "test_trizod",
-        "test_retired",
         "test_chezod117",
         "excluded",
     )
@@ -551,9 +532,9 @@ def _changelog_tier_table(bundle_manifest: dict, reps: dict) -> str:
     for t in TIER_ORDER:
         now = tiers.get(t, {}).get("scored_records")
         lines.append(
-            f"| {t} | {_fmt(V030['tier_records'][t])} "
+            f"| {t} | {_fmt(PREVIOUS['tier_records'][t])} "
             f"| {_fmt(now) if now is not None else '–'} "
-            f"| {_fmt(V030['train_reps'][t])} | {_fmt(reps[t])} |"
+            f"| {_fmt(PREVIOUS['train_reps'][t])} | {_fmt(reps[t])} |"
         )
     return "\n".join(lines)
 
@@ -593,8 +574,8 @@ def _crosswalk_table(payload: dict) -> str:
     (``crosswalk/`` lists every set)."""
     lines = [
         "| Set | Sequences | Still test | Training, tolerant or stricter "
-        "| Training, unfiltered only | Redundant | Retired | Excluded or absent |",
-        "|---|--:|--:|--:|--:|--:|--:|--:|",
+        "| Training, unfiltered only | Redundant | Excluded or absent |",
+        "|---|--:|--:|--:|--:|--:|--:|",
     ]
     for rec in payload["overlap"]:
         if rec["set"] == testset_crosswalk.FINAL_SET or rec["set"].startswith(
@@ -605,7 +586,6 @@ def _crosswalk_table(payload: dict) -> str:
             f"| `{rec['set']}` | {_fmt(rec['n_sequences'])} | {_fmt(rec['test'])} "
             f"| {_fmt(rec['in_tolerant_training'])} "
             f"| {_fmt(rec['train_unfiltered'])} | {_fmt(rec['redundant'])} "
-            f"| {_fmt(rec['retired'])} "
             f"| {_fmt(rec['excluded'] + rec['absent'])} |"
         )
     return "\n".join(lines)
@@ -713,15 +693,6 @@ def straddling_entries(path: Path) -> list[str]:
             for i in range(len(bounds) - 1)
             if bounds[i][1] == bounds[i + 1][0]
         }
-    )
-
-
-def _retired_explained(reasons: dict) -> str:
-    if not reasons:
-        return "No chain is retired."
-    return "; ".join(
-        f"`{r}` ({_fmt(n)}): {ri.describe_retired_reason(r)}"
-        for r, n in reasons.items()
     )
 
 
@@ -918,14 +889,16 @@ def residual_outputs(rows: list[dict], test_out: Path, constructs: dict) -> dict
         "shared_constructs": {
             "file": "test/shared_construct_review.tsv",
             "criterion": (
-                f"retire a test chain when, after tag stripping, an identical run "
-                f"of >= {sc.RUN_MIN} residues with a training chain covers >= "
-                f"{sc.COVERAGE_MIN * 100:g} % of its scored residues"
+                f"a test chain that, after tag stripping, shares an identical run "
+                f"of >= {sc.RUN_MIN} residues with a training chain over >= "
+                f"{sc.COVERAGE_MIN * 100:g} % of its scored residues is no valid "
+                "test chain: the release is refused (the test set needs a new "
+                "version)"
             ),
             **{
                 k: v
                 for k, v in constructs["summary"].items()
-                if k in ("pairs", "test_chains", "retired", "kept_test_chains")
+                if k in ("pairs", "test_chains", "failing")
             },
         },
     }
@@ -980,7 +953,6 @@ def doc_values(
     leakage = bundle_manifest.get("leakage", {})
     rule = leakage.get("rule")
     split = summary["split_counts"]
-    reasons = summary["retired_by_reason"]
     snap = snapshot or {}
     values = {
         "version": meta.get("dataset_version", "unknown"),
@@ -994,15 +966,9 @@ def doc_values(
         "bmrb_acknowledgement": ri.BMRB_ACKNOWLEDGEMENT,
         "test_set_name": ri.TEST_SET_NAME,
         "test_set_label": test_set.get(
-            "label",
-            ri.testset_label(split.get("test_trizod", 0), split.get("test_retired", 0)),
+            "label", ri.testset_label(split.get("test_trizod", 0))
         ),
         "n_test": _fmt(split.get("test_trizod", 0)),
-        "n_retired": _fmt(split.get("test_retired", 0)),
-        "retired_by_reason": ", ".join(
-            f"{_fmt(n)} {reason}" for reason, n in reasons.items()
-        )
-        or "none",
         "n_chezod117": _fmt(split.get("test_chezod117", 0)),
         "n_test_clean_chezod1325": _fmt(summary["test_clean_vs"]["chezod1325"]),
         "n_test_clean_chezod1174": _fmt(summary["test_clean_vs"]["chezod1174"]),
@@ -1014,10 +980,8 @@ def doc_values(
         ),
         "n_rows": _fmt(summary["rows"]),
         "n_columns": _fmt(summary["columns"]),
-        "n_columns_previous": _fmt(V030["columns"]),
-        "n_test_previous": _fmt(V030["test_trizod"]),
-        "n_new_columns": _fmt(len(summary["new_columns"])),
-        "new_columns": ", ".join(f"`{c}`" for c in summary["new_columns"]),
+        "n_columns_previous": _fmt(PREVIOUS["columns"]),
+        "n_test_previous": _fmt(PREVIOUS["test_trizod"]),
         "n_shifts": _fmt(shifts["n_rows"]),
         "n_shift_chains": _fmt(shifts["n_chains"]),
         "n_train_tolerant": _fmt(summary["train_reps"]["tolerant"]),
@@ -1049,7 +1013,6 @@ def doc_values(
         "scoring_commit": (scoring.get("commit") or "not recorded")
         + ("-dirty" if scoring.get("dirty") else ""),
         "scoring_pipeline_version": scoring.get("pipeline_version") or "not recorded",
-        "retired_reasons_explained": _retired_explained(reasons),
         "row_group_note": (
             f"one row group, or two for the {_fmt(len(straddling))} entries whose "
             f"rows cross a group boundary ({', '.join(straddling)})"
@@ -1062,14 +1025,6 @@ def doc_values(
             "records |"
             if validation
             else ""
-        ),
-        "n_retired_strict": _fmt(summary.get("retired_strict", 0)),
-        "threshold_fit_retired": (
-            "The threshold calibration holds out the test chains (`test_trizod`, "
-            f"`test_chezod117`); the {_fmt(summary.get('retired_strict', 0))} "
-            "retired test chains still in the strict tier (retired for a reason "
-            "other than `not_strict`) are fit chains like any other strict "
-            "chain, which leaves the test set untouched"
         ),
         "snapshot_name": snap.get("name", "not recorded"),
         "snapshot_n_entries": (
@@ -1114,7 +1069,6 @@ def check_test_fastas(test_dir: Path, rows: list[dict]) -> None:
         by_split.setdefault(r["split"], set()).add(r["id"])
     for fasta, split in (
         ("TriZOD_test_set.fasta", "test_trizod"),
-        (RETIRED_FASTA, "test_retired"),
         ("CheZOD117_test_set.fasta", "test_chezod117"),
     ):
         path = test_dir / fasta
@@ -1599,7 +1553,6 @@ def assemble(
             "tier_scored_records": {
                 t: tiers.get(t, {}).get("scored_records") for t in TIER_ORDER
             },
-            "retired_by_reason": summary["retired_by_reason"],
         },
         "known_issues": issues_summary,
         "validation": validation_entry,

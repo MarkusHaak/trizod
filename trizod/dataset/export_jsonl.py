@@ -52,10 +52,7 @@ Membership (by the Parquet's ``split`` / ``train_tier`` / ``cluster_repr``):
   50 %/80 % clusters; every representative heads its own, so that was a random
   10 % of representatives, 235 of 488 tolerant valid chains with a training
   homolog at the rule.)
-* test -- ``split == "test_trizod"`` only. ``test_retired`` (pinned test chains
-  retired because they no longer meet strict, overlap CheZOD117 or duplicate
-  another test chain; column ``retired_reason``) is neither test nor training
-  and is never exported.
+* test -- ``split == "test_trizod"``, the TriZOD test set.
 * chezod117 -- ``split == "test_chezod117"``; ``y`` is TriZOD G for those
   chains, not CheZOD Z.
 
@@ -107,7 +104,6 @@ VALID_RULE = "either"
 TRAIN_SPLIT = "train"
 TEST_SPLIT = "test_trizod"
 CHEZOD_SPLIT = "test_chezod117"
-RETIRED_SPLIT = "test_retired"
 CHEZOD_FOLDER = "chezod117"
 SPLIT_FILES = ("train", "valid", "test")
 
@@ -447,7 +443,6 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
     """
     out = Path(out)
     by_id = {r["id"]: r for r in rows}
-    retired = {r["id"] for r in rows if r["split"] == RETIRED_SPLIT}
     want_test = {r["id"] for r in rows if r["split"] == TEST_SPLIT}
     problems: list[str] = []
     for folder, splits in views.items():
@@ -486,8 +481,6 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
                         )
             if len(ids) != len(set(ids)):
                 problems.append(f"{rel}: duplicate ids")
-            if retired & set(ids):
-                problems.append(f"{rel}: {len(retired & set(ids))} test_retired ids")
             seen[split] = set(ids)
         # membership re-derived from the Parquet columns
         if folder == CHEZOD_FOLDER:
@@ -552,15 +545,6 @@ UDONPRED_SCHEMA_SOURCES = {
 
 def _source_metadata(meta: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in meta.items() if _META_KEYS.search(k)}
-
-
-def _leakage_retired(views, rows) -> dict[str, int]:
-    retired = [r for r in rows if r["split"] == RETIRED_SPLIT]
-    return {
-        f: _exact_shared(s["train"] + s["valid"], retired)
-        for f, s in views.items()
-        if f != CHEZOD_FOLDER
-    }
 
 
 def _meta_json(meta: dict[str, str], key: str) -> dict | None:
@@ -668,12 +652,9 @@ def build_summary(
         "valid_rule": mm.describe_rule(VALID_RULE),
         "components": comp_stats,
         "valid_components": comp_drawn,
-        "test_definition": f"split == {TEST_SPLIT} only; {RETIRED_SPLIT} is never exported",
+        "test_definition": f"split == {TEST_SPLIT}",
         "split_counts": split_counts,
-        "not_exported": {
-            s: split_counts.get(s, 0) for s in ("redundant", RETIRED_SPLIT, "excluded")
-        },
-        "train_equal_to_retired_sequences": _leakage_retired(views, rows),
+        "not_exported": {s: split_counts.get(s, 0) for s in ("redundant", "excluded")},
         "files": files,
         "valid_ids": {
             f: [r["id"] for r in s["valid"]] for f, s in views.items() if "valid" in s
@@ -766,12 +747,7 @@ def render_readme(summary: dict) -> str:
         "sides; `export_summary.json` lists the valid components and their "
         "members.",
         f"- **test**: the final TriZOD test set, {test_name}, "
-        '`split == "test_trizod"`, identical in every tier folder. '
-        "Retired test chains "
-        "(`test_retired`: pinned test chains that no longer meet strict, "
-        "overlap CheZOD117, duplicate another test chain or share a construct "
-        "with training; see `retired_reason`) are neither test nor training and "
-        "appear in no file.",
+        '`split == "test_trizod"`, identical in every tier folder.',
         "",
         "## Labels and cuts",
         "",

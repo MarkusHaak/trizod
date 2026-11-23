@@ -59,7 +59,7 @@ def _no_homology_search(request, monkeypatch):
 @pytest.fixture
 def rows():
     """A miniature release: 40 training reps over four tiers, their redundant
-    members, TriZOD test, retired test, CheZOD117 and excluded chains."""
+    members, TriZOD test, CheZOD117 and excluded chains."""
     out = []
     tiers = ["unfiltered", "tolerant", "moderate", "strict"]
     for i in range(40):
@@ -72,8 +72,8 @@ def rows():
             )
     out.append(_row("9001_1_1_1", "test_trizod", seq="GSHMLE"))
     out.append(_row("9002_1_1_1", "test_trizod", seq="GSHMLEKK"))
-    out.append(_row("9003_1_1_1", "test_retired", seq="PPPPGG"))
-    out.append(_row("9004_1_1_1", "test_retired", seq="PPPPGA"))
+    out.append(_row("9003_1_1_1", "excluded", seq="PPPPGG"))
+    out.append(_row("9004_1_1_1", "excluded", seq="PPPPGA"))
     out.append(_row("8001_1_1_1", "test_chezod117", seq="AAAAKK"))
     out.append(_row("7001_1_1_1", "excluded", seq="WWWWW"))
     return out
@@ -196,13 +196,13 @@ def test_valid_fraction_counts_clusters(rows):
     assert len({ex.cluster_key(r) for r in v["valid"]}) == round(0.10 * n_clusters)
 
 
-def test_test_is_test_trizod_only_never_retired(rows):
+def test_test_is_test_trizod_only(rows):
     views = ex.build_views(rows, seed=0)
-    retired = {r["id"] for r in rows if r["split"] == "test_retired"}
-    assert retired
+    excluded = {r["id"] for r in rows if r["split"] == "excluded"}
+    assert excluded
     for folder, splits in views.items():
         for split, recs in splits.items():
-            assert retired.isdisjoint(r["id"] for r in recs), (folder, split)
+            assert excluded.isdisjoint(r["id"] for r in recs), (folder, split)
         if folder.startswith("trizod_"):
             assert {r["id"] for r in splits["test"]} == {"9001_1_1_1", "9002_1_1_1"}
 
@@ -336,7 +336,9 @@ def test_export_end_to_end_from_parquet(rows, tmp_path):
     assert summary["source"]["sha256"] == hashlib.sha256(src.read_bytes()).hexdigest()
     assert summary["source"]["metadata"]["dataset_version"] == "test-0.0.0"
     assert summary["f29_problems"] == []
-    assert summary["split_counts"]["test_retired"] == 2
+    assert summary["split_counts"]["excluded"] == 3
+    assert summary["not_exported"] == {"redundant": 10, "excluded": 3}
+    assert not any("retire" in key for key in summary)
     assert summary["files"]["trizod_tolerant/test.jsonl"]["n_records"] == 2
     for rel, st in summary["files"].items():
         assert st["sha256"] == hashlib.sha256((out / rel).read_bytes()).hexdigest()

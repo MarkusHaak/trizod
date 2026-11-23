@@ -22,7 +22,7 @@ The main pipeline (`trizod/trizod.py`) orchestrates these modules. See [docs/pip
 
 ## Datasets
 
-The current re-referenced dataset is v0.4.0, published on Zenodo under the concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963), which always resolves to the latest version (v0.3.0: [10.5281/zenodo.21381698](https://doi.org/10.5281/zenodo.21381698); v0.2.0: [10.5281/zenodo.21309964](https://doi.org/10.5281/zenodo.21309964)). The dataset before the Zenodo releases is at [10.6084/m9.figshare.25792035](https://www.doi.org/10.6084/m9.figshare.25792035). What changed in each version, and the known issues, are in the deposit's `CHANGELOG.md` (rendered from [docs/dataset/CHANGELOG.md](docs/dataset/CHANGELOG.md)) and `known_issues.tsv`.
+The current re-referenced dataset is v0.4.1, published on Zenodo under the concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963), which always resolves to the latest version (v0.4.0: [10.5281/zenodo.24346183](https://doi.org/10.5281/zenodo.24346183); v0.3.0: [10.5281/zenodo.21381698](https://doi.org/10.5281/zenodo.21381698); v0.2.0: [10.5281/zenodo.21309964](https://doi.org/10.5281/zenodo.21309964)). The dataset before the Zenodo releases is at [10.6084/m9.figshare.25792035](https://www.doi.org/10.6084/m9.figshare.25792035). What changed in each version, and the known issues, are in the deposit's `CHANGELOG.md` (rendered from [docs/dataset/CHANGELOG.md](docs/dataset/CHANGELOG.md)) and `known_issues.tsv`.
 
 Four nested datasets of increasing filter stringency are provided: unfiltered, tolerant, moderate, and strict. See [docs/filtering.md](docs/filtering.md) for the complete filter reference and default values.
 
@@ -30,7 +30,7 @@ Four nested datasets of increasing filter stringency are provided: unfiltered, t
 
 The finalized 2026-05 pipeline emits per-entry re-referenced NMR-STAR (`.str`) files when run with `--emit-str <dir>`. Each emitted file contains the backbone shifts after LACS pre-correction plus an auxiliary saveframe recording the LACS offsets, POTENCI residual offsets, the re-referencing mode, and the pipeline version. See [docs/archive/260505/str-emission.md](docs/archive/260505/str-emission.md) for the file layout.
 
-The full re-referenced TriZOD dataset is published on Zenodo (concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963); current version v0.4.0), distributed as a single Parquet file with its chemical-shift table and views; `trizod dataset finalize` assembles the deposit ([docs/dataset/dataset-construction.md](docs/dataset/dataset-construction.md)). The repository ships [`.zenodo.json`](.zenodo.json) and [`CITATION.cff`](CITATION.cff) describing the deposit.
+The full re-referenced TriZOD dataset is published on Zenodo (concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963); current version v0.4.1), distributed as a single Parquet file with its chemical-shift table and views; `trizod dataset finalize` assembles the deposit ([docs/dataset/dataset-construction.md](docs/dataset/dataset-construction.md)). The repository ships [`.zenodo.json`](.zenodo.json) and [`CITATION.cff`](CITATION.cff) describing the deposit.
 
 Local release artefacts (uncommitted, gitignored) live under `data/interim/scored/<tier>/`.
 

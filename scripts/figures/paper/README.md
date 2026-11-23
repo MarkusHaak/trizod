@@ -105,8 +105,7 @@ convention "disordered at G >= cut". `style_paper` re-exports them for the gener
 `make_numbers.py` and `threshold_numbers.py` import them, and `threshold_numbers.py` and
 `supp_s20_threshold.py` stop when the calibration framework was run with other values. A
 recalibration changes the one line there. The same module names the release's split values:
-`test_retired` (from the 2026-11-17 build on, a pinned TriZOD test chain that left the
-strict tier) is in `HELD_OUT_SPLITS`, never training and never tested on. Releases from the
+`TEST_SPLITS` (`test_trizod`, `test_chezod117`) are never training. Releases from the
 2026-11-17 build on also carry `membrane_mimetic_sample`, `temperature_placeholder` and
 `high_pressure`; `style_paper.load_main` adds them as all-null to an older release, and
 `style_paper.membrane_sample` is the one "membrane-mimetic sample" rule (`membrane_mimetic`

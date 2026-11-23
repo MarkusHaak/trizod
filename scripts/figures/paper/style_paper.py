@@ -153,14 +153,8 @@ RANK = {t: i for i, t in enumerate(TIERS)}
 # The G-score cuts are set in paper_config (one place for figures and numbers); disordered at
 # G >= cut. G_ORD: ordered below; G_DIS: the binary cut; G_CONF: confidently disordered.
 G_ORD, G_DIS, G_CONF = pc.G_ORD, pc.G_DIS, pc.G_CONF
-# split values of the release Parquet; RETIRED_SPLIT chains are neither test nor training
-TEST_SPLITS, RETIRED_SPLIT, HELD_OUT_SPLITS = (
-    pc.TEST_SPLITS,
-    pc.RETIRED_SPLIT,
-    pc.HELD_OUT_SPLITS,
-)
-# the retired chains' bundle file, BUNDLE / "test" / RETIRED_FASTA (2026-11-17 build on)
-RETIRED_FASTA = pc.RETIRED_FASTA
+# split values of the release Parquet: the two test sets, never training
+TEST_SPLITS = pc.TEST_SPLITS
 BACKBONE_ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
 
 # "Perturbed" / "other sample" (Fig. 3a, Supplementary Fig. S8 and every analysis that sets

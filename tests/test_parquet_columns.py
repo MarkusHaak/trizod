@@ -567,10 +567,11 @@ def test_label_tier_comes_from_the_test_fasta_header(tmp_path):
     assert _one(cols, "label_tier", 1) is None
 
 
-def test_retired_test_chains_get_their_own_split(tmp_path):
-    """A pinned test chain that left strict is retired: not a test chain, not
-    a training chain either (it stays a leakage target), and it keeps the
-    label_tier that explains why."""
+def test_a_stray_test_fasta_beside_the_test_set_makes_no_split(tmp_path):
+    """Dataset release 0.4.1: no chain is set aside. Only the TriZOD test FASTA
+    and CheZOD117 make test rows; any other FASTA under test/ (such as the
+    retired-chain file of a v0.4.0 bundle) is not read, and a chain in no
+    pool is excluded like any other."""
     bundle = _write_bundle(
         tmp_path / "bundle",
         records=[
@@ -585,15 +586,21 @@ def test_retired_test_chains_get_their_own_split(tmp_path):
         "AAAA\n"
     )
     cols = builder.collect_columns(bundle, None)
-    assert cols["split"] == ["test_trizod", "test_retired", "excluded"]
-    assert cols["label_tier"] == ["strict", "moderate", None]
+    assert cols["split"] == ["test_trizod", "excluded", "excluded"]
+    assert cols["label_tier"] == ["strict", None, None]
+    assert "retired_reason" not in cols
 
 
-def test_retired_split_is_declared_in_the_file(sorted_parquet):
+def test_the_split_values_are_declared_in_the_file(sorted_parquet):
     pq = pytest.importorskip("pyarrow.parquet")
     metadata = pq.read_schema(sorted_parquet).metadata
-    assert b"test_retired" in metadata[b"split_values"]
-    assert b"test_retired" in metadata[b"label_tier_semantics"]
+    assert metadata[b"split_values"] == (
+        b"train,redundant,test_chezod117,test_trizod,excluded"
+    )
+    assert b"test_trizod" in metadata[b"label_tier_semantics"]
+    assert b"test_retired" not in metadata[b"label_tier_semantics"]
+    assert b"test_retired_semantics" not in metadata
+    assert "retired_reason" not in pq.read_schema(sorted_parquet).names
 
 
 def test_label_tier_null_when_the_bundle_predates_the_header(tmp_path):
@@ -1022,13 +1029,12 @@ def test_external_sources_are_recorded_in_the_file(xref_bundle, external, tmp_pa
     assert b"snapshot only" in pq.read_schema(out).metadata[b"xref_sources"]
 
 
-# ----------------- CheZOD overlap flags and retire reasons (audit E23/E24)
+# ----------------- CheZOD overlap flags (audit E23/E24)
 
 AUDIT_COLUMNS = [
     ("chezod117_overlap", "bool"),
     ("chezod1325_overlap", "bool"),
     ("chezod1174_overlap", "bool"),
-    ("retired_reason", "string"),
 ]
 
 
@@ -1036,7 +1042,7 @@ def test_the_audit_columns_follow_the_tier_rule_flags():
     names = [c.name for c in builder.COLUMNS]
     start = names.index("chezod117_overlap")
     assert start == names.index("high_pressure") + 1
-    block = [(c.name, c.arrow) for c in builder.COLUMNS[start : start + 4]]
+    block = [(c.name, c.arrow) for c in builder.COLUMNS[start : start + 3]]
     assert block == AUDIT_COLUMNS
 
 
@@ -1063,36 +1069,16 @@ def test_chezod_overlap_flags_are_null_when_not_computed(tmp_path):
         assert cols[name] == [None], name
 
 
-def test_retired_reason_is_read_from_the_retired_header(tmp_path):
-    bundle = _write_bundle(
-        tmp_path / "bundle",
-        records=[
-            _record("12345", "12345_1_1_1"),
-            _record("19481", "19481_1_1_1"),
-            _record("99999", "99999_1_1_1"),
-        ],
-        test_trizod_header=">12345_1_1_1 label_tier=strict pinned_id=12345_1_1_1",
-    )
-    (bundle / "test" / "TriZOD_test_retired.fasta").write_text(
-        ">19481_1_1_1 label_tier=strict pinned_id=19481_1_1_1 "
-        "reason=chezod117_overlap\nAAAA\n"
-    )
-    cols = builder.collect_columns(bundle, None)
-    assert cols["split"] == ["test_trizod", "test_retired", "excluded"]
-    assert cols["retired_reason"] == [None, "chezod117_overlap", None]
-    assert cols["label_tier"] == ["strict", "strict", None]
-
-
-def test_the_overlap_and_retire_semantics_are_declared_in_the_file(sorted_parquet):
+def test_the_overlap_semantics_are_declared_in_the_file(sorted_parquet):
     pq = pytest.importorskip("pyarrow.parquet")
     metadata = pq.read_schema(sorted_parquet).metadata
     text = metadata[b"chezod_overlap_semantics"].decode()
     for word in ("CheZOD117", "CheZOD1325", "CheZOD1174", "80 %", "either"):
         assert word in text, word
-    retired = metadata[b"test_retired_semantics"].decode()
-    for reason in ("not_strict", "chezod117_overlap", "within_test_duplicate"):
-        assert reason in retired, reason
-    assert b"test_retired" in metadata[b"null_semantics"]
+    assert (
+        b"label_tier is null for every row but test_trizod"
+        in (metadata[b"null_semantics"])
+    )
     assert b"20 standard" in metadata[b"sequence_alphabet"]
 
 
@@ -1119,11 +1105,11 @@ def _seq_record(entry_id, chain_id, seq):
     )
 
 
-def test_the_sequence_group_columns_are_appended_after_retired_reason():
+def test_the_sequence_group_columns_are_appended_after_the_overlap_flags():
     tail = [(c.name, c.arrow) for c in builder.COLUMNS[-len(SEQUENCE_GROUP_COLUMNS) :]]
     assert tail == SEQUENCE_GROUP_COLUMNS
     names = [c.name for c in builder.COLUMNS]
-    assert names.index("sequence_group") == names.index("retired_reason") + 1
+    assert names.index("sequence_group") == names.index("chezod1174_overlap") + 1
 
 
 def test_the_sequence_group_id_is_a_function_of_the_sequence_alone():

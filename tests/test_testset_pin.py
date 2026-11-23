@@ -21,7 +21,7 @@ def test_pinned_testset_path_and_file_present():
     # Count must match the committed provenance (FASTA + provenance are written
     # together by _write_pin), so an intentional redraw can't leave this stale.
     prov = json.loads(paths.pinned_testset.with_suffix(".provenance.json").read_text())
-    assert count_fasta(paths.pinned_testset) == prov["count"]  # currently 365
+    assert count_fasta(paths.pinned_testset) == prov["count"] == 400
 
 
 def test_pinned_exact_match():
@@ -175,9 +175,10 @@ def test_the_test_set_is_resolved_against_strict():
 
 
 def test_resolve_against_strict_drops_chain_that_left_strict():
-    # 200 left strict after a rule change but is still tolerant: it is no longer
-    # a test chain, and the pin is trimmed after the rebuild. A looser pool
-    # would keep it, labelled non-strict -- that is what label_tier is for.
+    # 200 left strict after a rule change but is still tolerant: the strict
+    # resolution lists it as dropped (the test-set step refuses that: a new
+    # test-set version). A looser pool would keep it, labelled non-strict --
+    # that is what label_tier is for.
     strict = {"100_1_1_1": "AAAA"}
     tolerant = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
     pinned = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
@@ -226,83 +227,17 @@ def _three_tier_pin(tmp_path):
 
 
 @requires_mmseqs
-def test_main_resolves_against_strict_and_retires_the_rest(tmp_path, capsys):
-    # 200 (tolerant only) and 300 (moderate) left strict: they are no longer
-    # test chains, but they are RETIRED, not forgotten -- written to their own
-    # FASTA so the redundancy step keeps them (and their homologues) out of
-    # training exactly as if they were still test chains.
+def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
+    # 200 (tolerant only) and 300 (moderate) left strict: the test set never
+    # shrinks silently, so the step stops and asks for a new test-set version
+    # instead of setting them aside.
     root, wd = _three_tier_pin(tmp_path)
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
-
-    out_dir = wd / "testset"
-    assert read_fasta(out_dir / "TriZOD_test_set.fasta") == {"100_1_1_1": "AAAA"}
-    assert read_fasta(out_dir / testset.RETIRED_FASTA) == {
-        "200_1_1_1": "CCCC",
-        "300_1_1_1": "GGGG",
-    }
-    headers = [
-        ln.strip() for ln in (out_dir / testset.RETIRED_FASTA).open() if ln[0] == ">"
-    ]
-    assert headers == [
-        ">200_1_1_1 label_tier=tolerant pinned_id=200_1_1_1 reason=not_strict",
-        ">300_1_1_1 label_tier=moderate pinned_id=300_1_1_1 reason=not_strict",
-    ]
-    summary = json.loads((out_dir / "build_test_set_summary.json").read_text())
-    assert summary["resolve_tier"] == "strict"
-    assert summary["retire_tier"] == "tolerant"
-    assert summary["retired"] == ["200_1_1_1", "300_1_1_1"]
-    assert summary["dropped"] == []
-    assert summary["label_tier_counts"] == {"strict": 1}
-    assert "retired" in capsys.readouterr().out
-
-
-@requires_mmseqs
-def test_retired_chains_are_listed_in_the_labels_table(tmp_path):
-    root, wd = _three_tier_pin(tmp_path)
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
-    rows = [
-        ln.rstrip("\n").split("\t")
-        for ln in (wd / "testset" / "TriZOD_test_set_labels.tsv").open()
-    ]
-    assert rows[0][-2:] == ["status", "reason"]
-    status = {r[0]: (r[3], r[5]) for r in rows[1:]}
-    assert status == {
-        "100_1_1_1": ("strict", "test"),
-        "200_1_1_1": ("tolerant", "retired"),
-        "300_1_1_1": ("moderate", "retired"),
-    }
-
-
-@requires_mmseqs
-def test_a_pinned_sequence_in_no_pool_is_dropped_not_retired(tmp_path):
-    # e.g. a withdrawn entry with no live twin: nothing to keep out of training
-    pool = {"100_1_1_1": "AAAA"}
-    root, wd = _setup_root_and_wd(
-        tmp_path,
-        pin_records={"100_1_1_1": "AAAA", "999_1_1_1": "WWWW"},
-        tier_records={"strict": pool, "tolerant": pool},
-    )
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
-    summary = json.loads((wd / "testset" / "build_test_set_summary.json").read_text())
-    assert summary["dropped"] == ["999_1_1_1"]
-    assert summary["retired"] == []
-    assert read_fasta(wd / "testset" / testset.RETIRED_FASTA) == {}
-
-
-def test_a_redraw_removes_a_stale_retired_file(tmp_path, monkeypatch):
-    root, wd = _setup_root_and_wd(
-        tmp_path,
-        pin_records={"100_1_1_1": "AAAA"},
-        tier_records={"strict": {"100_1_1_1": "AAAA"}},
-    )
-    monkeypatch.setattr(testset, "_redraw", lambda paths, out: {"7_1_1_1": "TTTT"})
-    stale = wd / "testset"
-    stale.mkdir(parents=True)
-    (stale / testset.RETIRED_FASTA).write_text(">1_1_1_1\nAA\n")
-    testset.main(
-        ["--work-dir", str(wd), "--root", str(root), "--redraw", "--confirm-redraw"]
-    )
-    assert not (stale / testset.RETIRED_FASTA).exists()
+    with pytest.raises(SystemExit) as err:
+        testset.main(["--work-dir", str(wd), "--root", str(root)])
+    msg = str(err.value)
+    assert "200_1_1_1" in msg and "300_1_1_1" in msg
+    assert "100_1_1_1" not in msg
+    assert not (wd / "testset" / "TriZOD_test_set.fasta").exists()
 
 
 @requires_mmseqs
@@ -332,15 +267,7 @@ def test_main_with_a_looser_resolve_tier_writes_labels(tmp_path):
         ln.rstrip("\n").split("\t")
         for ln in (out_dir / "TriZOD_test_set_labels.tsv").open()
     ]
-    assert rows[0] == [
-        "test_id",
-        "pinned_id",
-        "substituted",
-        "label_tier",
-        "length",
-        "status",
-        "reason",
-    ]
+    assert rows[0] == ["test_id", "pinned_id", "substituted", "label_tier", "length"]
     labels = {r[0]: r[3] for r in rows[1:]}
     assert labels == {
         "100_1_1_1": "strict",
@@ -407,7 +334,7 @@ def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
     assert not (stale / "TriZOD_test_set_labels.tsv").exists()
 
 
-def test_every_pinned_sequence_is_a_test_or_a_retired_chain():
+def test_every_pinned_sequence_resolves_against_strict():
     """Guard the pin on whatever pools are actually on disk.
 
     The ``data/interim/build`` artefacts can be stale relative to
@@ -423,15 +350,10 @@ def test_every_pinned_sequence_is_a_test_or_a_retired_chain():
     recs, info = resolve_pinned_testset(
         pinned, tier_pools["strict"], tier_pools=tier_pools
     )
-    retired, rinfo = testset.retire_dropped(pinned, info["dropped"], tier_pools)
-    # The invariant, not the count: every pinned sequence is either a test
-    # chain (strict) or a retired one (still a leakage target). A rule change
-    # moving test chains out of strict is expected and handled by retiring
-    # them; a sequence in no pool at all means the pool moved under the pin.
-    assert rinfo["dropped"] == [], (
-        f"pinned sequences in neither the strict nor the tolerant pool: {rinfo}"
-    )
-    assert len(recs) + len(retired) == len(pinned)
+    # Every pinned sequence is a test chain; one outside strict means the test
+    # set needs a new version (the test-set step refuses it).
+    assert testset.unresolved_problems(info, pinned) == []
+    assert len(recs) == len(pinned)
 
 
 def test_write_pin_writes_fasta_and_provenance(tmp_path):
@@ -442,3 +364,24 @@ def test_write_pin_writes_fasta_and_provenance(tmp_path):
     assert prov["count"] == 2
     assert prov["mode"] == "redraw"
     assert prov["seed"] == testset.SEED
+
+
+def test_the_pin_is_exactly_the_v040_test_set():
+    """TriZOD-test v1.0 is exactly the 400 chains that form ``test_trizod`` in
+    the published v0.4.0 Parquet (dataset release 0.4.1), matched by
+    sequence; skipped where the v0.4.0 deposit is not on disk."""
+    from trizod import paths as tpaths
+
+    parquet = (
+        tpaths.layout(tpaths.data_root()).release
+        / "trizod-dataset-v0.4.0"
+        / "trizod_dataset.parquet"
+    )
+    if not parquet.exists():
+        pytest.skip(f"no v0.4.0 deposit at {parquet}")
+    pq = pytest.importorskip("pyarrow.parquet")
+    rows = pq.read_table(parquet, columns=["split", "sequence"]).to_pylist()
+    v040_test = {r["sequence"] for r in rows if r["split"] == "test_trizod"}
+    pinned = read_fasta(resolve_paths().pinned_testset)
+    assert len(v040_test) == 400
+    assert set(pinned.values()) == v040_test

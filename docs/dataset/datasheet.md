@@ -40,8 +40,8 @@ repository):
 {{split_table}}
 
 **Test sets.** {{test_set_label}} (`split == "test_trizod"`), drawn from the
-strict tier with a fixed seed and pinned; retired chains ({{retired_by_reason}})
-stay leakage targets and are not tested on. CheZOD117 ({{n_chezod117}}
+strict tier with a fixed seed and pinned: a fixed list of chains, and with
+CheZOD117 the only leakage targets. CheZOD117 ({{n_chezod117}}
 BMRB-mapped chains of the 117) is the external benchmark. CheZOD117 chains are
 not filtered on sample conditions (known issues). The test chains are not
 independent: {{test_components}}; these components are the resampling unit.
@@ -108,7 +108,7 @@ posterior of disorder reaches 0.10, 0.50 or 0.90 on {{calibration_set}}, where
 {{calibration_table}}
 
 Threshold framework commit `{{framework_commit}}`, results.json SHA-256
-`{{results_sha256}}`. {{threshold_fit_retired}}. Because a fixed cut is a fixed likelihood ratio, the
+`{{results_sha256}}`. Because a fixed cut is a fixed likelihood ratio, the
 posterior at a cut depends on the prevalence of the set it is applied to: see
 the per-split π and posteriors in the class-balance table.
 
@@ -198,7 +198,10 @@ the Parquet's columns, the splits, and sections 3–8 of this datasheet). Scored
 
 ## 8. Maintenance
 
-The test set may only shrink: a chain that no longer qualifies is retired and
-stays a leakage target. A recalibration of the cuts changes the metadata and
-the documentation, not the labels. Every version is a separate Zenodo record
-with its own DOI and a `CHANGELOG.md` entry; issues go to {{repository}}.
+The test set is a fixed list of chains: a chain that no longer qualifies (it
+leaves the strict tier, meets the leakage rule against CheZOD117, or nearly
+duplicates another test chain) stops the build, and any change to the list is
+a new test-set version, named in its release. A recalibration of the cuts
+changes the metadata and the documentation, not the labels. Every version is a
+separate Zenodo record with its own DOI and a `CHANGELOG.md` entry; issues go
+to {{repository}}.

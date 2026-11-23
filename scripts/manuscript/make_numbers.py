@@ -111,6 +111,12 @@ RETIRED_MACROS = {
     "nRepPairsFigNoRedep{T}": "nRepPairsFig{T}",
     "nRepPairSeqsFigNoRedep{T}": "nRepPairSeqsFig{T}",
     "maeRepFigNoRedep{T}": "maeRepFig{T}",
+    # dataset release 0.4.1 (23 Nov 2026): TriZOD-test v1.0 is a fixed list of chains, no
+    # pinned chain leaves it (split test_retired and column retired_reason are gone)
+    "nTestTriZODRetired": "(none: drop it)",
+    "nRetired{NotStrict|CheZODOverlap|SharedConstruct|WithinTestDuplicate}": "(none: drop it)",
+    "nRetiredInTier{T}": "(none: drop it; nExcluded{T} counts every chain outside pool and tests)",
+    "nSplitTestRetired": "(none: drop it)",
 }
 Z_DIS = 8.0  # CheZOD binary cut (Z < 8 disordered); the value of \\thrDisorderZ
 UBQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
@@ -729,16 +735,6 @@ def load_context(refresh: bool) -> Ctx:
     C.test_tz = read_fasta(PATHS.bundle / "test" / "TriZOD_test_set.fasta")
     C.test_cz = read_fasta(PATHS.bundle / "test" / "CheZOD117_test_set.fasta")
     C.tests = set(C.test_tz) | set(C.test_cz)
-    # retired TriZOD test chains (2026-11-17 build on): pinned test chains that left the strict
-    # tier; neither test nor training, still leakage targets (absent from older bundles)
-    ret_fa = PATHS.bundle / "test" / cfg.RETIRED_FASTA
-    C.retired = read_fasta(ret_fa) if ret_fa.is_file() else OrderedDict()
-    ret_ids = set(C.df.id[C.df.split == cfg.RETIRED_SPLIT])
-    assert not (set(C.retired) & C.tests), "a chain is both retired and a test chain"
-    assert set(C.retired) == ret_ids, (
-        f"{len(C.retired)} chains in {cfg.RETIRED_FASTA} but {len(ret_ids)} with split = "
-        f"{cfg.RETIRED_SPLIT}"
-    )
     df = C.df
     C.idx = pd.Index(df["id"])
     C.strictest = {}
@@ -1288,8 +1284,8 @@ def sec_tiers(C):
         R.add(
             f"nLeakageStageTwo{T}",
             I(s2),
-            f"{t_}: stage-2 direct hits against the {len(C.tests) + len(C.retired)} "
-            "test sequences (TriZOD test + CheZOD117 + retired TriZOD test chains)",
+            f"{t_}: stage-2 direct hits against the {len(C.tests)} "
+            "test sequences (TriZOD test + CheZOD117)",
             f"{src_log} Step A",
             PENDING,
             "t3",
@@ -1361,35 +1357,23 @@ def sec_tiers(C):
             "r5",
             plans["testcz"][j],
         )
-        # retired test chains (2026-11-17 build on) are neither pool, test nor excluded
-        ret = (ids - C.pool[t_] - C.tests) & set(C.retired)
-        excl = len(ids - C.pool[t_] - C.tests) - len(ret)
+        excl = len(ids - C.pool[t_] - C.tests)
         R.add(
             f"nExcluded{T}",
             I(excl),
-            f"{t_}: scored chains in neither pool nor test sets, retired test chains not counted",
+            f"{t_}: scored chains in neither pool nor test sets",
             "derived",
             PENDING,
             "r5",
             plans["excl"][j],
         )
-        R.add(
-            f"nRetiredInTier{T}",
-            I(len(ret)),
-            f"{t_}: retired TriZOD test chains scored in this tier (split = {cfg.RETIRED_SPLIT}: "
-            "neither test nor training; 0 before the 2026-11-17 build)",
-            f"tier IDs x test/{cfg.RETIRED_FASTA}",
-            st_sc,
-            "r5",
-        )
         # builds after 2026-10 also drop withdrawn entries and placeholder sequences
-        # (> max_unknown_fraction unknown residues) before deduplication; a retired chain
-        # leaves the pool through leakage control like a test chain (it is a leakage target)
+        # (> max_unknown_fraction unknown residues) before deduplication
         n_wd, n_ph = f.get("dropped_withdrawn", 0), f.get("dropped_placeholder", 0)
         dropped = f["dropped_short"] + f["dropped_bound"] + n_wd + n_ph
         dup = f["kept_rows_after_filters"] - f["unique_sequences_kept"]
-        info = (t_, excl, len(ret), f, tot, len(tst))
-        assert excl + len(ret) == dropped + dup + tot - len(tst), info
+        info = (t_, excl, f, tot, len(tst))
+        assert excl == dropped + dup + tot - len(tst), info
         if "dropped_placeholder" in f:
             R.add(
                 f"nDroppedPlaceholder{T}",
@@ -1445,8 +1429,7 @@ def sec_tiers(C):
     # split / tier columns
     sp = df.split.value_counts()
     for key, name, p_ in [("train", "nSplitTrain", "5,803"), ("redundant", "nSplitRedundant", "2,298"), ("excluded", "nSplitExcluded", "8,175"),
-                          ("test_trizod", "nSplitTestTriZOD", "460"), ("test_chezod117", "nSplitTestCheZOD", "115"),
-                          (cfg.RETIRED_SPLIT, "nSplitTestRetired", None)]:  # fmt: skip
+                          ("test_trizod", "nSplitTestTriZOD", "460"), ("test_chezod117", "nSplitTestCheZOD", "115")]:  # fmt: skip
         R.add(
             name,
             I(sp.get(key, 0)),
@@ -1568,8 +1551,8 @@ def sec_tiers(C):
     )
     # exclusion decomposition (chain level, audit definition)
     ex = df[df.split == "excluded"]
-    # leakage targets: both test sets and the retired TriZOD test chains (cfg.HELD_OUT_SPLITS)
-    tests_seq = set(df.loc[df.split.isin(cfg.HELD_OUT_SPLITS), "sequence"])
+    # leakage targets: both test sets (cfg.TEST_SPLITS)
+    tests_seq = set(df.loc[df.split.isin(cfg.TEST_SPLITS), "sequence"])
     pool_seq = set(df.loc[df.pool_tier.notna(), "sequence"])
     # builds after 2026-10 drop placeholder sequences (mostly unknown residues) after the
     # length and bound cuts; they get their own reason instead of falling through to "homolog"
@@ -1901,17 +1884,15 @@ def sec_test_sets(C):
     summ = json.loads((PATHS.testset / "build_test_set_summary.json").read_text())
     src = rel(PATHS.testset / "build_test_set_summary.json")
     # The pin is resolved against one tier's pool (trizod/dataset/testset.py): the tolerant pool
-    # from 2026-08 to the 2026-11-11 build, the STRICT pool from the 2026-11-17 build on. A
-    # pinned sequence that has left that pool is RETIRED when the looser retire pool (tolerant)
-    # still holds it -- neither test nor training, a leakage target (split test_retired) -- and
-    # dropped only when it is in neither pool.
+    # from 2026-08 to the 2026-11-11 build, the STRICT pool from the 2026-11-17 build on. From
+    # release 0.4.1 a pinned sequence outside that pool stops the build (the test set changes
+    # only by a new version), so none is dropped.
     res_tier = summ.get("resolve_tier", "tolerant")
-    retired, dropped = summ.get("retired", []), summ["dropped"]
+    dropped = summ["dropped"]
     R.add(
         "nTestTriZOD",
         I(len(C.test_tz)),
-        f"chains in the final TriZOD test set (the pin resolved against the {res_tier} pool; "
-        "retired chains not counted)",
+        f"chains in the final TriZOD test set (the pin resolved against the {res_tier} pool)",
         "MANIFEST.json test_sets; test/TriZOD_test_set.fasta",
         STABLE,
         "abs",
@@ -1919,8 +1900,8 @@ def sec_test_sets(C):
     )
     R.add(
         "nTestTriZODPinned",
-        I(summ.get("pinned_total", summ["resolved"] + len(retired) + len(dropped))),
-        "sequences in the committed TriZOD test-set pin (test + retired + dropped)",
+        I(summ.get("pinned_total", summ["resolved"] + len(dropped))),
+        "sequences in the committed TriZOD test-set pin (test + dropped)",
         src,
         STABLE,
         "r5",
@@ -1934,54 +1915,6 @@ def sec_test_sets(C):
         "r5",
         "460",
     )
-    R.add(
-        "nTestTriZODRetired",
-        I(len(retired)),
-        f"pinned TriZOD test sequences RETIRED at resolution: outside the {res_tier} pool but in "
-        f"the {summ.get('retire_tier', 'tolerant')} pool, so neither test nor training "
-        f"(split = {cfg.RETIRED_SPLIT}, test/{cfg.RETIRED_FASTA}; 0 before the 2026-11-17 build)",
-        src,
-        STABLE,
-        "r5",
-    )
-    assert len(retired) == len(C.retired), (len(retired), len(C.retired))
-    # why each retired chain left the test set (Parquet retired_reason; the column is absent
-    # from bundles before the 2026-11-17 build, which retired nothing)
-    reasons = (
-        df.loc[df.split == cfg.RETIRED_SPLIT, "retired_reason"].value_counts()
-        if "retired_reason" in df
-        else pd.Series(dtype=int)
-    )
-    assert int(reasons.sum()) == len(C.retired), (dict(reasons), len(C.retired))
-    for name, reason, what in (
-        ("nRetiredNotStrict", "not_strict", "no longer meets the strict tier"),
-        (
-            "nRetiredCheZODOverlap",
-            "chezod117_overlap",
-            "meets the leakage criterion (>= 30 % identity over >= 80 % of either chain) "
-            "against a CheZOD117 sequence",
-        ),
-        (
-            "nRetiredSharedConstruct",
-            "shared_construct",
-            "shares its labelled construct with a training chain once tags are removed "
-            "(reviewed table trizod/dataset/data/test_retirements.tsv)",
-        ),
-        (
-            "nRetiredWithinTestDuplicate",
-            "within_test_duplicate",
-            "the shorter of two TriZOD test chains at >= 50 % identity over >= 80 % of "
-            "either chain",
-        ),
-    ):
-        R.add(
-            name,
-            I(reasons.get(reason, 0)),
-            f"retired TriZOD test chains whose retired_reason is {reason}: the chain {what}",
-            "trizod_dataset.parquet retired_reason (split = " + cfg.RETIRED_SPLIT + ")",
-            STABLE,
-            "r5",
-        )
     # TriZOD test chains with a relative in a CheZOD-derived training set (clean subsets for
     # benchmarking CheZOD-trained predictors are the test chains with the flag false)
     tz = df[df.split == "test_trizod"]
@@ -2009,7 +1942,8 @@ def sec_test_sets(C):
     R.add(
         "nTestTriZODDropped",
         I(len(summ["dropped"])),
-        "pinned TriZOD test sequences dropped at resolution (in no pool, not even the retire pool)",
+        f"pinned TriZOD test sequences dropped at resolution (outside the {res_tier} pool; "
+        "from release 0.4.1 one stops the build)",
         src,
         STABLE,
         "r5",
@@ -7327,8 +7261,8 @@ def sec_baselines(C):
         "CheZOD": stack(df[df.split == "test_chezod117"]),
     }
     out = {}
-    # a held-out chain (test sets, retired test chains) never trains (as supp_s10_baselines)
-    held = df.split.isin(cfg.HELD_OUT_SPLITS)
+    # a test chain never trains (as supp_s10_baselines)
+    held = df.split.isin(cfg.TEST_SPLITS)
     for t_ in TIERS:
         tr = df[
             df.train_tier.map(
@@ -9033,7 +8967,7 @@ def sec_results_b_revision(C):
     )
     H = H[(H.fid >= 0.8) & (H.qcov >= 0.9) & (H.tcov >= 0.9) & (H.q == "ASyn")]
     ex = df[df.id.isin(set(H.t)) & (df.split == "excluded")]
-    tests_seq = set(df.loc[df.split.isin(cfg.HELD_OUT_SPLITS), "sequence"])
+    tests_seq = set(df.loc[df.split.isin(cfg.TEST_SPLITS), "sequence"])
     pool_seq = set(df.loc[df.pool_tier.notna(), "sequence"])
     bound = ex.is_bound.fillna(False).astype(bool)
     short = ~bound & (ex.length < 20)
@@ -9384,8 +9318,8 @@ def sec_methods_a_revision(C):
         if sa != sb and (sa in sb or sb in sa)
     ]
     # one pair up to the 2026-11-11 build (CheZOD117 19482 inside test chain 19481_1_1_1); from
-    # the 2026-11-17 build on a test chain that meets the leakage criterion against CheZOD117
-    # is retired (retired_reason chezod117_overlap), so the two test sets share none
+    # the 2026-11-17 build on no test chain meets the leakage criterion against CheZOD117 (from
+    # release 0.4.1 one stops the build), so the two test sets share none
     assert len(pairs) <= 1, pairs
     src_c = f"{srcq} sequence, split (exact substring between the two test sets)"
     R.add("nTestSetsContained", I(len(pairs)), "CheZOD117 / TriZOD test chain pairs in which one sequence lies inside the other (no identical sequence)", src_c, STABLE, "r5")  # fmt: skip

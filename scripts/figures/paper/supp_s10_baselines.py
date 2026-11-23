@@ -5,7 +5,7 @@ Fig. 5c (``draw_main``; 160 x 40 mm): pooled residue-level Spearman rho of both 
 trained on each tier (rows), on each test set (two facets), against the replicate
 ceiling sqrt(rho) of the test chains themselves (``test_ceilings``: each test chain's
 label against its non-bound identical-sequence chains from other entries outside the
-test sets and the retired test chains, its identical-data re-depositions left out
+test sets, its identical-data re-depositions left out
 (``fig3_replicates.redeposition_pairs``), <= 20 per test chain, seed 0). Whiskers and the ceiling band are 95 %
 percentile bootstrap CIs over test chains (``--n-boot``, default 1,000, seed 0); for the
 ceiling a test chain is resampled with all its replicate pairs. Like-for-like check (drawn
@@ -18,9 +18,8 @@ Outputs: <out-dir>/fig5c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
 fig5c_numbers.json.
 
 Two sequence-only reference models are trained on the training representatives of
-each cumulative tier (``train_tier`` at that tier or stricter; a held-out chain, split
-``test_*`` including ``test_retired``, never trains) and evaluated on BOTH pinned test sets
-(TriZOD test, CheZOD117; ``test_retired`` chains are not tested on):
+each cumulative tier (``train_tier`` at that tier or stricter; a test chain, split
+``test_*``, never trains) and evaluated on BOTH pinned test sets (TriZOD test, CheZOD117):
 
 * **per-amino-acid mean (floor):** predicts each residue's G as the mean training G of
   its amino-acid type;
@@ -169,8 +168,8 @@ def predictions(df: pd.DataFrame) -> dict:
     tr_rank = df["train_tier"].map(
         lambda v: sp.RANK.get(v, -1) if isinstance(v, str) else -1
     )
-    # a held-out chain (test sets, retired test chains) never trains, whatever train_tier says
-    tr_rank = tr_rank.where(~df["split"].isin(sp.HELD_OUT_SPLITS), -1)
+    # a test chain never trains, whatever train_tier says
+    tr_rank = tr_rank.where(~df["split"].isin(sp.TEST_SPLITS), -1)
     for t in sp.TIERS:
         tr = df[tr_rank >= sp.RANK[t]]
         XtX = np.zeros((D, D))
@@ -248,13 +247,13 @@ def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
     Returns ``{test_set: [(test_id, replicate_id, y, p, pos), ...]}``: the test chain's
     label ``y`` and one replicate's G ``p`` over their co-scored residues (positions
     ``pos``), for up to ``cap`` non-bound identical-sequence chains of other entries
-    outside the test sets and the retired test chains (seed 0). A re-deposition of the
+    outside the test sets (seed 0). A re-deposition of the
     test chain (``fig3_replicates.redeposition_pairs``) is no replicate: it leaves the
     shuffled order before the cap, so the seeded stream is unchanged.
     """
     rng = random.Random(0)
     redep = s7.fr.redeposition_pairs(df)
-    nb = df[~df["is_bound"].astype(bool) & ~df["split"].isin(sp.HELD_OUT_SPLITS)]
+    nb = df[~df["is_bound"].astype(bool) & ~df["split"].isin(sp.TEST_SPLITS)]
     # dict(groupby) would call GroupBy.keys, which is the grouping key, not a method
     by_seq = {s: g for s, g in nb.groupby("sequence")}  # noqa: C416
     out = {}
