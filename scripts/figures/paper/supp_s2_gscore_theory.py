@@ -7,7 +7,8 @@ be written out and the residue bands of d are resolved.
 Panels
   a  Synthetic Z-score vs shift count k for windows with 0, 1, 2 or 3 ordered residues
      out of three (mean and 5-95 % band over simulated residues); each line is labelled
-     at its end ("2 of 3 ordered").
+     at its end with a picture of its window (three squares, filled = ordered residue,
+     open = disordered; 23 Nov 2026) and in words ("2 of 3 ordered").
   b  Same for the G-score: its mean is nearly flat in k; only its spread narrows.
   c  The exact G-Z relation: for fixed k both scores are monotone functions of the
      capped residual sum of squares, so each k traces one curve.
@@ -79,6 +80,12 @@ D_BIN_Z, D_BIN_G = 0.25, 0.02  # bin widths of the joint histogram and the margi
 D_MARGIN, D_MARGIN_GAP = 5.0, 0.8  # marginal depth and its gap to the joint panel, mm
 D_GREY = (0.22, 1.0)  # span of matplotlib's "Greys" used for the log counts
 D_MARGIN_COLOR = sp.INK_SOFT
+# Panels a and b (23 Nov 2026, author review: "what do 0/3, 1/3 mean?"): each line is
+# labelled with a picture of its window, three squares for the three residues, filled for
+# an ordered residue and open for a disordered one, before the words "2 of 3 ordered".
+ICON_SQ, ICON_GAP = 1.5, 0.45  # square side and gap between squares, mm
+ICON_DX = 1.6  # from the line end to the first square, mm
+ICON_W = 3 * ICON_SQ + 2 * ICON_GAP
 
 
 def draw_density(fig, ax, ax_top, ax_right, Z, G, zr, gr):
@@ -115,6 +122,24 @@ def draw_density(fig, ax, ax_top, ax_right, Z, G, zr, gr):
     ax_right.set_xlim(0, hg.max() * 1.05)
     for a in (ax_top, ax_right):
         a.set_axis_off()
+
+
+def window_label(ax, x: float, y: float, n_ord: int, color: str) -> None:
+    """Label the line ending at data point ``(x, y)`` with its window: three squares
+    (``n_ord`` filled, the rest open) in the line's colour, then "n of 3 ordered"."""
+    from matplotlib.patches import Rectangle
+    from matplotlib.transforms import ScaledTranslation
+
+    fig = ax.figure
+    # offsets in inches from the data point (x, y)
+    at = fig.dpi_scale_trans + ScaledTranslation(x, y, ax.transData)
+    for i in range(3):
+        x0 = (ICON_DX + i * (ICON_SQ + ICON_GAP)) * sp.MM
+        ax.add_artist(Rectangle(
+            (x0, -ICON_SQ / 2 * sp.MM), ICON_SQ * sp.MM, ICON_SQ * sp.MM, transform=at,
+            facecolor=color if i < n_ord else "white", edgecolor=color, lw=0.6,
+            clip_on=False, zorder=5))  # fmt: skip
+    sp.direct_label(ax, x, y, f"{n_ord} of 3 ordered", dx_mm=ICON_DX + ICON_W + 1.0)
 
 
 def scores_from_diffs(absdiffs: np.ndarray, k: int):
@@ -250,8 +275,9 @@ def main():
         return fig.add_axes([x / W, 1 - (top + h) / H, w / W, h / H], **kw)
 
     fig = sp.figure(W, H)
-    axa = ax_mm(12.0, 5.0, 45.0, 37.0)
-    axb = ax_mm(91.0, 5.0, 45.0, 37.0)
+    # a and b 41 mm wide (45 until 23 Nov 2026): their line labels carry a window icon
+    axa = ax_mm(12.0, 5.0, 41.0, 37.0)
+    axb = ax_mm(91.0, 5.0, 41.0, 37.0)
     axc = ax_mm(12.0, 55.0, 62.0, 36.0)
     # d keeps c's footprint (91, 55, 62 x 36 mm): the joint histogram shares c's bottom and
     # left edge, the Z marginal sits on top of it, the G marginal at its right
@@ -260,19 +286,19 @@ def main():
     axd_top = ax_mm(91.0, 55.0, 62.0 - dm - dg, dm, sharex=axd)
     axd_right = ax_mm(153.0 - dm, 55.0 + dm + dg, dm, 36.0 - dm - dg, sharey=axd)
 
-    # a and b: each line is labelled at its right end with the number of ordered residues
-    # in the three-residue window, written out ("2 of 3 ordered"), so neither a legend nor
-    # the caption is needed to read it; the dotted lines are the disorder cut-offs.
+    # a and b: each line is labelled at its right end with a picture of its three-residue
+    # window (filled square = ordered residue, open = disordered) and the number of ordered
+    # residues written out ("2 of 3 ordered"), so neither a legend nor the caption is needed
+    # to read it; the dotted lines are the disorder cut-offs.
     for n_ord in N_ORD:
         a = sim[n_ord]
         c = ORD_COLOR[n_ord]
-        lab = f"{n_ord} of 3 ordered"
         axa.fill_between(a[:, 0], a[:, 2], a[:, 3], color=c, alpha=0.12, lw=0)
         axa.plot(a[:, 0], a[:, 1], color=c, lw=0.9, marker="o", ms=2)
         axb.fill_between(a[:, 0], a[:, 5], a[:, 6], color=c, alpha=0.12, lw=0)
         axb.plot(a[:, 0], a[:, 4], color=c, lw=0.9, marker="o", ms=2)
         for ax, y in ((axa, a[-1, 1]), (axb, a[-1, 4])):
-            sp.direct_label(ax, KS[-1], y, lab, dx_mm=1.6)
+            window_label(ax, KS[-1], y, n_ord, c)
     for ax in (axa, axb):
         ax.set_xlabel("Shifts in the window, $k$")
         ax.set_xlim(2, KS[-1] + 1)

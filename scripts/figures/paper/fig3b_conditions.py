@@ -10,19 +10,20 @@ co-scored residues, chains that deposit both pH and temperature;
 |dT| <= 2 K) or under DIFFERENT conditions (|dpH| >= 1 or |dT| >= 10 K); pairs in between are
 dropped, and each class is capped at 20 seeded pairs per sequence. Different-condition pairs
 are re-weighted so that their mean |dk| profile (bins 0, 0.5, 1, 2, 4, 8, inf) matches the
-same-condition pairs (shift-count matching). Three blocks, one row each, the
-same-condition median (black) above the different-condition median (green): all pairs and,
-below a rule, the same pairs split by study (review pass 12 Nov 2026,
-reports/story/review/science.md): pairs whose two entries share a citation title or DOI
-("One study") and pairs from different studies
+same-condition pairs (shift-count matching). A grouped dot plot since 23 Nov 2026 (author
+review: the three-column version read as convoluted): y, the median |dG| from 0; three
+groups, all pairs and, set apart by a light line, the same pairs split by study (review pass
+12 Nov 2026, reports/story/review/science.md): pairs whose two entries share a citation
+title or DOI ("one study") and pairs from different studies
 (``fig3_replicates.study_condition_pairs`` / ``boot_study_conditions(matched="class")``, the
 definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
 class's different-condition pairs re-weighted to its own same-condition |dk| profile, the
-across-study same-condition pairs to the within-study ones). Under each row label, the pairs
-behind its two medians ("808 vs 842 pairs": same vs different conditions); the ratio of the
-two medians, different / same, of each block in a column of its own headed "Different /
-same (95% CI)". 95 % CIs from 1,000 sequence bootstraps; the matching weights are
-re-estimated inside every replicate. The residue-level r of the two classes moves to
+across-study same-condition pairs to the within-study ones). In each group the
+same-condition median (black, left) and the different-condition median (green, right),
+joined by a light line, and above them the ratio of the two ("×1.61"). The pair counts and
+the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
+95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
+replicate. The residue-level r of the two classes moves to
 Supplementary Fig. 7. The block without pairs whose two chains differ in sample state
 (:func:`state_clean_pairs`, the definition of the ``\\condRatioFigMatchedStateClean``
 macros in ``make_numbers.py``) left the figure on 19 Nov 2026 (author review); it is still
@@ -31,11 +32,11 @@ computed and written to ``fig3b_numbers.json``.
 Supplementary Fig. 21 (``fig4d.pdf``; Fig. 4d from 12 to 18 Nov 2026, Supplementary Fig. 19
 before): annotations of the replicate chains that only the unfiltered tier keeps. Chains of
 the leave-one-entry-out analysis (``fig3_replicates.loo_table``) scored ONLY at the
-unfiltered tier, split into chains that deviate from the consensus of their replicates
-(deviation > 0.1; filled circles) and chains that agree (<= 0.1; open squares); dots give the
-share of each group carrying a flag, bars 95 % sequence-bootstrap CIs; rows from the most to
-the least enriched among deviating chains (ratio of the two shares, :func:`flag_order`); no
-panel letter. Flags: physical state denied at some tier by the pipeline's own rule
+unfiltered tier, split into chains that disagree with (deviate from) the consensus of their
+replicates (deviation > 0.1; filled circles) and chains that agree (<= 0.1; open squares);
+dots give the share of each group carrying a flag, bars 95 % sequence-bootstrap CIs; rows
+from the most to the least enriched among deviating chains (ratio of the two shares,
+:func:`flag_order`); one-line row labels, a two-line key, no panel letter. Flags: physical state denied at some tier by the pipeline's own rule
 (``trizod.bmrb.sample_state.denied_physical_states`` with the strict deny list and the
 cosolvent corroboration rule); a perturbing cosolvent named in the entry
 (``cosolvent_evidence``); |POTENCI offset| > 3 sigma for any backbone atom (the tolerant
@@ -46,7 +47,7 @@ the tolerant range (pH 2-12, 263-333 K). ``make_numbers.py`` imports :func:`flag
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3b_conditions.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4a.pdf (78 x 55 mm) and fig4d.pdf (Supplementary Fig. 21, 78 x 60 mm),
+Outputs: <out-dir>/fig4a.pdf (78 x 55 mm) and fig4d.pdf (Supplementary Fig. 21, 100 x 52 mm),
 placed at 1:1; <out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted values); <out-dir>/fig3_data/
 fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json (pair and chain tables).
 """
@@ -79,24 +80,21 @@ FLAGS = [
     ("solid", "Solid sample"),
     ("phT", "pH or temperature out of range"),
 ]
-# Supplementary Fig. 21 row labels (two lines each, so the 78 mm figure keeps a wide plot)
-FLAG_LABELS = {
-    "state": "Non-native\nstate",
-    "cosolvent": "Cosolvent",
-    "offset": "Residual offset\n> 3σ(n)",
-    "solid": "Solid\nsample",
-    "phT": "pH or temperature\nout of range",
-}
+# Supplementary Fig. 21 row labels: the FLAGS names on one line (the figure is 100 mm wide
+# since 23 Nov 2026, so the labels no longer wrap)
+FLAG_LABELS = dict(FLAGS)
 # the two chain groups: one entity (removed chains), two groups -> sp.CONTRAST
 FLAG_STYLE = {
     "deviant": {**sp.CONTRAST["focus"], "ms": 4.0, "dy": -0.17},
     "consistent": {**sp.CONTRAST["control"], "ms": 3.6, "dy": 0.17},
 }
-FLAG_WORDS = {  # the legend's words (deviate, agree) with the threshold that defines them
-    "deviant": f"Deviate from their replicates (mean |ΔG| > {DEV_CUT:g})",
-    "consistent": f"Agree (≤ {DEV_CUT:g})",
+FLAG_WORDS = {  # the key's words, with the threshold that defines the two groups
+    "deviant": f"Disagree with their replicates (mean |ΔG| > {DEV_CUT:g})",
+    "consistent": f"Agree with their replicates (mean |ΔG| ≤ {DEV_CUT:g})",
 }
-H_FLAGS = 60.0  # mm; Supplementary Fig. 21 stands alone, so its two-line key gets room
+# mm; Supplementary Fig. 21 stands alone (78 x 60 mm until 23 Nov 2026)
+W_FLAGS, H_FLAGS = 100.0, 52.0
+FLAGS_AX = (38.0, 9.5, 58.0, 31.0)  # x0, y0, w, h (mm); the two-line key above
 
 # --- Fig. 4a ---------------------------------------------------------------------------
 W, H = sp.W_SINGLE, 55.0  # mm, one cell of the 2 x 2 Fig. 4 grid
@@ -106,24 +104,27 @@ MS = 5.0  # marker size, pt
 AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of the Fig. 4 panels sit on one line
 # Fig. 4a: the dots are medians of per-pair |dG|
 XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
-# Fig. 4a blocks, top to bottom: (key, row label, same-condition style, different style).
-# One row per block: the same-condition median above, the different-condition median below.
-# The "without state differences" block left the figure on 19 Nov 2026 (author review: the
-# panel was still hard to read); condition_rows() still computes it for fig3b_numbers.json,
-# and its r stays in Supplementary Fig. 7g (supp_s7_replicates.COND_BLOCKS).
+# Fig. 4a groups, left to right: (key, group label under the axis, same style, different
+# style). Since 23 Nov 2026 (author review: "convoluted to read") a grouped dot plot: in each
+# group the same-condition median (black, left) beside the different-condition median (green,
+# right), a light line joining them and, above, how many times larger the green one is. The
+# pair counts and the CIs of the ratios moved to the caption. The "without state
+# differences" block left the figure on 19 Nov 2026; condition_rows() still computes it for
+# fig3b_numbers.json, and its r stays in Supplementary Fig. 7g (supp_s7_replicates).
 BLOCKS = [
     ("all", "All pairs", sp.COND["same"], sp.COND["different"]),
-    ("within", "One study", sp.COND["same"], sp.COND["different"]),
-    ("across", "Different studies", sp.COND["same"], sp.COND["different"]),
+    ("within", "Pairs from\none study", sp.COND["same"], sp.COND["different"]),
+    ("across", "Pairs from\ndifferent studies", sp.COND["same"], sp.COND["different"]),
 ]  # fmt: skip
-# row of each block; the light rule sits between "all" and "within"
-BLOCK_Y = {"all": 0.0, "within": 1.3, "across": 2.3}
-DODGE = 0.2  # same above (-), different below (+), in row units
-# Fig. 4a columns (mm): row labels | axes | ratio column. Axes x0, y0, w, h.
-A_AX = (23.0, AX_Y0, 32.0, 37.0)
-A_LABEL_GAP = 1.5  # right edge of the row labels, left of the axes
-A_RATIO_GAP = 3.0  # left edge of the ratio column, right of the axes
-A_RATIO_HEAD = "Different / same\n(95% CI)"  # header of the ratio column
+# x of each group; the wider gap after "all" sets the two study groups apart
+BLOCK_X = {"all": 0.0, "within": 1.35, "across": 2.35}
+DODGE = 0.17  # same left (-), different right (+), in group units
+# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes
+A_AX = (14.5, AX_Y0, 61.0, 34.5)
+# y range and ticks; the range reaches past the top tick to leave room for "×1.84"
+A_YLIM, A_YT = (0.0, 0.108), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+A_KEY = ("Same pH and temperature", "Different pH or temperature")
+JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
 
 
 def state_signature(D: fr.Data) -> pd.DataFrame:
@@ -193,83 +194,56 @@ def condition_rows(
 
 
 def draw_conditions(R: pd.DataFrame, ratios: dict):
-    """Fig. 4a: median per-pair |dG|, same vs different conditions, three blocks, ratios.
+    """Fig. 4a: median per-pair |dG| at the same vs a different pH or temperature.
 
-    Three columns (figure reviews 18 and 19 Nov 2026: the panel read as convoluted). Left,
-    the row label of each block (all pairs; below a light rule, one study and different
-    studies) with its pair counts under it ("808 vs 842 pairs": same vs different
-    conditions, the order of the key and of the two dots). Middle, one row per block: the
-    same-condition median (black) above the different-condition median (green), each with
-    its 95 % CI. Right, a column of its own under the header "Different / same (95% CI)":
-    the ratio of the two medians per block, so the ratio is not read on the |dG| axis."""
+    A grouped dot plot (author review 23 Nov 2026: the three-column version with pair
+    counts and a ratio column read as convoluted). y, the median |dG| of replicate pairs
+    from 0; one group per set of pairs (all pairs; then the same pairs split into pairs from
+    one study and from different studies), in each the same-condition median (black, left)
+    and the different-condition median (green, right) with their 95 % CIs, joined by a light
+    line. Above each group, how many times larger the green median is ("×1.61"); the CIs of
+    these ratios and the pair counts are in the caption. Key above the axes."""
     from matplotlib.lines import Line2D
-    from matplotlib.transforms import blended_transform_factory, offset_copy
 
     fig = sp.figure(W, H)
     x0, y0, w, h = A_AX  # axes, mm
     ax = fig.add_axes([x0 / W, y0 / H, w / W, h / H])
     R = R.set_index(["block", "cond"])
-    trb = blended_transform_factory(ax.transAxes, ax.transData)
-
-    def at(dx_mm: float, dy_pt: float = 0.0):
-        """Axes-x / data-y transform, shifted by ``dx_mm`` mm and ``dy_pt`` points."""
-        return offset_copy(trb, fig=fig, x=dx_mm * sp.MM, y=dy_pt / 72, units="inches")
-
-    for bk, lab, st_same, st_diff in BLOCKS:
-        yb = BLOCK_Y[bk]
-        for cond, st, dy in (("same", st_same, -DODGE), ("different", st_diff, DODGE)):
+    for bk, _, st_same, st_diff in BLOCKS:
+        xb = BLOCK_X[bk]
+        pts = {}
+        for cond, st, dx in (("same", st_same, -DODGE), ("different", st_diff, DODGE)):
             d = R.loc[(bk, cond)]
-            ax.plot([d.lo, d.hi], [yb + dy] * 2, color=CI_COLOR, lw=0.8,
+            ax.plot([xb + dx] * 2, [d.lo, d.hi], color=CI_COLOR, lw=0.8,
                     solid_capstyle="butt", zorder=2)  # fmt: skip
-            ax.plot(
-                d.median_absdg, yb + dy, ms=MS, zorder=3, **sp.marker_kw(st, mew=0.9)
-            )
-        # row label, and under it the pairs behind the two medians (same vs different);
-        # the two lines are centred on the row
-        n_same, n_diff = (int(R.loc[(bk, c), "n_pairs"]) for c in ("same", "different"))
-        t = ax.text(0, yb, lab, transform=at(-A_LABEL_GAP, 3.8), ha="right",
-                    va="center", fontsize=sp.FS_BODY, linespacing=1.1)  # fmt: skip
-        ax.annotate(f"{n_same:,} vs {n_diff:,} pairs", xy=(1, 0), xycoords=t,
-                    xytext=(0, -0.6), textcoords="offset points", ha="right", va="top",
-                    fontsize=sp.FS_BODY, color=sp.INK_SOFT)  # fmt: skip
-        # ratio column: estimate (ink) over its 95 % CI (secondary ink)
-        rr = ratios[bk]
-        xr = (w + A_RATIO_GAP) / w  # axes fraction of the column's left edge
-        ax.text(xr, yb, f"×{rr['est']:.2f}", transform=at(0, 1.2), ha="left",
-                va="bottom", fontsize=sp.FS_BODY, clip_on=False)  # fmt: skip
-        ax.text(xr, yb, f"({rr['lo']:.2f}–{rr['hi']:.2f})", transform=at(0, 0.2),
-                ha="left", va="top", fontsize=sp.FS_BODY, color=sp.INK_SOFT,
-                clip_on=False)  # fmt: skip
-    ys = [BLOCK_Y[bk] for bk, *_ in BLOCKS]
-    ax.set_ylim(max(ys) + 0.62, min(ys) - 0.62)
-    ax.set_yticks([])
-    ax.spines["left"].set_visible(False)
-    # light rule between all pairs and the two study blocks, across all three columns
-    y_rule = (BLOCK_Y["all"] + BLOCK_Y["within"]) / 2
-    trf = blended_transform_factory(fig.transFigure, ax.transData)
-    ax.plot([1.0 / W, (W - 1.0) / W], [y_rule, y_rule], transform=trf,
-            color=sp.CAT["light"], lw=0.5, clip_on=False, zorder=1)  # fmt: skip
-    ax.set_xlim(0, 0.1)
-    ax.set_xticks([0, 0.03, 0.06, 0.09])
-    ax.set_xticklabels(["0", "0.03", "0.06", "0.09"])
-    ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
+            ax.plot(xb + dx, d.median_absdg, ms=MS, zorder=4, **sp.marker_kw(st, mew=0.9))  # fmt: skip
+            pts[cond] = (xb + dx, d.median_absdg, d.hi)
+        (xs, ys, _), (xd, yd, _) = pts["same"], pts["different"]
+        ax.plot([xs, xd], [ys, yd], color=JOIN, lw=0.7, zorder=3)
+        # how many times larger the different-condition median is, above the group
+        top = max(p[2] for p in pts.values())
+        sp.direct_label(ax, xb, top, f"×{ratios[bk]['est']:.2f}", dx_mm=0, dy_mm=1.2,
+                        ha="center", va="bottom")  # fmt: skip
+    ax.set_xlim(BLOCK_X["all"] - 0.5, BLOCK_X["across"] + 0.5)
+    ax.set_xticks([BLOCK_X[bk] for bk, *_ in BLOCKS])
+    ax.set_xticklabels([lab for _, lab, *_ in BLOCKS], linespacing=1.05)
+    ax.tick_params(axis="x", length=0, pad=2.5)
+    ax.set_ylim(*A_YLIM)
+    ax.set_yticks(A_YT)
+    ax.set_yticklabels([f"{v:g}" for v in A_YT])
+    ax.spines["left"].set_bounds(A_YT[0], A_YT[-1])
+    ax.grid(axis="y", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
-    ax.set_xlabel(XLABEL_MEDIAN)
-    # header of the ratio column, just above the first row's ratio
-    ax.text((w + A_RATIO_GAP) / w, BLOCK_Y["all"] - 0.5, A_RATIO_HEAD, transform=trb,
-            ha="left", va="bottom", fontsize=sp.FS_BODY, linespacing=1.1,
-            clip_on=False)  # fmt: skip
-    # key above the axes, after the panel letter: the two condition classes
-    y_key = 1 - 2.2 / H
-    xk = 5.0
-    for st, lab in ((sp.COND["same"], "Same conditions"),
-                    (sp.COND["different"], "Different pH or temperature")):  # fmt: skip
-        fig.add_artist(Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure,
+    ax.set_ylabel(XLABEL_MEDIAN)
+    # light separator between all pairs and the two study groups
+    xm = (BLOCK_X["all"] + BLOCK_X["within"]) / 2
+    ax.axvline(xm, ymax=A_YT[-1] / A_YLIM[1], color=sp.CAT["light"], lw=0.5, zorder=1)
+    # key above the axes, after the panel letter: one line per condition class
+    for i, (st, lab) in enumerate(zip((sp.COND["same"], sp.COND["different"]), A_KEY)):
+        y_key = 1 - (2.2 + 3.3 * i) / H
+        fig.add_artist(Line2D([6.0 / W], [y_key], transform=fig.transFigure,
                               ms=MS - 0.6, **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        t = fig.text((xk + 2.6) / W, y_key, lab, ha="left", va="center",
-                     fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        xk = t.get_window_extent().x1 / fig.dpi / sp.MM + 3.0
+        fig.text(7.6 / W, y_key, lab, ha="left", va="center", fontsize=sp.FS_BODY)
     sp.fig_label(fig, "a", 0.0, 0.0)
     return fig
 
@@ -344,17 +318,19 @@ def flag_order(B: pd.DataFrame) -> list[str]:
 
 def draw_flags(B: pd.DataFrame):
     """Supplementary Fig. 21 (Fig. 4d until 18 Nov 2026; file ``fig4d.pdf``): annotations of
-    deviating versus agreeing chains that only the unfiltered tier keeps. One entity (chains
-    the stricter tiers remove), two groups: ink, filled circles for the chains that deviate
-    from their replicates, open squares for those that agree (sp.CONTRAST). Rows from the
-    most to the least enriched among deviating chains (:func:`flag_order`), so the top row
-    carries the message; no panel letter (19 Nov 2026, author review)."""
+    the chains that only the unfiltered tier keeps, among those that disagree with their
+    replicates and those that agree. One entity (chains the stricter tiers remove), two
+    groups: ink, filled circles for the chains that disagree, open squares for those that
+    agree (sp.CONTRAST), the disagreeing chains above in each row. Rows from the most to the
+    least enriched among disagreeing chains (:func:`flag_order`), so the top row carries the
+    message. One-line row labels and a two-line key above the axes; no panel letter (the
+    figure stands alone; author reviews 19 and 23 Nov 2026)."""
     from matplotlib.lines import Line2D
 
-    H_ = H_FLAGS
-    fig = sp.figure(W, H_)
-    x0, y0, w, h = 24.0, AX_Y0, 51.0, H_ - AX_Y0 - 10.0  # axes, mm; the key above
-    ax = fig.add_axes([x0 / W, y0 / H_, w / W, h / H_])
+    W_, H_ = W_FLAGS, H_FLAGS
+    fig = sp.figure(W_, H_)
+    x0, y0, w, h = FLAGS_AX
+    ax = fig.add_axes([x0 / W_, y0 / H_, w / W_, h / H_])
     keys = flag_order(B)
     y = np.arange(len(keys))
     for g, st in FLAG_STYLE.items():
@@ -368,19 +344,19 @@ def draw_flags(B: pd.DataFrame):
     ax.set_ylim(len(keys) - 0.45, -0.55)
     x_hi = 10 * int(np.ceil(100 * B["hi"].max() / 10 + 1e-9))
     ax.set_xlim(0, x_hi)
-    ax.set_xticks(range(0, x_hi + 1, 20))
-    ax.set_xlabel("Chains with the property (%)")
+    ax.set_xticks(range(0, x_hi + 1, 10))
+    ax.set_xlabel("Share of chains with the property (%)")
     ax.spines["left"].set_visible(False)
-    ax.tick_params(axis="y", length=0)
+    ax.tick_params(axis="y", length=0, pad=3.0)
     ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
-    # key above the axes, one group per line, in the order of the two dots of a row (the
-    # deviating chains above); chain counts are in the caption
+    # key above the axes, aligned with the axes' left edge, one group per line, in the order
+    # of the two dots of a row (the disagreeing chains above); chain counts are in the caption
     for i, (g, st) in enumerate(FLAG_STYLE.items()):
-        y_key = 1 - (2.6 + 3.4 * i) / H_
-        fig.add_artist(Line2D([2.0 / W], [y_key], transform=fig.transFigure,
+        y_key = 1 - (3.0 + 3.4 * i) / H_
+        fig.add_artist(Line2D([(x0 + 1.0) / W_], [y_key], transform=fig.transFigure,
                               ms=st["ms"], **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        fig.text(3.8 / W, y_key, FLAG_WORDS[g], ha="left", va="center",
+        fig.text((x0 + 2.8) / W_, y_key, FLAG_WORDS[g], ha="left", va="center",
                  fontsize=sp.FS_BODY)  # fmt: skip
     return fig
 

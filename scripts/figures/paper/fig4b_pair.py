@@ -17,7 +17,8 @@ first, and fails loudly if none ranks.
 Left: the unfiltered G-score profiles of the two chains (Parquet labels, the labels of the
 condition comparison in Fig. 4a), solid for the lower and dashed for the higher value of the
 changed factor, named by one line-style key above the panel (18 Nov 2026; until then the
-values were written on the curves); every crossing residue is shaded; below, the shift count
+values were written on the curves); every crossing residue is shaded, and a second key line
+names the shade (23 Nov 2026, author review); below, the shift count
 k of each chain per residue on the shared k scale, sp.K_CMAP (blank = residue not scored).
 Right ("All n pairs"): the denominator -- one dot per qualifying pair (one sequence at two
 conditions in one study), y the pair's mean |dG| (the measure of Fig. 4a), with the median
@@ -61,13 +62,18 @@ W, H = sp.W_SINGLE, 55.0  # mm; one cell of the 2 x 2 Fig. 4 grid
 # 18 Nov 2026 (figure review): the profile gave 4 mm of width to the labels left of the
 # denominator strip ("pair at left", "median") and 2 mm of height to the line-style key
 # above it, which replaced the labels written on the curves.
-PROF = (9.7, 16.0, 41.3, 33.5)  # x0, y0, w, h
+# 23 Nov 2026 (author review): a second key line names the grey band, so the profile is
+# 3.3 mm lower than before.
+PROF = (9.7, 16.0, 41.3, 30.2)  # x0, y0, w, h
 K_H, K_GAP = 2.4, 0.5  # height of one k strip, gap between strips
 K_TOP = PROF[1] - 1.2  # top of the upper k strip
-DEN = (63.3, 21.5, 6.5, PROF[1] + PROF[3] - 21.5)  # the denominator strip, top level
+# the denominator strip; its top 1.5 mm below the profile's, so its title clears the key
+DEN = (63.3, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
 CBAR = (59.5, 10.2, 14.0, 1.6)  # k colour bar, level with the k strips
-KEY_Y = H - 2.2  # line-style key above the profile, after the letter (as Fig. 4a, d)
+KEY_Y = H - 2.2  # line-style key above the profile, after the letter (as Fig. 4a)
+KEY_DY = 3.3  # the grey-band key line sits this far below the line-style key, mm
 KEY_LEN = 5.5  # length of a key's line sample, mm
+BAND_W, BAND_H = 2.0, 2.6  # the grey-band key patch, mm (a residue band in miniature)
 SHADE = (
     0.0,
     0.0,
@@ -129,11 +135,21 @@ def _shade(ax, res, y0=None, y1=None):
         ax.axvspan(r - 0.5, r + 0.5, color=SHADE, lw=0, zorder=0)
 
 
+def _band_words(top) -> str:
+    """What a grey band marks, in the changed factor's words: 'G ≥ 0.70 at one temperature,
+    < 0.35 at the other' (fr.CROSS_HI / fr.CROSS_LO)."""
+    factor = "temperature" if top.factor == "temperature" else "pH"
+    return (f"G ≥ {fr.CROSS_HI:.2f} at one {factor}, "
+            f"< {fr.CROSS_LO:.2f} at the other")  # fmt: skip
+
+
 def _line_key(fig, top) -> None:
-    """One key for the two profiles, above the axes after the panel letter (as the keys of
-    Fig. 4a and 4d): a line sample in each chain's style and the value of the changed
-    factor ("278 K", solid; "303 K", dashed)."""
+    """The key above the axes, after the panel letter (as the key of Fig. 4a). First line:
+    a line sample in each chain's style and the value of the changed factor ("278 K", solid;
+    "303 K", dashed). Second line (author review 23 Nov 2026): a grey patch in the shade of
+    the bands and what they mark, so the grey is explained in the figure itself."""
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
 
     xk, y = 5.0, KEY_Y / H
     for side in ("a", "b"):
@@ -143,6 +159,13 @@ def _line_key(fig, top) -> None:
                      va="center", fontsize=sp.FS_BODY)  # fmt: skip
         fig.canvas.draw()
         xk = t.get_window_extent().x1 / fig.dpi / sp.MM + 3.5
+    # the grey band: a patch centred under the first line sample
+    yb = KEY_Y - KEY_DY
+    xb = 5.0 + KEY_LEN / 2 - BAND_W / 2
+    fig.add_artist(Rectangle((xb / W, (yb - BAND_H / 2) / H), BAND_W / W, BAND_H / H,
+                             transform=fig.transFigure, facecolor=SHADE, lw=0))  # fmt: skip
+    fig.text((5.0 + KEY_LEN + 1.2) / W, yb / H, _band_words(top), ha="left", va="center",
+             fontsize=sp.FS_BODY)  # fmt: skip
 
 
 def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):

@@ -6,11 +6,7 @@ Fig. 3c and 3d of the 11 Nov draft.)
 
 a. For each held-out chain (TriZOD test + CheZOD117), its nearest training
 representative, i.e. its alignment with the highest bit score: identity against
-alignment coverage. Retired TriZOD test chains
-(``split = test_retired``, bundle ``test/TriZOD_test_retired.fasta``, from the 2026-11-17
-build on) are neither test nor training: they join the target database, as in the build's
-leakage search, so the E-values stay the build's, but they are neither drawn nor counted.
-The search is the forward
+alignment coverage. The search is the forward
 half of the build's stage-2 leakage search (``trizod.dataset.mmseqs.leakage_search_options``:
 training chains as query, the held-out chains as target database, ``--alignment-mode 3
 --cov-mode 1 -c 0 -s 7.5 --comp-bias-corr 0 --mask 0 --prefilter-mode 2 -e 100 --alt-ali
@@ -32,12 +28,12 @@ chains out; the label beside the region states the full rule. Each held-out chai
 at its alignment with the highest bit score (ties: identity x coverage, then identity),
 its nearest homologue in training (19 Nov 2026, author review). Until then an in-region
 alignment was drawn whenever one existed; with ``-e 100`` that was a chance alignment to a
-short training chain for 514 of 515 chains. The marker fill shows the bit score: filled,
->= 27 bits; open, below. A chain drawn in the region with an open marker is a sub-floor
-alignment the rule leaves in training; a filled marker there would be a leak (none should
-exist for a build that passed its gate). Two key lines above the axes: the sets ("Shown:",
-drawn and total chains per set; chains without any reported alignment are not drawn) and
-the bit floor (chains at or above and below it, and how many of each in the region).
+short training chain for 514 of 515 chains. Since 23 Nov 2026 (author review) only
+alignments of >= 27 bits are drawn: a sub-floor alignment is no evidence of homology and
+the rule leaves it in training, so open sub-floor markers inside the region only confused;
+a marker in the region would now be a leak (none should exist for a build that passed its
+gate). Two key lines above the axes: the sets ("Shown:", drawn and total chains per set)
+and what is drawn (chains with a hit of >= 27 bits, and how many lie in the region).
 Counts by tier and rule (every rule with the bit floor) are written to
 ``fig5ab_numbers.json``.
 
@@ -51,7 +47,7 @@ release label is the tolerant one (\nTolerantLabelDiffTestCheZOD); these are als
 labels Fig. 5c evaluates.
 
 Encodings (``style_paper`` entities): TriZOD test = blue circles, CheZOD117 = vermillion
-triangles (row markers in b too), filled at >= 27 bits and open below in a; training tiers
+triangles (row markers in b too); training tiers
 = the tier ramp and tier markers (b and c); the excluded region = removed (light grey
 hatching, dashed bounds); the disorder classes are an ordinal grey ramp.
 
@@ -101,8 +97,6 @@ TEST_FASTAS = {
     "test_trizod": sp.BUNDLE / "test" / "TriZOD_test_set.fasta",
     "test_chezod117": sp.BUNDLE / "test" / "CheZOD117_test_set.fasta",
 }
-# retired TriZOD test chains: in the target database only (absent before the 2026-11-17 build)
-RETIRED_FASTA = sp.BUNDLE / "test" / sp.RETIRED_FASTA
 # marker areas 30 % smaller than on 11 Nov (figure review item 11: about 250 points
 # overplot at 30-45 % identity and 70-80 % coverage); drawn with alpha 0.8
 SET_STYLE = {  # label, colour, marker, marker area (pt^2)
@@ -158,16 +152,11 @@ def _digest(paths: list[Path], opts: list[str]) -> str:
 
 
 def run_search(work: Path, refresh: bool) -> pd.DataFrame:
-    """Unfiltered representatives (query) vs all held-out chains (target), cached. The
-    target holds the retired test chains too when the bundle has them: the build searched
-    against them, so they belong in the database that sets the E-values."""
+    """Unfiltered representatives (query) vs all held-out chains (target), cached."""
     work.mkdir(parents=True, exist_ok=True)
     target = work / "test_all.fasta"
-    sources = list(TEST_FASTAS.values())
-    if RETIRED_FASTA.exists():
-        sources.append(RETIRED_FASTA)
     with open(target, "w") as fh:
-        for path in sources:
+        for path in TEST_FASTAS.values():
             for k, s in sp.read_fasta(path).items():
                 fh.write(f">{k}\n{s}\n")
     query = sp.BUNDLE / "train" / "unfiltered" / "train_unfiltered_best.fasta"
@@ -188,7 +177,6 @@ def run_search(work: Path, refresh: bool) -> pd.DataFrame:
 
 
 def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: str):
-    # hits on retired test chains (in the target database only) are neither drawn nor counted
     h = hits[hits["test_id"].isin(set_of)].copy()
     h["set"] = h["test_id"].map(set_of)
     h["ttier"] = h["train_id"].map(rep_tier)
@@ -301,21 +289,15 @@ RULE_Y_A = (
 MARK_X, LABEL_X = 1.8, 3.6  # Fig. 5b row labels: marker centre and text start, mm
 
 
-def _bits_key(n: int, n_in: int) -> str:
-    """'407 (0 in region)'."""
-    return f"{n} ({n_in} in region)"
-
-
 def draw_a(P: pd.DataFrame, rule: str):
     """Fig. 5a: each held-out chain at its nearest training representative (highest bit score).
 
     Hatched, the identity and coverage part of the leakage rule; the label beside it gives
     the full rule, bit floor included (19 Nov 2026, author review: test chains seemed to sit
-    in the removed region). Filled markers, alignments at or above the bit floor (a leak, if
-    inside the region); open markers, alignments below it, which the rule leaves in
-    training wherever they fall. Two key lines above the axes: the sets (top) and the bit
-    floor (on the key baseline shared with Fig. 5b), counting the chains at or above and
-    below the floor and how many of each lie in the region."""
+    in the removed region). Only alignments at or above the bit floor are drawn (23 Nov
+    2026): one in the region would be a leak. Two key lines above the axes: the sets with
+    the chains drawn of all chains (top) and what is drawn, with the count in the region
+    (on the key baseline shared with Fig. 5b)."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -335,18 +317,16 @@ def draw_a(P: pd.DataFrame, rule: str):
             f"{'either chain' if rule == 'either' else 'the test chain'} and ≥{BITS_MIN:g} bits",
             ha="right", va="top", color=sp.INK, fontsize=sp.FS_BODY,
             linespacing=1.15)  # fmt: skip
-    pts = P[P.has_hit]
-    strong = pts.bits >= BITS_MIN
+    # only alignments at or above the bit floor (23 Nov 2026, author review: open sub-floor
+    # markers inside the hatched region read as leaks); chains without one are not drawn
+    shown = P.has_hit & (P.bits >= BITS_MIN)
+    pts = P[shown]
     for s in ("test_trizod", "test_chezod117"):
         lab, col, marker, size = SET_STYLE[s]
-        for sel, face, edge, lw in (
-            (~strong, "white", col, 0.6),
-            (strong, col, EDGE, 0.3),
-        ):
-            sub = pts[(pts.set == s) & sel]
-            ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker,
-                       facecolor=face, edgecolor=edge, linewidths=lw, alpha=SCATTER_ALPHA,
-                       zorder=3)  # fmt: skip
+        sub = pts[pts.set == s]
+        ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker,
+                   facecolor=col, edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
+                   zorder=3)  # fmt: skip
     ax.set_xlim(*X_LIM_A)
     ax.set_ylim(*Y_LIM_A)
     ax.set_xticks([0, 20, 40, 60, 80, 100])
@@ -363,10 +343,8 @@ def draw_a(P: pd.DataFrame, rule: str):
     for s in ("test_trizod", "test_chezod117"):
         lab, col, marker, size = SET_STYLE[s]
         n_all = int((P.set == s).sum())
-        n_drawn = int(((P.set == s) & P.has_hit).sum())
+        n_drawn = int(((P.set == s) & shown).sum())
         mk = sp.marker_kw("test" if s == "test_trizod" else "chezod117", ms=3.6)
-        if not strong.any():
-            mk.update(mfc="white", mew=0.7)
         fig.add_artist(
             Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure, **mk)
         )
@@ -375,20 +353,12 @@ def draw_a(P: pd.DataFrame, rule: str):
         fig.canvas.draw()
         bb = t.get_window_extent(fig.canvas.get_renderer())
         xk = bb.x1 / fig.dpi / sp.MM + 3.5
-    # second line, on the key baseline shared with Fig. 5b: the bit floor, neutral ink
-    # (filled = at the floor or above), chains of both sets and how many in the region
-    y_key, xk = (AX_Y0_AB + AX_H_AB + 2.6) / H, 5.0
-    inr = pts.in_region
-    for sel, mfc, word in ((strong, sp.INK, f"≥ {BITS_MIN:g} bits"),
-                           (~strong, "white", f"< {BITS_MIN:g} bits")):  # fmt: skip
-        fig.add_artist(Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure,
-                              ls="", marker="o", ms=3.4, mfc=mfc, mec=sp.INK,
-                              mew=0.6))  # fmt: skip
-        t = fig.text((xk + 2.4) / W, y_key,
-                     f"{word}: {_bits_key(int(sel.sum()), int((sel & inr).sum()))}",
-                     ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        xk = t.get_window_extent(fig.canvas.get_renderer()).x1 / fig.dpi / sp.MM + 3.5
+    # second line, on the key baseline shared with Fig. 5b: what "shown" means
+    y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
+    fig.text(5.0 / W, y_key,
+             f"test chains with a training hit of ≥ {BITS_MIN:g} bits "
+             f"({int((pts.in_region).sum())} in the hatched region)",
+             ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
     sp.fig_label(fig, "a", 0.0, 0.0)
     return fig
 
@@ -523,10 +493,9 @@ def main(argv=None) -> None:
             "release": sp.RELEASE,
             "pipeline": sp.PIPELINE,
             "search": f"mmseqs easy-search train_unfiltered_best.fasta (query) vs TriZOD_test_set.fasta + "
-            f"CheZOD117_test_set.fasta{' + ' + RETIRED_FASTA.name if RETIRED_FASTA.exists() else ''} (target) "
+            "CheZOD117_test_set.fasta (target) "
             f"{' '.join(panel_search_options())} (mmseqs {mmseqs_version()}); "
-            "the build's stage-2 options with --min-seq-id lowered from 0.3; retired test chains "
-            "only set the E-values (not drawn, not counted)",
+            "the build's stage-2 options with --min-seq-id lowered from 0.3",
             "disorder_cut": f"G >= {sp.G_DIS:.2f} (style_paper.G_DIS)",
             "leakage_rule": rule,
             "x": "max(test-chain, training-chain coverage)"

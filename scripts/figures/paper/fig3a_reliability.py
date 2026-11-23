@@ -3,14 +3,16 @@
 
 Fig. 4c (``fig4c.pdf``, :func:`draw_plane`; the right half of Fig. 3a until 12 Nov 2026): one
 point per CUMULATIVE tier (a chain belongs to every tier at which it is scored) on a size x
-agreement plane. x, the chains scored at the tier (the bundle's per-tier ``scores.json``,
-log axis); y, the residue-level Pearson r of G between two non-bound chains of identical
+agreement plane. x, the replicate pairs behind the tier's r (log axis; the chains scored at
+the tier until 23 Nov 2026, author review); y, the residue-level Pearson r of G between two
+non-bound chains of identical
 sequence from different entries, pooled over residues, with its 95 % interval from 1,000
 bootstrap resamples of sequences. Only non-bound chains are used, every chain carries its own
 tier's labels (``scores/<tier>/scores.json``), <= 20 seeded pairs per sequence and tier, and a
 pair needs >= 10 co-scored residues. Definitions are in ``fig3_replicates.py``. Each point is
-labelled with its tier and the number of replicate pairs behind its r (18 Nov 2026, figure
-review: larger markers, labels clear of every marker and CI bar, no joining line).
+labelled with its tier name, right of the marker (18, 19 and 23 Nov 2026, figure reviews:
+larger markers, labels clear of every marker and CI bar, no joining line, uniform placement).
+The chains per tier stay in the source data (``chains_in_tier``).
 
 The leave-one-entry-out deviation (the left half of the old Fig. 3a) moves to Supplementary
 Fig. 7a; :func:`draw` (the old two-measure dot plot) is kept for reuse and is no longer
@@ -76,20 +78,23 @@ def compute():
 
 # --- Fig. 4c: size x agreement plane ------------------------------------------------
 W_C, H_C = sp.W_SINGLE, 55.0  # mm, one cell of the 2 x 2 Fig. 4 grid
-AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 4a, d
-XLIM_C = (3000, 30000)  # one decade; leaves room right of the unfiltered point
-XT_C = [5000, 10000, 20000]
+AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 4a
+# x: the replicate pairs behind each tier's r (author review 23 Nov 2026: "number of pairs";
+# chains in the tier until then). Log axis: on a linear one the strict label would run into
+# the moderate point. The upper limit leaves room for the unfiltered label right of its point.
+XLIM_C = (50, 6000)
+XT_C = [100, 200, 500, 1000, 2000, 5000]
 # y starts at 0.6, not 0: a dot plot with intervals (position, not length, encodes r)
 YLIM_C, YT_C = (0.6, 1.0), [0.6, 0.7, 0.8, 0.9, 1.0]
 MS_C = 7.5  # marker size, pt (5.5 until 18 Nov 2026; figure review: larger markers)
 CI_LW = 1.0
-# Two-line direct label per tier: the tier name, and under it the replicate pairs behind r
-# (secondary ink). (dx_mm, dy_mm, ha, va of the name) from the point: every label to the
-# right of its marker (19 Nov 2026, author review: uniform placement), va "bottom" with dy
-# ~0 centring the two lines on the point. Each label clears the CI bar of the next tier to
-# its right (moderate above the tolerant bar, tolerant above the unfiltered bar). No line
-# joins the points since 18 Nov 2026: it ran through the strict and moderate labels.
-LABEL_AT = dict.fromkeys(sp.TIERS, (2.6, 0.1, "left", "bottom"))
+# One-line direct label per tier, its name, every label to the right of its marker (19 and
+# 23 Nov 2026, author review: uniform placement). (dx_mm, dy_mm, ha, va) from the point. Each
+# label clears the CI bar of the next tier to its right (tolerant above the unfiltered bar).
+# The pair counts that the labels gave until 23 Nov 2026 are now the x axis. No line joins
+# the points since 18 Nov 2026: it ran through the labels.
+LABEL_AT = dict.fromkeys(sp.TIERS, (2.6, 0.0, "left", "center"))
+XLABEL_C = "Replicate pairs in the tier (log scale)"
 
 
 def tier_sizes(D) -> dict:
@@ -97,30 +102,26 @@ def tier_sizes(D) -> dict:
     return {t: len(D.tier_ids[t]) for t in sp.TIERS}
 
 
-def draw_plane(R: pd.DataFrame, sizes: dict):
-    """Fig. 4c: chains per tier (log x) against replicate r with its 95 % CI (y).
+def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
+    """Fig. 4c: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
 
-    Each point is labelled with its tier and, under it, the number of replicate pairs behind
-    its r (``n_pairs``), so the panel shows both sizes: chains (x) and pairs (label)."""
+    x is the number of replicate pairs behind each tier's r (``n_pairs``; author review 23
+    Nov 2026), each point labelled with its tier name, right of the marker. ``sizes`` (chains
+    per tier, the x axis until 23 Nov 2026) is no longer drawn; it stays in the source data."""
     from matplotlib import ticker as mticker
 
     fig = sp.figure(W_C, H_C)
     x0, y0, w, h = AX_C
     ax = fig.add_axes([x0 / W_C, y0 / H_C, w / W_C, h / H_C])
     R = R.set_index("tier").loc[sp.TIERS]
-    xs = np.array([sizes[t] for t in sp.TIERS], float)
-    for t, x in zip(sp.TIERS, xs):
+    for t in sp.TIERS:
         r = R.loc[t]
+        x = float(r.n_pairs)
         ax.plot([x, x], [r.r_lo, r.r_hi], color=CI_COLOR, lw=CI_LW, solid_capstyle="butt", zorder=2)  # fmt: skip
         ax.plot(x, r.r, ls="", marker=sp.TIER_MARKERS[t], ms=MS_C, mfc=sp.TIER_COLORS[t],
                 mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
         dx, dy, ha, va = LABEL_AT[t]
-        # tier name in lower case, the pairs behind r under it
-        name = sp.direct_label(ax, x, r.r, t, dx_mm=dx, dy_mm=dy, ha=ha, va=va)
-        ax.annotate(f"{int(r.n_pairs):,} pairs", xy=({"left": 0, "right": 1}[ha], 0),
-                    xycoords=name, xytext=(0, -0.3), textcoords="offset points", ha=ha,
-                    va="top", fontsize=sp.FS_BODY, color=sp.INK_SOFT,
-                    annotation_clip=False)  # fmt: skip
+        sp.direct_label(ax, x, r.r, t, dx_mm=dx, dy_mm=dy, ha=ha, va=va)
     ax.set_xscale("log")
     ax.set_xlim(*XLIM_C)
     ax.xaxis.set_major_locator(mticker.FixedLocator(XT_C))
@@ -130,7 +131,7 @@ def draw_plane(R: pd.DataFrame, sizes: dict):
     ax.set_yticks(YT_C)
     ax.set_yticklabels([f"{v:g}" for v in YT_C])
     # no grid: the dots carry their own CIs (figure review item 15)
-    ax.set_xlabel("Chains in the tier (log scale)")
+    ax.set_xlabel(XLABEL_C)
     ax.set_ylabel("Agreement between replicates, $\\mathit{r}$")
     sp.fig_label(fig, "c", 0.0, 0.0)
     return fig

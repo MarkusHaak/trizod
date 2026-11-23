@@ -18,6 +18,9 @@ Panels
      kappa) over t: the calibration set (strict-tier unbound chains) and all unbound chains.
   d  G of the scored residues (density, log scale) of the calibration set and of all release
      chains; percentages, share of calibration-set residues per zone.
+The key of a sits in its empty top-left corner on a white ground (23 Nov 2026, author review;
+it was inside the disordered zone below the curves); zones and cut lines are lighter than
+before, so the data carry the ink.
 Curves: primary estimator (log LR interpolated between isotonic block midpoints). Bands and
 intervals: 95 %, from 1,000 bootstrap resamples -- in a and b of sequence clusters, jointly
 across references; in c of sequences (the replicate groups).
@@ -66,16 +69,18 @@ REF = {
     "C": (sp.OKABE_ITO["green"], "hetNOE < 0.5"),
 }
 CONS = sp.INK
-CUT_LINE = sp.INK_SOFT
-GRID = "#C8C8C8"  # hairline guides at the posterior levels
+# 23 Nov 2026 (author review, "significantly improve"): lighter cut lines and zones, so the
+# curves, bands and histograms carry the ink; the key of a moved to its empty top-left corner.
+CUT_LINE = "#A6A6A6"
+GRID = "#D0D0D0"  # hairline guides at the posterior levels
 HIST = "#6B6B6B"  # bootstrap histograms
 OTHER = "#8A8A8A"  # the comparison set of c and d (all unbound / all chains)
 # Zones: one grey ramp, darker = more disordered (ordered = the white surface).
 ZONES = (
     ("ordered", "#FFFFFF"),
-    ("ambiguous", "#F2F2F2"),
-    ("disordered", "#E6E6E6"),
-    ("confidently\ndisordered", "#D9D9D9"),
+    ("ambiguous", "#F5F5F5"),
+    ("disordered", "#EBEBEB"),
+    ("confidently\ndisordered", "#E0E0E0"),
 )
 LEVELS = ("0.10", "0.50", "0.90")
 EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
@@ -184,44 +189,44 @@ def main() -> None:
     sp.direct_label(
         axa, 0.47, post_at("post_A", 0.47), "A", dx_mm=0.8, dy_mm=-1.6, va="top"
     )
-    # key, in the empty lower part of the disordered zone
+    # key in the empty top-left corner (no curve rises above P = 0.6 below G = 0.33), on a
+    # white ground so the cut line at G_ORD does not run through its text
+    from matplotlib.legend_handler import HandlerTuple
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
-    handles = [Line2D([], [], color=CONS, lw=1.6, label="consensus of A–C")]
-    handles += [
-        Line2D([], [], color=col, lw=0.9, label=f"{r}  {lab}")
-        for r, (col, lab) in REF.items()
-    ]
-    handles.append(
-        Line2D(
-            [],
-            [],
-            ls="",
-            marker="o",
-            ms=4.2,
-            mfc="white",
-            mec=CONS,
-            mew=1.0,
-            label="estimated cut",
-        )
+    band = Patch(facecolor=CONS, alpha=0.12, lw=0)
+    handles = [(band, Line2D([], [], color=CONS, lw=1.6))]
+    labels = ["consensus of A–C"]
+    for r, (col, lab) in REF.items():
+        handles.append(Line2D([], [], color=col, lw=0.9))
+        labels.append(f"{r}\N{EN SPACE}{lab}")
+    cut = Line2D([], [], ls="", marker="o", ms=4.2, mfc="white", mec=CONS, mew=1.0)
+    handles.append(cut)
+    labels.append("estimated cut")
+    leg = axa.legend(
+        handles,
+        labels,
+        handler_map={tuple: HandlerTuple(ndivide=1, pad=0.0)},
+        loc="upper left",
+        bbox_to_anchor=(0.0, 1.0),
+        handlelength=1.3,
+        handletextpad=0.45,
+        labelspacing=0.3,
+        borderaxespad=0.2,
+        borderpad=0.3,
+        frameon=True,
+        fancybox=False,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=1.0,
     )
-    axa.legend(
-        handles=handles,
-        loc="lower left",
-        bbox_to_anchor=(cuts[1] + 0.012, 0.0),
-        bbox_transform=axa.get_xaxis_transform(),
-        handlelength=1.4,
-        handletextpad=0.5,
-        labelspacing=0.25,
-        borderaxespad=0.3,
-        borderpad=0.0,
-        frameon=False,
-    )
+    leg.set_zorder(7)
     sp.direct_label(
         axa,
         0.985,
         0.03,
-        f"$\\pi$ = {pi:.2f}",
+        f"prevalence $\\pi$ = {pi:.2f}",
         dx_mm=0,
         ha="right",
         va="bottom",
@@ -254,7 +259,7 @@ def main() -> None:
         )
     axb.set_ylim(0, B_YMAX)
     axb.set_yticks([0, 10])
-    axb.set_ylabel("Bootstrap\nreplicates (%)")
+    axb.set_ylabel("Bootstrap\nresamples (%)")
     axb.set_xlabel("G-score")
 
     # ---- c: replicate agreement of the binary call
