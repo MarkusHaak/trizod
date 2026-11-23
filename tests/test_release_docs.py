@@ -138,7 +138,7 @@ def test_citation_cff_matches_zenodo_and_lists_every_version_doi():
     assert finalize.version_doi(text, "0.2.0") == "10.5281/zenodo.21309964"
     assert finalize.version_doi(text, "0.3.0") == "10.5281/zenodo.21381698"
     assert finalize.version_doi(text, "0.4.0") == "10.5281/zenodo.24346183"
-    # v0.4.1: the placeholder until the Zenodo draft reserves the DOI
+    assert finalize.version_doi(text, "0.4.1") == "10.5281/zenodo.24478790"
     doi = finalize.version_doi(text, ri.DATASET_VERSION)
     assert doi is None or doi.startswith("10.5281/zenodo.")
 
