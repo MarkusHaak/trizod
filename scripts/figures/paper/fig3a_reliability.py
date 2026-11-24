@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fig. 4c -- quality tiers trade size for agreement between replicates.
+"""Fig. 4b -- quality tiers trade size for agreement between replicates.
 
-Fig. 4c (``fig4c.pdf``, :func:`draw_plane`; the right half of Fig. 3a until 12 Nov 2026): one
+Fig. 4b (``fig4b.pdf``, :func:`draw_plane`; Fig. 4c until 24 Nov 2026, the right half of Fig. 3a until 12 Nov 2026): one
 point per CUMULATIVE tier (a chain belongs to every tier at which it is scored) on a size x
 agreement plane. x, the replicate pairs behind the tier's r (log axis; the chains scored at
 the tier until 23 Nov 2026, author review); y, the residue-level Pearson r of G between two
@@ -24,7 +24,7 @@ training set sizes) are still written to ``fig3_data`` and ``fig3a_numbers.json`
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3a_reliability.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4c.pdf (78 x 55 mm, placed at 1:1); <out-dir>/source_data/fig4c.csv;
+Outputs: <out-dir>/fig4b.pdf (78 x 55 mm, placed at 1:1); <out-dir>/source_data/fig4b.csv;
 <out-dir>/fig3_data/fig3a_*.csv and fig3a_numbers.json.
 """
 
@@ -133,7 +133,7 @@ def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
     # no grid: the dots carry their own CIs (figure review item 15)
     ax.set_xlabel(XLABEL_C)
     ax.set_ylabel("Agreement between replicates, $\\mathit{r}$")
-    sp.fig_label(fig, "c", 0.0, 0.0)
+    sp.fig_label(fig, "b", 0.0, 0.0)
     return fig
 
 
@@ -170,8 +170,8 @@ def main(argv=None) -> None:
             "sqrt_r",
             "r_gmatched",
         ]
-    ].to_csv(src / "fig4c.csv", index=False, float_format="%.4f")
-    pdf = sp.save(draw_plane(R.copy(), sizes), "fig4c")
+    ].to_csv(src / "fig4b.csv", index=False, float_format="%.4f")
+    pdf = sp.save(draw_plane(R.copy(), sizes), "fig4b")
 
     s_all = S[S.kbin == "all"].set_index("tier")
     Ri = R.set_index("tier")

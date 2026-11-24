@@ -166,8 +166,8 @@ commit); the output names already follow the new numbering.
 | | b same residue, different shift count | `fig2a_kpaired.py` (`fig3b_kpaired.pdf`) |
 | | c CheZOD reproduction | `fig2c_chezod.py` (`fig3c_chezod.pdf`) |
 | Fig. 4 | a conditions | `fig3b_conditions.py` (`fig4a.pdf`) |
-| | b one single-study pair | `fig4b_pair.py` (`fig4b.pdf`) |
-| | c size against agreement per tier | `fig3a_reliability.py` (`fig4c.pdf`) |
+| | b size against agreement per tier | `fig3a_reliability.py` (`fig4b.pdf`) |
+| | c one single-study pair (full width) | `fig4b_pair.py` (`fig4c.pdf`) |
 | Fig. 5 | a held-out chains vs training, b disorder per set | `fig3c_split.py` (`fig5a_split.pdf`, `fig5b_disorder.pdf`) |
 | | c baselines against the replicate ceiling | `supp_s10_baselines.py` (`fig5c_baselines.pdf`) |
 
@@ -184,8 +184,8 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. F
 | `fig2a_kpaired.py` | Fig. 3b (`fig3b_kpaired.pdf`), within-residue shift-count test (`--replot` redraws from the CSV) | Parquet | `source_data/fig3b_kpaired.csv` |
 | `fig1a_ubiquitin.py` | Fig. 3a (`fig3a_ubiquitin.pdf`), ubiquitin Z/G profiles of the native-condition chains | Parquet, tiers, raw BMRB (ubiquitin entries) | `source_data/fig3a_ubiquitin*.csv` |
 | `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Suppl. Fig. 21 (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
-| `fig4b_pair.py` | Fig. 4b (`fig4b.pdf`), the top single-study one-factor pair (`fig3_replicates.one_factor_pairs`) | Parquet, raw scan (deposited conditions, through `fig3_replicates`) | `source_data/fig4b_profiles.csv`, `fig4b_pairs.csv` (Suppl. Table T14) |
-| `fig3a_reliability.py` | Fig. 4c (`fig4c.pdf`), size against replicate agreement per tier | Parquet, tiers, train FASTAs | `source_data/fig4c.csv`; `fig3_data/fig3a*` |
+| `fig4b_pair.py` | Fig. 4c (`fig4c.pdf`, full width), the top single-study one-factor pair (`fig3_replicates.one_factor_pairs`) | Parquet, raw scan (deposited conditions, through `fig3_replicates`) | `source_data/fig4b_profiles.csv`, `fig4b_pairs.csv` (Suppl. Table T14) |
+| `fig3a_reliability.py` | Fig. 4b (`fig4b.pdf`), size against replicate agreement per tier | Parquet, tiers, train FASTAs | `source_data/fig4b.csv`; `fig3_data/fig3a*` |
 | `fig3c_split.py` | Fig. 5a (`fig5a_split.pdf`, held-out chains vs training) and Fig. 5b (`fig5b_disorder.pdf`, disorder content per set) | bundle test/train FASTAs, tiers, MMseqs2 | `fig5_data/fig5a_points.csv`, `fig5b_disorder_classes.csv`, `fig5ab_numbers.json` |
 | `supp_s10_baselines.py` | Fig. 5c (`fig5c_baselines.pdf`, `draw_main`) and Suppl. Fig. S10 (`S10.pdf`), baselines and headroom | Parquet, tiers | `suppfigs_b_data/S10_*` |
 | `fig2b_panav.py` | Suppl. Fig. S18 (`S18.pdf`), offsets vs PANAV, LACS shares | Parquet, `external/panav_offsets.json`, raw BMRB | `source_data/S18_*.csv` |

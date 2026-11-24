@@ -123,6 +123,8 @@ DODGE = 0.17  # same left (-), different right (+), in group units
 A_AX = (14.5, AX_Y0, 61.0, 34.5)
 # y range and ticks; the range reaches past the top tick to leave room for "×1.84"
 A_YLIM, A_YT = (0.0, 0.108), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+# baseline of the pair counts, below every CI (the lowest ends near 0.035)
+A_N_Y = 0.004
 A_KEY = ("Same pH and temperature", "Different pH or temperature")
 JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
 
@@ -217,6 +219,10 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
             ax.plot([xb + dx] * 2, [d.lo, d.hi], color=CI_COLOR, lw=0.8,
                     solid_capstyle="butt", zorder=2)  # fmt: skip
             ax.plot(xb + dx, d.median_absdg, ms=MS, zorder=4, **sp.marker_kw(st, mew=0.9))  # fmt: skip
+            # the number of pairs under each point, along the bottom of the axes (author
+            # review 24 Nov 2026: n per group in the figure, not only in the caption)
+            ax.text(xb + dx, A_N_Y, f"{int(d.n_pairs):,}", ha="center", va="bottom",
+                    fontsize=sp.FS_SMALL, color=sp.INK_SOFT, zorder=4)  # fmt: skip
             pts[cond] = (xb + dx, d.median_absdg, d.hi)
         (xs, ys, _), (xd, yd, _) = pts["same"], pts["different"]
         ax.plot([xs, xd], [ys, yd], color=JOIN, lw=0.7, zorder=3)

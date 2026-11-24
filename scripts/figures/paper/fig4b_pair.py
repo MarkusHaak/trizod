@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fig. 4b -- one protein measured at two temperatures, chosen by rule, and its denominator.
+"""Fig. 4c -- one protein measured at two temperatures, chosen by rule, and its denominator.
 
 The example is the top-ranked pair of ``fig3_replicates.one_factor_pairs()`` (rule in that
 function's docstring and in blueprint 6.5): two non-bound chains of one sequence from one
@@ -28,9 +28,9 @@ distribution.
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig4b_pair.py \\
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig4b.pdf`` (78 x 55 mm, placed at 1:1);
-``<out-dir>/source_data/fig4b_profiles.csv`` (one row per residue) and
-``fig4b_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data); prints the
+Outputs: ``<out-dir>/fig4c.pdf`` (160 x 55 mm, the full-width second row of Fig. 4, placed
+at 1:1); ``<out-dir>/source_data/fig4c_profiles.csv`` (one row per residue) and
+``fig4c_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data); prints the
 plotted numbers.
 """
 
@@ -57,19 +57,22 @@ sp.plt.rcParams.update(
     }
 )
 
-W, H = sp.W_SINGLE, 55.0  # mm; one cell of the 2 x 2 Fig. 4 grid
+# 24 Nov 2026 (author review): the panel moved from a 78 mm cell (Fig. 4b) to the full-width
+# second row (Fig. 4c); the extra width goes to the profile, the right-hand parts keep their size.
+W, H = sp.W_DOUBLE, 55.0  # mm
+WIDEN = W - sp.W_SINGLE  # width added to the profile over the old 78 mm cell
 # profile + k strips (left), denominator strip (right); all in mm from the bottom-left.
 # 18 Nov 2026 (figure review): the profile gave 4 mm of width to the labels left of the
 # denominator strip ("pair at left", "median") and 2 mm of height to the line-style key
 # above it, which replaced the labels written on the curves.
 # 23 Nov 2026 (author review): a second key line names the grey band, so the profile is
 # 3.3 mm lower than before.
-PROF = (9.7, 16.0, 41.3, 30.2)  # x0, y0, w, h
+PROF = (9.7, 16.0, 41.3 + WIDEN, 30.2)  # x0, y0, w, h
 K_H, K_GAP = 2.4, 0.5  # height of one k strip, gap between strips
 K_TOP = PROF[1] - 1.2  # top of the upper k strip
 # the denominator strip; its top 1.5 mm below the profile's, so its title clears the key
-DEN = (63.3, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
-CBAR = (59.5, 10.2, 14.0, 1.6)  # k colour bar, level with the k strips
+DEN = (63.3 + WIDEN, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
+CBAR = (59.5 + WIDEN, 10.2, 14.0, 1.6)  # k colour bar, level with the k strips
 KEY_Y = H - 2.2  # line-style key above the profile, after the letter (as Fig. 4a)
 KEY_DY = 3.3  # the grey-band key line sits this far below the line-style key, mm
 KEY_LEN = 5.5  # length of a key's line sample, mm
@@ -256,7 +259,7 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     axd.set_ylabel("|ΔG| of each pair")  # the quantity of Fig. 4a, named the same way
     axd.set_title(f"All {len(v)} pairs", fontsize=sp.FS_BODY, pad=2.0)
 
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    sp.fig_label(fig, "c", 0.0, 0.0)
     return fig
 
 
@@ -266,11 +269,11 @@ def main(argv=None) -> None:
     Pr = profiles(D, top)
     out = sp.out_dir("source_data")
     out.mkdir(parents=True, exist_ok=True)
-    Pr.to_csv(out / "fig4b_profiles.csv", index=False, float_format="%.4f")
+    Pr.to_csv(out / "fig4c_profiles.csv", index=False, float_format="%.4f")
     P.drop(columns=["sequence"]).to_csv(
-        out / "fig4b_pairs.csv", index=False, float_format="%.4f"
+        out / "fig4c_pairs.csv", index=False, float_format="%.4f"
     )
-    pdf = sp.save(draw(Pr, P, top), "fig4b")
+    pdf = sp.save(draw(Pr, P, top), "fig4c")
     nums = {
         "rule": "fig3_replicates.one_factor_pairs (blueprint 6.5); top = rank 1",
         "n_pairs": int(len(P)),
@@ -291,7 +294,7 @@ def main(argv=None) -> None:
             "medk": [top.medk_a, top.medk_b], "citation_title": top.citation_title,
         },
     }  # fmt: skip
-    (out / "fig4b_numbers.json").write_text(
+    (out / "fig4c_numbers.json").write_text(
         json.dumps(nums, indent=1, ensure_ascii=False)
     )
     print(json.dumps(nums, indent=1, ensure_ascii=False))
