@@ -53,7 +53,6 @@ test_id	training_id	source	test_tags	training_tags	run	test_scored	scored_in_run
 15457_1_1_1	19779_1_2_1	tag_stripped_homology	-	N-His	3	172	3	0.017	keep
 17306_1_1_1	27747_1_1_1	tag_stripped_homology	C-His	-	6	106	6	0.057	keep
 17306_1_1_1	53200_1_1_1	tag_stripped_homology	C-His	-	6	106	6	0.057	keep
-18044_1_1_1	15741_1_1_1	identical_run	C-His	-	105	227	105	0.463	keep
 18612_1_1_1	10261_1_1_1	tag_stripped_homology	-	RIKEN-N,RIKEN-C	6	165	6	0.036	keep
 19710_1_1_1	18920_1_1_1	tag_stripped_homology	-	N-His	6	62	6	0.097	keep
 19777_1_1_1	50256_1_1_1	identical_run	-	-	34	197	33	0.168	keep
@@ -65,4 +64,5 @@ test_id	training_id	source	test_tags	training_tags	run	test_scored	scored_in_run
 36430_1_1_1	34429_1_1_1	tag_stripped_homology	RIKEN-N,RIKEN-C	-	5	93	5	0.054	keep
 36431_1_1_1	34429_1_1_1	tag_stripped_homology	RIKEN-N,RIKEN-C	-	5	102	5	0.049	keep
 50098_1_1_1	19569_1_1_1	tag_stripped_homology	C-His	-	4	99	3	0.030	keep
+50148_1_1_1	15057_1_1_1	tag_stripped_homology	-	C-His	5	125	5	0.040	keep
 52143_1_1_1	53627_1_1_1	identical_run	-	-	37	271	37	0.137	keep
