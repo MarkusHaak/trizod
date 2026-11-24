@@ -211,6 +211,24 @@ order and every provenance key.
 - The table is sorted by `(entry_id, id)` in string order in 500-row groups, so
   a filter on `entry_id` reads {{row_group_note}}.
 
+### Designed proteins
+
+`trizod_dataset.parquet` flags designed chains in two columns, joined per BMRB
+entity from the hand-curated list `trizod/dataset/data/designed_entities.tsv`:
+
+| field | meaning |
+|---|---|
+| `design_class` | `de_novo` (sequence designed from scratch) or `redesigned` (natural protein substantially re-engineered by design: computational redesign, core repacking, consensus design, Trp-cage-type miniproteins), else null |
+| `is_designed` | bool, `design_class` is not null |
+
+Neither BMRB nor the PDB records design status, so every chain was screened on
+four signals (BMRB or PDB source "synthetic construct", PDB class "DE NOVO
+PROTEIN", design wording in titles and keywords) and each flagged chain was
+classified by hand. `is_designed = false` means the screen did not identify the
+chain as designed. Point mutants, fusions, synthetic peptides of natural
+sequence and library-selected binders (affibodies, anticalins, beta-wrapins,
+phage-display peptides) count as not designed.
+
 ## Chemical shifts (`trizod_shifts.parquet`)
 
 One row per `(chain, residue, atom)`; `seq_id` is a 1-based index into the main

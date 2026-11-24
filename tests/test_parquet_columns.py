@@ -23,6 +23,7 @@ import pytest
 from trizod import paths
 from trizod.bmrb.bmrb import EntityAssemblyRow
 from trizod.dataset import composition as comp
+from trizod.dataset.designed import DesignedEntity
 from trizod.offsets import (
     lacs_off_ppm_col,
     off_sigma_col,
@@ -1106,10 +1107,52 @@ def _seq_record(entry_id, chain_id, seq):
 
 
 def test_the_sequence_group_columns_are_appended_after_the_overlap_flags():
-    tail = [(c.name, c.arrow) for c in builder.COLUMNS[-len(SEQUENCE_GROUP_COLUMNS) :]]
-    assert tail == SEQUENCE_GROUP_COLUMNS
     names = [c.name for c in builder.COLUMNS]
-    assert names.index("sequence_group") == names.index("chezod1174_overlap") + 1
+    start = names.index("sequence_group")
+    got = [(c.name, c.arrow) for c in builder.COLUMNS[start : start + 2]]
+    assert got == SEQUENCE_GROUP_COLUMNS
+    assert start == names.index("chezod1174_overlap") + 1
+
+
+# ----------------- designed proteins (design_class / is_designed, 2026-11-24)
+
+
+def test_design_columns_are_appended_last():
+    """The curated design annotation: a class string and its boolean, both
+    derived, appended after the same-sequence link."""
+    tail = [(c.name, c.arrow, c.origin) for c in builder.COLUMNS[-3:]]
+    assert tail == [
+        ("sequence_group_size", "int32", "derived"),
+        ("design_class", "string", "derived"),
+        ("is_designed", "bool", "derived"),
+    ]
+
+
+def test_design_class_joins_on_entry_and_entity(tmp_path):
+    """Entity-level join: a designed entity is flagged, a natural partner in the
+    same entry and an unlisted entry are not (false, never null)."""
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _record("30312", "30312_1_1_1"),
+            _record("30312", "30312_1_2_2", entityID="2"),
+            _record("12345", "12345_1_1_1"),
+        ],
+    )
+    designed = {("30312", "1"): DesignedEntity("30312", "1", "de_novo", "text", "mini")}
+    cols = builder.collect_columns(bundle, None, designed=designed)
+    got = dict(zip(cols["id"], zip(cols["design_class"], cols["is_designed"])))
+    assert got == {
+        "30312_1_1_1": ("de_novo", True),
+        "30312_1_2_2": (None, False),
+        "12345_1_1_1": (None, False),
+    }
+
+
+def test_design_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    doc = pq.read_schema(sorted_parquet).metadata[b"design_semantics"].decode()
+    assert "designed_entities.tsv" in doc and "is_designed" in doc
 
 
 def test_the_sequence_group_id_is_a_function_of_the_sequence_alone():

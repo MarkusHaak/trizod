@@ -14,9 +14,10 @@ a missing input renders as "not assessed". -->
 ## v{{version}}
 
 Against **v{{previous_version}}** (Zenodo, {{previous_version_date}}), the
-previous published version. The one change is the test-set policy below: the
+previous published version. The main change is the test-set policy below: the
 chains v{{previous_version}} held out but no longer tested on are ordinary
-chains now, so the training sets change slightly. Numbers computed on a
+chains now, so the training sets change slightly. Two annotation columns flag
+designed proteins (see Columns). Numbers computed on a
 v{{previous_version}} training set do not carry over; retrain.
 
 ### Test set: {{test_set_label}}
@@ -45,6 +46,10 @@ v{{previous_version}} training set do not carry over; retrain.
 
 ### Columns: {{n_columns_previous}} → {{n_columns}}
 
+- **Added:** `design_class` (`de_novo` / `redesigned` / null) and
+  `is_designed`, joined per BMRB entity from the hand-curated list
+  `trizod/dataset/data/designed_entities.tsv`. Annotation only: no tier, split
+  or label changes.
 - **Removed:** `retired_reason`, with the split value `test_retired` and the
   Parquet metadata `test_retired_semantics`; the metadata `test_set` no longer
   counts set-aside chains (`retired_split`, `n_retired`, `retired_by_reason`).

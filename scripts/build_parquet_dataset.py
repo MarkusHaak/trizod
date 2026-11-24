@@ -121,6 +121,7 @@ from trizod.bmrb.bmrb import (
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
+from trizod.dataset.designed import DESIGN_SEMANTICS, DesignedEntity, load_designed
 from trizod.dataset.mmseqs import describe_rule
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
 from trizod.dataset.tiers import (
@@ -694,6 +695,11 @@ COLUMNS: list[Column] = [
     # such chains: replicate measurements a viewer can overlay residue by residue.
     Column("sequence_group", "string", derive=lambda c: c["sequence_group"][0]),
     Column("sequence_group_size", "int32", derive=lambda c: c["sequence_group"][1]),
+    # --- appended 2026-11-24: designed proteins -------------------------------
+    # Hand-curated design annotation (trizod.dataset.designed), per BMRB ENTITY:
+    # an entry may pair a designed chain with a natural binding partner.
+    Column("design_class", "string", derive=lambda c: c["design_class"]),
+    Column("is_designed", "bool", derive=lambda c: c["design_class"] is not None),
 ]
 
 #: ``scores.json`` keys carried into the Parquet, derived from ``COLUMNS`` so
@@ -1054,6 +1060,22 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         "Number of chains of this release, across every split, in the chain's "
         "`sequence_group`; 1 = no other chain has this sequence"
     ),
+    "design_class": _doc(
+        "Design status of the chain's BMRB entity, from the hand-curated list "
+        "`trizod/dataset/data/designed_entities.tsv`: `de_novo` (sequence "
+        "designed from scratch) or `redesigned` (natural protein substantially "
+        "re-engineered by design: computational redesign, core repacking, "
+        "consensus design, Trp-cage-type miniproteins)",
+        "null for every chain not on the list: screened and not identified as "
+        "designed (point mutants, fusions, synthetic peptides of natural "
+        "sequence and library-selected binders count as not designed)",
+    ),
+    "is_designed": _doc(
+        "`design_class` is not null. False means the design screen (BMRB/PDB "
+        "'synthetic construct' source, PDB 'DE NOVO PROTEIN' class, design "
+        "wording in titles and keywords, each hit read by hand) did not "
+        "identify the chain as designed"
+    ),
 }
 
 
@@ -1217,6 +1239,7 @@ def collect_columns(
     xrefs: dict[str, xr.EntryXrefs] | None = None,
     external: xs.ExternalSources | None = None,
     chezod_overlaps: dict[str, set[str]] | None = None,
+    designed: dict[tuple[str, str], DesignedEntity] | None = None,
 ) -> dict:
     """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict.
 
@@ -1228,8 +1251,11 @@ def collect_columns(
     the dated sources (``trizod.bmrb.xref_sources``) to every chain whose
     entry was read. ``chezod_overlaps`` (``{set name: chain IDs}``, from
     ``trizod.dataset.chezod_overlap.chezod_overlaps``) fills the
-    ``<set>_overlap`` flags; None leaves them null.
+    ``<set>_overlap`` flags; None leaves them null. ``designed`` is the
+    curated design list (default: the committed ``load_designed()``).
     """
+    if designed is None:
+        designed = load_designed()
     reps = read_train_reps(in_bundle)
     if labelled is None:
         labelled = label_records(in_bundle, reps)
@@ -1308,6 +1334,7 @@ def collect_columns(
                 chain_links = xr.rank_links(
                     chain_links + external.links(entry_id, seq, chain_links)
                 )
+        design = designed.get((entry_id, clean_str(rec.get("entityID"))))
         comp_row = composition.get(entry_id)
         n_comp_hits += comp_row is not None
         records = {
@@ -1332,6 +1359,7 @@ def collect_columns(
             "xrefs": chain_links,
             "uniprot": None if chain_links is None else xr.uniprot_ids(chain_links),
             "sequence_group": groups[seq],
+            "design_class": None if design is None else design.design_class,
         }
         for col in COLUMNS:
             if col.derive is not None:
@@ -1347,6 +1375,11 @@ def collect_columns(
     print(
         f"composition joined for {n_comp_hits}/{len(labelled)} chains; "
         f"label_tier for {sum(x is not None for x in cols['label_tier'])}"
+    )
+    print(
+        "designed chains:",
+        dict(Counter(x for x in cols["design_class"] if x is not None)),
+        f"(curated list: {len(designed)} entities)",
     )
     print(
         "labels by selecting tier (label_tier_source):",
@@ -1516,6 +1549,7 @@ def table_metadata(
         ).encode(),
         b"xrefs_semantics": XREFS_DOC.encode(),
         b"sequence_group_semantics": SEQUENCE_GROUP_DOC.encode(),
+        b"design_semantics": DESIGN_SEMANTICS.encode(),
         b"xrefs_snapshot": (
             (xrefs_snapshot or "unknown") if xrefs is not None else "not read"
         ).encode(),
