@@ -611,6 +611,9 @@ def scan_raw() -> dict:
     return out
 
 
+MMSEQS_RELEASES = {"8cc5ce367b5638c4306c2d7cfc652dd099a4643f": "18-8cc5c"}
+
+
 def have_mmseqs() -> bool:
     return shutil.which("mmseqs") is not None
 
@@ -7529,6 +7532,9 @@ def sec_params(C):
         if have_mmseqs()
         else "18-8cc5c"
     )
+    # The GitHub release binaries print the full commit, Homebrew's the release name: name the
+    # release (tag 18-8cc5c is commit 8cc5ce36...).
+    ver = MMSEQS_RELEASES.get(ver, ver)
     R.add(
         "mmseqsVersion",
         S(ver),
