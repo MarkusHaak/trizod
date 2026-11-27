@@ -1083,10 +1083,14 @@ def check_test_fastas(test_dir: Path, rows: list[dict]) -> None:
 
 
 #: Release columns that may postdate the Parquet the threshold framework
-#: calibrated on: the same-sequence link, a function of ``sequence`` alone that
-#: the framework does not read. A release that adds them still carries the
-#: calibrated data, which is checked on every column the input has.
-CALIBRATION_NEUTRAL_COLUMNS = frozenset({"sequence_group", "sequence_group_size"})
+#: calibrated on, none of which the framework reads: the same-sequence link (a
+#: function of ``sequence`` alone) and the designed-protein annotation (from the
+#: hand-curated list ``trizod/dataset/data/designed_entities.tsv``). A release
+#: that adds them still carries the calibrated data, which is checked on every
+#: column the input has.
+CALIBRATION_NEUTRAL_COLUMNS = frozenset(
+    {"sequence_group", "sequence_group_size", "design_class", "is_designed"}
+)
 
 
 def parquet_columns(path: Path) -> list[str]:

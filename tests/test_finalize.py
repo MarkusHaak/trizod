@@ -487,7 +487,7 @@ def test_calibration_input_without_the_sequence_group_is_the_same_data(
     calibration = {"input_parquet": "older.parquet"}
     out = finalize.check_calibration_input(full, calibration, input_path=older)
     assert out["data_identical"] is True
-    assert out["columns_added_after_calibration"] == sorted(
+    assert sorted(out["columns_added_after_calibration"]) == sorted(
         finalize.CALIBRATION_NEUTRAL_COLUMNS
     )
     same = finalize.check_calibration_input(full, calibration, input_path=full)
@@ -502,6 +502,31 @@ def test_calibration_input_without_the_sequence_group_is_the_same_data(
         full, calibration, allow_mismatch=True, input_path=lacking
     )
     assert out["data_identical"] is False
+
+
+def test_calibration_input_without_the_design_columns_is_the_same_data(
+    inputs, tmp_path
+):
+    """The v0.4.1 cuts were calibrated before ``design_class`` / ``is_designed``
+    existed. Both come from a hand-curated entity list that the threshold
+    framework does not read, so a release that adds them still carries the
+    calibrated data."""
+    full = build_release_parquet(
+        inputs["bundle"],
+        tmp_path / "full.parquet",
+        overlaps={
+            "chezod117": set(),
+            "chezod1325": {"2001_1_1_1"},
+            "chezod1174": set(),
+        },
+    )
+    design = ["design_class", "is_designed"]
+    older = _without_columns(full, tmp_path / "older.parquet", design)
+    out = finalize.check_calibration_input(
+        full, {"input_parquet": "older.parquet"}, input_path=older
+    )
+    assert out["data_identical"] is True
+    assert out["columns_added_after_calibration"] == design
 
 
 # --------------------------------------------------------------------------- #
