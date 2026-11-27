@@ -40,7 +40,6 @@ import json
 import sys
 from pathlib import Path
 
-import matplotlib as mpl
 import numpy as np
 import pandas as pd
 
@@ -65,16 +64,15 @@ WIDEN = W - sp.W_SINGLE  # width added to the profile over the old 78 mm cell
 # 18 Nov 2026 (figure review): the profile gave 4 mm of width to the labels left of the
 # denominator strip ("pair at left", "median") and 2 mm of height to the line-style key
 # above it, which replaced the labels written on the curves.
-# 23 Nov 2026 (author review): a second key line names the grey band, so the profile is
-# 3.3 mm lower than before.
-PROF = (9.7, 16.0, 41.3 + WIDEN, 30.2)  # x0, y0, w, h
-K_H, K_GAP = 2.4, 0.5  # height of one k strip, gap between strips
-K_TOP = PROF[1] - 1.2  # top of the upper k strip
+# 24 Nov 2026 (author review, second pass): the key is one row (line styles and the grey band
+# side by side), and k is drawn as coloured bars whose height is k, as in Fig. 1b, so the
+# separate colour bar is gone; the profile regains the 3.3 mm of the old second key line.
+PROF = (9.7, 18.2, 41.3 + WIDEN, 31.3)  # x0, y0, w, h
+K_H, K_GAP = 4.0, 0.8  # height of one k track, gap between tracks
+K_TOP = PROF[1] - 1.4  # top of the upper k track
 # the denominator strip; its top 1.5 mm below the profile's, so its title clears the key
 DEN = (63.3 + WIDEN, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
-CBAR = (59.5 + WIDEN, 10.2, 14.0, 1.6)  # k colour bar, level with the k strips
-KEY_Y = H - 2.2  # line-style key above the profile, after the letter (as Fig. 4a)
-KEY_DY = 3.3  # the grey-band key line sits this far below the line-style key, mm
+KEY_Y = H - 2.2  # the one-row key above the profile, after the letter (as Fig. 4a)
 KEY_LEN = 5.5  # length of a key's line sample, mm
 BAND_W, BAND_H = 2.0, 2.6  # the grey-band key patch, mm (a residue band in miniature)
 SHADE = (
@@ -147,12 +145,16 @@ def _band_words(top) -> str:
 
 
 def _line_key(fig, top) -> None:
-    """The key above the axes, after the panel letter (as the key of Fig. 4a). First line:
-    a line sample in each chain's style and the value of the changed factor ("278 K", solid;
-    "303 K", dashed). Second line (author review 23 Nov 2026): a grey patch in the shade of
-    the bands and what they mark, so the grey is explained in the figure itself."""
+    """The one-row key above the axes, after the panel letter (as the key of Fig. 4a): a
+    line sample in each chain's style with the value of the changed factor ("278 K", solid;
+    "303 K", dashed), then a grey patch in the shade of the bands and what they mark (author
+    reviews 23 and 24 Nov 2026: the grey explained in the figure, all keys in one row)."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
+
+    def _right(t) -> float:  # right end of a text, mm
+        fig.canvas.draw()
+        return t.get_window_extent().x1 / fig.dpi / sp.MM
 
     xk, y = 5.0, KEY_Y / H
     for side in ("a", "b"):
@@ -160,14 +162,10 @@ def _line_key(fig, top) -> None:
                               transform=fig.transFigure, **LINE[side]))  # fmt: skip
         t = fig.text((xk + KEY_LEN + 1.2) / W, y, _value(top, side), ha="left",
                      va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        xk = t.get_window_extent().x1 / fig.dpi / sp.MM + 3.5
-    # the grey band: a patch centred under the first line sample
-    yb = KEY_Y - KEY_DY
-    xb = 5.0 + KEY_LEN / 2 - BAND_W / 2
-    fig.add_artist(Rectangle((xb / W, (yb - BAND_H / 2) / H), BAND_W / W, BAND_H / H,
+        xk = _right(t) + 3.5
+    fig.add_artist(Rectangle((xk / W, (KEY_Y - BAND_H / 2) / H), BAND_W / W, BAND_H / H,
                              transform=fig.transFigure, facecolor=SHADE, lw=0))  # fmt: skip
-    fig.text((5.0 + KEY_LEN + 1.2) / W, yb / H, _band_words(top), ha="left", va="center",
+    fig.text((xk + BAND_W + 1.2) / W, y, _band_words(top), ha="left", va="center",
              fontsize=sp.FS_BODY)  # fmt: skip
 
 
@@ -195,35 +193,42 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     ax.tick_params(axis="x", length=0)
     _line_key(fig, top)  # one key for both lines (figure review 18 Nov 2026)
 
-    # --- k strips -------------------------------------------------------------------
-    cmap = mpl.colormaps[sp.K_CMAP].copy()
-    cmap.set_bad("white")
-    norm = mpl.colors.Normalize(*sp.K_RANGE)
+    # --- k tracks: bar height and colour are the shift count k (as Fig. 1b) --------------
     for j, side in enumerate(("a", "b")):
         cid = top[side]
         y0 = K_TOP - (j + 1) * K_H - j * K_GAP
         axk = _ax(fig, PROF[0], y0, PROF[2], K_H, sharex=ax)
-        k = Pr[f"k_{cid}"].to_numpy(float)[None, :]
-        axk.imshow(np.ma.masked_invalid(k), cmap=cmap, norm=norm, aspect="auto",
-                   extent=(0.5, n + 0.5, 0, 1), interpolation="nearest", zorder=1)  # fmt: skip
-        axk.set_yticks([0.5])
-        axk.set_yticklabels([_value(top, side)])
-        axk.tick_params(axis="y", length=0)
-        for s_ in axk.spines.values():
-            s_.set_visible(False)
+        k = Pr[f"k_{cid}"].to_numpy(float)
+        ok = np.isfinite(k)
+        axk.bar(x[ok], k[ok], width=0.8, color=[sp.k_color(v) for v in k[ok]], lw=0,
+                zorder=2)  # fmt: skip
+        axk.set_ylim(0, sp.K_RANGE[1])
+        # the k scale on the right; the condition on the left, as a row label
+        axk.yaxis.tick_right()
+        axk.set_yticks([0, sp.K_RANGE[1]])
+        # tick labels on the lower track only, so the two scales do not touch
+        axk.tick_params(axis="y", length=1.5, pad=1.0, labelsize=sp.FS_SMALL,
+                        labelright=j == 1)  # fmt: skip
+        for name, s_ in axk.spines.items():
+            s_.set_visible(name in ("right", "bottom"))
+        axk.spines["bottom"].set_color(sp.CAT["light"])
+        axk.text(-0.012, 0.5, _value(top, side), transform=axk.transAxes, ha="right",
+                 va="center", fontsize=sp.FS_BODY)  # fmt: skip
         if j == 0:
             axk.tick_params(axis="x", labelbottom=False, length=0)
         else:
             axk.set_xlabel("Residue")
             ticks = [1, *range(20, n + 1, 20)]
             axk.set_xticks(ticks)
-    # k colour bar
-    cax = _ax(fig, *CBAR)
-    cb = fig.colorbar(mpl.cm.ScalarMappable(norm=norm, cmap=sp.K_CMAP), cax=cax,
-                      orientation="horizontal", ticks=[1, 11, 21])  # fmt: skip
-    cb.outline.set_visible(False)
-    cax.tick_params(length=1.5, pad=1.0)
-    cax.set_title("Shift count $\\mathit{k}$", fontsize=sp.FS_BODY, pad=2.0)
+    # one title for both tracks, right of their k scale (where the colour bar was)
+    fig.text(
+        (PROF[0] + PROF[2] + 5.0) / W,
+        (K_TOP - K_H - K_GAP / 2) / H,
+        "Shift count $\\mathit{k}$",
+        ha="left",
+        va="center",
+        fontsize=sp.FS_BODY,
+    )
 
     # --- denominator: every qualifying pair ------------------------------------------
     # One dot per replicate pair (one sequence at two conditions in one study); y, that

@@ -125,6 +125,9 @@ A_AX = (14.5, AX_Y0, 61.0, 34.5)
 A_YLIM, A_YT = (0.0, 0.108), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
 # baseline of the pair counts, below every CI (the lowest ends near 0.035)
 A_N_Y = 0.004
+# bracket joining the same-condition medians of the two study groups (their ratio below it);
+# between the pair counts and the lowest CI end
+A_BRACKET_Y, A_BRACKET_STUB = 0.026, 0.004
 A_KEY = ("Same pH and temperature", "Different pH or temperature")
 JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
 
@@ -191,6 +194,8 @@ def condition_rows(
                          "lo": d["lo"], "hi": d["hi"], "flip": np.nan, "r": np.nan,
                          "matching": m})  # fmt: skip
         ratios[study] = bs["ratios"][f"cond_{study}"]
+    # same conditions, different studies over one study (the \studyRatioSameCond macro)
+    ratios["study_same"] = bs["ratios"]["study_same"]
     ratios["n_unclassified"] = bs["n_unclassified"]
     return pd.DataFrame(rows), ratios
 
@@ -230,6 +235,14 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
         top = max(p[2] for p in pts.values())
         sp.direct_label(ax, xb, top, f"×{ratios[bk]['est']:.2f}", dx_mm=0, dy_mm=1.2,
                         ha="center", va="bottom")  # fmt: skip
+    # same conditions across studies (author review 24 Nov 2026): a bracket below the two
+    # same-condition medians of the study groups, labelled with their ratio (about 1)
+    xa, xb_ = BLOCK_X["within"] - DODGE, BLOCK_X["across"] - DODGE
+    yb, yt = A_BRACKET_Y, A_BRACKET_Y + A_BRACKET_STUB
+    ax.plot([xa, xa, xb_, xb_], [yt, yb, yb, yt], color=sp.INK, lw=0.6, zorder=3,
+            solid_joinstyle="miter")  # fmt: skip
+    sp.direct_label(ax, (xa + xb_) / 2, yb, f"×{ratios['study_same']['est']:.2f}",
+                    dx_mm=0, dy_mm=-0.8, ha="center", va="top")  # fmt: skip
     ax.set_xlim(BLOCK_X["all"] - 0.5, BLOCK_X["across"] + 0.5)
     ax.set_xticks([BLOCK_X[bk] for bk, *_ in BLOCKS])
     ax.set_xticklabels([lab for _, lab, *_ in BLOCKS], linespacing=1.05)
