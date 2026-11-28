@@ -188,6 +188,20 @@ def test_reviewed_table_refuses_a_chain_not_in_the_release(tmp_path):
         ki.reviewed_issues(tsv, {})
 
 
+def test_reviewed_text_counts_issue_codes_instead_of_listing_every_row():
+    rows = [
+        ("1_1_1_1", "b_code", "long evidence one"),
+        ("2_1_1_1", "a_code", "long evidence two"),
+        ("3_1_1_1", "b_code", "long evidence three"),
+    ]
+    text = ki.reviewed_text(rows)
+    assert "long evidence" not in text  # the evidence lives in known_issues.tsv
+    assert "known_issues.tsv" in text
+    assert text.index("`b_code` 2") < text.index("`a_code` 1")  # most frequent first
+    assert text.startswith("3 ")
+    assert ki.reviewed_text([]) == "No reviewed per-chain issue."
+
+
 def test_the_committed_reviewed_table_is_well_formed():
     path = paths.ROOT / ki.REVIEWED_TSV
     lines = path.read_text().splitlines()
@@ -195,8 +209,10 @@ def test_the_committed_reviewed_table_is_well_formed():
     for line in lines[1:]:
         cid, issue, evidence = line.split("\t")
         assert cid.count("_") == 3 and issue and evidence
-        # facts only: no internal audit or validation label
-        assert not re.search(r"audit|validation|2026-\d\d-\d\d|\b[A-G]\d{1,2}\b",
+        # facts only: no internal audit or validation label (a code such as C4 or A12
+        # standing alone); chemical names that contain one ([C4-mim] Br,
+        # di-C4-PI(4,5)P2, the C8-1a protein) are facts and pass
+        assert not re.search(r"audit|validation|2026-\d\d-\d\d|(?<![-\[\w])[A-G]\d{1,2}(?![-\w])",
                              evidence), (cid, evidence)  # fmt: skip
 
 

@@ -662,7 +662,8 @@ def test_the_changelog_compares_with_the_previous_published_version_only(release
     assert "previous published version" in text
     assert "Tier moves" not in text and "development builds" not in text
     assert "`temperature_placeholder_rescore`" in text
-    assert "2001_1_1_1: a reviewed note (split test_trizod)" in text
+    # reviewed issues are counted per code; their evidence stays in known_issues.tsv
+    assert "`reviewed_issue` 1" in text and "a reviewed note" not in text
 
 
 def test_the_deposit_describes_the_release_without_development_history(release):

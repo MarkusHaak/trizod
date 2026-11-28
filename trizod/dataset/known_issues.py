@@ -663,9 +663,21 @@ def reviewed_issues(path, rows_by_id: dict) -> list[tuple[str, str, str]]:
 
 
 def reviewed_text(rows: list[tuple]) -> str:
+    """The CHANGELOG line of the hand-reviewed issues: counts per issue code, most
+    frequent first; the per-chain evidence stays in ``known_issues.tsv``."""
     if not rows:
         return "No reviewed per-chain issue."
-    return "; ".join(f"{cid}: {evidence}" for cid, _, evidence in rows) + "."
+    counts: dict[str, int] = {}
+    for _, issue, _ in rows:
+        counts[issue] = counts.get(issue, 0) + 1
+    parts = ", ".join(
+        f"`{issue}` {n}"
+        for issue, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    )
+    return (
+        f"{_fmt(len(rows))} rows checked by hand against the deposited files, each with "
+        f"its evidence in `known_issues.tsv`: {parts}."
+    )
 
 
 def few_scored_training(rows: list[dict]) -> list[tuple[str, str, str]]:
