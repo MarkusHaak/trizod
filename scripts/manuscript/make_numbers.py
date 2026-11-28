@@ -3800,7 +3800,8 @@ def sec_panav(C):
     src = (
         rel(PATHS.panav)
         + " x Parquet total_off_*_ppm, matched by (entry_id, st_id) with fig2b_panav.match_st "
-        "(loop index -> _Assigned_chem_shift_list.ID cached in tmp/paper_figs/panav_loop_to_st_id.json)"
+        "(loop index -> _Assigned_chem_shift_list.ID cached in tmp/paper_figs/panav_loop_to_st_id.json, "
+        "tied to the snapshot; PANAV placeholders for nuclei a list has no shift of masked)"
     )
     R.add(
         "nPanavEntriesAll",
@@ -3817,7 +3818,6 @@ def sec_panav(C):
         rel(PATHS.panav),
         STABLE,
         "r2",
-        "7,674",
     )
     R.add(
         "nPanavListsMatched",
@@ -3826,7 +3826,6 @@ def sec_panav(C):
         src,
         STABLE,
         "r2",
-        "7,620",
     )
     R.add(
         "nPanavEntriesMatched",
@@ -3835,7 +3834,6 @@ def sec_panav(C):
         src,
         STABLE,
         "r2",
-        "7,370",
     )
     for key, name, d_ in (
         ("unscored", "NotScored", "PANAV shift lists without a scored chain"),
@@ -3844,6 +3842,17 @@ def sec_panav(C):
         ("multi", "MultiChain", "matched PANAV shift lists holding more than one scored chain (represented by the chain with most backbone shifts)"),
     ):  # fmt: skip
         R.add(f"nPanavLists{name}", I(st[key]), d_, src, STABLE, "r2")
+    for a in f2b.ATOMS:
+        A = a.capitalize() if len(a) == 1 else a[0] + a[1:].lower()
+        R.add(
+            f"nPanavPlaceholder{A}",
+            I(st[f"placeholder_{a}"]),
+            f"matched PANAV shift lists without any {a} shift, whose PANAV {a} value is a "
+            "panav.jar placeholder (0.80 ppm for CB, 0 otherwise) and is excluded",
+            src,
+            STABLE,
+            "off",
+        )
     R.add(
         "panavWindowCarbonPpm",
         F(f2b.LIMS["CA"], 0),

@@ -27,6 +27,16 @@ entry-level matching):
   holds several scored chains (multi-chain assemblies), the chain with the most
   backbone shifts (``total_bbshifts``) represents it, so every PANAV list
   contributes exactly one point.
+* ``panav.jar`` reports a placeholder when a list has no shift of a nucleus:
+  0.80 ppm for CB (873 matched lists on v0.4.1) and 0.0 for CA, C and N. A
+  placeholder is not a measurement, so ``match_st`` sets the PANAV value of a
+  nucleus to NaN when no scored chain of the list has a shift of it
+  (``trizod_shifts.parquet``); such pairs drop out of every r, median and count.
+* The PANAV file and the loop map must come from the same BMRB snapshot as the
+  release. ``check_snapshot`` fails when the PANAV file's entry set differs from
+  ``style_paper.RAW_BMRB``. (On 2026-11-27 a replication
+  that read the April 2026 ``data/external/panav_offsets.json``, 17,388 entries,
+  against v0.4.1 found 7,674 lists instead of 7,857.)
 
 For comparison the script also prints the plan's entry-level preview (entries
 with exactly one PANAV list, matched to their first scored chain), which the
@@ -103,8 +113,28 @@ def _loop_st_ids(entry_id: str) -> tuple[str, list | None]:
     return entry_id, out
 
 
+def check_snapshot(pan: dict, raw_dir: Path | None = None) -> None:
+    """Fail unless the PANAV file was run on the BMRB snapshot in ``raw_dir``.
+
+    ``scripts/fetch_panav_bmrb.py`` writes one key per snapshot entry (an empty
+    value when PANAV returned nothing), so the two entry sets must be equal. A
+    PANAV file from another snapshot silently changes every list count."""
+    raw_dir = Path(raw_dir or sp.RAW_BMRB)
+    snap = {p.name[3:] for p in raw_dir.iterdir() if p.name.startswith("bmr")}
+    keys = set(pan)
+    if keys != snap:
+        raise SystemExit(
+            f"PANAV file and BMRB snapshot disagree: {len(keys):,} PANAV entries vs "
+            f"{len(snap):,} in {raw_dir.resolve()} ({len(keys - snap):,} only in "
+            f"PANAV, {len(snap - keys):,} only in the snapshot). Point "
+            "TRIZOD_DATA_ROOT at the build root whose data/external/panav_offsets.json "
+            "was made from this snapshot."
+        )
+
+
 def loop_to_st_map(pan: dict, workers: int) -> dict:
     """Cached ``{entry_id: [st_id per loop index]}`` for every entry PANAV fitted."""
+    check_snapshot(pan)
     want = sorted(e for e, v in pan.items() if v)
     # per-entry map, valid for one raw snapshot and this code (paper_config.read_keyed)
     inputs = {"snapshot": pc.snapshot_digest(sp.RAW_BMRB), "code": pc.code_digest(_loop_st_ids)}  # fmt: skip
@@ -124,14 +154,41 @@ def loop_to_st_map(pan: dict, workers: int) -> dict:
 # --------------------------------------------------------------------------------
 # matching
 # --------------------------------------------------------------------------------
-def match_st(pan: dict, stmap: dict, df):
-    """One row per PANAV shift list matched to a scored chain by (entry, st_id)."""
+def atoms_present(df, shifts_path: Path | None = None) -> dict:
+    """``{(entry_id, st_id): {nuclei with at least one shift}}`` over the chains in ``df``.
+
+    Read from ``trizod_shifts.parquet`` (one row per deposited shift of a scored chain)."""
+    import pyarrow.parquet as pq
+
+    t = pq.read_table(
+        shifts_path or sp.PQ_SHIFTS,
+        columns=["id", "atom_id"],
+        filters=[("atom_id", "in", ATOMS)],
+    ).to_pandas()
+    t = t.drop_duplicates()
+    key = dict(zip(df["id"], zip(df["entry_id"].astype(str), df["st_id"].astype(str))))
+    out: dict = {}
+    for cid, atom in zip(t["id"], t["atom_id"]):
+        k = key.get(cid)
+        if k is not None:
+            out.setdefault(k, set()).add(atom)
+    return out
+
+
+def match_st(pan: dict, stmap: dict, df, present: dict | None = None):
+    """One row per PANAV shift list matched to a scored chain by (entry, st_id).
+
+    ``present`` (default: ``atoms_present(df)``) masks PANAV's placeholder for a
+    nucleus the list has no shift of: ``neg_panav_<atom>`` is NaN there."""
     import pandas as pd
 
+    if present is None:
+        present = atoms_present(df)
     by = {k: g for k, g in df.groupby(["entry_id", "st_id"])}  # noqa: C416 (GroupBy.keys is a list)
     rows, stats = (
         [],
-        {"lists": 0, "unmapped": 0, "unscored": 0, "multi": 0, "mismatch": 0},
+        {"lists": 0, "unmapped": 0, "unscored": 0, "multi": 0, "mismatch": 0}
+        | {f"placeholder_{a}": 0 for a in ATOMS},
     )
     for e, v in pan.items():
         if not v:
@@ -162,8 +219,12 @@ def match_st(pan: dict, stmap: dict, df):
                 "chain": r.id,
                 "n_chains_in_list": len(g),
             }
+            has = present.get((e, st), set())
             for a in ATOMS:
                 p = sl["offsets"].get(PANAV_KEY[a])
+                if p is not None and a not in has:
+                    stats[f"placeholder_{a}"] += 1
+                    p = None
                 row[f"neg_panav_{a}"] = np.nan if p is None else -float(p)
                 row[f"trizod_total_{a}"] = r[total_off_ppm_col(a)]
                 row[f"trizod_lacs_{a}"] = r[lacs_off_ppm_col(a)]
@@ -336,6 +397,10 @@ def main() -> None:
         f"PANAV shift lists: {st['lists']:,}; unmapped {st['unmapped']}, "
         f"loop/saveframe ID mismatch {st['mismatch']}, not scored {st['unscored']}, "
         f"matched {len(M):,} (lists holding >1 scored chain: {st['multi']})"
+    )
+    print(
+        "PANAV placeholders masked (list has no shift of the nucleus): "
+        + ", ".join(f"{a} {st[f'placeholder_{a}']:,}" for a in ATOMS)
     )
     print(f"matched entries: {M.entry_id.nunique():,}")
     print("Pearson r, st_id matching (all matched lists):")
