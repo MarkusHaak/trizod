@@ -81,7 +81,11 @@ G_ORD, G_BIN, G_CONF = (
     0.70,
 )  # ordered below, binary cut, confidently disordered
 BLOCK, NBOOT, CASE_SEED = 9, 10_000, 0  # circular block bootstrap of the case drops
-FUS_BLOCK, FUS_NBOOT, FUS_SEED = 5, 5_000, 20261127  # verify_C06_stats/v2_fus.py
+FUS_BLOCK, FUS_NBOOT, FUS_SEED = (
+    BLOCK,
+    NBOOT,
+    CASE_SEED,
+)  # same bootstrap as the cases (was 5, 5,000 in verify_C06_stats/v2_fus.py)
 DIR_SEED, DIR_NBOOT = 20261127, 4_000  # harden_C03
 MIN_COSCORED = 10
 REDEP_MIN_SHARED, REDEP_FRAC, REDEP_TOL = 20, 0.90, 0.005

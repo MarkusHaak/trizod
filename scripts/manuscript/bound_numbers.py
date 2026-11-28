@@ -565,7 +565,7 @@ def build(fb, R: dict, extra: dict) -> Macros:
     M.add(
         "caseFUSdGInLo",
         F(fu["dG_in_lo"]),
-        "95% CI low, circular block bootstrap (block 5, 5,000 reps, seed 20261127) | src: fig4d_bound.fus_analysis",
+        f"95% CI low, circular block bootstrap (block {paper('fig4d_bound').FUS_BLOCK}, {paper('fig4d_bound').FUS_NBOOT:,} reps, seed {paper('fig4d_bound').FUS_SEED}) | src: fig4d_bound.fus_analysis",
     )
     M.add(
         "caseFUSdGInHi",
