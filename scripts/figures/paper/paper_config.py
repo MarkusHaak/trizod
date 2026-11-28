@@ -27,11 +27,16 @@ variable               what                                                 defa
 ``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/rebuild_2026-11-11.log``
 ``TRIZOD_PKL_DIR``     the build's BmrbEntry pickles                        ``<root>/tmp/bmrb_entries``
 ``TRIZOD_DRAW_DIR``    the 2026-08-11 test-set draw (``_tmp/``)             ``<build>/testset`` if it holds ``_tmp/``, else ``<checkout>/data/interim/build/testset``
+``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               ``<root>/data/interim/chezod_verification``
 ``TRIZOD_CACHE_DIR``   the generators' caches                               ``tmp/`` of the code checkout
 =====================  ===================================================  ==============================
 
 The four build variables (build, release, bundle, log) go together: setting some of them
-but not all raises, so a partial override never mixes two builds.
+but not all raises, so a partial override never mixes two builds. ``TRIZOD_CHEZOD_VER``
+names the folder of one CheZOD1325 reproduction run (``trizod_potenci_only.json``,
+``reproduce_summary.json``, ``summary.json``, ``per_entry.csv``; written by
+``scripts/validation/reproduce_chezod.py`` and ``verify_chezod_parsing.py``); the
+figures and ``make_numbers`` read that folder only through :attr:`Build.chezod_ver`.
 
 **Input-keyed caches** (:func:`keyed_json`). A cache is valid only for the inputs it was
 computed from. Its key is a digest of everything that decides the result, typically
@@ -131,13 +136,16 @@ def cache_root() -> Path:
 class Build:
     """Input locations of one build (see the module docstring)."""
 
-    root: Path  # data root: data/raw, data/external, data/interim/chezod_verification, tmp/
+    root: Path  # data root: data/raw, data/external, tmp/
     build: Path  # final_dataset/, testset/, mmseqs/
     release: Path  # trizod_dataset.parquet, trizod_shifts.parquet (+ post-build files)
     bundle: Path  # MANIFEST.json, scores/, train/, test/
     log: Path  # build log
     pkl: Path  # BmrbEntry pickle cache of the build
     draw: Path  # the 2026-08-11 test-set draw (_tmp/, TriZOD_test_set_clu.tsv)
+    # the CheZOD1325 reproduction run (LACS off): trizod_potenci_only.json,
+    # reproduce_summary.json, summary.json, per_entry.csv
+    chezod_ver: Path
 
     @property
     def pq_main(self) -> Path:
@@ -188,6 +196,7 @@ def resolve(root: Path | None = None) -> Build:
         draw=env_path(
             "TRIZOD_DRAW_DIR", _draw_dir(testset, L.interim_build / "testset")
         ),
+        chezod_ver=env_path("TRIZOD_CHEZOD_VER", L.interim_chezod_verification),
     )
 
 

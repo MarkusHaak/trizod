@@ -20,9 +20,11 @@ Panels
      scores them. (All three skipCO entries are CheZOD117 test chains.)
 
 Inputs (read-only): CheZOD1325 published scores (``data/external/chezod/protein_nmr_1325``),
-``data/interim/chezod_verification/trizod_potenci_only.json`` (a June 2026 run, before the
-release code), and the release labels of the selected build (bundle
-``scores/unfiltered/scores.json``) for the released mode.
+``trizod_potenci_only.json`` of the CheZOD reproduction run that ``style_paper.CHEZOD_VER``
+names (``paper_config.Build.chezod_ver``, ``$TRIZOD_CHEZOD_VER``; the paper's run is the
+release-code run of 2026-11-28 on the 2026-11-11 snapshot,
+``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``), and the release labels
+of the selected build (bundle ``scores/unfiltered/scores.json``) for the released mode.
 The per-entry statistics use the same helpers as ``scripts/validation/reproduce_chezod.py``.
 
 Run: uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s17_chezod_reproduction.py \
@@ -67,8 +69,8 @@ CAT_LABEL = {
 def load_trizod(path):
     """``trizod.figures.chezod.load_trizod`` that also reads the pre-rename offset names.
 
-    The stored potenci-only run (June 2026) predates the ``off_<atom>_sigma`` rename and
-    spells the POTENCI/AIC offset ``off_<atom>`` (same quantity, sigma units; see
+    A potenci-only run scored before 2026-08-11 (the June 2026 run) predates the
+    ``off_<atom>_sigma`` rename and spells the POTENCI/AIC offset ``off_<atom>`` (same quantity, sigma units; see
     ``trizod.offsets.legacy_off_col``). A record with neither spelling raises.
     """
     by = {}

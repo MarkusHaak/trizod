@@ -132,8 +132,17 @@ def _ax(fig, x0, y0, w, h, **kw):
 
 
 def _shade(ax, res, y0=None, y1=None):
-    for r in res:
-        ax.axvspan(r - 0.5, r + 0.5, color=SHADE, lw=0, zorder=0)
+    """One span per run of consecutive residues: per-residue spans leave hairline seams
+    (thin vertical lines) between neighbours in browser renderings of the PDF."""
+    rs = sorted({int(r) for r in res})
+    runs = []
+    for r in rs:
+        if runs and r == runs[-1][1] + 1:
+            runs[-1][1] = r
+        else:
+            runs.append([r, r])
+    for a, b in runs:
+        ax.axvspan(a - 0.5, b + 0.5, color=SHADE, lw=0, zorder=0)
 
 
 def _band_words(top) -> str:

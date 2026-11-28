@@ -90,7 +90,7 @@ _MANIFEST = pc.read_manifest(B)
 RELEASE = _MANIFEST.get("version", "2026-11")  # release label, e.g. "2026-11"
 PIPELINE = _MANIFEST.get("pipeline_version", pc.BUILD_OF_RECORD)
 IS_FROZEN = PIPELINE == FROZEN_PIPELINE  # True only for the pre-fix 2026-10 split
-CHEZOD_VER = _L.interim_chezod_verification
+CHEZOD_VER = B.chezod_ver  # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
 CHEZOD = _L.ext_chezod
 CHEZOD_1325 = _L.ext_chezod_1325
 PANAV = _L.ext_panav

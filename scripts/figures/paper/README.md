@@ -88,6 +88,8 @@ optional; unset, the build of record is read (`RB` = `<checkout>/data/interim/re
 | `TRIZOD_PKL_DIR` | the build's BmrbEntry pickle cache (`make_numbers.py` and `supp_s3_filter_losses.py`) | `<root>/tmp/bmrb_entries` |
 | `TRIZOD_SIDECHAIN_DOC` | side-chain coverage report (`make_numbers.py` only) | `$TRIZOD_RELEASE_DIR/sidechain-coverage.md` when it exists, else `docs/dataset/sidechain-coverage.md` |
 | `TRIZOD_DRAW_DIR` | the 2026-08-11 test-set draw (`_tmp/`, `TriZOD_test_set_clu.tsv`; `make_numbers.py` only). A rebuild re-resolves the pinned set without redrawing it, so the draw stays in the build that drew it | `$TRIZOD_BUILD_DIR/testset` when it holds `_tmp/`, else `<checkout>/data/interim/build/testset` |
+| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11` (release code, 2026-11-28; set in `env_2026-11-24.sh`) | `<root>/data/interim/chezod_verification` |
+| `TRIZOD_REREF_ABLATION` | the re-referencing ablation (unfiltered tier rescored with `--rereference-mode` none, potenci-only and lacs; `scripts/validation/rereferencing_ablation.py`): `results.json` and the per-mode tables that Suppl. Fig. S6d (`supp_s6_rereferencing.py`) and `scripts/manuscript/ablation_numbers.py` read; S6 drops panel d when the folder is missing | `<checkout>/data/interim/rereferencing-ablation-2026-11-28` |
 | `TRIZOD_CACHE_DIR` | where the caches below go (and `make_numbers.py --work-dir`) | `tmp/` of the code checkout |
 
 The four build variables (`TRIZOD_BUILD_DIR`, `TRIZOD_RELEASE_DIR`, `TRIZOD_BUNDLE`,
@@ -180,7 +182,7 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. F
 | `fig1b_record.py` | Fig. 1b (`fig1b.pdf`), anatomy of one chain record: shift, side-chain, k and G tracks plus a key-value card; the chain is chosen by a fixed rule (`select_example`) | Parquet, shifts Parquet, raw-scan cache (optional check that the card's conditions were deposited) | `source_data/fig1b.csv`, `fig1b_rule.csv` |
 | `fig1c_scale.py` | Fig. 1c (`fig1c.pdf`), TriZOD vs CheZOD1325 in chains, residues and clusters | Parquet, CheZOD1325 + CheZOD117 sequences, MMseqs2 | `source_data/fig1c.csv` |
 | `fig2_composition.py` | Fig. 2a-d (`fig2_composition.pdf`): pH x temperature with tier windows, annotations per tier, shifts by atom type, repeated measurements (`--refresh` re-reads the raw condition rows; a new snapshot rescans by itself, the scan cache is keyed by `BMRB_SNAPSHOT.json`) | Parquet, shifts Parquet, tiers, raw scan | `source_data/fig2{a,b,c,d}*.csv`, `fig2_summary.json` |
-| `fig2c_chezod.py` | Fig. 3c (`fig3c_chezod.pdf`), MAE vs CheZOD1325 without and with LACS (`--potenci-only PATH`) | CheZOD1325, a LACS-off run (`--potenci-only`; the paper uses `interim/chezod_verification_2026-11-12/trizod_potenci_only.json`, run on the release code), unfiltered tier | `source_data/fig3c_chezod.csv` |
+| `fig2c_chezod.py` | Fig. 3c (`fig3c_chezod.pdf`), MAE vs CheZOD1325 without and with LACS (`--potenci-only PATH`) | CheZOD1325, the LACS-off run `$TRIZOD_CHEZOD_VER/trizod_potenci_only.json` (the release-code run of 2026-11-28; `--potenci-only PATH` reads another), unfiltered tier | `source_data/fig3c_chezod.csv` |
 | `fig2a_kpaired.py` | Fig. 3b (`fig3b_kpaired.pdf`), within-residue shift-count test (`--replot` redraws from the CSV) | Parquet | `source_data/fig3b_kpaired.csv` |
 | `fig1a_ubiquitin.py` | Fig. 3a (`fig3a_ubiquitin.pdf`), ubiquitin Z/G profiles of the native-condition chains | Parquet, tiers, raw BMRB (ubiquitin entries) | `source_data/fig3a_ubiquitin*.csv` |
 | `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Suppl. Fig. 21 (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
@@ -200,7 +202,7 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. F
 | `supp_s12_failure_cases.py` | Suppl. Fig. S12, failure cases | Parquet + shifts Parquet, tiers | `suppfigs_b_data/S12_*` |
 | `supp_s15_shift_companion.py` | Suppl. Fig. S15, shift companion table | shifts Parquet, Parquet, tiers | `suppfigs_a_data/S15*` |
 | `supp_s16_mad_flag.py` | Suppl. Fig. S16, MAD far-outlier flag | shifts Parquet, Parquet, tiers | `suppfigs_a_data/S16*` |
-| `supp_s17_chezod_reproduction.py` | Suppl. Fig. S17, CheZOD reproduction | CheZOD1325, potenci-only run, unfiltered tier | `suppfigs_b_data/S17_*` |
+| `supp_s17_chezod_reproduction.py` | Suppl. Fig. S17, CheZOD reproduction | CheZOD1325, the LACS-off run `$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, unfiltered tier | `suppfigs_b_data/S17_*` |
 
 ### Modules that are not generators
 

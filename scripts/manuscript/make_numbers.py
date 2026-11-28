@@ -16,7 +16,9 @@ data root (see :class:`Paths`):
   ``train/<tier>/*``, ``test/*``)
 * the build's ``{final_dataset,testset,mmseqs}/`` and its log (the ``print_filter_losses()``
   blocks and the build-step summaries)
-* ``data/interim/chezod_verification/`` (CheZOD reproduction, pre-2026-10 code)
+* the CheZOD reproduction run, LACS off (``paper_config.Build.chezod_ver``: ``$TRIZOD_CHEZOD_VER``,
+  else ``<root>/data/interim/chezod_verification/``; the paper's run is the release-code run of
+  2026-11-28 in ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11/``)
 * ``data/external/panav_offsets.json``, ``data/external/chezod/protein_nmr_1325/``
 * ``data/raw/bmrb_entries/`` (submission dates, sample pressure, organisms, alcohols)
 * ``sidechain-coverage.md`` and ``docs/filtering.md`` (documented values)
@@ -154,10 +156,11 @@ STABLE, PENDING, PREVIEW, PROVISIONAL, UNREPRO = (
 # pre-fix build (FROZEN_BUILD). On any later build -- the build of record is BUILD_OF_RECORD --
 # the rebuild has happened, so PENDING-REBUILD numbers are final for that build (STABLE), and
 # the PREVIEW analyses listed in RELEASE_RERUN, which read nothing but that build's release
-# (Parquet, shifts, bundle), are final too. Every other PREVIEW stays PREVIEW: the CheZOD
-# reproduction (scored with pre-release code in data/interim/chezod_verification/; it needs a
-# scoring-pipeline run), documented values, and the exploratory ports that the figure
-# definitions (\rRepFig*, \condRatioFig*, \pctDeviantFig*) supersede.
+# (Parquet, shifts, bundle), are final too. Every other PREVIEW stays PREVIEW: documented
+# values and the exploratory ports that the figure definitions (\rRepFig*, \condRatioFig*,
+# \pctDeviantFig*) supersede. The CheZOD reproduction needs its own scoring-pipeline run
+# (PATHS.chezod_ver): its numbers are STABLE when the release scoring code wrote that run, and
+# PREVIEW for an older run (chezod_run()).
 FROZEN_BUILD = cfg.FROZEN_BUILD  # = RB_FROZEN_BUILD; the pre-fix 2026-10 split
 BUILD_OF_RECORD = cfg.BUILD_OF_RECORD  # the 2026-11-11 snapshot build the paper reports
 RELEASE_RERUN = [
@@ -397,7 +400,8 @@ class Paths:
         self.draw = b.draw
         self.log = b.log
         self.pkl = b.pkl
-        self.chezod_ver = L.interim_chezod_verification
+        # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
+        self.chezod_ver = b.chezod_ver
         self.panav = L.ext_panav
         self.cz1325 = L.ext_chezod_1325
         self.raw = L.raw_bmrb
@@ -6208,18 +6212,77 @@ def sec_organisms(C):
     )
 
 
+def chezod_release_run(run: Path) -> bool:
+    """True when the release scoring code wrote the LACS-off run ``run`` (JSONL scores).
+
+    The release's scoring writes ``temperature_placeholder`` on every record (the 273 K rule,
+    6c1b6f2, 17 Nov 2026); the earlier runs (June 2026, 12 Nov 2026) predate it."""
+    with Path(run).open() as fh:
+        first = json.loads(next(line for line in fh if line.strip()))
+    return "temperature_placeholder" in first
+
+
+def chezod_run() -> tuple[str, str, str]:
+    """``(status, folder, note)`` of the CheZOD reproduction run (``PATHS.chezod_ver``).
+
+    STABLE when the release scoring code wrote its ``trizod_potenci_only.json``
+    (:func:`chezod_release_run`), else PREVIEW. ``folder`` is the run folder (relative to the
+    checkout that holds ``data/`` when it lies there); ``note`` names the mode, the code, the
+    run date and commit (``RUN_INFO.json`` in the folder or its parent) and the BMRB snapshot
+    that its ``subset/`` links point to. ``summary.json`` and ``per_entry.csv`` of the folder
+    are ``scripts/validation/verify_chezod_parsing.py`` on the released labels, written with
+    the run."""
+    d = PATHS.chezod_ver
+    release = chezod_release_run(d / "trizod_potenci_only.json")
+    info = next(
+        (
+            json.loads(f.read_text())
+            for f in (d / "RUN_INFO.json", d.parent / "RUN_INFO.json")
+            if f.is_file()
+        ),
+        {},
+    )
+    links = sorted((d / "subset").glob("bmr*")) if (d / "subset").is_dir() else []
+    snap = (
+        Path(os.readlink(links[0])).parent.name
+        if links and links[0].is_symlink()
+        else None
+    )
+    bits = ["LACS off", "release scoring code" if release else "pre-release code"]
+    if info.get("date"):
+        commit = info.get("code", {}).get("commit", "")
+        bits.append(f"run {info['date']}" + (f" at {commit[:7]}" if commit else ""))
+    if snap:
+        bits.append(f"BMRB {snap}")
+    folder = rel(d)
+    checkout = str(cfg.CHECKOUT) + "/"
+    if folder.startswith(checkout):
+        folder = folder[len(checkout) :]
+    return (STABLE if release else PREVIEW), folder, "; ".join(bits)
+
+
 def sec_chezod(C):
     rs = json.loads((PATHS.chezod_ver / "reproduce_summary.json").read_text())
     sm = json.loads((PATHS.chezod_ver / "summary.json").read_text())
-    src = (
-        rel(PATHS.chezod_ver / "reproduce_summary.json")
-        + " (pre-2026-10 code; re-run on 2026-10)"
+    # The LACS-off run (PATHS.chezod_ver): STABLE when the release scoring code wrote it
+    st_run, run_dir, run_note = chezod_run()
+    src = f"{run_dir}/reproduce_summary.json ({run_note})"
+    # summary.json / per_entry.csv: verify_chezod_parsing.py on the released labels
+    src_sum = (
+        f"{run_dir}/summary.json (verify_chezod_parsing.py on the {REL} released labels, "
+        f"written with the run: {run_note})"
     )
     po = rs["potenci_only_reproduction"]
     # Released mode (both): recomputed from the 2026-10 released labels with the S17 / Fig. 2c
     # code. The reproduce_summary.json contrast (0.389) came from a since-overwritten pre-build
     # scores.json and is not reproducible.
     s17 = paper("supp_s17_chezod_reproduction")
+    # prose and artwork read one run: style_paper.CHEZOD_VER is the same Build.chezod_ver
+    run_po = PATHS.chezod_ver / "trizod_potenci_only.json"
+    assert s17.PO.resolve() == run_po.resolve(), (
+        f"Supplementary Fig. 17 reads {s17.PO}, make_numbers {run_po}: set "
+        "TRIZOD_CHEZOD_VER (or the same --root and TRIZOD_DATA_ROOT)"
+    )
     d_bo = s17.per_entry(
         s17.load_chezod(s17.sp.CHEZOD_1325), s17.load_trizod(s17.BOTH), "both"
     )
@@ -6249,7 +6312,7 @@ def sec_chezod(C):
         "nCheZODBMRBIDs",
         I(sm["chezod_entries"]),
         "CheZOD1325 BMRB IDs",
-        rel(PATHS.chezod_ver / "summary.json"),
+        src_sum,
         STABLE,
         "r3",
         "1,323",
@@ -6259,7 +6322,7 @@ def sec_chezod(C):
         I(po["n"]),
         "CheZOD1325 entries scored by TriZOD in the reproduction",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "1,320",
     )
@@ -6267,8 +6330,8 @@ def sec_chezod(C):
         "listCheZODNotScored",
         S(", ".join(sm["not_scored_by_trizod"])),
         "CheZOD1325 entries TriZOD does not score",
-        rel(PATHS.chezod_ver / "summary.json"),
-        PREVIEW,
+        src_sum,
+        st_run,
         "r3",
         "6078, 6985, 4077",
     )
@@ -6277,21 +6340,19 @@ def sec_chezod(C):
         F(po["mae_median"], 3),
         "median per-entry mean absolute error vs published CheZOD Z-scores, re-referencing disabled (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.188",
     )
-    # Order/disorder call agreement at Z = 8 on the residues both score (LACS off, release
-    # code of 12 Nov 2026). Was a hand edit in numbers.tex (13 Nov) until 16 Nov.
-    run = Path(
-        os.environ.get("TRIZOD_CHEZOD_RUN")
-        or PATHS.chezod_ver.resolve().parent
-        / "chezod_verification_2026-11-12"
-        / "trizod_potenci_only.json"
-    )
+    # Order/disorder call agreement at Z = 8 on the residues both score, in the LACS-off run
+    # (TRIZOD_CHEZOD_RUN overrides the run file). Was a hand edit in numbers.tex (13 Nov) until
+    # 16 Nov.
+    run = Path(os.environ.get("TRIZOD_CHEZOD_RUN") or run_po)
+    st_call = STABLE if chezod_release_run(run) else PREVIEW
     from trizod.figures import chezod as tzc
 
-    cz_all, tz_all = tzc.load_chezod(PATHS.cz1325), tzc.load_trizod(run)
+    # s17.load_trizod also reads a run from before the offset-column rename
+    cz_all, tz_all = tzc.load_chezod(PATHS.cz1325), s17.load_trizod(run)
     same = total = 0
     for eid, cz in cz_all.items():
         if eid not in tz_all:
@@ -6308,9 +6369,13 @@ def sec_chezod(C):
         P(100 * same / total),
         f"residues with the same order/disorder call at Z = {Z_DIS:g} (Z < {Z_DIS:g} disordered), LACS off "
         f"({total:,} residues scored by both)",
-        rel(run)
+        (
+            f"{run_dir}/trizod_potenci_only.json ({run_note})"
+            if run.resolve() == run_po.resolve()
+            else rel(run)
+        )
         + " vs CheZOD1325 (best-aligned record per entry, trizod.figures.chezod.best)",
-        STABLE,
+        st_call,
         "r3",
         "99.4%",
     )
@@ -6319,7 +6384,7 @@ def sec_chezod(C):
         F(po["mae_median"], 2),
         "same, two decimals (abstract)",
         src,
-        PREVIEW,
+        st_run,
         "abs",
         "0.19",
     )
@@ -6328,7 +6393,7 @@ def sec_chezod(C):
         F(po["mae_q3"], 3),
         "third quartile of that error (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.362",
     )
@@ -6337,7 +6402,7 @@ def sec_chezod(C):
         F(po["mae_p95"], 2),
         "95th percentile of that error (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.71",
     )
@@ -6346,7 +6411,7 @@ def sec_chezod(C):
         P(100 * po["consistent_frac"]),
         "share of entries consistent with CheZOD (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "98.3",
     )
@@ -6406,7 +6471,7 @@ def sec_chezod(C):
             I(po["categories"][k_]),
             f"reproduction outcome '{k_}' (potenci-only)",
             src,
-            PREVIEW,
+            st_run,
             "r3",
             {
                 "agree": "1,263",
@@ -6430,13 +6495,13 @@ def sec_chezod(C):
             }[k_],
         )
     zc = sm["zscore_concordance_on_seq_matched"]
-    s2 = rel(PATHS.chezod_ver / "summary.json")
+    s2 = src_sum
     R.add(
         "rCheZODMedian",
         F(zc["pearson_median"], 3),
         "median per-entry Pearson r with published CheZOD Z (sequence-identical entries)",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.992",
     )
@@ -6445,7 +6510,7 @@ def sec_chezod(C):
         F(zc["pearson_q1"], 3),
         "first quartile of that r",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.975",
     )
@@ -6454,7 +6519,7 @@ def sec_chezod(C):
         F(zc["pearson_q3"], 3),
         "third quartile of that r",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.997",
     )
@@ -6463,7 +6528,7 @@ def sec_chezod(C):
         I(zc["n_entries"]),
         "sequence-identical entries in that comparison",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "1,224",
     )
@@ -6472,49 +6537,52 @@ def sec_chezod(C):
         I(sm["sequence_match"]["len_mismatch"]),
         "entries whose sequence length differs (tag trimming)",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "96",
     )
     pe = pd.read_csv(PATHS.chezod_ver / "per_entry.csv")
-    doc = REPO / "docs" / "archive" / "260611" / "chezod-faithful-excursion.md"
-    if doc.exists():
-        t = doc.read_text()
-        m1 = re.search(r"all residues ≤ 0\.1 \| \*\*(\d+)\*\*", t)
-        m2 = re.search(r"all residues ≤ 0\.01 \| (\d+)", t)
-        if m1 and m2:
-            R.add(
-                "nCheZODWithinTenthAll",
-                m1.group(1),
-                "entries within 0.1 Z of CheZOD at every residue (potenci-only)",
-                rel(doc) + " (documented)",
-                PREVIEW,
-                "r3",
-                "272",
-            )
-            R.add(
-                "nCheZODWithinHundredthAll",
-                m2.group(1),
-                "entries within 0.01 Z at every residue",
-                rel(doc) + " (documented)",
-                PREVIEW,
-                "r3",
-                "186",
-            )
-    else:
-        R.unrepro(
-            "nCheZODWithinTenthAll",
-            "272",
-            "entries within 0.1 Z at every residue",
-            "docs/archive/260611/chezod-faithful-excursion.md missing",
-            "r3",
-        )
+    # Entries within 0.1 / 0.01 Z of CheZOD at every compared residue, computed from the run.
+    # Same definition as the 2026-06 documented counts (docs/archive/260611/
+    # chezod-faithful-excursion.md, "legacy verdict", scripts/validation/
+    # chezod_faithful_measure.py): best sequence-aligned record per entry
+    # (trizod.figures.chezod.best), residues both score, >= 5 of them, max |dZ| <= atol.
+    f2c = paper("fig2c_chezod")
+    res_po = f2c.per_entry(
+        tzc.load_chezod(PATHS.cz1325),
+        f2c.load_scores_lenient(run_po),
+    )
+    mx_po = np.array([v[1] for v in res_po.values()])
+    src_w = (
+        f"{run_dir}/trizod_potenci_only.json ({run_note}) vs CheZOD1325; max per-residue |dZ| "
+        "of scripts/figures/paper/fig2c_chezod.per_entry (the legacy atol verdict of "
+        "scripts/validation/chezod_faithful_measure.py)"
+    )
+    R.add(
+        "nCheZODWithinTenthAll",
+        I((mx_po <= 0.1).sum()),
+        "entries within 0.1 Z of CheZOD at every compared residue (potenci-only)",
+        src_w,
+        st_run,
+        "r3",
+        "272",
+    )
+    R.add(
+        "nCheZODWithinHundredthAll",
+        I((mx_po <= 0.01).sum()),
+        "entries within 0.01 Z at every compared residue (potenci-only)",
+        src_w,
+        st_run,
+        "r3",
+        "186",
+    )
     R.add(
         "nCheZODMaeBelowTenth",
         I((pe.mae < 0.1).sum()),
         "entries with per-entry mean absolute error < 0.1 (released-mode per_entry.csv)",
-        rel(PATHS.chezod_ver / "per_entry.csv"),
-        PREVIEW,
+        f"{run_dir}/per_entry.csv (verify_chezod_parsing.py on the {REL} released labels, "
+        f"written with the run: {run_note})",
+        st_run,
         "r3",
     )
     R.add(
@@ -6522,7 +6590,7 @@ def sec_chezod(C):
         S("15506, 15274, 15719"),
         "entries where CheZOD skipped carbonyl shifts (largest genuine discrepancies)",
         src + " genuine list",
-        PREVIEW,
+        st_run,
         "r3",
         None,
     )
@@ -8154,8 +8222,7 @@ def write_index(path: Path, C) -> None:
         "**Status codes.** STABLE is final for this build. PENDING-REBUILD (moves with rebuild fixes (a)-(f)) occurs only on the frozen "
         f"pre-fix build `{FROZEN_BUILD}`; on a later build the rebuild has happened and those numbers are STABLE. PREVIEW is an exploratory "
         "analysis (superseded by a figure definition) or one that needs inputs other than this build's release: the CheZOD reproduction "
-        "(`data/interim/chezod_verification/`, scored with pre-release code) stays PREVIEW until it is re-run with the scoring pipeline on the "
-        "release code. PROVISIONAL is a stale DisProt number. UNREPRODUCED keeps the writing plan's value because this script cannot recompute it; "
+        "is STABLE only when its LACS-off run was scored by the release code (its source names the run), else PREVIEW. PROVISIONAL is a stale DisProt number. UNREPRODUCED keeps the writing plan's value because this script cannot recompute it; "
         "the reason is in the source column.",
         "",
         "**Status on this build.** "
@@ -8514,8 +8581,10 @@ def sec_review_supp_text(C):
     # --- T12: per-entry error <= 0.5 Z beside the post hoc outcome classes ---
     s17 = paper("supp_s17_chezod_reproduction")
     cz = s17.load_chezod(s17.sp.CHEZOD_1325)
+    # s17.PO is that run (asserted in sec_chezod)
+    st_run, run_dir, run_note = chezod_run()
     for mode, path, T, st_, srcx in (
-        ("potenci_only", s17.PO, "PotenciOnly", PREVIEW, rel(s17.PO) + " (pre-2026-10 code; re-run on 2026-10)"),
+        ("potenci_only", s17.PO, "PotenciOnly", st_run, f"{run_dir}/trizod_potenci_only.json ({run_note})"),
         ("both", s17.BOTH, "Both", STABLE, rel(s17.BOTH) + f" ({REL} released labels)"),
     ):  # fmt: skip
         d_ = s17.per_entry(cz, s17.load_trizod(path), mode)
@@ -8675,9 +8744,11 @@ def sec_rev_results_a(C):
     # ---- CheZOD reproduction: median per-entry Pearson r, per mode, sequence-identical entries
     s17 = paper("supp_s17_chezod_reproduction")
     cz = s17.load_chezod(s17.sp.CHEZOD_1325)
+    # s17.PO is that run (asserted in sec_chezod)
+    st_run, run_dir, run_note = chezod_run()
     for mode, path, status, tag, src_ in (
-        ("PotenciOnly", s17.PO, PREVIEW, "re-referencing disabled (potenci-only), pre-2026-10 code",
-         rel(s17.PO) + " (pre-2026-10 code; re-run on 2026-10) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
+        ("PotenciOnly", s17.PO, st_run, "re-referencing disabled (potenci-only)",
+         f"{run_dir}/trizod_potenci_only.json ({run_note}) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
         ("Both", s17.BOTH, STABLE, f"released mode (both: LACS + POTENCI/AIC), {REL} labels",
          rel(s17.BOTH) + f" ({REL} released labels) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
     ):  # fmt: skip

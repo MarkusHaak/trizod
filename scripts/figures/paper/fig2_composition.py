@@ -334,7 +334,7 @@ def draw_b(fig, box, tab):
     lab_x = 22.6  # right edge of the row labels
     c0, cw, cg = 23.6, 11.3, 0.4  # first cell, cell width, gap
     n_x = W_ - 0.3  # right edge of the count column
-    top, rh, sep = 11.4, 4.3, 1.6  # first row top, row height, gap before "missing"
+    top, rh = 11.4, 4.3  # first row top, row height
     cx = [c0 + j * (cw + cg) + cw / 2 for j in range(len(TIERS))]
     # header: what the cells hold, then the tier names on a strip of their colour
     ax.text((c0 + cx[-1] + cw / 2) / 2, 4.2, "Share of the tier's chains (%)",
@@ -344,9 +344,11 @@ def draw_b(fig, box, tab):
         ax.add_patch(Rectangle((cx[j] - cw / 2, 9.2), cw, 1.2, color=sp.TIER_COLORS[t],
                                lw=0))  # fmt: skip
     ax.text(n_x, 8.2, "Chains", ha="right", va="baseline", fontsize=sp.FS_BODY)
+    # one list, no rule or gap before "No ionic strength": a separated last row reads as a
+    # total of the rows above (author, 28 Nov 2026)
     rows = ANNOT_ROWS + MISSING_ROWS
     for i, (key, label) in enumerate(rows):
-        y = top + i * rh + (sep if i >= len(ANNOT_ROWS) else 0.0)
+        y = top + i * rh
         yc = y + rh / 2
         sub = tab[tab.column == key].set_index("tier")
         ax.text(lab_x, yc, label, ha="right", va="center", fontsize=sp.FS_BODY)
@@ -359,8 +361,6 @@ def draw_b(fig, box, tab):
                     fontsize=sp.FS_BODY, color=sp.INK if v else sp.INK_SOFT)  # fmt: skip
         n_rel = int(sub.loc["unfiltered", "chains"])
         ax.text(n_x, yc, f"{n_rel:,}", ha="right", va="center", fontsize=sp.FS_BODY)
-    ysep = top + len(ANNOT_ROWS) * rh + sep / 2
-    ax.plot([1.0, n_x], [ysep, ysep], color=sp.CAT["light"], lw=0.5)
     sp.fig_label(fig, "b", x0, y0)
     return ax
 

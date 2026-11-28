@@ -18,11 +18,23 @@ c  Offset recovery on deposited shifts: a seeded sample of released chains is re
    relative to delta = 0, in modes ``lacs``, ``potenci-only`` and ``both`` (released).
    This step runs in a subprocess that never imports pyarrow (it runs scoring code).
 
-Agreement with PANAV, panel b until 11 Nov 2026, is Supplementary Fig. S18
-(``fig2b_panav.py``); it is no longer drawn here. The re-referencing ablation (replicate
-agreement per ``--rereference-mode``) is an open item and has no panel yet.
+d  The re-referencing ablation: replicate agreement of the unfiltered labels per
+   ``--rereference-mode`` (none, potenci-only, lacs, both = the release), on one fixed set of
+   residue pairs of the same-condition replicate pairs of Fig. 4a
+   (``scripts/validation/rereferencing_ablation.py``). Left, the pooled residue-level r of G
+   with its 95 % sequence-bootstrap interval, for all pairs and for a partition of them by
+   the release LACS offsets of the two chains (a 13C offset >= 1 ppm in either chain; a 15N
+   offset >= 1 ppm only; neither; the split by nucleus was made after the pre-specified
+   split "any atom type >= 1 ppm", which is the union of the first two); right, the paired
+   difference of each mode against no re-referencing. Read from ``$TRIZOD_REREF_ABLATION`` (default
+   ``<checkout>/data/interim/rereferencing-ablation-2026-11-28``: ``agreement_by_mode.csv``,
+   ``paired_differences.csv``, ``results.json``); without that folder the figure keeps
+   panels a-c only (141 mm high) and says so on stderr.
 
-Inputs (read-only): release Parquets, BMRB LACS reports.
+Agreement with PANAV, panel b until 11 Nov 2026, is Supplementary Fig. S18
+(``fig2b_panav.py``); it is no longer drawn here.
+
+Inputs (read-only): release Parquets, BMRB LACS reports, the ablation folder (panel d).
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s6_rereferencing.py \
@@ -44,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paper_config as pc  # noqa: E402
 import style_paper as sp  # noqa: E402
 
 from trizod.offsets import lacs_off_ppm_col, off_sigma_col  # noqa: E402
@@ -87,6 +100,25 @@ MODE_STYLE = {
     "potenci-only": (C_POTENCI, "POTENCI/AIC only"),
     "both": (C_BOTH, "Both (released)"),
 }
+# panel d: the re-referencing ablation (scripts/validation/rereferencing_ablation.py)
+ABLATION_DIR = pc.env_path(
+    "TRIZOD_REREF_ABLATION",
+    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-11-28",
+)
+ABL_SET = "same_condition"  # the same-condition replicate pairs of Fig. 4a
+# all pairs, then a partition of them by the release LACS offsets of the two chains: a 13C
+# offset >= 1 ppm in either chain; a 15N one only (with c13, the pre-specified large-offset
+# pairs; no 1H LACS offset reaches 1 ppm); neither (the split by nucleus is post hoc)
+ABL_GROUPS = ["all", "c13", "n_only", "rest"]
+ABL_MODES = ["none", "potenci-only", "lacs", "both"]
+# no re-referencing: open ink circle; the three corrections keep the colours of panel c
+ABL_STYLE = {
+    "none": (sp.INK, "white", "No re-referencing"),
+    "potenci-only": (C_POTENCI, C_POTENCI, "POTENCI/AIC only"),
+    "lacs": (C_LACS, C_LACS, "LACS only"),
+    "both": (C_BOTH, C_BOTH, "Both (released)"),
+}
+ABL_CONTRASTS = ["potenci-only - none", "lacs - none", "both - none"]
 FS_SMALL = sp.FS_SMALL
 DATA_SUBDIR = "suppfigs_c_data"  # under --out-dir
 
@@ -332,19 +364,117 @@ def recovery_summary(R: pd.DataFrame) -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------------
+# d: re-referencing ablation (read from the ablation folder)
+# --------------------------------------------------------------------------------
+def load_ablation(folder: Path = ABLATION_DIR) -> dict | None:
+    """Panel d inputs: the same-condition rows of ``agreement_by_mode.csv`` and
+    ``paired_differences.csv`` (r only) and the run parameters, or None (with a note on
+    stderr) when the folder lacks them."""
+    files = [folder / f for f in ("agreement_by_mode.csv", "paired_differences.csv", "results.json")]  # fmt: skip
+    missing = [str(f) for f in files if not f.is_file()]
+    if missing:
+        print(f"S6: no re-referencing ablation, panel d not drawn (missing {missing})", file=sys.stderr)  # fmt: skip
+        return None
+    A = pd.read_csv(files[0])
+    Dd = pd.read_csv(files[1])
+    res = json.loads(files[2].read_text())
+    A = A[A.pair_set == ABL_SET].reset_index(drop=True)
+    Dd = Dd[(Dd.pair_set == ABL_SET) & (Dd.metric == "r")].reset_index(drop=True)
+    return {
+        "agreement": A,
+        "differences": Dd,
+        "large_ppm": float(res["parameters"]["large_offset_ppm"]),
+        "folder": str(folder),
+        "n_boot": int(res["parameters"]["n_boot"]),
+        "input_sha256": res.get("input_sha256", {}),
+    }
+
+
+def ablation_table(abl: dict) -> pd.DataFrame:
+    """Source data of panel d: r per mode and the paired differences against none."""
+    A = abl["agreement"][["group", "mode", "n_pairs", "n_sequences", "n_residues", "r", "r_lo", "r_hi"]]  # fmt: skip
+    D = abl["differences"][abl["differences"].contrast.isin(ABL_CONTRASTS)]
+    D = D.rename(columns={"diff": "dr", "lo": "dr_lo", "hi": "dr_hi"})
+    D = D.assign(mode=D.contrast.str.split(" - ").str[0])[["group", "mode", "dr", "dr_lo", "dr_hi"]]  # fmt: skip
+    return A.merge(D, on=["group", "mode"], how="left")
+
+
+# --------------------------------------------------------------------------------
 # plot
 # --------------------------------------------------------------------------------
 FIG_W, FIG_H = sp.W_DOUBLE, 141.0
+FIG_H_D = 189.0  # with panel d
 
 
 def _ax(fig, left, top, w, h):
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
+    fw, fh = fig.get_size_inches() / sp.MM
+    return fig.add_axes([left / fw, 1 - (top + h) / fh, w / fw, h / fh])
 
 
-def plot(df, T_off, LC, M_lacs, S_rec) -> None:
+def plot_ablation(fig, abl: dict, top: float) -> None:
+    """Panel d: replicate r per re-referencing mode (left) and its paired difference to no
+    re-referencing (right), same-condition pairs: all, 13C offset, 15N offset only, neither."""
     from matplotlib.lines import Line2D
 
-    fig = sp.figure(FIG_W, FIG_H)
+    fh = fig.get_size_inches()[1] / sp.MM
+    A, Dd, thr = abl["agreement"], abl["differences"], abl["large_ppm"]
+    n = A.drop_duplicates("group").set_index("group")["n_pairs"]
+    names = {
+        "all": "All pairs",
+        "c13": f"¹³C ≥ {thr:g} ppm",
+        "n_only": f"N ≥ {thr:g} ppm",  # and no 13C offset >= thr (caption)
+        "rest": f"Below {thr:g} ppm",
+    }
+    ticklabels = [f"{names[g]}\n{int(n[g]):,} pairs" for g in ABL_GROUPS]
+    h = 26.0
+
+    def mark(ax, x, y, lo, hi, mode):
+        col, mfc, _ = ABL_STYLE[mode]
+        ax.plot([x, x], [lo, hi], color=col, lw=0.8, solid_capstyle="butt", zorder=2)
+        ax.plot(x, y, ls="", marker="o", ms=3.6, mfc=mfc, mec=col, mew=0.7, zorder=3)
+
+    # left: r per mode (dot plot, y from 0.6 as in Fig. 4b: position, not length, encodes r)
+    ax = _ax(fig, 14.0, top, 64.0, h)
+    off = np.linspace(-0.27, 0.27, len(ABL_MODES))
+    for gi, g in enumerate(ABL_GROUPS):
+        for mi, m in enumerate(ABL_MODES):
+            r = A[(A.group == g) & (A["mode"] == m)].iloc[0]
+            mark(ax, gi + off[mi], r.r, r.r_lo, r.r_hi, m)
+    ax.set_xlim(-0.5, len(ABL_GROUPS) - 0.5)
+    ax.set_xticks(range(len(ABL_GROUPS)))
+    ax.set_xticklabels(ticklabels)
+    ax.tick_params(axis="x", length=0)
+    lo = min(0.6, np.floor(A.r_lo.min() * 10) / 10)
+    ax.set_ylim(lo, 1.0)
+    ax.set_yticks(np.round(np.arange(np.ceil(lo * 5) / 5, 1.0 + 1e-9, 0.2), 1))
+    ax.set_ylabel("Replicate $\\mathit{r}$")
+
+    # right: paired difference to no re-referencing
+    ax2 = _ax(fig, 94.0, top, 64.0, h)
+    off2 = np.linspace(-0.2, 0.2, len(ABL_CONTRASTS))
+    for gi, g in enumerate(ABL_GROUPS):
+        for ci, c in enumerate(ABL_CONTRASTS):
+            r = Dd[(Dd.group == g) & (Dd.contrast == c)].iloc[0]
+            mark(ax2, gi + off2[ci], r["diff"], r.lo, r.hi, c.split(" - ")[0])
+    ax2.axhline(0.0, color=sp.CAT["light"], lw=0.6, zorder=0)
+    ax2.set_xlim(-0.5, len(ABL_GROUPS) - 0.5)
+    ax2.set_xticks(range(len(ABL_GROUPS)))
+    ax2.set_xticklabels(ticklabels)
+    ax2.tick_params(axis="x", length=0)
+    ax2.set_ylabel("Δ$\\mathit{r}$ against none")
+
+    hd = [Line2D([], [], ls="", marker="o", ms=3.6, mfc=ABL_STYLE[m][1], mec=ABL_STYLE[m][0],
+                 mew=0.7, label=ABL_STYLE[m][2]) for m in ABL_MODES]  # fmt: skip
+    fig.legend(handles=hd, loc="upper left", ncol=4, handlelength=1.0, columnspacing=1.2,
+               bbox_to_anchor=(14.0 / FIG_W, 1 - (top - 5.5) / fh), borderaxespad=0)  # fmt: skip
+    sp.fig_label(fig, "d", 0.5, top - 7.0)
+
+
+def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
+    from matplotlib.lines import Line2D
+
+    fh = FIG_H if abl is None else FIG_H_D
+    fig = sp.figure(FIG_W, fh)
     c_lacs, c_res = C_LACS, C_POTENCI
 
     # ---- a: offset distributions (five 24 mm panels across the 160 mm width) -----
@@ -389,7 +519,7 @@ def plot(df, T_off, LC, M_lacs, S_rec) -> None:
             Line2D([], [], color=c_res, lw=0.9, label="Residual POTENCI/AIC offset"),
         ],
         loc="upper left",
-        bbox_to_anchor=(12.5 / FIG_W, 1 - 0.6 / FIG_H),
+        bbox_to_anchor=(12.5 / FIG_W, 1 - 0.6 / fh),
         ncol=2,
         handlelength=1.6,
         columnspacing=1.2,
@@ -465,9 +595,11 @@ def plot(df, T_off, LC, M_lacs, S_rec) -> None:
     hd = [Line2D([], [], color=MODE_STYLE[m][0], lw=0.9, marker="o", ms=2.0,
                  ls=(0, (3, 1.5)) if m == "lacs" else "-", label=MODE_STYLE[m][1])
           for m in REC_MODES]  # fmt: skip
-    fig.legend(handles=hd, loc="upper left", bbox_to_anchor=(130.0 / FIG_W, 1 - (top_c + 3.0) / FIG_H),
+    fig.legend(handles=hd, loc="upper left", bbox_to_anchor=(130.0 / FIG_W, 1 - (top_c + 3.0) / fh),
                fontsize=sp.FS_TICK, handlelength=2.2, labelspacing=0.6, borderaxespad=0)  # fmt: skip
     sp.fig_label(fig, "c", 0.5, top_c - 7.0)
+    if abl is not None:
+        plot_ablation(fig, abl, top=153.0)
     sp.save(fig, "S6")
 
 
@@ -478,6 +610,14 @@ def main() -> None:
     )
     args = sp.parse_args(ap)
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
+    # italic r in the text face (panel d), as fig3a_reliability.main
+    sp.plt.rcParams.update(
+        {
+            "mathtext.fontset": "custom",
+            "mathtext.it": "Arial:italic",
+            "mathtext.rm": "Arial",
+        }
+    )
 
     df = sp.load_main(
         ["id", "entry_id", "st_id"]
@@ -519,10 +659,18 @@ def main() -> None:
         "S6d_recovery_chains.csv",
     ):
         (DATA_DIR / old).unlink(missing_ok=True)
-    (DATA_DIR / "S6_info.json").write_text(
-        json.dumps({"lacs_cmp": lc_info, "recovery": rec_info}, indent=1)
-    )
-    plot(df, T_off, LC, M_lacs, S_rec)
+    abl = load_ablation()
+    info = {"lacs_cmp": lc_info, "recovery": rec_info}
+    if abl is not None:
+        T_abl = ablation_table(abl)
+        print("d: re-referencing ablation,", abl["folder"])
+        print(T_abl.round(4).to_string(index=False))
+        T_abl.to_csv(DATA_DIR / "S6d_rereferencing_ablation.csv", index=False)
+        info["ablation"] = {k: abl[k] for k in ("folder", "large_ppm", "n_boot", "input_sha256")}  # fmt: skip
+    else:
+        (DATA_DIR / "S6d_rereferencing_ablation.csv").unlink(missing_ok=True)
+    (DATA_DIR / "S6_info.json").write_text(json.dumps(info, indent=1))
+    plot(df, T_off, LC, M_lacs, S_rec, abl)
     print(f"wrote {sp.out_dir() / 'S6.pdf'}")
 
 
