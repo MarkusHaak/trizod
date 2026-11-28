@@ -954,7 +954,12 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "has_water": _doc(
         "The entry lists a water entity (not counted as a member)", _COMP_NULL
     ),
-    "has_other_ligand": _doc("The entry has another non-polymer ligand", _COMP_NULL),
+    "has_other_ligand": _doc(
+        "The entry declares a ligand entity of type saccharide or with no type "
+        "(with a component ID); ordinary ligands are in `has_non_polymer` and "
+        "`ligand_comp_ids`",
+        _COMP_NULL,
+    ),
     "metal_comp_ids": _doc(
         "Chemical-component IDs of the metals (empty list: none)", _COMP_NULL
     ),
@@ -963,7 +968,9 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "ligand_names": _doc("Names of the ligands (empty list: none)", _COMP_NULL),
     "multi_protein_assembly": _doc(
-        "An assembly holds more than one distinct protein entity", _COMP_NULL
+        "An assembly holds more than one distinct non-water entity, protein or not "
+        "(a ligand, metal or nucleic acid counts)",
+        _COMP_NULL,
     ),
     "n_entity_assembly_rows": _doc(
         "`_Entity_assembly` rows of the chain's entity (raw copy count; "
@@ -971,8 +978,9 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         _COMP_NULL,
     ),
     "n_copies": _doc(
-        "Conservative lower bound on the copies of the entity in an assembly "
-        "(metadata `n_copies_semantics`)",
+        "Conservative lower bound on the copies of a polymer entity, the largest "
+        "over all polymer entities of the entry; not a stoichiometry (metadata "
+        "`n_copies_semantics`)",
         f"{_COMP_NULL}, or the classifier errored on it",
     ),
     "has_conformational_isomer": _doc(
@@ -981,9 +989,11 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         _COMP_NULL,
     ),
     "is_bound": _doc(
-        "Bound-complex verdict of `trizod dataset build` (a second protein, a "
-        "ligand, nucleic acid or metal in an assembly); bound entries are not "
-        "in any training pool",
+        "Bound-complex verdict of `trizod dataset build`: the entry holds a "
+        "non-polymer entity anywhere (metal ion, cofactor, ligand or capping "
+        "group), a nucleic-acid entity, or `multi_protein_assembly`. Set per "
+        "entry, so every chain of the entry inherits it; homo-oligomers are not "
+        "bound. Bound chains keep their labels but are in no training pool",
         _COMP_NULL,
     ),
     "label_tier": _doc(

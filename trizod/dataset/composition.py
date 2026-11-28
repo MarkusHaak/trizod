@@ -6,8 +6,8 @@ mine them) share one classifier.
 
 ``detect_bound()`` returns two kinds of field:
 
-* **membership** — ``is_bound`` and the four flags it is built from. A row that
-  is ``is_bound`` is dropped from every tier of the dataset.
+* **membership** — ``is_bound`` and the four flags it is built from. A chain that
+  is ``is_bound`` keeps its labels and tiers but enters no training pool.
 * **labels** — metal / ligand / oligomer metadata. These are emitted for every
   entry and filter nothing by default (decision D3: oligomeric state is an
   orthogonal biological axis, not an NMR-data-quality axis).
