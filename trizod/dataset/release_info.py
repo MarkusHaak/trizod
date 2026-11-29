@@ -29,17 +29,23 @@ PREVIOUS_VERSION_DATE = "2026-11-19"
 CONCEPT_DOI = "10.5281/zenodo.21309963"
 REPOSITORY = "https://github.com/MarkusHaak/trizod"
 
-#: Name of the final TriZOD test set: a fixed list of chains (the pin,
-#: ``trizod/dataset/pinned/TriZOD_test_set.fasta``). It never shrinks silently:
-#: a chain that no longer qualifies stops the build, and any change is a new
-#: test-set version (``trizod.dataset.testset``).
-TEST_SET_NAME = "TriZOD-test v1.0"
+#: The TriZOD test set: a fixed list of chains (the pin,
+#: ``trizod/dataset/pinned/TriZOD_test_set.fasta``). It has no version of its
+#: own: the dataset version identifies it, and :data:`TEST_SET_SINCE` is the
+#: version since which the list is unchanged. It never shrinks silently: a chain
+#: that no longer qualifies stops the build, and a change to the list is a new
+#: pin, stated in the CHANGELOG of the dataset version that makes it
+#: (``trizod.dataset.testset``).
+TEST_SET_NAME = "TriZOD test set"
+TEST_SET_SINCE = "0.4.0"
 #: The test-set policy, as the Parquet metadata ``test_set`` states it.
 TEST_SET_POLICY = (
-    "a fixed list of chains: a pinned chain that no longer qualifies (it leaves "
-    "the strict tier, meets the leakage criterion against CheZOD117, or nearly "
-    "duplicates another test chain) stops the build, and any change is a new "
-    "test-set version; the leakage targets are this test set and CheZOD117"
+    f"a fixed list of chains, unchanged since v{TEST_SET_SINCE}: a pinned chain "
+    "that no longer qualifies (it leaves the strict tier, meets the leakage "
+    "criterion against CheZOD117, or nearly duplicates another test chain) stops "
+    "the build, and a change to the list is stated in the CHANGELOG of the "
+    "dataset version that makes it; the leakage targets are this test set and "
+    "CheZOD117"
 )
 
 #: Licences: the data (every file of the deposit) and the code that builds it.
@@ -65,12 +71,11 @@ COLUMN_DICTIONARY = (
     "repository"
 )
 
-#: Deposit layout. Zenodo has no folders: the two Parquets and the documents are
-#: top-level files, and ``trizod dataset finalize`` packs the test-set files and
-#: the build record into one archive each (the folder name inside the archive).
-TEST_DIR = "test"
+#: Deposit layout. Zenodo has no folders: the two Parquets (the test set is the
+#: rows ``split == "test_trizod"``) and the documents are top-level files, and
+#: ``trizod dataset finalize`` packs the build record into one archive (the
+#: folder name inside it).
 PROVENANCE_DIR = "provenance"
-TEST_ARCHIVE = "trizod_test_v" + TEST_SET_NAME.rsplit(" v", 1)[1] + ".zip"
 PROVENANCE_ARCHIVE = f"trizod_provenance_v{DATASET_VERSION}.zip"
 
 # --------------------------------------------------------------------------- #
@@ -149,7 +154,7 @@ def cut_label(c: float) -> str:
 
 
 def testset_label(n_test: int) -> str:
-    """The test-set label, e.g. ``TriZOD-test v1.0 (n = 400)``."""
+    """The test-set label, e.g. ``TriZOD test set (n = 400)``."""
     return f"{TEST_SET_NAME} (n = {n_test})"
 
 
@@ -160,7 +165,9 @@ def testset_block(splits) -> dict:
     return {
         "name": TEST_SET_NAME,
         "label": testset_label(n_test),
+        "unchanged_since": TEST_SET_SINCE,
         "split": "test_trizod",
+        "resampling_unit": "test_component",
         "n_chains": n_test,
         "chezod117_split": "test_chezod117",
         "n_chezod117": splits.count("test_chezod117"),

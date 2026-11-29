@@ -179,7 +179,6 @@ def test_file_descriptions_state_the_release_as_it_is():
     each archive says what it holds."""
     known = cr.describe_file("known_issues.tsv")
     assert "known issue" in known and "change" not in known
-    assert "test/" in cr.describe_file(ri.TEST_ARCHIVE)
     prov = cr.describe_file(ri.PROVENANCE_ARCHIVE)
     assert "provenance/" in prov and "MANIFEST.json" in prov
     assert "baseline" not in prov and "nearest" not in prov

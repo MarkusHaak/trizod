@@ -5,7 +5,7 @@ and docs/260623/scripts/) into importable, work-dir-parameterized modules:
 
     composition   -- bound-complex detection + quality/dedup helpers
     build         -- build_final_dataset (bound removal, dedup, ranking)
-    testset       -- resolve the pinned TriZOD test set (TriZOD-test v1.0)
+    testset       -- resolve the pinned TriZOD test set
     redundancy    -- run_mmseqs_pipeline (two-stage leakage removal + clustering)
     mmseqs        -- shared mmseqs option block + run() wrapper
     representatives-- cluster_best_repr (quality-best representative override)

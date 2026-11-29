@@ -25,8 +25,8 @@ from ._release_fixtures import (
 
 pytest.importorskip("pyarrow")
 
-#: What is uploaded: the two tables and the documents flat, the rest in two
-#: archives (Zenodo has no folders).
+#: What is uploaded: the two tables (test sets included) and the documents flat,
+#: the build record in one archive (Zenodo has no folders).
 EXPECTED_FILES = {
     "trizod_dataset.parquet",
     "trizod_shifts.parquet",
@@ -38,19 +38,13 @@ EXPECTED_FILES = {
     "LICENSE.md",
     "croissant.json",
     "SHA256SUMS",
-    ri.TEST_ARCHIVE,
     ri.PROVENANCE_ARCHIVE,
 }
 EXPECTED_MEMBERS = {
-    ri.TEST_ARCHIVE: {
-        "test/TriZOD_test_set.fasta",
-        "test/CheZOD117_test_set.fasta",
-        "test/CheZOD117_original_sequences.fasta",
-        "test/TriZOD_test_set_labels.tsv",
-        "test/TriZOD_test_set_components.tsv",
-    },
     ri.PROVENANCE_ARCHIVE: {
         "provenance/MANIFEST.json",
+        "provenance/test_set/TriZOD_test_set_labels.tsv",
+        "provenance/test_set/CheZOD117_original_sequences.fasta",
         "provenance/bmrb_files.sha256",
         "provenance/class_balance.tsv",
         "provenance/crosswalk/test_set_crosswalk.tsv",
@@ -132,7 +126,7 @@ def _unpack(out, tree):
     if tree.exists():
         shutil.rmtree(tree)
     shutil.copytree(out, tree)
-    for name in (ri.TEST_ARCHIVE, ri.PROVENANCE_ARCHIVE):
+    for name in EXPECTED_MEMBERS:
         with zipfile.ZipFile(tree / name) as zf:
             zf.extractall(tree)
         (tree / name).unlink()
@@ -151,7 +145,7 @@ def _files(out):
     return {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
 
 
-def test_the_upload_is_twelve_flat_files_and_two_archives(release):
+def test_the_upload_is_ten_flat_files_and_one_archive(release):
     out = release["out"]
     assert _files(out) == EXPECTED_FILES
     for name, members in EXPECTED_MEMBERS.items():
@@ -168,10 +162,7 @@ def test_manifest_lists_every_file_with_checksum_size_and_counts(release):
         "SHA256SUMS",
     }
     assert manifest["n_files"] == len(listed)
-    assert manifest["archives"] == {
-        ri.TEST_ARCHIVE: "test/",
-        ri.PROVENANCE_ARCHIVE: "provenance/",
-    }
+    assert manifest["archives"] == {ri.PROVENANCE_ARCHIVE: "provenance/"}
     for rel, entry in manifest["files"].items():
         data = (tree / rel).read_bytes()
         assert entry["sha256"] == hashlib.sha256(data).hexdigest(), rel
@@ -180,7 +171,10 @@ def test_manifest_lists_every_file_with_checksum_size_and_counts(release):
     assert files["trizod_dataset.parquet"]["n_rows"] == len(CHAINS)
     assert files["trizod_dataset.parquet"]["n_chains"] == len(CHAINS)
     assert files["trizod_shifts.parquet"]["n_rows"] == 2 * len(CHAINS)
-    assert files["test/TriZOD_test_set.fasta"]["n_sequences"] == 2
+    assert (
+        files["provenance/test_set/CheZOD117_original_sequences.fasta"]["n_sequences"]
+        == 1
+    )
     assert files["provenance/crosswalk/test_set_crosswalk.tsv"]["n_rows"] == 4
     assert files["provenance/class_balance.tsv"]["n_rows"] == 6
     assert files["provenance/bmrb_files.sha256"]["n_files"] == 3
@@ -194,7 +188,8 @@ def test_manifest_records_the_release_identity(release, inputs):
     m = release["manifest"]
     assert m["version"] == ri.DATASET_VERSION
     assert m["license"]["data"] == "CC-BY-4.0" and m["license"]["code"] == "MIT"
-    assert m["test_set"]["name"] == "TriZOD-test v1.0"
+    assert m["test_set"]["name"] == ri.TEST_SET_NAME
+    assert m["test_set"]["unchanged_since"] == ri.TEST_SET_SINCE
     assert m["test_set"]["n_chains"] == 2
     assert not any("retire" in key for key in m["test_set"])
     assert m["cuts"]["values"] == [0.15, 0.35, 0.70]
@@ -278,20 +273,24 @@ def test_rendered_docs_carry_this_builds_identity(release):
         text = (out / name).read_text()
         assert "{{" not in text and "<!-- Template" not in text, name
         assert ri.DATASET_VERSION in text, name
-        assert "TriZOD-test v1.0" in text, name
+        assert "TriZOD test set" in text and "TriZOD-test" not in text, name
         assert "CC BY 4.0" in text, name
         assert "UdonPred view" not in text and "999" not in text, name
         assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
     readme = (out / "README.md").read_text()
     flat = " ".join(readme.split())
-    assert "The test set is TriZOD-test v1.0 (n = 2)." in flat
+    assert "The test sets are rows of the same table." in flat
+    assert f"the same since v{ri.TEST_SET_SINCE}" in flat
     assert "Scored by TriZOD `cccccc`, Parquet built by `" in flat
     assert "`known_issues.tsv`" in readme and "`VALIDATION.json`" in readme
-    assert f"`{ri.TEST_ARCHIVE}`" in readme and f"`{ri.PROVENANCE_ARCHIVE}`" in readme
+    assert f"`{ri.PROVENANCE_ARCHIVE}`" in readme and ".zip" not in readme.replace(
+        ri.PROVENANCE_ARCHIVE, ""
+    )
     assert "scores.json" not in readme
     assert "π = 0.186 [0.141, 0.244]" in readme
     assert "Trizod348" in readme and "v0.3.0" in readme
-    assert f"The v{ri.PREVIOUS_VERSION} test set is TriZOD-test v1.0" in flat
+    since = f"a CHANGELOG states a change to it (none since v{ri.TEST_SET_SINCE})"
+    assert since in flat
     assert "test_retired" not in readme and "retired" not in readme
     datasheet = (out / "datasheet.md").read_text()
     assert "| train, tolerant | 3 |" in datasheet  # class-balance table
@@ -301,8 +300,8 @@ def test_rendered_docs_carry_this_builds_identity(release):
     assert "not assessed" in changelog.lower()  # no --pkl-dir, --ionic-drivers
     flat = " ".join(changelog.split())
     assert "exactly the 400 chains that formed the test set" in flat
-    assert "The leakage targets are TriZOD-test v1.0 and CheZOD117" in flat
-    assert "Columns 85 → 86" in flat
+    assert "The leakage targets are the TriZOD test set and CheZOD117" in flat
+    assert "Columns 85 → 87" in flat
 
 
 def test_the_documents_are_short():
@@ -714,7 +713,7 @@ def test_nothing_of_the_retirement_scheme_is_left():
     for name in ("RETIRED_REASONS", "retired_semantics", "describe_retired_reason"):
         assert not hasattr(ri, name), name
     assert not hasattr(finalize, "_retired_explained")
-    assert ri.testset_label(400) == "TriZOD-test v1.0 (n = 400)"
+    assert ri.testset_label(400) == "TriZOD test set (n = 400)"
 
 
 # --------------------------------------------------------------------------- #
@@ -728,19 +727,26 @@ def test_the_validation_decisions_ship_beside_the_results(release):
     assert "{{" not in text and "<!-- Template" not in text
     for check in ("A3", "E21", "E20 / E22", "E26", "C8", "C12", "G37"):
         assert f"## {check}" in text, check
-    assert "Pending" in text and "TriZOD-test v1.0" in text
+    assert "Pending" in text and "TriZOD test set" in text
     assert manifest["validation"]["decisions"] == "provenance/VALIDATION.md"
     assert "provenance/VALIDATION.md" in manifest["files"]
 
 
 def test_the_test_components_are_the_stated_resampling_unit(release):
+    import pyarrow.parquet as pq
+
     out, manifest = release["out"], release["manifest"]
-    lines = (release["tree"] / "test" / "TriZOD_test_set_components.tsv").read_text()
-    lines = lines.splitlines()
-    assert lines[0] == "id\tcomponent\tcomponent_size"
-    assert len(lines) - 1 == manifest["parquet"]["split_counts"]["test_trizod"]
+    t = pq.read_table(
+        out / "trizod_dataset.parquet", columns=["split", "test_component"]
+    )
+    rows = list(zip(t["split"].to_pylist(), t["test_component"].to_pylist()))
+    test = [c for split, c in rows if split == "test_trizod"]
+    assert len(test) == manifest["parquet"]["split_counts"]["test_trizod"]
+    assert all(c is not None for c in test)
+    assert all(c is None for split, c in rows if split != "test_trizod")
     block = manifest["residual_similarity"]["test_components"]
-    assert block["components"] == len({ln.split("\t")[1] for ln in lines[1:]})
+    assert block["column"] == "test_component"
+    assert block["components"] == len(set(test))
     assert "bootstrap_unit" in manifest["test_set"]
     readme = " ".join((out / "README.md").read_text().split())
     assert "homology components under the leakage rule" in readme

@@ -24,7 +24,7 @@ Munich and Helmholtz Munich.
   and, per residue, the G-score (the label), the CheZOD Z-score, the shift count
   `k` and `mask`; sample conditions, rule flags, re-referencing offsets, assembly
   composition, UniProt and PDB links, design flags, tier and split (test sets:
-  {{test_set_name}} and CheZOD117).
+  the {{test_set_name}} and CheZOD117).
   `trizod_shifts.parquet` holds the {{n_shifts}} shifts of {{n_shift_chains}}
   chains.
 - Class balance per split (the unrounded table is
@@ -100,6 +100,7 @@ Zenodo, concept DOI {{concept_doi}}. Data {{data_license}}; code
 
 ## 8. Maintenance
 
-Every version is a new Zenodo record with a CHANGELOG entry. The test set,
-{{test_set_label}}, is a fixed list: a chain that no longer qualifies stops the
-build, and any change to the list is a new test-set version. Report errors at {{repository}}/issues.
+Every version is a new Zenodo record with a CHANGELOG entry. The test set is a
+fixed list of {{n_test}} chains, the same since v{{test_set_since}}: a chain that
+no longer qualifies stops the build, and the CHANGELOG states any change to the
+list. Report errors at {{repository}}/issues.

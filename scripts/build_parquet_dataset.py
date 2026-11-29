@@ -705,6 +705,11 @@ COLUMNS: list[Column] = [
     # an entry may pair a designed chain with a natural binding partner.
     Column("design_class", "string", derive=lambda c: c["design_class"]),
     Column("is_designed", "bool", derive=lambda c: c["design_class"] is not None),
+    # --- appended 2026-11-29: the test set's resampling unit ------------------
+    # Homology components of the TriZOD test chains under the leakage rule
+    # (trizod.dataset.residual_similarity.test_components): the unit to resample
+    # for confidence intervals, in the table rather than a side file.
+    Column("test_component", "string", derive=lambda c: c["test_component"]),
 ]
 
 #: ``scores.json`` keys carried into the Parquet, derived from ``COLUMNS`` so
@@ -985,6 +990,12 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "is_designed": _doc(
         "`design_class` not null; false = not identified by the design screen"
     ),
+    "test_component": _doc(
+        "Homology component of a `test_trizod` chain under the leakage rule, "
+        "named after its smallest member: resample components, not chains, for "
+        "confidence intervals",
+        "not test_trizod",
+    ),
 }
 
 
@@ -995,6 +1006,56 @@ def arrow_type_doc(token: str) -> str:
         fields = ", ".join(f"{n}: {t}" for n, t in xr.XREF_FIELDS)
         return f"list<struct<{fields}>>"
     return token
+
+
+#: Topics of the column dictionary, in reading order. Every column is in exactly
+#: one; a row's ``#`` is still its position in the Parquet.
+COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Identity and source",
+        ("id", "entry_id", "entity_id", "entity_assem_id", "st_id", "entity_name",
+         "citation_title", "citation_doi"),
+    ),
+    (
+        "Sequence and labels",
+        ("sequence", "length", "gscores", "zscores", "k", "mask", "n_scored"),
+    ),
+    (
+        "Splits, tiers and test sets",
+        ("split", "train_tier", "pool_tier", "cluster_repr", "quality",
+         "label_tier", "label_tier_source", "test_component",
+         *(f"{name}_overlap" for name in co.CHEZOD_SETS)),
+    ),
+    (
+        "Conditions and sample state",
+        ("exp_method", "exp_method_subtype", "ph", "temperature",
+         "temperature_placeholder", "ionic_strength", "pressure_bar",
+         "high_pressure", "physical_state", "cosolvent_evidence",
+         "sample_state_evidence", "membrane_mimetic", "membrane_mimetic_sample"),
+    ),
+    (
+        "Shift coverage",
+        ("total_bbshifts", "bbshift_positions_post", "bbshift_types_post"),
+    ),
+    (
+        "Re-referencing offsets (one per backbone atom and unit)",
+        tuple(f(a) for f in (off_sigma_col, lacs_off_ppm_col, total_off_ppm_col)
+              for a in BACKBONE),
+    ),
+    (
+        "Assembly, ligands and binding",
+        ("n_entities", "has_non_polymer", "has_nucleic", "has_metal",
+         "has_metal_ion", "has_metal_cofactor", "has_water", "has_other_ligand",
+         "metal_comp_ids", "ligand_comp_ids", "ligand_names",
+         "multi_protein_assembly", "n_entity_assembly_rows", "n_copies",
+         "has_conformational_isomer", "is_bound"),
+    ),
+    (
+        "Cross-references, replicates and design",
+        ("xrefs", "uniprot_ids", "uniprot_source", "pdb_ids", "sequence_group",
+         "sequence_group_size", "design_class", "is_designed"),
+    ),
+)  # fmt: skip
 
 
 def column_dictionary_markdown() -> str:
@@ -1038,28 +1099,48 @@ def column_dictionary_markdown() -> str:
         "- Table metadata (`pyarrow.parquet.read_schema(path).metadata`): full "
         "semantics of the flag columns, cuts and provenance, cited as "
         "*metadata `key`*.",
-        "",
-        "| # | Column | Arrow type | Meaning | Null / NaN |",
-        "|--:|---|---|---|---|",
+        "- The columns are grouped by topic below; `#` is the position in the Parquet.",
     ]
-    for i, col in enumerate(COLUMNS, 1):
-        doc = COLUMN_DOCS[col.name]
-        if doc.nullable and doc.null_rule.startswith(NEVER_NULL):
-            # croissant.read_columns reads "never..." as not nullable
-            raise ValueError(f"{col.name}: a nullable column's rule says never")
-        if not doc.nullable and doc.null_rule != NEVER_NULL:
-            null = f"{NEVER_NULL}; {doc.null_rule}"
-        else:
-            null = doc.null_rule
-        cells = [
-            str(i),
-            f"`{col.name}`",
-            f"`{arrow_type_doc(col.arrow)}`",
-            doc.meaning,
-            null,
+    position = {col.name: i for i, col in enumerate(COLUMNS, 1)}
+    grouped = [name for _, names in COLUMN_GROUPS for name in names]
+    if sorted(grouped) != sorted(position) or len(set(grouped)) != len(grouped):
+        raise ValueError(
+            "COLUMN_GROUPS out of step: missing "
+            f"{sorted(set(position) - set(grouped))}, extra "
+            f"{sorted(set(grouped) - set(position))}"
+        )
+    by_name = {col.name: col for col in COLUMNS}
+    for title, names in COLUMN_GROUPS:
+        lines += [
+            "",
+            f"## {title}",
+            "",
+            "| # | Column | Arrow type | Meaning | Null / NaN |",
+            "|--:|---|---|---|---|",
         ]
-        lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+        for name in names:
+            lines.append(_dictionary_row(position[name], by_name[name]))
     return "\n".join(lines) + "\n"
+
+
+def _dictionary_row(i: int, col) -> str:
+    """One row of the column dictionary."""
+    doc = COLUMN_DOCS[col.name]
+    if doc.nullable and doc.null_rule.startswith(NEVER_NULL):
+        # croissant.read_columns reads "never..." as not nullable
+        raise ValueError(f"{col.name}: a nullable column's rule says never")
+    if not doc.nullable and doc.null_rule != NEVER_NULL:
+        null = f"{NEVER_NULL}; {doc.null_rule}"
+    else:
+        null = doc.null_rule
+    cells = [
+        str(i),
+        f"`{col.name}`",
+        f"`{arrow_type_doc(col.arrow)}`",
+        doc.meaning,
+        null,
+    ]
+    return "| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |"
 
 
 #: Pre-rename offset keys. A ``scores.json`` staged before the offset columns
@@ -1229,6 +1310,8 @@ def collect_columns(
 
     # every row of the release, every split: the group is the release's own
     groups = sequence_groups([rec["seq"] for _, rec in labelled.values()])
+    # the TriZOD test set's homology components (one all-vs-all search)
+    test_component = testset_components(labelled, test_trizod - test_chezod)
 
     cols: dict[str, list] = {c.name: [] for c in COLUMNS}
     n_comp_hits = 0
@@ -1288,6 +1371,7 @@ def collect_columns(
             "uniprot": None if chain_links is None else xr.uniprot_ids(chain_links),
             "sequence_group": groups[seq],
             "design_class": None if design is None else design.design_class,
+            "test_component": test_component.get(rid),
         }
         for col in COLUMNS:
             if col.derive is not None:
@@ -1316,6 +1400,24 @@ def collect_columns(
     if xrefs is not None:
         print_xref_coverage(cols)
     return cols
+
+
+def testset_components(labelled: dict, test_ids: set[str]) -> dict[str, str]:
+    """``id -> component`` of the TriZOD test chains under the leakage rule
+    (:func:`trizod.dataset.residual_similarity.test_components`)."""
+    from trizod.dataset import residual_similarity as rsim
+
+    rows = [
+        {"id": rid, "sequence": rec["seq"], "split": rsim.TEST_SPLIT}
+        for rid, (_, rec) in labelled.items()
+        if rid in test_ids
+    ]
+    comp = rsim.test_components(rows)
+    print(
+        f"test components: {comp['n']} over {len(rows)} test chains "
+        f"({comp['singletons']} singletons, largest {comp['largest']})"
+    )
+    return comp["ids"]
 
 
 def xref_coverage(cols: dict) -> dict:

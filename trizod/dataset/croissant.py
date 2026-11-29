@@ -121,8 +121,9 @@ SPLITS = (
     (
         "test_trizod",
         "cr:TestSplit",
-        f"{ri.TEST_SET_NAME}: the TriZOD test set, drawn from the strict tier "
-        "and held out from training under the leakage rule",
+        f"The {ri.TEST_SET_NAME}, a fixed list of strict-tier chains unchanged "
+        f"since v{ri.TEST_SET_SINCE}, held out from training under the leakage "
+        "rule; resample its test_component, not chains",
     ),
     (
         "test_chezod117",
@@ -164,15 +165,17 @@ def _cells(line: str) -> list[str]:
 
 def read_columns(columns_md: str) -> list[dict]:
     """``[{"name", "arrow_type", "nullable", "meaning", "null_rule"}]`` from
-    the column dictionary (``columns.md``), in column order. A column is not
-    nullable where its null cell starts with ``never``."""
+    the column dictionary (``columns.md``), in Parquet order (the ``#`` cell:
+    the dictionary groups columns by topic). A column is not nullable where its
+    null cell starts with ``never``."""
     out = []
     for line in columns_md.splitlines():
         if not _TABLE_ROW.match(line):
             continue
-        _, name, arrow, meaning, null_rule = _cells(line)[:5]
+        pos, name, arrow, meaning, null_rule = _cells(line)[:5]
         out.append(
             {
+                "position": int(pos),
                 "name": name.strip("`"),
                 "arrow_type": arrow.strip("`"),
                 "nullable": not null_rule.startswith("never"),
@@ -180,6 +183,7 @@ def read_columns(columns_md: str) -> list[dict]:
                 "null_rule": null_rule,
             }
         )
+    out.sort(key=lambda col: col.pop("position"))
     return out
 
 
@@ -334,11 +338,10 @@ def describe_file(rel: str) -> str:
         "trizod_shifts.parquet": "Every assigned chemical shift on a canonical "
         "residue, raw and re-referenced; joins on id",
         "known_issues.tsv": "Every chain with a known issue, with its evidence",
-        ri.TEST_ARCHIVE: "The test sets as FASTA, the TriZOD test-set labels and "
-        "its homology components (the resampling unit), in test/",
         ri.PROVENANCE_ARCHIVE: "The build record, in provenance/: MANIFEST.json, "
-        "BMRB file hashes, class balance, earlier test sets against this "
-        "release, test-set similarity audits, known-issue inputs",
+        "BMRB file hashes, class balance, the test-set pin record and the "
+        "CheZOD117 sequences, earlier test sets against this release, test-set "
+        "similarity audits, known-issue inputs",
         "columns.md": "The column dictionary of trizod_dataset.parquet",
         "datasheet.md": "The datasheet",
         "README.md": "The deposit's README",

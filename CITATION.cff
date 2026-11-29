@@ -10,8 +10,8 @@ type: dataset
 abstract: >-
   Per-residue protein-disorder labels (the continuous TriZOD G-score) from
   re-referenced BMRB NMR backbone chemical shifts, one Parquet row per scored
-  protein chain, in four nested stringency tiers, with the held-out test set
-  TriZOD-test v1.0 and CheZOD117. Training sets are separated from the test
+  protein chain, in four nested stringency tiers, with the held-out test sets
+  (the TriZOD test set and CheZOD117) as rows of the same table. Training sets are separated from the test
   sets at 30 % identity over 80 % of either chain, searched in both
   directions.
 authors:

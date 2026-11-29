@@ -1,7 +1,7 @@
 # TriZOD dataset — construction note
 
 A single end-to-end reference for how the TriZOD disorder dataset is built:
-dataset release **v0.4.1**, test set **TriZOD-test v1.0**, data licensed
+dataset release **v0.4.1**, the TriZOD test set unchanged since v0.4.0, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
 figure
 `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`
@@ -118,8 +118,10 @@ The seeded recipe (fixed seed = 42) is:
    test-set representatives.
 
 **The test set is pinned**, so that recipe only runs on a deliberate redraw;
-what the pin resolves to in a release is named **TriZOD-test v1.0** (its size
-is in the release's `test_set` metadata). The pin at
+what the pin resolves to in a release is **the TriZOD test set** (no version of
+its own: the dataset version identifies it, `TEST_SET_SINCE` names the version
+since which the list is unchanged, and its size is in the release's `test_set`
+metadata). The pin at
 `trizod/dataset/pinned/TriZOD_test_set.fasta` (seed 42, sample fraction 0.25,
 redrawn 2026-08-11 from the final strict pool) holds since dataset release
 v0.4.1 exactly the **400** sequences of the v0.4.0 test set (`split ==
@@ -133,9 +135,10 @@ the benchmark whole).
 
 **The test set is a fixed list; it never shrinks silently** (dataset release
 v0.4.1). A pinned chain that no longer qualifies stops `trizod dataset
-test-set` with an error that names it and says the test set needs a new
-version (e.g. TriZOD-test v1.1: a new pin with its provenance, the new name in
-`trizod/dataset/release_info.py`, a CHANGELOG entry). The step checks three
+test-set` with an error that names it and says the list can only change
+deliberately: a new pin with its provenance, `TEST_SET_SINCE` in
+`trizod/dataset/release_info.py` set to the new dataset version, and a
+CHANGELOG entry. The step checks three
 gates, all before it writes anything, and reports every problem at once:
 
 | gate | fails when |
@@ -176,9 +179,9 @@ after tag stripping; every pair's outcome (tags removed, run, scored residues,
 coverage, keep / fail) is in `trizod/dataset/data/shared_construct_review.tsv`,
 which finalize re-derives from the release — every listed pair, and every pair
 with such a run, so a pair the review lacks is an error too — and ships as
-`test/shared_construct_review.tsv`. Regenerate it after a rebuild with
+`provenance/shared_construct_review.tsv`. Regenerate it after a rebuild with
 `python -m trizod.dataset.shared_constructs --parquet <release> --out
-trizod/dataset/data/shared_construct_review.tsv`. No TriZOD-test v1.0 chain
+trizod/dataset/data/shared_construct_review.tsv`. No TriZOD test chain
 meets it: the longest runs are 37 residues (`52143_1_1_1` ~ `53627_1_1_1`,
 13.7 %) and 34 (`19777_1_1_1` ~ `50256_1_1_1`, 16.8 %), and no tag-stripped
 homology pair shares more than 6 identical residues. (`7070_1_1_1`, Prp24
@@ -395,8 +398,9 @@ column dictionary, generated from the column contract.
 ## 6a. Assemble the deposit
 
 `trizod dataset finalize` writes exactly the files to upload. Zenodo has no
-folders, so the tables and documents are flat and the rest is packed into two
-deterministic archives:
+folders, so the tables (the test sets are rows of the chain table, its
+resampling unit the column `test_component`) and documents are flat and the
+build record is packed into one deterministic archive:
 
 | Uploaded file | Content |
 |---|---|
@@ -405,8 +409,7 @@ deterministic archives:
 | `columns.md` | the column dictionary |
 | `known_issues.tsv` | one row per chain and issue: `chain_id`, `issue`, `evidence` |
 | `LICENSE.md`, `croissant.json`, `SHA256SUMS` | licence; Croissant 1.0 + RAI (the uploaded files, the columns, the splits); checksums of every uploaded file |
-| `trizod_test_v<n>.zip` | `test/`: the test FASTAs (with the 117 original CheZOD117 sequences), the labels table and the test set's homology components (`TriZOD_test_set_components.tsv`, the resampling unit) |
-| `trizod_provenance_v<version>.zip` | `provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `crosswalk/`, the audits below the leakage rule, `known_issues_inputs/` and, with `--validation`, `VALIDATION.json` and `VALIDATION.md` |
+| `trizod_provenance_v<version>.zip` | `provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `test_set/` (the pin record and the 117 original CheZOD117 sequences), `crosswalk/`, the audits below the leakage rule, `known_issues_inputs/` and, with `--validation`, `VALIDATION.json` and `VALIDATION.md` |
 
 The audits below the leakage rule, computed from the Parquet
 (`trizod.dataset.residual_similarity`), are the test × training pairs sharing a
@@ -470,7 +473,7 @@ leakage criterion: the TriZOD set was drawn from clusters without a CheZOD
 sequence, and a pinned TriZOD test chain that meets the criterion against
 CheZOD117 stops the build (§3). So a model can train on any `train_<tier>` set and be
 evaluated on **CheZOD117** (the established hand-balanced benchmark, comparable
-to ODiNPred/SETH) and on **TriZOD-test v1.0** (the larger,
+to ODiNPred/SETH) and on **the TriZOD test set** (the larger,
 natural-BMRB-distribution held-out set) with homology controlled at that
 criterion — the basis for the UdonPred benchmark. What is controlled is stated
 precisely because it is not zero: remote homologues below the criterion, test
@@ -480,7 +483,7 @@ remain, and earlier TriZOD test sets are not comparable (the deposit's
 crosswalk). The deposit counts them (`known_issues.tsv`:
 `remote_homolog_profile`, `shared_uniprot_accession`, `shared_construct_kept`)
 and gives the resampling unit that respects them: the homology components of
-the test set under the leakage rule (`test/TriZOD_test_set_components.tsv`;
+the test set under the leakage rule (the column `test_component`;
 342 components for the 401 test chains of the 2026-11-17c build, 311
 singletons, the largest of 10 chains).
 

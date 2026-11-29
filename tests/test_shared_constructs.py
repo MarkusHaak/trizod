@@ -136,7 +136,7 @@ def test_the_committed_review_has_no_pair_meeting_the_criterion():
     s = sc.summary(rows)
     assert s["failing"] == []
     # 7070_1_1_1, the one chain the criterion caught (decision 2026-11-17), is
-    # no TriZOD-test v1.0 chain: TriZOD-test v1.0 is the v0.4.0 test set
+    # no TriZOD test chain: the TriZOD test set is the v0.4.0 test set
     assert "7070_1_1_1" not in {r["test_id"] for r in rows}
     assert s["tag_stripped_homology"]["pairs"] >= 30
 

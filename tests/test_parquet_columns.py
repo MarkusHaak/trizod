@@ -1117,14 +1117,15 @@ def test_the_sequence_group_columns_are_appended_after_the_overlap_flags():
 # ----------------- designed proteins (design_class / is_designed, 2026-11-24)
 
 
-def test_design_columns_are_appended_last():
-    """The curated design annotation: a class string and its boolean, both
-    derived, appended after the same-sequence link."""
-    tail = [(c.name, c.arrow, c.origin) for c in builder.COLUMNS[-3:]]
+def test_design_and_test_component_columns_are_appended_last():
+    """The curated design annotation (a class string and its boolean) after the
+    same-sequence link, then the test set's resampling unit; all derived."""
+    tail = [(c.name, c.arrow, c.origin) for c in builder.COLUMNS[-4:]]
     assert tail == [
         ("sequence_group_size", "int32", "derived"),
         ("design_class", "string", "derived"),
         ("is_designed", "bool", "derived"),
+        ("test_component", "string", "derived"),
     ]
 
 

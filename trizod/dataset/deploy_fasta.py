@@ -24,7 +24,7 @@ Membership / split (defaults):
   **tolerant** training set, separated from the CheZOD117 and TriZOD test
   sets at 30 % identity over 80 % of either chain, searched in both directions
   (``<work-dir>/mmseqs/train_tolerant_best.fasta``).
-* ``SET=test``  -- the TriZOD test set, TriZOD-test v1.0
+* ``SET=test``  -- the TriZOD test set
   (``<work-dir>/testset/TriZOD_test_set.fasta``).
 * ``SET=val``   -- optional. With ``--val-fraction F`` (e.g. 0.15), a uniform
   random subset of the training records (seeded by ``--seed``, default 42) is

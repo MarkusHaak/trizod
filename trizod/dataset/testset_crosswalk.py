@@ -33,7 +33,7 @@ The earlier sets (:func:`default_set_specs`):
   (10.6084/m9.figshare.25792035), "Trizod348" in the UdonPred preprint; local
   copy ``data/external/chezod117/TriZOD_test_set.fasta``;
 * ``v0.2.0_344`` / ``v0.3.0_365`` / ``v0.4.0_400`` -- the Zenodo releases'
-  ``test_trizod`` rows (v0.4.0's are TriZOD-test v1.0).
+  ``test_trizod`` rows (v0.4.0's are the TriZOD test set).
 
 A sequence of an earlier set that is no test chain now is reported with
 whatever split it has in the final release.
@@ -178,7 +178,7 @@ def default_set_specs(root) -> list[tuple[str, str, str]]:
         (
             "v0.4.0_400",
             f"parquet:{rel / 'trizod-dataset-v0.4.0' / 'trizod_dataset.parquet'}",
-            "Zenodo v0.4.0 (2026-11), test_trizod rows: TriZOD-test v1.0",
+            "Zenodo v0.4.0 (2026-11), test_trizod rows: the TriZOD test set",
         ),
     ]
 

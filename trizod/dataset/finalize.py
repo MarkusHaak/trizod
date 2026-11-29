@@ -6,9 +6,12 @@ release Parquet built by ``scripts/build_parquet_dataset.py`` (with
 ``--calibration``), the package bundle it was built from (``trizod dataset
 package``), the shift table and the BMRB snapshot, and writes into ``--out``
 exactly what is uploaded. Zenodo has no folders, so the tables and documents
-are flat and the rest is packed into two archives::
+are flat and the build record is packed into one archive::
 
-    trizod_dataset.parquet          the canonical table (copied)
+    trizod_dataset.parquet          the canonical table (copied); the test sets
+                                    are its rows split == test_trizod /
+                                    test_chezod117, the resampling unit its
+                                    column test_component
     trizod_shifts.parquet           the chemical-shift companion (copied)
     README.md, datasheet.md,        rendered from the docs/dataset/ templates
     CHANGELOG.md                    with the counts of this build
@@ -20,16 +23,14 @@ are flat and the rest is packed into two archives::
                                     uploaded files with SHA-256, the Parquet's
                                     columns, the splits
     SHA256SUMS                      ``sha256sum -c`` over every uploaded file
-    trizod_test_v<n>.zip            test/: the test FASTAs (TriZOD-test,
-                                    CheZOD117 and its original sequences), the
-                                    test-set labels and the homology components
-                                    of the test set (the resampling unit)
     trizod_provenance_v<version>.zip
                                     provenance/: MANIFEST.json (every file with
                                     SHA-256, bytes and counts; commits,
                                     snapshot and xref-source hashes, cuts,
                                     calibration, leakage rule),
                                     bmrb_files.sha256, class_balance.tsv,
+                                    test_set/ (the pin record, the CheZOD117
+                                    sequences as SETH published them),
                                     crosswalk/ (earlier test sets against this
                                     release), the test-set similarity audits,
                                     known_issues_inputs/ and, with
@@ -160,6 +161,7 @@ _READ = (
     "uniprot_ids",
     "uniprot_source",
     "xrefs",
+    "test_component",
 )
 STRICT_IONIC_CAP_M = ki.STRICT_IONIC_CAP_M
 #: What ``total_bytes`` of MANIFEST.json covers.
@@ -169,7 +171,10 @@ TOTAL_BYTES_COVERS = (
     "files written after it (croissant.json, SHA256SUMS)"
 )
 #: Folders finalize packs into one archive each (Zenodo has no folders).
-ARCHIVES = {ri.TEST_DIR: ri.TEST_ARCHIVE, ri.PROVENANCE_DIR: ri.PROVENANCE_ARCHIVE}
+ARCHIVES = {ri.PROVENANCE_DIR: ri.PROVENANCE_ARCHIVE}
+#: The bundle's test files that ship, in ``provenance/test_set/``: how the pin
+#: resolved, and the CheZOD117 leakage targets as SETH published them.
+TEST_SET_RECORD = ("TriZOD_test_set_labels.tsv", "CheZOD117_original_sequences.fasta")
 #: Fixed member timestamp, so the same files give a byte-identical archive.
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z0-9_]+)\s*\}\}")
@@ -732,18 +737,22 @@ def read_construct_review(rows: list[dict], path: Path | None = None) -> dict:
     return {"path": path, **rsim.shared_construct_issues(sc.read_review(path), rows)}
 
 
-def residual_outputs(
-    rows: list[dict], test_out: Path, prov_out: Path, constructs: dict
-) -> dict:
+def residual_outputs(rows: list[dict], prov_out: Path, constructs: dict) -> dict:
     """What remains below the leakage rule (:mod:`residual_similarity`):
-    writes ``TriZOD_test_set_components.tsv`` (the resampling unit) into
-    ``test_out``, and ``test_training_shared_accessions.tsv``,
+    checks the Parquet's ``test_component`` (the resampling unit) against a
+    fresh search, and writes ``test_training_shared_accessions.tsv``,
     ``test_residual_similarity.tsv`` and ``shared_construct_review.tsv``
     (``constructs``: :func:`read_construct_review`) into ``prov_out``; returns
     the doc values, the known-issue rows and the MANIFEST block."""
     n_test = sum(1 for r in rows if r["split"] == "test_trizod")
     comp = rsim.test_components(rows)
-    rsim.write_components(comp, test_out / "TriZOD_test_set_components.tsv")
+    shipped = {r["id"]: r.get("test_component") for r in rows}
+    _check(
+        all(shipped.get(cid) == c for cid, c in comp["ids"].items())
+        and sum(v is not None for v in shipped.values()) == len(comp["ids"]),
+        "the Parquet's test_component disagrees with the homology components "
+        "of its test chains: rebuild it with scripts/build_parquet_dataset.py",
+    )
     acc = rsim.shared_accessions(rows)
     rsim.write_shared_accessions(acc, prov_out / "test_training_shared_accessions.tsv")
     acc_summary = rsim.shared_accession_summary(acc)
@@ -774,7 +783,7 @@ def residual_outputs(
     )
     manifest = {
         "test_components": {
-            "file": "test/TriZOD_test_set_components.tsv",
+            "column": "test_component",
             "rule": describe_rule("either"),
             "components": comp["n"],
             "singletons": comp["singletons"],
@@ -891,7 +900,7 @@ def doc_values(
         "code_license": ri.CODE_LICENSE,
         "bmrb_acknowledgement": ri.BMRB_ACKNOWLEDGEMENT,
         "test_set_name": ri.TEST_SET_NAME,
-        "test_archive": ri.TEST_ARCHIVE,
+        "test_set_since": ri.TEST_SET_SINCE,
         "provenance_archive": ri.PROVENANCE_ARCHIVE,
         "test_set_label": test_set.get(
             "label", ri.testset_label(split.get("test_trizod", 0))
@@ -997,7 +1006,13 @@ def check_test_fastas(test_dir: Path, rows: list[dict]) -> None:
 #: that adds them still carries the calibrated data, which is checked on every
 #: column the input has.
 CALIBRATION_NEUTRAL_COLUMNS = frozenset(
-    {"sequence_group", "sequence_group_size", "design_class", "is_designed"}
+    {
+        "sequence_group",
+        "sequence_group_size",
+        "design_class",
+        "is_designed",
+        "test_component",
+    }
 )
 
 
@@ -1250,19 +1265,18 @@ def assemble(
     _copy(shifts, out / "trizod_shifts.parquet")
     shifts_entry = file_entry(out / "trizod_shifts.parquet")
 
-    # 2. test-set files (packed into TEST_ARCHIVE) and the build record
-    # (PROVENANCE_ARCHIVE)
-    test_out = out / ri.TEST_DIR
+    # 2. the build record (PROVENANCE_ARCHIVE). The test chains are rows of the
+    # Parquet; of the bundle's test files only the pin record and the 117
+    # CheZOD sequences as SETH published them (two have no BMRB chain), the
+    # leakage targets, add anything
     prov_out = out / ri.PROVENANCE_DIR
-    for src in sorted((bundle / "test").glob("*.fasta")):
-        _copy(src, test_out / src.name)
-    labels = bundle / "test" / "TriZOD_test_set_labels.tsv"
-    if labels.exists():
-        _copy(labels, test_out / labels.name)
+    for name in TEST_SET_RECORD:
+        if (bundle / "test" / name).exists():
+            _copy(bundle / "test" / name, prov_out / "test_set" / name)
     # the pin's provenance (trizod/dataset/pinned/) records how the pin was
     # drawn and trimmed across development builds: it stays in the code
     # repository, the deposit describes the test set as released
-    residual = residual_outputs(rows, test_out, prov_out, constructs)
+    residual = residual_outputs(rows, prov_out, constructs)
 
     # 3. the test-set crosswalk (the views one predictor trains on are made from
     # the Parquet by `trizod dataset export-jsonl` / `deploy`, not shipped)
@@ -1384,7 +1398,7 @@ def assemble(
             "bootstrap_unit": (
                 "the homology components of the test set under the leakage rule "
                 f"({residual['manifest']['test_components']['components']} "
-                "components; test/TriZOD_test_set_components.tsv): resample "
+                "components; column test_component): resample "
                 "components, not chains or residues"
             ),
         },

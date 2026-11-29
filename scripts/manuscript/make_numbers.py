@@ -113,7 +113,7 @@ RETIRED_MACROS = {
     "nRepPairsFigNoRedep{T}": "nRepPairsFig{T}",
     "nRepPairSeqsFigNoRedep{T}": "nRepPairSeqsFig{T}",
     "maeRepFigNoRedep{T}": "maeRepFig{T}",
-    # dataset release 0.4.1 (23 Nov 2026): TriZOD-test v1.0 is a fixed list of chains, no
+    # dataset release 0.4.1 (23 Nov 2026): the TriZOD test set is a fixed list of chains, no
     # pinned chain leaves it (split test_retired and column retired_reason are gone)
     "nTestTriZODRetired": "(none: drop it)",
     "nRetired{NotStrict|CheZODOverlap|SharedConstruct|WithinTestDuplicate}": "(none: drop it)",

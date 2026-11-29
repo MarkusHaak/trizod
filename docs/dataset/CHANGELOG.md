@@ -16,10 +16,10 @@ trained on v{{previous_version}} should be retrained.
 
 ### Changed
 
-- **Test set.** {{test_set_name}} is exactly the {{n_test_previous}} chains that
-  formed the test set of v{{previous_version}}, now a fixed list. A chain that no
-  longer qualifies stops the build, and any change to the list is a new
-  test-set version. The leakage targets are {{test_set_name}} and CheZOD117,
+- **Test set.** The {{test_set_name}} is exactly the {{n_test_previous}} chains
+  that formed the test set of v{{previous_version}}, now a fixed list. A chain
+  that no longer qualifies stops the build, and a change to the list will be
+  stated here. The leakage targets are the {{test_set_name}} and CheZOD117,
   nothing else.
 - **Training sets.** The 52 chains v{{previous_version}} held out without testing
   on them are ordinary chains now, so they and their homologues can be training
@@ -27,20 +27,24 @@ trained on v{{previous_version}} should be retrained.
 
 {{changelog_tier_table}}
 
-- **Layout.** The deposit has 12 files instead of 21. The test-set files are in
-  `{{test_archive}}`, the build record is in `{{provenance_archive}}`, and the
-  README, datasheet and column dictionary are shorter.
+- **Layout.** The deposit has 11 files instead of 21. The test sets are rows of
+  the Parquet, the build record is in `{{provenance_archive}}`, and the README,
+  datasheet and column dictionary are shorter.
 
 ### Added
 
 - Columns {{n_columns_previous}} → {{n_columns}}: `design_class` (`de_novo`,
   `redesigned` or null) and `is_designed`, from a hand-curated list per BMRB
-  entity. They change no tier, split or label.
+  entity, and `test_component`, the homology component of each test chain (the
+  unit to resample). They change no tier, split or label.
 
 ### Removed
 
 - The column `retired_reason`, the split value `test_retired` and
   `test/TriZOD_test_retired.fasta`.
+- The `test/` folder: the test FASTAs repeat rows of the Parquet, the
+  components are the column `test_component`, and the pin record and the
+  CheZOD117 sequences moved to `provenance/test_set/`.
 - The UdonPred JSONL view and the SETH/ODiNPred-style FASTA
   (`udonpred/`, `disorder_trizod.fasta`): `trizod dataset export-jsonl` makes the
   JSONL from the Parquet.

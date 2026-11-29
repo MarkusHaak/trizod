@@ -86,11 +86,13 @@ def test_snapshot_name_count_and_entry_list_hash(release):
 
 def test_test_set_is_named_with_its_size(release):
     ts = _json(release["meta"], "test_set")
-    assert ts["name"] == "TriZOD-test v1.0"
+    assert ts["name"] == ri.TEST_SET_NAME == "TriZOD test set"
     assert ts["n_chains"] == 2
-    assert ts["label"] == "TriZOD-test v1.0 (n = 2)"
+    assert ts["label"] == "TriZOD test set (n = 2)"
+    assert ts["unchanged_since"] == ri.TEST_SET_SINCE
+    assert ts["resampling_unit"] == "test_component"
     assert ts["n_chezod117"] == 1
-    assert "new test-set version" in ts["policy"]
+    assert "stated in the CHANGELOG" in ts["policy"]
     assert not any("retire" in key for key in ts)
 
 

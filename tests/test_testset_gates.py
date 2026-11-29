@@ -2,7 +2,7 @@
 
 TriZOD-test is a fixed list of chains. A pinned chain that no longer qualifies
 stops the test-set step with an error that says the test set needs a new
-version (e.g. TriZOD-test v1.1); nothing is set aside quietly. Three gates:
+change (a new pin, TEST_SET_SINCE, a CHANGELOG entry); nothing is set aside quietly. Three gates:
 
 * every pinned sequence resolves against the strict pool;
 * no pinned chain meets the leakage criterion (>= 30 % identity over >= 80 % of
@@ -55,12 +55,6 @@ def _hit(a: str, b: str, pident: float = 90.0) -> mm.LeakageHit:
 # --------------------------------------------------------------------------- #
 
 
-def test_the_next_test_set_version_bumps_the_minor_number():
-    assert testset.next_test_set_name("TriZOD-test v1.0") == "TriZOD-test v1.1"
-    assert testset.next_test_set_name("TriZOD-test v1.9") == "TriZOD-test v1.10"
-    assert testset.next_test_set_name(TEST_SET_NAME) != TEST_SET_NAME
-
-
 def test_no_problem_passes():
     testset.require_unchanged([])
 
@@ -71,7 +65,7 @@ def test_a_problem_stops_the_build_and_asks_for_a_new_version():
     msg = str(err.value)
     assert "1_1_1_1: something" in msg
     assert TEST_SET_NAME in msg
-    assert testset.next_test_set_name(TEST_SET_NAME) in msg
+    assert "TEST_SET_SINCE" in msg and "CHANGELOG" in msg
 
 
 def test_a_pinned_sequence_outside_the_strict_pool_is_a_problem():
@@ -263,7 +257,7 @@ def test_a_pinned_chain_that_left_strict_stops_the_build(tmp_path):
         _run(root, wd)
     msg = str(err.value)
     assert NEAR_B in msg and "strict" in msg
-    assert testset.next_test_set_name(TEST_SET_NAME) in msg
+    assert "TEST_SET_SINCE" in msg and "CHANGELOG" in msg
     assert not (wd / "testset" / "TriZOD_test_set.fasta").exists()
 
 
@@ -308,7 +302,7 @@ def test_a_pinned_chain_overlapping_chezod117_stops_the_build(tmp_path, chain, c
         _run(root, wd)
     msg = str(err.value)
     assert chain in msg and chezod in msg and "CheZOD117" in msg
-    assert testset.next_test_set_name(TEST_SET_NAME) in msg
+    assert "TEST_SET_SINCE" in msg and "CHANGELOG" in msg
 
 
 @requires_mmseqs
@@ -323,7 +317,7 @@ def test_a_within_test_duplicate_pair_stops_the_build(tmp_path, added, partner):
         _run(root, wd)
     msg = str(err.value)
     assert added in msg and partner in msg
-    assert testset.next_test_set_name(TEST_SET_NAME) in msg
+    assert "TEST_SET_SINCE" in msg and "CHANGELOG" in msg
 
 
 @requires_mmseqs

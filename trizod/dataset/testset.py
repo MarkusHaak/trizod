@@ -17,12 +17,14 @@ allows that.) Each resolved chain carries a ``label_tier`` -- the strictest
 tier its sequence still satisfies -- which is ``strict`` for every chain under
 the default.
 
-THE TEST SET IS A FIXED LIST (dataset release 0.4.1): TriZOD-test
-(:data:`trizod.dataset.release_info.TEST_SET_NAME`) is exactly the chains of
+THE TEST SET IS A FIXED LIST: the TriZOD test set
+(:data:`trizod.dataset.release_info.TEST_SET_NAME`, unchanged since
+:data:`~trizod.dataset.release_info.TEST_SET_SINCE`) is exactly the chains of
 the pin, and it never shrinks silently. A pinned chain that no longer
 qualifies stops this step with :class:`PinnedTestSetError` (a ``SystemExit``
-from :func:`main`) that names every problem and says the test set needs a new
-version (e.g. TriZOD-test v1.1: a new pin, a new name, a CHANGELOG entry).
+from :func:`main`) that names every problem and says the list can change only
+deliberately: a new pin, ``TEST_SET_SINCE`` set to the new dataset version,
+and a CHANGELOG entry.
 Three gates, all checked before anything is written, all problems reported at
 once:
 
@@ -86,7 +88,6 @@ import argparse
 import datetime
 import json
 import random
-import re
 import shutil
 from pathlib import Path
 
@@ -379,15 +380,6 @@ class PinnedTestSetError(RuntimeError):
     (:func:`require_unchanged`)."""
 
 
-def next_test_set_name(name: str = TEST_SET_NAME) -> str:
-    """``name`` with its minor version bumped: ``TriZOD-test v1.0`` ->
-    ``TriZOD-test v1.1``."""
-    m = re.search(r"v(\d+)\.(\d+)$", name)
-    if not m:
-        return f"{name} (next version)"
-    return f"{name[: m.start()]}v{m.group(1)}.{int(m.group(2)) + 1}"
-
-
 def require_unchanged(problems: list[str]) -> None:
     """Raise :class:`PinnedTestSetError` listing ``problems`` (one line each)
     unless there are none: the test set never shrinks silently."""
@@ -397,12 +389,11 @@ def require_unchanged(problems: list[str]) -> None:
         f"{TEST_SET_NAME} no longer holds as pinned ({len(problems)} "
         "problem(s)):\n  - "
         + "\n  - ".join(problems)
-        + f"\n{TEST_SET_NAME} is a fixed list of chains and never shrinks "
-        "silently. Fix the cause, or release a new test-set version (e.g. "
-        f"{next_test_set_name()}): a new pin "
+        + f"\nThe {TEST_SET_NAME} is a fixed list of chains and never shrinks "
+        "silently. Fix the cause, or change the list deliberately: a new pin "
         "(trizod/dataset/pinned/TriZOD_test_set.fasta and its provenance), "
-        "the new name in trizod/dataset/release_info.py (TEST_SET_NAME) and a "
-        "CHANGELOG entry."
+        "TEST_SET_SINCE in trizod/dataset/release_info.py set to the new "
+        "dataset version, and a CHANGELOG entry."
     )
 
 

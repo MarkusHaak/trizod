@@ -44,11 +44,17 @@ def test_committed_dictionary_is_the_generated_one():
     )
 
 
-def test_dictionary_lists_every_column_in_order_with_its_arrow_type():
+def test_dictionary_lists_every_column_once_with_its_position_and_arrow_type():
+    """Grouped by topic; ``#`` is the column's position in the Parquet."""
     rows = _table_rows(COLUMNS_MD.read_text())
-    assert list(rows) == [c.name for c in builder.COLUMNS]
-    for col in builder.COLUMNS:
+    assert sorted(rows) == sorted(c.name for c in builder.COLUMNS)
+    for i, col in enumerate(builder.COLUMNS, 1):
+        assert rows[col.name][0] == str(i), col.name
         assert rows[col.name][2] == f"`{builder.arrow_type_doc(col.arrow)}`"
+    text = COLUMNS_MD.read_text()
+    assert [t for t, _ in builder.COLUMN_GROUPS] == [
+        line[3:] for line in text.splitlines() if line.startswith("## ")
+    ]
 
 
 def test_a_parquet_column_missing_from_the_dictionary_fails(tmp_path):

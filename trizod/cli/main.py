@@ -531,7 +531,7 @@ def _dataset_testset(
 
     Stops with an error when a pinned chain no longer qualifies (not in the
     strict pool, a CheZOD117 overlap, a within-test duplicate): the test set
-    never shrinks silently, any change is a new test-set version.
+    never shrinks silently; a change is a new pin, stated in the CHANGELOG.
     """
     from trizod.dataset import testset
 
