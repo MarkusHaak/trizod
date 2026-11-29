@@ -446,8 +446,8 @@ bar already moves random-coil N/HN by ~0.24–0.30 σ (Koehler et al. 2012). The
 are bimodal (≈1 bar, or 2,000–2,500 bar), so any cut between ~10 and 500 bar selects the
 same chains. Applied from tolerant up, like the perturbing cosolvents, on the same
 "non-ambient ensemble" logic. One unit repair: a value of 900–1,100 deposited as `bar`
-is read as hPa (bmr25704, "1013 bar"). Column: `pressure_bar`; Parquet flag
-`high_pressure`.
+is read as hPa (bmr25704, "1013 bar"). Column: `pressure_bar` (the release has no
+separate flag since v0.4.1: filter on `pressure_bar >= 400`).
 
 ### Membrane mimetics — `exclude-membrane-mimetic` (moderate, strict)
 

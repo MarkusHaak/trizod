@@ -139,9 +139,10 @@ def test_mask_semantics_is_the_finite_g_rule_not_k(release):
     assert "999" in mask
 
 
-def test_null_semantics_covers_the_test_label_tier(release):
+def test_null_semantics_covers_the_test_component(release):
     null = release["meta"]["null_semantics"]
-    assert "label_tier is null for every row but test_trizod" in null
+    assert "test_component for every row but test_trizod" in null
+    assert "label_tier" not in null and "quality" not in null
 
 
 def test_missing_snapshot_and_calibration_are_recorded_as_such(release):
@@ -255,10 +256,11 @@ def test_flag_semantics_state_their_nulls_from_the_data(release):
     ):
         assert "predates" not in meta[key], key
         assert meta[key].endswith("Never null in this release"), key
-    hp = meta["high_pressure_semantics"]
-    assert "without a unit" in hp and "IS NOT TRUE" in hp
-    lt = meta["label_tier_semantics"]
-    assert lt.startswith("test_trizod rows only") and "strict" in lt
+    # the derived flags left the release (v0.4.1): the pressure rule is stated
+    # on pressure_bar itself
+    assert "high_pressure_semantics" not in meta and "label_tier_semantics" not in meta
+    pb = meta["pressure_bar_semantics"]
+    assert "unit is missing" in pb and ">= 400" in pb and "ambient" in pb
     assert "scores.json" not in meta["mask_semantics"]
 
 

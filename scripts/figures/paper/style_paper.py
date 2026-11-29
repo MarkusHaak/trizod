@@ -894,7 +894,7 @@ def _main_table():
 # Bool columns the 2026-11-17 build appends (tier-rule provenance). An older release, such as
 # the 2026-11-11 build of record, lacks them; load_main then adds them as all-null ("not
 # recorded", the reading of a record that predates the rule), so the same code runs on both.
-LATE_COLUMNS = ("membrane_mimetic_sample", "temperature_placeholder", "high_pressure")
+LATE_COLUMNS = ("membrane_mimetic_sample", "temperature_placeholder")
 
 
 def load_main(columns=None):

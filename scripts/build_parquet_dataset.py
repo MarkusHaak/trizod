@@ -115,7 +115,6 @@ from trizod.bmrb import xref_sources as xs
 from trizod.bmrb import xrefs as xr
 from trizod.bmrb.bmrb import (
     BB_EXTRA_ATOM_IDS,
-    HIGH_PRESSURE_BAR,
     PD_TO_PH_STAR_OFFSET,
 )
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
@@ -278,9 +277,9 @@ def read_fasta_ids(path: Path) -> set[str]:
 def read_fasta_attrs(path: Path) -> dict[str, dict[str, str]]:
     """Parse the ``key=value`` tokens a FASTA header carries after the ID.
 
-    ``trizod.dataset.testset`` writes ``>ID label_tier=... pinned_id=...``; a
-    bundle staged before that existed simply has no tokens, which resolves to an
-    empty attribute dict (and therefore a null column), never a made-up value.
+    ``trizod.dataset.testset`` writes ``>ID label_tier=... pinned_id=...``; the
+    IDs define the test split (the tokens are no longer carried into the
+    Parquet), and a bundle staged before the tokens existed simply has none.
     """
     attrs: dict[str, dict[str, str]] = {}
     with open(path) as fh:
@@ -344,13 +343,6 @@ def as_float(value) -> float | None:
 def as_int(value) -> int | None:
     f = as_float(value)
     return int(f) if f is not None else None
-
-
-def as_high_pressure(value) -> bool | None:
-    """``pressure_bar`` -> is it at or above the tiers' ``max-pressure-bar``
-    (``HIGH_PRESSURE_BAR``)? Null when the pressure was not recorded."""
-    bar = as_float(value)
-    return None if bar is None else bar >= HIGH_PRESSURE_BAR
 
 
 def clean_str(value) -> str | None:
@@ -567,9 +559,9 @@ def _composition(name, arrow, convert):
     return Column(name, arrow, origin="composition", source=name, convert=convert)
 
 
-#: THE column contract. Order is the Parquet column order; the first 42 entries
-#: are the published v0.3.0 layout and must not be reordered, renamed or
-#: retyped — new columns are appended.
+#: THE column contract: every column the release carries, with its source and
+#: type. Names and types of published columns never change silently; the
+#: Parquet column order is RELEASE_ORDER below (the order here is history).
 COLUMNS: list[Column] = [
     _scores("id", "string", "ID", clean_str),
     _scores("entry_id", "string", "entryID", clean_str),
@@ -588,8 +580,6 @@ COLUMNS: list[Column] = [
     Column("train_tier", "string", derive=lambda c: c["train_tier"]),
     Column("pool_tier", "string", derive=lambda c: c["pool_tier"]),
     Column("cluster_repr", "string", derive=lambda c: c["cluster_repr"]),
-    Column("quality", "float64", derive=lambda c: c["quality"]),
-    _scores("exp_method", "string", "exp_method", clean_str),
     _scores("exp_method_subtype", "string", "exp_method_subtype", clean_str),
     _scores("ph", "float32", "pH", as_float),
     _scores("temperature", "float32", "temperature", as_float),
@@ -615,8 +605,8 @@ COLUMNS: list[Column] = [
     # Composition labels (plan §3.3/§3.4), joined on the BMRB entry ID, so every
     # chain of an entry carries its entry's composition. ``n_entities`` keeps its
     # published meaning: distinct ``_Entity`` records, NOT the copy count — a
-    # homodimer is one Entity referenced twice, which is what ``n_copies`` and
-    # ``n_entity_assembly_rows`` describe.
+    # homodimer is one Entity referenced twice, which is what ``n_copies``
+    # describes.
     _composition("n_entities", "int32", as_int),
     _composition("has_non_polymer", "bool", as_bool),
     _composition("has_nucleic", "bool", as_bool),
@@ -629,21 +619,15 @@ COLUMNS: list[Column] = [
     _composition("ligand_comp_ids", "list<string>", as_str_list),
     _composition("ligand_names", "list<string>", as_str_list),
     _composition("multi_protein_assembly", "bool", as_bool),
-    _composition("n_entity_assembly_rows", "int32", as_int),
     # NA, never 1, when the classifier errored on the entry: build.py's except
     # branch writes {"is_bound": True, "error": ...} and nothing else.
     _composition("n_copies", "int32", as_int),
     _composition("has_conformational_isomer", "bool", as_bool),
     _composition("is_bound", "bool", as_bool),
-    # Strictest tier the test chain's sequence still satisfies. Only test_trizod
-    # rows have one; null everywhere else.
-    Column(
-        "label_tier", "string", origin="testset", source="label_tier", convert=clean_str
-    ),
     # --- appended 2026-10 ----------------------------------------------------
     # Sample pressure in bar from the scored shift table's own condition list,
     # like ph/temperature. Since 2026-11 the tolerant, moderate and strict
-    # tiers exclude >= 400 bar (high_pressure, appended below).
+    # tiers exclude >= 400 bar.
     _scores("pressure_bar", "float32", "pressure_bar", as_float),
     # --- appended 2026-11 ----------------------------------------------------
     # Tier whose scores.json record supplied every "scores" column of the row,
@@ -677,8 +661,6 @@ COLUMNS: list[Column] = [
     # The deposited temperature was the 273 K placeholder and was read as not
     # deposited: temperature is then the 298 K default (strict excludes it).
     _scores("temperature_placeholder", "bool", "temperature_placeholder", as_bool),
-    # pressure_bar >= 400 bar, the tolerant/moderate/strict ceiling.
-    _scores("high_pressure", "bool", "pressure_bar", as_high_pressure),
     # --- appended 2026-11-17: release audit E23/E24 ---------------------------
     # Does the chain's sequence meet the leakage criterion (>= 30 % identity
     # over >= 80 % of either chain, >= 27 bits, either search direction)
@@ -704,13 +686,50 @@ COLUMNS: list[Column] = [
     # Hand-curated design annotation (trizod.dataset.designed), per BMRB ENTITY:
     # an entry may pair a designed chain with a natural binding partner.
     Column("design_class", "string", derive=lambda c: c["design_class"]),
-    Column("is_designed", "bool", derive=lambda c: c["design_class"] is not None),
     # --- appended 2026-11-29: the test set's resampling unit ------------------
     # Homology components of the TriZOD test chains under the leakage rule
     # (trizod.dataset.residual_similarity.test_components): the unit to resample
     # for confidence intervals, in the table rather than a side file.
     Column("test_component", "string", derive=lambda c: c["test_component"]),
 ]
+
+#: The column order of the release (v0.4.1): identity and the columns a browser
+#: index reads together first (trizoddb reads them by name with range requests,
+#: which merge for neighbouring columns), then the other scalars, the offsets,
+#: and the large per-residue lists and structs last.
+RELEASE_ORDER: tuple[str, ...] = (
+    "id", "entry_id", "entity_name", "uniprot_ids", "split", "train_tier",
+    "sequence_group",
+    "ph", "temperature", "temperature_placeholder", "ionic_strength",
+    "pressure_bar", "physical_state", "sample_state_evidence",
+    "membrane_mimetic", "membrane_mimetic_sample", "cosolvent_evidence",
+    "exp_method_subtype",
+    "n_entities", "n_copies", "multi_protein_assembly", "is_bound",
+    "has_non_polymer", "has_nucleic", "has_metal", "has_metal_ion",
+    "has_metal_cofactor", "has_other_ligand", "has_water",
+    "has_conformational_isomer", "metal_comp_ids", "ligand_comp_ids",
+    "ligand_names",
+    "entity_id", "entity_assem_id", "st_id", "pool_tier", "cluster_repr",
+    "label_tier_source", "test_component", "chezod117_overlap",
+    "chezod1325_overlap", "chezod1174_overlap", "sequence_group_size",
+    "design_class", "length", "n_scored", "total_bbshifts",
+    "bbshift_positions_post", "bbshift_types_post", "uniprot_source",
+    "pdb_ids", "citation_title", "citation_doi",
+    *(off_sigma_col(a) for a in BACKBONE),
+    *(lacs_off_ppm_col(a) for a in BACKBONE),
+    *(total_off_ppm_col(a) for a in BACKBONE),
+    "sequence", "gscores", "zscores", "k", "mask", "xrefs",
+)  # fmt: skip
+_BY_NAME = {c.name: c for c in COLUMNS}
+if sorted(_BY_NAME) != sorted(RELEASE_ORDER) or len(set(RELEASE_ORDER)) != len(
+    RELEASE_ORDER
+):
+    raise ValueError(
+        "RELEASE_ORDER out of step with the column definitions: missing "
+        f"{sorted(set(_BY_NAME) - set(RELEASE_ORDER))}, extra "
+        f"{sorted(set(RELEASE_ORDER) - set(_BY_NAME))}"
+    )
+COLUMNS = [_BY_NAME[name] for name in RELEASE_ORDER]
 
 #: ``scores.json`` keys carried into the Parquet, derived from ``COLUMNS`` so
 #: the two can never disagree.
@@ -721,7 +740,11 @@ COMPOSITION_SOURCES = frozenset(c.source for c in COLUMNS if c.origin == "compos
 #: column per backbone atom holding re-referenced shifts, while the deposit ships
 #: every shift, raw and corrected, in ``trizod_shifts.parquet``. The release is
 #: generated without that flag, so these keys are normally absent entirely.
-SCORES_JSON_NOT_CARRIED = frozenset(BACKBONE + BB_EXTRA_ATOM_IDS)
+SCORES_JSON_NOT_CARRIED = frozenset(BACKBONE + BB_EXTRA_ATOM_IDS) | {
+    # constant in the release (NMR, in two spellings): the experimental-method
+    # filter of the pipeline already selected it (v0.4.1 schema revision)
+    "exp_method",
+}
 
 # --------------------------------------------------------------------------- #
 # column dictionary
@@ -842,12 +865,6 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         _POOL_NULL,
     ),
     "cluster_repr": _doc("Representative of its 50 %/80 % mmseqs cluster", _POOL_NULL),
-    "quality": _doc(
-        "Representative score: tier rank × 10⁶ + backbone positions × "
-        "atom types − max absolute POTENCI residual",
-        _POOL_NULL,
-    ),
-    "exp_method": _doc("`_Entry.Experimental_method`", "not declared"),
     "exp_method_subtype": _doc(
         "`_Entry.Experimental_method_subtype`, e.g. SOLUTION", "not declared"
     ),
@@ -915,17 +932,13 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         "An assembly holds > 1 distinct non-water entity, protein or not",
         _COMP_NULL,
     ),
-    "n_entity_assembly_rows": _doc(
-        "`_Entity_assembly` rows of the chain's entity; inflated by conformers",
-        _COMP_NULL,
-    ),
     "n_copies": _doc(
         "Lower bound on a polymer entity's copies, max over the entry (metadata "
         "`n_copies_semantics`)",
         f"{_COMP_NULL} or classifier error",
     ),
     "has_conformational_isomer": _doc(
-        "Assembly rows name conformers, so `n_entity_assembly_rows` over-counts",
+        "Assembly rows name conformers, so they over-count copies",
         _COMP_NULL,
     ),
     "is_bound": _doc(
@@ -933,10 +946,6 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         "nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are "
         "not bound. In no training pool",
         _COMP_NULL,
-    ),
-    "label_tier": _doc(
-        "Strictest tier whose pool holds the pinned test sequence; always strict",
-        "not test_trizod",
     ),
     "pressure_bar": _doc(
         "Bar, from the deposited unit; '1 Pa' / '1.013 Pa' kept (≈ 1e-5 bar), "
@@ -968,11 +977,6 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         "excluded at strict",
         _NO_FIELD,
     ),
-    "high_pressure": _doc(
-        f"`pressure_bar >= {HIGH_PRESSURE_BAR:g}`; excluded from tolerant up",
-        "`pressure_bar` null (passes as ambient): filter "
-        "`high_pressure IS NOT TRUE`, not `== False`",
-    ),
     **_overlap_docs(),
     "sequence_group": _doc(
         f"`{SEQUENCE_GROUP_PREFIX}` + {SEQUENCE_GROUP_HEX} hex of SHA-256 of the "
@@ -986,9 +990,6 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "design_class": _doc(
         "`de_novo` / `redesigned`, hand-curated (metadata `design_semantics`)",
         "not identified as designed",
-    ),
-    "is_designed": _doc(
-        "`design_class` not null; false = not identified by the design screen"
     ),
     "test_component": _doc(
         "Homology component of a `test_trizod` chain under the leakage rule, "
@@ -1022,15 +1023,15 @@ COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Splits, tiers and test sets",
-        ("split", "train_tier", "pool_tier", "cluster_repr", "quality",
-         "label_tier", "label_tier_source", "test_component",
+        ("split", "train_tier", "pool_tier", "cluster_repr",
+         "label_tier_source", "test_component",
          *(f"{name}_overlap" for name in co.CHEZOD_SETS)),
     ),
     (
         "Conditions and sample state",
-        ("exp_method", "exp_method_subtype", "ph", "temperature",
+        ("exp_method_subtype", "ph", "temperature",
          "temperature_placeholder", "ionic_strength", "pressure_bar",
-         "high_pressure", "physical_state", "cosolvent_evidence",
+         "physical_state", "cosolvent_evidence",
          "sample_state_evidence", "membrane_mimetic", "membrane_mimetic_sample"),
     ),
     (
@@ -1047,13 +1048,13 @@ COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("n_entities", "has_non_polymer", "has_nucleic", "has_metal",
          "has_metal_ion", "has_metal_cofactor", "has_water", "has_other_ligand",
          "metal_comp_ids", "ligand_comp_ids", "ligand_names",
-         "multi_protein_assembly", "n_entity_assembly_rows", "n_copies",
+         "multi_protein_assembly", "n_copies",
          "has_conformational_isomer", "is_bound"),
     ),
     (
         "Cross-references, replicates and design",
         ("xrefs", "uniprot_ids", "uniprot_source", "pdb_ids", "sequence_group",
-         "sequence_group_size", "design_class", "is_designed"),
+         "sequence_group_size", "design_class"),
     ),
 )  # fmt: skip
 
@@ -1074,32 +1075,20 @@ def column_dictionary_markdown() -> str:
         "<!-- Generated by scripts/build_parquet_dataset.py "
         "--write-column-dictionary; do not edit. -->",
         "",
-        f"`trizod_dataset.parquet`: one row per scored protein chain, "
-        f"{len(COLUMNS)} columns in this order.",
+        f"`trizod_dataset.parquet`: one row per chain, {len(COLUMNS)} columns, "
+        "grouped by topic (`#` = position in the Parquet).",
         "",
-        "- Per-residue lists (`gscores`, `zscores`, `k`, `mask`) align 1:1 to "
-        "`sequence`. A residue is scored where `mask` is true; `gscores` and "
-        "`zscores` are NaN exactly where it is false. k > 0 does not imply a "
-        "score.",
-        "- Null = unknown or not recorded, never a default; *never* = no null in "
-        "the release (the schema marks every field nullable). *Record*: the "
-        "build's per-tier score record of the row (`label_tier_source`; not "
-        "shipped).",
-        "- Tiers nest: " + " ⊃ ".join(TIER_ORDER) + ".",
-        f"- Offsets per backbone atom ({atoms}): `off_<atom>_sigma`, POTENCI/AIC, "
-        "in multiples of the per-atom POTENCI RMSD σ (what `--max-offset` "
-        "tests); `lacs_off_<atom>_ppm`, LACS, in ppm; `total_off_<atom>_ppm`, "
-        "ppm, to subtract from a deposited shift to get the shift TriZOD "
-        "scored. Never add the first two. 0.0 = none applied, also where the "
-        "atom has no shift. `off_` and `total_off_` are null, `lacs_off_` set, "
-        "where a tolerant record rejected the atom by `--max-offset` (metadata "
-        "`offset_columns`).",
-        f"- `*_overlap` leakage criterion: {_leakage_short()} (metadata "
-        "`chezod_overlap_semantics`).",
-        "- Table metadata (`pyarrow.parquet.read_schema(path).metadata`): full "
-        "semantics of the flag columns, cuts and provenance, cited as "
-        "*metadata `key`*.",
-        "- The columns are grouped by topic below; `#` is the position in the Parquet.",
+        "- Per-residue lists align 1:1 to `sequence`; `gscores` and `zscores` "
+        "are NaN exactly where `mask` is false (k > 0 does not imply a score).",
+        "- Null = not recorded, never a default; *never* = no null in this "
+        "release. *Record* = the per-tier score record the row comes from "
+        "(`label_tier_source`).",
+        f"- Offsets per atom ({atoms}): `off_<atom>_sigma` in POTENCI σ units, "
+        "`lacs_off_<atom>_ppm` in ppm; subtract `total_off_<atom>_ppm` from a "
+        "deposited shift to get the scored one. Never add the first two "
+        "(metadata `offset_columns`).",
+        f"- `*_overlap`: {_leakage_short()}. *metadata `key`* = full semantics in "
+        "`pyarrow.parquet.read_schema(path).metadata`.",
     ]
     position = {col.name: i for i, col in enumerate(COLUMNS, 1)}
     grouped = [name for _, names in COLUMN_GROUPS for name in names]
@@ -1271,25 +1260,18 @@ def collect_columns(
     print(f"loaded {len(labelled)} scored chains (unfiltered = superset)")
     pool = {}
     best_repr_map: dict[str, str] = {}
-    quality_map: dict[str, float] = {}
     for t in TIER_ORDER:
-        members, best, quality = read_cluster_map(
+        members, best, _quality = read_cluster_map(
             in_bundle / "train" / t / "clusters_best.tsv"
         )
         pool[t] = members
         # unfiltered pool covers every pooled chain (pools nest); use it as canonical
         if t == "unfiltered":
-            best_repr_map, quality_map = best, quality
+            best_repr_map = best
 
     test_chezod = read_fasta_ids(in_bundle / "test" / "CheZOD117_test_set.fasta")
     trizod_test_attrs = read_fasta_attrs(in_bundle / "test" / "TriZOD_test_set.fasta")
     test_trizod = set(trizod_test_attrs)
-    if not any(a.get("label_tier") for a in trizod_test_attrs.values()):
-        print(
-            "  WARNING: no label_tier= on the TriZOD test FASTA headers "
-            "(bundle staged before trizod/dataset/testset.py emitted it) — "
-            "the label_tier column will be null"
-        )
 
     composition = {}
     if composition_csv is not None:
@@ -1351,7 +1333,6 @@ def collect_columns(
         records = {
             "scores": rec,
             "composition": comp_row,
-            "testset": trizod_test_attrs.get(rid),
         }
         ctx = {
             "id": rid,
@@ -1365,7 +1346,6 @@ def collect_columns(
             "train_tier": train_tier,
             "pool_tier": pool_tier,
             "cluster_repr": best_repr_map.get(rid),
-            "quality": quality_map.get(rid),
             "label_tier_source": source_tier,
             "xrefs": chain_links,
             "uniprot": None if chain_links is None else xr.uniprot_ids(chain_links),
@@ -1386,7 +1366,7 @@ def collect_columns(
 
     print(
         f"composition joined for {n_comp_hits}/{len(labelled)} chains; "
-        f"label_tier for {sum(x is not None for x in cols['label_tier'])}"
+        f"test chains {sum(x == 'test_trizod' for x in cols['split'])}"
     )
     print(
         "designed chains:",
@@ -1544,7 +1524,7 @@ def table_metadata(
         b"tier_order_loose_to_strict": b"unfiltered,tolerant,moderate,strict",
         b"split_values": b"train,redundant,test_chezod117,test_trizod,excluded",
         b"mask_semantics": b"mask[i] is true iff residue i is scored, i.e. gscores[i] (and zscores[i]) is finite; they are NaN exactly where mask is false (999 in the UdonPred view and the deploy FASTA). A shift count k[i] > 0 does not imply a score: mask on mask, never on k",
-        b"null_semantics": b"null means unknown/not recorded, never a default: an absent composition record leaves every composition column null; train_tier is null unless split is train; pool_tier, cluster_repr and quality are null for a chain in no tier's pool; label_tier is null for every row but test_trizod, and the <set>_overlap flags when the overlap was not computed. Per-row rules: the column dictionary",
+        b"null_semantics": b"null means unknown/not recorded, never a default: an absent composition record leaves every composition column null; train_tier is null unless split is train; pool_tier and cluster_repr are null for a chain in no tier's pool, test_component for every row but test_trizod, and the <set>_overlap flags when the overlap was not computed. Per-row rules: the column dictionary",
         b"sequence_alphabet": b"sequence holds the 20 standard residues plus X (unknown or non-standard; also an internal non-letter of the deposited sequence), U (selenocysteine) and Z (Glx). A trailing non-letter of the deposited sequence (a translation-stop '*', a typed apostrophe) is no residue and is not part of the chain; the per-residue arrays are aligned 1:1 to sequence",
         b"chezod_overlap_semantics": (
             "chezod117_overlap / chezod1325_overlap / chezod1174_overlap: the "
@@ -1558,7 +1538,7 @@ def table_metadata(
             "flags to benchmark a predictor trained on those sets on its clean "
             "subset. Null when not computed"
         ).encode(),
-        b"composition_join": b"composition columns (n_entities .. is_bound) are per BMRB ENTRY, joined on entry_id, from trizod.dataset.composition.detect_bound; n_entities counts distinct _Entity records, so a homodimer is 1 -- see n_copies / n_entity_assembly_rows for stoichiometry",
+        b"composition_join": b"composition columns (n_entities .. is_bound) are per BMRB ENTRY, joined on entry_id, from trizod.dataset.composition.detect_bound; n_entities counts distinct _Entity records, so a homodimer is 1 -- see n_copies for stoichiometry",
         b"composition_list_columns": b"metal_comp_ids, ligand_comp_ids and ligand_names are list<string>; an empty list is a measured absence, null is an unclassified entry",
         b"n_copies_semantics": b"conservative lower bound on copies of one entity in an assembly (magnetic-equivalence groups, then physical state, then conformer naming); null where the classifier errored",
         b"membrane_mimetic_semantics": b"';'-joined membrane-mimetic classes (trizod.bmrb.membrane: phospholipid, bicelle, nanodisc, liposome, LPS (lipopolysaccharide micelles and bilayers), membrane, SDS, DPC, DHPC, LMPG, LDAO, CHAPS, DDM, ...; 'unnamed mimetic' only from a reviewed override: an integral membrane protein measured by solution NMR whose deposition names no mimetic) recognised in the samples the scored shift table references -- among their components (a non-polymer one by the whole class table, one linked to a polymer entity only by an explicit mimetic name), in _Sample.Type, or as explicit mimetic words in _Sample.Details / Solvent_system / Name -- or set by the reviewed override table trizod/dataset/data/membrane_overrides.tsv; counted or not (a sub-CMC CHAPS is named), null when none. Descriptive; the moderate/strict filter reads membrane_mimetic_sample",
@@ -1566,13 +1546,11 @@ def table_metadata(
         + _null_note(cols, "membrane_mimetic_sample").encode(),
         b"temperature_placeholder_semantics": b"true when the deposited temperature was exactly 273 K (the text '273' or '273.0', unit K or none) with no statement of 0 C in the entry's own text, and was read as not deposited: temperature then holds the 298 K default and the strict tier excludes the chain. "
         + _null_note(cols, "temperature_placeholder").encode(),
-        b"high_pressure_semantics": b"pressure_bar >= 400 bar, the ceiling of the tolerant, moderate and strict tiers; null when pressure_bar is null: no pressure was recorded, or it was deposited without a unit or in an unknown one (a bare '1' is not read as 1 bar). An unrecorded pressure passes as ambient, so filter with high_pressure IS NOT TRUE, not == False",
-        b"label_tier_semantics": b"test_trizod rows only: strictest tier whose pool still contains the pinned test sequence; strict for every test_trizod row, as the test set is resolved against the strict tier",
         b"label_source": (
             LABEL_SOURCE_RULE + " (scores.json: the build-internal per-tier score "
             "file each row is read from; it is not shipped.)"
         ).encode(),
-        b"pressure_bar_semantics": b"sample pressure in bar from the scored shift table's own sample condition list, converted from the deposited unit (bar, atm, Pa, kPa, MPa, hPa, mbar, mmHg, Torr, psi; 'ambient' = 1 atm; 900-1100 deposited as 'bar' is read as hPa, i.e. one atmosphere: known issue pressure_hpa_as_bar); a deposited '1 Pa' or '1.013 Pa' (almost certainly one atmosphere) is stored as deposited, about 1e-5 bar (known issue pressure_placeholder_pa; far below the cap, so no tier is affected); null when not recorded or the unit is missing/unknown. The tolerant, moderate and strict tiers exclude >= 400 bar (high_pressure); an unrecorded pressure passes as ambient",
+        b"pressure_bar_semantics": b"sample pressure in bar from the scored shift table's own sample condition list, converted from the deposited unit (bar, atm, Pa, kPa, MPa, hPa, mbar, mmHg, Torr, psi; 'ambient' = 1 atm; 900-1100 deposited as 'bar' is read as hPa, i.e. one atmosphere: known issue pressure_hpa_as_bar); a deposited '1 Pa' or '1.013 Pa' (almost certainly one atmosphere) is stored as deposited, about 1e-5 bar (known issue pressure_placeholder_pa; far below the cap, so no tier is affected); null when not recorded or the unit is missing/unknown. The tolerant, moderate and strict tiers exclude >= 400 bar; an unrecorded pressure passes as ambient (filter with pressure_bar >= 400 and treat null as ambient)",
         b"offset_columns": OFFSET_COLUMNS_DOC.encode(),
         b"sort_order": sort_order_doc(
             row_group_size, straddling_entries(cols, row_group_size)

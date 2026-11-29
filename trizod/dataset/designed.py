@@ -27,7 +27,7 @@ NOT designed. A chain absent from the list was screened and not flagged, or
 flagged and judged not designed; its recall is bounded by the four signals.
 
 ``scripts/build_parquet_dataset.py`` joins this list on ``(entry_id,
-entity_id)`` into the ``design_class`` / ``is_designed`` columns. The build reads
+entity_id)`` into the ``design_class`` column. The build reads
 only the committed file and never calls the network.
 """
 
@@ -45,11 +45,11 @@ DESIGN_SEMANTICS = (
     "design_class is 'de_novo' (sequence designed from scratch) or 'redesigned' "
     "(natural protein substantially re-engineered by design), from the "
     "hand-curated list trizod/dataset/data/designed_entities.tsv joined on "
-    "(entry_id, entity_id); null for every other chain. is_designed is "
-    "design_class IS NOT NULL. Every released chain was screened (BMRB/PDB "
+    "(entry_id, entity_id); null for every other chain. Every released chain "
+    "was screened (BMRB/PDB "
     "'synthetic construct' source, PDB 'DE NOVO PROTEIN' class, design wording "
-    "in titles and keywords) and each flagged chain classified by hand, so "
-    "is_designed = false means not identified as designed by that screen; point "
+    "in titles and keywords) and each flagged chain classified by hand, so a "
+    "null design_class means not identified as designed by that screen; point "
     "mutants, fusions, synthetic peptides of natural sequence and "
     "library-selected peptides count as not designed"
 )

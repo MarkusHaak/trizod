@@ -160,14 +160,11 @@ def test_docs_type_no_tier_counts_of_a_build():
         assert "null in `scores.json`" not in path.read_text(), path
 
 
-def test_the_readme_introduces_the_sequence_group():
-    """How to overlay replicate measurements of one sequence, and what the
-    group does not cover (other constructs of the same protein). (The v0.4.0
-    CHANGELOG introduced the columns; the CHANGELOG compares with the previous
-    published version only.)"""
-    readme = (DOCS / "bundle-README.md").read_text()
-    assert 'groupby("sequence_group")' in readme
-    assert "`uniprot_ids`" in readme and "alignment" in readme
+def test_the_column_dictionary_introduces_the_sequence_group():
+    """How to overlay replicate measurements of one sequence lives in the column
+    dictionary and the Parquet metadata, not in the one-screen README."""
+    text = (DOCS / "columns.md").read_text()
+    assert "`sequence_group`" in text and "sequence_group_semantics" in text
 
 
 #: Development history, internal audit names and the dropped predictor

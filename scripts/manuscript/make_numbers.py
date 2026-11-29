@@ -1969,7 +1969,7 @@ def sec_test_sets(C):
         "nTestTriZODLabelStrict",
         I(summ["label_tier_counts"].get("strict", 0)),
         "TriZOD test chains whose label_tier is strict (all of them once the pin is resolved against strict)",
-        src + "; Parquet label_tier",
+        src,
         STABLE,
         "r5",
         "460",

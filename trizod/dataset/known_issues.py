@@ -198,8 +198,8 @@ def classify_conditions(cond) -> list[tuple[str, str]]:
         out.append(
             (
                 "pressure_unit_missing",
-                f"pressure {text} deposited {what}: pressure_bar and "
-                "high_pressure are null (passes as ambient)",
+                f"pressure {text} deposited {what}: pressure_bar is null "
+                "(passes as ambient)",
             )
         )
     elif text and text not in (".", "?"):

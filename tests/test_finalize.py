@@ -279,29 +279,26 @@ def test_rendered_docs_carry_this_builds_identity(release):
         assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
     readme = (out / "README.md").read_text()
     flat = " ".join(readme.split())
-    assert "The test sets are rows of the same table." in flat
-    assert f"the same since v{ri.TEST_SET_SINCE}" in flat
-    assert "Scored by TriZOD `cccccc`, Parquet built by `" in flat
-    assert "`known_issues.tsv`" in readme and "`VALIDATION.json`" in readme
+    assert f"n = 2, unchanged since v{ri.TEST_SET_SINCE}" in flat
+    assert "scored by `cccccc`, built by `" in flat
+    assert "`known_issues.tsv`" in readme
     assert f"`{ri.PROVENANCE_ARCHIVE}`" in readme and ".zip" not in readme.replace(
         ri.PROVENANCE_ARCHIVE, ""
     )
     assert "scores.json" not in readme
-    assert "π = 0.186 [0.141, 0.244]" in readme
     assert "Trizod348" in readme and "v0.3.0" in readme
-    since = f"a CHANGELOG states a change to it (none since v{ri.TEST_SET_SINCE})"
-    assert since in flat
     assert "test_retired" not in readme and "retired" not in readme
     datasheet = (out / "datasheet.md").read_text()
-    assert "| train, tolerant | 3 |" in datasheet  # class-balance table
+    assert "`provenance/class_balance.tsv`" in datasheet
     changelog = (out / "CHANGELOG.md").read_text()
     # the previous published version's counts beside this build's
     assert "| strict | 3,929 | 5 | 1,599 | 1 |" in changelog
     assert "not assessed" in changelog.lower()  # no --pkl-dir, --ionic-drivers
     flat = " ".join(changelog.split())
-    assert "exactly the 400 chains that formed the test set" in flat
-    assert "The leakage targets are the TriZOD test set and CheZOD117" in flat
-    assert "Columns 85 → 87" in flat
+    assert f"is the 400 test chains of v{ri.PREVIOUS_VERSION}" in flat
+    assert (
+        "Columns (85 → 81)" in flat and "`high_pressure` (`pressure_bar ≥ 400`)" in flat
+    )
 
 
 def test_the_documents_are_short():
@@ -310,7 +307,7 @@ def test_the_documents_are_short():
     from trizod import paths as repo_paths
 
     docs = repo_paths.repo_root() / "docs" / "dataset"
-    limits = {"bundle-README.md": 6000, "datasheet.md": 6000, "CHANGELOG.md": 3500}
+    limits = {"bundle-README.md": 2600, "datasheet.md": 2800, "CHANGELOG.md": 1700}
     for name, limit in limits.items():
         assert len((docs / name).read_text()) <= limit, name
 
@@ -321,8 +318,8 @@ def test_no_predictor_specific_view_ships(release):
     by `trizod dataset export-jsonl` / `trizod dataset deploy`, not shipped."""
     files = _files(release["out"])
     assert not [f for f in files if f.startswith("udonpred") or "disorder_trizod" in f]
-    readme = (release["out"] / "README.md").read_text()
-    assert "export-jsonl" in readme
+    changelog = (release["out"] / "CHANGELOG.md").read_text()
+    assert "export-jsonl" in changelog
 
 
 def test_the_crosswalk_names_the_release_relatively(release):
@@ -349,8 +346,8 @@ def test_refuses_a_parquet_without_calibration(inputs, tmp_path):
         parquet, inputs["bundle"], tmp_path / "out", allow_uncalibrated=True, **kw
     )
     assert manifest["threshold_protocol"] is None
-    readme = (tmp_path / "out" / "README.md").read_text()
-    assert "not recorded" in readme
+    datasheet = (tmp_path / "out" / "datasheet.md").read_text()
+    assert "not recorded" in datasheet  # the calibration set
 
 
 def test_refuses_a_bundle_whose_test_set_differs(inputs, tmp_path):
@@ -495,6 +492,13 @@ def test_calibration_input_without_the_sequence_group_is_the_same_data(
     of ``sequence`` alone, which the framework does not read, so a release that
     adds them still carries the calibrated data -- on every column the input
     has. Any other added or changed column is still refused."""
+    neutral = {
+        "sequence_group",
+        "sequence_group_size",
+        "design_class",
+        "test_component",
+    }
+    assert set(finalize.CALIBRATION_NEUTRAL_COLUMNS) == neutral
     full = build_release_parquet(
         inputs["bundle"],
         tmp_path / "full.parquet",
@@ -526,8 +530,8 @@ def test_calibration_input_without_the_sequence_group_is_the_same_data(
     assert same["columns_added_after_calibration"] == []
 
     # a column the framework could have read was added since: refused
-    lacking = _without_columns(full, tmp_path / "lacking.parquet", ["quality"])
-    with pytest.raises(SystemExit, match="quality"):
+    lacking = _without_columns(full, tmp_path / "lacking.parquet", ["pool_tier"])
+    with pytest.raises(SystemExit, match="pool_tier"):
         finalize.check_calibration_input(full, calibration, input_path=lacking)
     out = finalize.check_calibration_input(
         full, calibration, allow_mismatch=True, input_path=lacking
@@ -535,13 +539,10 @@ def test_calibration_input_without_the_sequence_group_is_the_same_data(
     assert out["data_identical"] is False
 
 
-def test_calibration_input_without_the_design_columns_is_the_same_data(
-    inputs, tmp_path
-):
-    """The v0.4.1 cuts were calibrated before ``design_class`` / ``is_designed``
-    existed. Both come from a hand-curated entity list that the threshold
-    framework does not read, so a release that adds them still carries the
-    calibrated data."""
+def test_calibration_input_without_design_class_is_the_same_data(inputs, tmp_path):
+    """The v0.4.1 cuts were calibrated before ``design_class`` existed. It comes
+    from a hand-curated entity list that the threshold framework does not read,
+    so a release that adds it still carries the calibrated data."""
     full = build_release_parquet(
         inputs["bundle"],
         tmp_path / "full.parquet",
@@ -551,7 +552,7 @@ def test_calibration_input_without_the_design_columns_is_the_same_data(
             "chezod1174": set(),
         },
     )
-    design = ["design_class", "is_designed"]
+    design = ["design_class"]
     older = _without_columns(full, tmp_path / "older.parquet", design)
     out = finalize.check_calibration_input(
         full, {"input_parquet": "older.parquet"}, input_path=older
@@ -684,12 +685,11 @@ def ki_key(cid):
 
 def test_the_changelog_compares_with_the_previous_published_version_only(release):
     text = " ".join((release["out"] / "CHANGELOG.md").read_text().split())
-    assert f"Against **v{ri.PREVIOUS_VERSION}** (Zenodo, " in text
-    assert "previous published version" in text
+    assert f"Changes since v{ri.PREVIOUS_VERSION} ({ri.PREVIOUS_VERSION_DATE})" in text
     assert "Tier moves" not in text and "development builds" not in text
-    assert "`temperature_placeholder_rescore`" in text
-    # reviewed issues are counted per code; their evidence stays in known_issues.tsv
-    assert "`reviewed_issue` 1" in text and "a reviewed note" not in text
+    # the per-chain issues stay in known_issues.tsv: the CHANGELOG gives the count
+    assert "`known_issues.tsv`, " in text and " rows." in text
+    assert "`reviewed_issue`" not in text and "a reviewed note" not in text
 
 
 def test_the_deposit_describes_the_release_without_development_history(release):
@@ -749,18 +749,17 @@ def test_the_test_components_are_the_stated_resampling_unit(release):
     assert block["components"] == len(set(test))
     assert "bootstrap_unit" in manifest["test_set"]
     readme = " ".join((out / "README.md").read_text().split())
-    assert "homology components under the leakage rule" in readme
-    assert "not chains or residues" in readme
+    assert "resample `test_component`, not chains" in readme
     assert "resample chains or clusters" not in readme
 
 
 def test_the_leakage_claim_is_the_searched_rule(release):
     readme = " ".join((release["out"] / "README.md").read_text().split())
     assert "no training chain aligns to a test chain" not in readme
-    assert "No alignment that mmseqs2 reports between a training chain" in readme
-    assert "--min-seq-id 0" in readme
+    assert "as searched by mmseqs2" in readme
     assert "CheZOD-disjoint at cluster level" not in readme
     datasheet = " ".join((release["out"] / "datasheet.md").read_text().split())
+    assert "--min-seq-id 0" in datasheet  # the full rule
     assert "lipopolysaccharide (LPS) micelles and bilayers" in datasheet
 
 

@@ -108,8 +108,8 @@ convention "disordered at G >= cut". `style_paper` re-exports them for the gener
 `supp_s20_threshold.py` stop when the calibration framework was run with other values. A
 recalibration changes the one line there. The same module names the release's split values:
 `TEST_SPLITS` (`test_trizod`, `test_chezod117`) are never training. Releases from the
-2026-11-17 build on also carry `membrane_mimetic_sample`, `temperature_placeholder` and
-`high_pressure`; `style_paper.load_main` adds them as all-null to an older release, and
+2026-11-17 build on also carry `membrane_mimetic_sample` and `temperature_placeholder`
+(v0.4.1 drops the derived `high_pressure`); `style_paper.load_main` adds them as all-null to an older release, and
 `style_paper.membrane_sample` is the one "membrane-mimetic sample" rule (`membrane_mimetic`
 now names classes, a sub-CMC additive included, so `membrane_mimetic.notna()` no longer means
 a membrane sample).

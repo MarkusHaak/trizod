@@ -93,6 +93,7 @@ from trizod.dataset import (
     testset_crosswalk,
 )
 from trizod.dataset import known_issues as ki
+from trizod.dataset import mmseqs as mm
 from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
@@ -148,11 +149,9 @@ _READ = (
     "k",
     "membrane_mimetic_sample",
     "temperature_placeholder",
-    "high_pressure",
     "ionic_strength",
     "chezod1325_overlap",
     "chezod1174_overlap",
-    "label_tier",
     "label_tier_source",
     "ph",
     "cosolvent_evidence",
@@ -269,9 +268,6 @@ def summarise_rows(rows: list[dict], names: list[str]) -> dict:
         )
     test = [r for r in rows if r["split"] == "test_trizod"]
 
-    def flagged(col):
-        return sum(1 for r in rows if r.get(col) is True)
-
     scored = sum(sum(1 for m in r["mask"] if m) for r in rows)
     k_low = sum(
         sum(1 for m, k in zip(r["mask"], r["k"]) if m and k < ri.K_MIN_RELIABLE)
@@ -282,17 +278,6 @@ def summarise_rows(rows: list[dict], names: list[str]) -> dict:
         "columns": len(names),
         "split_counts": dict(sorted(splits.items())),
         "train_reps": reps,
-        "rule_flags": {
-            "high_pressure": flagged("high_pressure"),
-            "membrane_mimetic_sample": flagged("membrane_mimetic_sample"),
-            "ionic_strength_above_strict_cap": sum(
-                1
-                for r in rows
-                if r.get("ionic_strength") is not None
-                and r["ionic_strength"] > STRICT_IONIC_CAP_M
-            ),
-            "temperature_placeholder": flagged("temperature_placeholder"),
-        },
         "test_clean_vs": {
             name: sum(1 for r in test if r.get(f"{name}_overlap") is False)
             for name in ("chezod1325", "chezod1174")
@@ -925,8 +910,6 @@ def doc_values(
         "changelog_tier_table": _changelog_tier_table(
             bundle_manifest, summary["train_reps"]
         ),
-        "class_balance_table": cb.markdown(class_table),
-        "class_balance_notes": cb.notes(),
         "scored_residues": _fmt(summary["scored_residues"]),
         "share_k_lt_10": (
             f"{100 * summary['share_k_lt_10']:.1f} %"
@@ -950,6 +933,11 @@ def doc_values(
         "snapshot_retrieved": snap.get("retrieved", "not recorded"),
         "entry_list_sha256": snap.get("entry_list_sha256", "not recorded"),
         "leakage_rule": describe_rule(rule) if rule else "not recorded",
+        "leakage_rule_short": (
+            f"≥ {mm.LEAKAGE_MIN_SEQ_ID * 100:g} % identity over "
+            f"≥ {mm.LEAKAGE_MIN_TEST_COV * 100:g} % of either chain "
+            f"(≥ {mm.LEAKAGE_MIN_BITS:g} bits)"
+        ),
     }
     values.update(_calibration_values(calibration))
     values.update(extra or {})
@@ -1005,12 +993,24 @@ def check_test_fastas(test_dir: Path, rows: list[dict]) -> None:
 #: hand-curated list ``trizod/dataset/data/designed_entities.tsv``). A release
 #: that adds them still carries the calibrated data, which is checked on every
 #: column the input has.
+#: Columns the release may drop after the calibration (v0.4.1 schema revision):
+#: constant, derivable or build-internal, so no calibrated value depends on
+#: them; the data of every other input column must stay identical.
+CALIBRATION_DROPPED_COLUMNS = frozenset(
+    {
+        "exp_method",
+        "quality",
+        "label_tier",
+        "high_pressure",
+        "n_entity_assembly_rows",
+        "is_designed",
+    }
+)
 CALIBRATION_NEUTRAL_COLUMNS = frozenset(
     {
         "sequence_group",
         "sequence_group_size",
         "design_class",
-        "is_designed",
         "test_component",
     }
 )
@@ -1073,7 +1073,9 @@ def check_calibration_input(
     records. Check that their data are identical (every column of the input
     and every row; the key-value metadata ignored). The release may add only
     :data:`CALIBRATION_NEUTRAL_COLUMNS`, recorded as
-    ``columns_added_after_calibration``. ``data_identical`` is None when the
+    ``columns_added_after_calibration``, and drop only
+    :data:`CALIBRATION_DROPPED_COLUMNS`, recorded as
+    ``columns_removed_after_calibration``. ``data_identical`` is None when the
     input is not on this machine (pass ``input_path``, ``--calibration-input``)."""
     if not calibration:
         return None
@@ -1083,6 +1085,7 @@ def check_calibration_input(
         "input_parquet": recorded,
         "data_identical": None,
         "columns_added_after_calibration": None,
+        "columns_removed_after_calibration": None,
     }
     if src is None or not src.is_file():
         print(
@@ -1093,12 +1096,15 @@ def check_calibration_input(
     release_cols, input_cols = parquet_columns(parquet), parquet_columns(src)
     added = [c for c in release_cols if c not in input_cols]
     undeclared = [c for c in added if c not in CALIBRATION_NEUTRAL_COLUMNS]
-    lacking = [c for c in input_cols if c not in release_cols]
+    removed = [c for c in input_cols if c not in release_cols]
+    lacking = [c for c in removed if c not in CALIBRATION_DROPPED_COLUMNS]
+    shared = [c for c in input_cols if c in release_cols]
     out["columns_added_after_calibration"] = added
+    out["columns_removed_after_calibration"] = removed
     out["data_identical"] = (
         not undeclared
         and not lacking
-        and data_fingerprint(parquet, input_cols) == data_fingerprint(src)
+        and data_fingerprint(parquet, shared) == data_fingerprint(src, shared)
     )
     detail = ""
     if undeclared:
@@ -1426,6 +1432,9 @@ def assemble(
                 ),
                 "columns_added_after_calibration": (calibration_input or {}).get(
                     "columns_added_after_calibration"
+                ),
+                "columns_removed_after_calibration": (calibration_input or {}).get(
+                    "columns_removed_after_calibration"
                 ),
                 "cuts": list(ri.CUTS),
                 "rule": calibration.get("rule"),

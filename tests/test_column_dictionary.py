@@ -74,7 +74,7 @@ def test_the_mask_rule_is_finite_g_not_k_zero():
     assert "finite" in mask
     assert "k == 0" not in COLUMNS_MD.read_text()
     assert "not on k" in mask
-    assert "NaN exactly where it is false" in COLUMNS_MD.read_text()
+    assert "NaN exactly where `mask` is false" in COLUMNS_MD.read_text()
 
 
 def test_nullability_matches_the_build(tmp_path):
