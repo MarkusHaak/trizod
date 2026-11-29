@@ -65,6 +65,14 @@ COLUMN_DICTIONARY = (
     "repository"
 )
 
+#: Deposit layout. Zenodo has no folders: the two Parquets and the documents are
+#: top-level files, and ``trizod dataset finalize`` packs the test-set files and
+#: the build record into one archive each (the folder name inside the archive).
+TEST_DIR = "test"
+PROVENANCE_DIR = "provenance"
+TEST_ARCHIVE = "trizod_test_v" + TEST_SET_NAME.rsplit(" v", 1)[1] + ".zip"
+PROVENANCE_ARCHIVE = f"trizod_provenance_v{DATASET_VERSION}.zip"
+
 # --------------------------------------------------------------------------- #
 # G-score cuts
 # --------------------------------------------------------------------------- #

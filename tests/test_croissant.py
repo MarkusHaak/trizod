@@ -13,11 +13,11 @@ from trizod.dataset import release_info as ri
 
 COLUMNS_MD = """# column dictionary
 
-| # | Column | Arrow type | Nullable | Meaning | Null / NaN rule |
-|--:|---|---|---|---|---|
-| 1 | `id` | `string` | no | Chain ID | never null |
-| 2 | `gscores` | `list<float32>` | no | Per-residue G; `a | b` stays | NaN where masked |
-| 3 | `xrefs` | `list<struct<db: string, identity: float32>>` | yes | Links | null when unread |
+| # | Column | Arrow type | Meaning | Null / NaN |
+|--:|---|---|---|---|
+| 1 | `id` | `string` | Chain ID | never |
+| 2 | `gscores` | `list<float32>` | Per-residue G; `a | b` stays | never; NaN where masked |
+| 3 | `xrefs` | `list<struct<db: string, identity: float32>>` | Links | null when unread |
 """
 
 DATASHEET = """# datasheet
@@ -65,6 +65,7 @@ def test_the_column_dictionary_is_read_with_types_and_rules():
     assert [c["name"] for c in cols] == ["id", "gscores", "xrefs"]
     assert cols[1]["meaning"] == "Per-residue G; `a | b` stays"
     assert cols[2]["nullable"] and not cols[0]["nullable"]
+    assert not cols[1]["nullable"]
     assert cr.data_type("string") == ("sc:Text", False)
     assert cr.data_type("list<int32>") == ("sc:Integer", True)
     assert cr.data_type("list<bool>") == ("sc:Boolean", True)
@@ -82,7 +83,7 @@ def test_the_chains_record_set_maps_every_column():
     by = {f["name"]: f for f in rs["field"]}
     assert rs["key"] == {"@id": "chains/id"}
     assert by["gscores"]["repeated"] is True and "repeated" not in by["id"]
-    assert "Null / NaN: NaN where masked" in by["gscores"]["description"]
+    assert "Null / NaN: never; NaN where masked" in by["gscores"]["description"]
     sub = by["xrefs"]["subField"]
     assert [s["@id"] for s in sub] == ["chains/xrefs/db", "chains/xrefs/identity"]
     assert sub[0]["source"]["transform"] == {"jsonPath": "db"}
@@ -119,7 +120,7 @@ def test_the_release_date_comes_from_citation_cff():
 
 def _deposit(tmp_path):
     out = tmp_path / "dep"
-    (out / "test").mkdir(parents=True)
+    out.mkdir(parents=True)
     (out / "columns.md").write_text(COLUMNS_MD)
     (out / "datasheet.md").write_text(DATASHEET)
     (out / "zenodo.json").write_text(
@@ -132,20 +133,24 @@ def _deposit(tmp_path):
             }
         )
     )
-    (out / "test" / "a.fasta").write_text(">a\nAC\n")
-    (out / "MANIFEST.json").write_text("{}")
+    (out / "a.fasta").write_text(">a\nAC\n")
+    (out / "SHA256SUMS").write_text("")
     (out / "SHA256SUMS").write_text("")
     return out
 
 
-def test_the_distribution_lists_every_file_but_the_self_describing_ones(tmp_path):
+def test_the_distribution_lists_every_uploaded_file_but_the_self_describing_ones(
+    tmp_path,
+):
+    """Zenodo has no folders: the distribution is the top-level files, an
+    archive is one file."""
     out = _deposit(tmp_path)
     path = cr.write(out, version="9.9.9")
     doc = json.loads(path.read_text())
     listed = {d["contentUrl"]: d for d in doc["distribution"]}
-    assert set(listed) == {"columns.md", "datasheet.md", "zenodo.json", "test/a.fasta"}
-    assert listed["test/a.fasta"]["sha256"] == ri.sha256_file(out / "test" / "a.fasta")
-    assert listed["test/a.fasta"]["encodingFormat"] == "text/x-fasta"
+    assert set(listed) == {"columns.md", "datasheet.md", "zenodo.json", "a.fasta"}
+    assert listed["a.fasta"]["sha256"] == ri.sha256_file(out / "a.fasta")
+    assert listed["a.fasta"]["encodingFormat"] == "text/x-fasta"
     assert doc["creator"] == [
         {
             "@type": "sc:Person",
@@ -157,11 +162,11 @@ def test_the_distribution_lists_every_file_but_the_self_describing_ones(tmp_path
     assert doc["url"] == f"https://doi.org/{ri.CONCEPT_DOI}"
     assert "datePublished" not in doc
     assert cr.check(path) == []
-    (out / "test" / "a.fasta").write_text(">a\nACD\n")
-    (out / "test" / "b.fasta").write_text(">b\nAC\n")
+    (out / "a.fasta").write_text(">a\nACD\n")
+    (out / "b.fasta").write_text(">b\nAC\n")
     problems = cr.check(path)
-    assert "sha256 differs: test/a.fasta" in problems
-    assert "not listed: test/b.fasta" in problems
+    assert "sha256 differs: a.fasta" in problems
+    assert "not listed: b.fasta" in problems
     # deterministic
     first = path.read_bytes()
     assert cr.write(out, version="9.9.9").read_bytes() != first  # a.fasta changed
@@ -171,12 +176,11 @@ def test_the_distribution_lists_every_file_but_the_self_describing_ones(tmp_path
 
 def test_file_descriptions_state_the_release_as_it_is():
     """known_issues.tsv lists known issues, not changes against another build;
-    the residual-similarity table describes the split."""
+    each archive says what it holds."""
     known = cr.describe_file("known_issues.tsv")
     assert "known issue" in known and "change" not in known
-    sim = cr.describe_file("test/test_residual_similarity.tsv")
-    assert "closest tolerant training representative" in sim
-    assert "baseline" not in sim and "nearest" not in sim
-    assert cr.describe_file("known_issues_inputs/construct_caveats.tsv").endswith(
-        "construct_caveats.tsv"
-    )
+    assert "test/" in cr.describe_file(ri.TEST_ARCHIVE)
+    prov = cr.describe_file(ri.PROVENANCE_ARCHIVE)
+    assert "provenance/" in prov and "MANIFEST.json" in prov
+    assert "baseline" not in prov and "nearest" not in prov
+    assert cr.describe_file("other.tsv") == "other.tsv"

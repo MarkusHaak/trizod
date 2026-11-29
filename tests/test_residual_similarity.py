@@ -315,7 +315,7 @@ def test_the_closest_training_chain_of_every_test_chain():
     assert "2 of the 3 test chains align to one of the 2 tolerant" in text
     assert "median 40.0 %" in text
     assert "E ≤ 0.001 for 1 test chains and ≥ 27 bits for 2" in text
-    assert "`test/test_residual_similarity.tsv`" in text
+    assert "`provenance/test_residual_similarity.tsv`" in text
     assert "baseline" not in text and "nearest" not in text
 
 

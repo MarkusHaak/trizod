@@ -11,7 +11,7 @@ finalize`` documents what remains below it, from the release Parquet alone:
 * :func:`shared_accessions` -- test x training pairs that share a UniProt
   accession (another construct of the same protein), each with its longest
   identical run, best alignment and whether any alignment meets the rule
-  (``test/test_training_shared_accessions.tsv``; decision: kept, below the
+  (``provenance/test_training_shared_accessions.tsv``; decision: kept, below the
   rule);
 * :func:`remote_homologs` -- test chains with a profile hit among the tolerant
   training representatives (a 3-iteration mmseqs2 profile search, SETH's
@@ -280,7 +280,7 @@ def _own(rec: dict) -> bool:
 def shared_accession_summary(table: list[dict]) -> dict:
     overlapping = [r for r in table if r["identical_run"] >= OVERLAP_RUN]
     return {
-        "file": "test/test_training_shared_accessions.tsv",
+        "file": "provenance/test_training_shared_accessions.tsv",
         "pairs": len(table),
         "test_chains": len({r["test_id"] for r in table}),
         "training_chains": len({r["training_id"] for r in table}),
@@ -314,7 +314,7 @@ def shared_accession_text(summary: dict) -> str:
             if over
             else ""
         )
-        + " (`test/test_training_shared_accessions.tsv`: identical run, best "
+        + " (`provenance/test_training_shared_accessions.tsv`: identical run, best "
         "alignment, decision)"
     )
 
@@ -335,7 +335,7 @@ def shared_accession_rows(table: list[dict]) -> list[tuple[str, str, str]]:
             "shares a UniProt accession with training "
             + "; ".join(per_test[cid])
             + "; kept, below the leakage rule "
-            "(test/test_training_shared_accessions.tsv)",
+            "(provenance/test_training_shared_accessions.tsv)",
         )
         for cid in sorted(per_test, key=_key)
     ]
@@ -517,7 +517,7 @@ def shared_construct_issues(review: list[dict], rows: list[dict]) -> dict:
                 f"below the shared-construct criterion (identical run >= "
                 f"{sc.RUN_MIN} residues over >= {sc.COVERAGE_MIN * 100:g} % of "
                 f"the scored residues after tag stripping): {parts} "
-                "(test/shared_construct_review.tsv)",
+                "(provenance/shared_construct_review.tsv)",
             )
         )
     tag = s["tag_stripped_homology"]
@@ -533,7 +533,7 @@ def shared_construct_issues(review: list[dict], rows: list[dict]) -> dict:
         f"chains ({tag['pairs']:,} pairs on {tag['test_chains']:,} chains that meet "
         f"the leakage rule only after tag stripping, {runs['pairs']:,} with an "
         f"identical run of ≥ {sc.RUN_MIN} residues); none meets the criterion "
-        "(`test/shared_construct_review.tsv`; `known_issues.tsv`, "
+        "(`provenance/shared_construct_review.tsv`; `known_issues.tsv`, "
         "`shared_construct_kept`)"
     )
     return {"rows": out, "text": text, "summary": s}
@@ -555,7 +555,7 @@ SIG_BITS = mm.LEAKAGE_MIN_BITS
 HIT_CRITERIA = ("evalue", "bits")
 #: Best-hit identity bins (%), lower bound inclusive; the last bin is closed.
 IDENTITY_BINS = (0, 20, 30, 40, 50, 60, 70, 80, 90, 100)
-SIMILARITY_TABLE = "test/test_residual_similarity.tsv"
+SIMILARITY_TABLE = "provenance/test_residual_similarity.tsv"
 SIMILARITY_COLUMNS = (
     "test_id",
     "length",

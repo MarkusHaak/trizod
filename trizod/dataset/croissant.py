@@ -5,11 +5,12 @@ Responsible-AI extension (release validation 2026-11-17, G41).
 into the deposit, so it says nothing the shipped files do not:
 
 * the dataset: name, description, keywords, creators (with ORCID iDs) and
-  licence from ``zenodo.json``; version and DOI from the release;
-* ``distribution``: one ``cr:FileObject`` per file of the deposit with its
-  SHA-256 and size, except ``croissant.json``, ``MANIFEST.json`` and
-  ``SHA256SUMS``, which describe the others (``MANIFEST.json`` and
-  ``SHA256SUMS`` in turn cover ``croissant.json``);
+  licence from the code repository's ``.zenodo.json``, the release date from
+  its ``CITATION.cff``; version and DOI from the release;
+* ``distribution``: one ``cr:FileObject`` per uploaded file with its SHA-256
+  and size (the two archives as one file each), except ``croissant.json`` and
+  ``SHA256SUMS``, which describe the others (``SHA256SUMS`` in turn covers
+  ``croissant.json``);
 * ``recordSet``: ``splits`` (a ``cr:Split`` enumeration of the values of the
   ``split`` column) and ``chains``, one field per column of
   ``trizod_dataset.parquet`` with the column dictionary's meaning, null rule
@@ -33,7 +34,7 @@ from trizod.dataset import release_info as ri
 CROISSANT = "croissant.json"
 #: Files the distribution leaves out: this file, and the two checksum lists
 #: that cover it.
-SELF_DESCRIBING = (CROISSANT, "MANIFEST.json", "SHA256SUMS")
+SELF_DESCRIBING = (CROISSANT, "SHA256SUMS")
 MAIN_PARQUET = "trizod_dataset.parquet"
 CONFORMS_TO = (
     "http://mlcommons.org/croissant/1.0",
@@ -100,6 +101,7 @@ ENCODING = {
     ".fasta": "text/x-fasta",
     ".cff": "application/x-yaml",
     ".sha256": "text/plain",
+    ".zip": "application/zip",
 }
 #: What each split value means (the ``split`` column; metadata ``split_values``).
 SPLITS = (
@@ -162,17 +164,18 @@ def _cells(line: str) -> list[str]:
 
 def read_columns(columns_md: str) -> list[dict]:
     """``[{"name", "arrow_type", "nullable", "meaning", "null_rule"}]`` from
-    the column dictionary (``columns.md``), in column order."""
+    the column dictionary (``columns.md``), in column order. A column is not
+    nullable where its null cell starts with ``never``."""
     out = []
     for line in columns_md.splitlines():
         if not _TABLE_ROW.match(line):
             continue
-        _, name, arrow, nullable, meaning, null_rule = _cells(line)[:6]
+        _, name, arrow, meaning, null_rule = _cells(line)[:5]
         out.append(
             {
                 "name": name.strip("`"),
                 "arrow_type": arrow.strip("`"),
-                "nullable": nullable == "yes",
+                "nullable": not null_rule.startswith("never"),
                 "meaning": meaning,
                 "null_rule": null_rule,
             }
@@ -322,8 +325,7 @@ def cite_as(zenodo: dict, version: str, doi: str) -> str:
 
 
 def describe_file(rel: str) -> str:
-    """One line on what a deposit file holds."""
-    name = Path(rel).name
+    """One line on what an uploaded file holds."""
     fixed = {
         MAIN_PARQUET: "The dataset: one row per scored protein chain, per-residue "
         "G-score (the label), Z-score, shift count k and mask lists aligned to "
@@ -331,43 +333,25 @@ def describe_file(rel: str) -> str:
         "(columns.md)",
         "trizod_shifts.parquet": "Every assigned chemical shift on a canonical "
         "residue, raw and re-referenced; joins on id",
-        "disorder_trizod.fasta": "SETH/ODiNPred-style FASTA view: tolerant "
-        "training set and the test set, G-score targets (999.0 where masked)",
-        "disorder_trizod.summary.json": "Counts of disorder_trizod.fasta",
         "known_issues.tsv": "Every chain with a known issue, with its evidence",
-        "test/test_residual_similarity.tsv": "Each test chain's closest tolerant "
-        "training representative at any identity (identity, coverage, bit "
-        "score): how close the test set comes to training below the leakage rule",
-        "class_balance.tsv": "Per-split label distribution",
-        "bmrb_files.sha256": "SHA-256 of every BMRB entry file of the snapshot",
+        ri.TEST_ARCHIVE: "The test sets as FASTA, the TriZOD test-set labels and "
+        "its homology components (the resampling unit), in test/",
+        ri.PROVENANCE_ARCHIVE: "The build record, in provenance/: MANIFEST.json, "
+        "BMRB file hashes, class balance, earlier test sets against this "
+        "release, test-set similarity audits, known-issue inputs",
         "columns.md": "The column dictionary of trizod_dataset.parquet",
         "datasheet.md": "The datasheet",
         "README.md": "The deposit's README",
-        "CHANGELOG.md": "Changes since the previous version and the known issues",
+        "CHANGELOG.md": "Changes since the previous version",
         "LICENSE.md": "Licence of the data and the code",
-        "CITATION.cff": "How to cite the dataset",
-        "zenodo.json": "Zenodo deposit metadata",
-        "VALIDATION.json": "Results of the release audit, check by check",
-        "VALIDATION.md": "The human decisions the release audit records",
     }
-    if rel in fixed:
-        return fixed[rel]
-    top = rel.split("/")[0]
-    if top == "udonpred":
-        return f"UdonPred v2 view generated from the Parquet: {rel}"
-    if top == "test":
-        return f"Test-set file: {name}"
-    if top == "crosswalk":
-        return f"Test-set crosswalk across earlier TriZOD test sets: {name}"
-    if top == "known_issues_inputs":
-        return f"Per-chain input table cited by known_issues.tsv: {name}"
-    return name
+    return fixed.get(rel, Path(rel).name)
 
 
 def distribution(out: Path) -> list[dict]:
     files = []
-    for p in sorted(Path(out).rglob("*")):
-        rel = p.relative_to(out).as_posix()
+    for p in sorted(Path(out).iterdir()):
+        rel = p.name
         if not p.is_file() or rel in SELF_DESCRIBING:
             continue
         files.append(
@@ -485,11 +469,18 @@ def build(
     *,
     version: str,
     doi: str | None = None,
+    root: Path | None = None,
 ) -> dict:
     """The Croissant document of the deposit in ``out`` (every file but
-    :data:`SELF_DESCRIBING` already written)."""
+    :data:`SELF_DESCRIBING` already written); ``root`` is the code repository
+    whose ``.zenodo.json`` and ``CITATION.cff`` describe the record (default:
+    ``out``, holding ``zenodo.json`` and ``CITATION.cff``)."""
     out = Path(out)
-    zenodo = json.loads((out / "zenodo.json").read_text())
+    meta = Path(root) if root is not None else out
+    zen_path = meta / ".zenodo.json"
+    zenodo = json.loads(
+        (zen_path if zen_path.is_file() else meta / "zenodo.json").read_text()
+    )
     columns = read_columns((out / "columns.md").read_text())
     if not columns:
         raise ValueError("columns.md holds no column table")
@@ -514,7 +505,7 @@ def build(
         "distribution": distribution(out),
         "recordSet": [splits_record_set(), chains_record_set(columns)],
     }
-    cff = out / "CITATION.cff"
+    cff = meta / "CITATION.cff"
     released = date_released(cff.read_text()) if cff.is_file() else None
     if released:
         doc["datePublished"] = released
@@ -531,25 +522,25 @@ def date_released(cff_text: str) -> str | None:
     return m.group(1) if m else None
 
 
-def write(out: Path, *, version: str, doi: str | None = None) -> Path:
+def write(
+    out: Path, *, version: str, doi: str | None = None, root: Path | None = None
+) -> Path:
     path = Path(out) / CROISSANT
-    doc = build(out, version=version, doi=doi)
+    doc = build(out, version=version, doi=doi, root=root)
     path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     return path
 
 
 def check(path: Path) -> list[str]:
     """Problems of a written ``croissant.json`` against the files beside it:
-    every file but :data:`SELF_DESCRIBING` listed once with its SHA-256 and
-    size, no listed file missing."""
+    every uploaded file but :data:`SELF_DESCRIBING` listed once with its
+    SHA-256 and size, no listed file missing."""
     path = Path(path)
     out = path.parent
     doc = json.loads(path.read_text())
     listed = {d["contentUrl"]: d for d in doc.get("distribution", ())}
     on_disk = {
-        p.relative_to(out).as_posix()
-        for p in out.rglob("*")
-        if p.is_file() and p.relative_to(out).as_posix() not in SELF_DESCRIBING
+        p.name for p in out.iterdir() if p.is_file() and p.name not in SELF_DESCRIBING
     }
     problems = [f"not listed: {f}" for f in sorted(on_disk - set(listed))]
     problems += [f"listed but absent: {f}" for f in sorted(set(listed) - on_disk)]

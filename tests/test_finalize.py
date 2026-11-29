@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import shutil
+import zipfile
 
 import pytest
 
@@ -24,42 +25,43 @@ from ._release_fixtures import (
 
 pytest.importorskip("pyarrow")
 
+#: What is uploaded: the two tables and the documents flat, the rest in two
+#: archives (Zenodo has no folders).
 EXPECTED_FILES = {
     "trizod_dataset.parquet",
     "trizod_shifts.parquet",
-    "disorder_trizod.fasta",
-    "disorder_trizod.summary.json",
-    "udonpred/README.md",
-    "udonpred/export_summary.json",
-    "udonpred/trizod_tolerant/train.jsonl",
-    "udonpred/trizod_tolerant/test.jsonl",
-    "udonpred/chezod117/test.jsonl",
-    "crosswalk/test_set_crosswalk.tsv",
-    "crosswalk/test_set_crosswalk.json",
-    "crosswalk/test_set_overlap.tsv",
-    "test/TriZOD_test_set.fasta",
-    "test/CheZOD117_test_set.fasta",
-    "test/CheZOD117_original_sequences.fasta",
-    "test/TriZOD_test_set_labels.tsv",
-    "test/TriZOD_test_set_components.tsv",
-    "test/test_training_shared_accessions.tsv",
-    "test/shared_construct_review.tsv",
-    "test/test_residual_similarity.tsv",
-    "croissant.json",
     "README.md",
+    "columns.md",
     "datasheet.md",
     "CHANGELOG.md",
-    "columns.md",
-    "class_balance.tsv",
     "known_issues.tsv",
-    "VALIDATION.json",
-    "VALIDATION.md",
-    "bmrb_files.sha256",
     "LICENSE.md",
-    "CITATION.cff",
-    "zenodo.json",
-    "MANIFEST.json",
+    "croissant.json",
     "SHA256SUMS",
+    ri.TEST_ARCHIVE,
+    ri.PROVENANCE_ARCHIVE,
+}
+EXPECTED_MEMBERS = {
+    ri.TEST_ARCHIVE: {
+        "test/TriZOD_test_set.fasta",
+        "test/CheZOD117_test_set.fasta",
+        "test/CheZOD117_original_sequences.fasta",
+        "test/TriZOD_test_set_labels.tsv",
+        "test/TriZOD_test_set_components.tsv",
+    },
+    ri.PROVENANCE_ARCHIVE: {
+        "provenance/MANIFEST.json",
+        "provenance/bmrb_files.sha256",
+        "provenance/class_balance.tsv",
+        "provenance/crosswalk/test_set_crosswalk.tsv",
+        "provenance/crosswalk/test_set_crosswalk.json",
+        "provenance/crosswalk/test_set_overlap.tsv",
+        "provenance/test_training_shared_accessions.tsv",
+        "provenance/shared_construct_review.tsv",
+        "provenance/test_residual_similarity.tsv",
+        "provenance/VALIDATION.json",
+        "provenance/VALIDATION.md",
+    },
 }
 
 
@@ -125,29 +127,53 @@ def _assemble(inputs, out, **kw):
     )
 
 
+def _unpack(out, tree):
+    """The uploaded files with both archives unpacked beside them."""
+    if tree.exists():
+        shutil.rmtree(tree)
+    shutil.copytree(out, tree)
+    for name in (ri.TEST_ARCHIVE, ri.PROVENANCE_ARCHIVE):
+        with zipfile.ZipFile(tree / name) as zf:
+            zf.extractall(tree)
+        (tree / name).unlink()
+    return tree
+
+
 @pytest.fixture(scope="module")
 def release(inputs):
     out = inputs["root"] / "release"
     manifest = _assemble(inputs, out)
-    return {"out": out, "manifest": manifest}
+    tree = _unpack(out, inputs["root"] / "release_tree")
+    return {"out": out, "manifest": manifest, "tree": tree}
 
 
 def _files(out):
     return {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
 
 
-def test_every_hand_over_file_is_assembled(release):
-    files = _files(release["out"])
-    assert files >= EXPECTED_FILES, sorted(EXPECTED_FILES - files)
+def test_the_upload_is_twelve_flat_files_and_two_archives(release):
+    out = release["out"]
+    assert _files(out) == EXPECTED_FILES
+    for name, members in EXPECTED_MEMBERS.items():
+        with zipfile.ZipFile(out / name) as zf:
+            assert set(zf.namelist()) == members, name
 
 
 def test_manifest_lists_every_file_with_checksum_size_and_counts(release):
-    out, manifest = release["out"], release["manifest"]
+    tree, manifest = release["tree"], release["manifest"]
     listed = set(manifest["files"])
-    assert listed == _files(out) - {"MANIFEST.json", "SHA256SUMS"}
-    assert manifest["n_files"] == len(_files(out))
+    assert listed == _files(tree) - {
+        "provenance/MANIFEST.json",
+        "croissant.json",
+        "SHA256SUMS",
+    }
+    assert manifest["n_files"] == len(listed)
+    assert manifest["archives"] == {
+        ri.TEST_ARCHIVE: "test/",
+        ri.PROVENANCE_ARCHIVE: "provenance/",
+    }
     for rel, entry in manifest["files"].items():
-        data = (out / rel).read_bytes()
+        data = (tree / rel).read_bytes()
         assert entry["sha256"] == hashlib.sha256(data).hexdigest(), rel
         assert entry["bytes"] == len(data), rel
     files = manifest["files"]
@@ -155,14 +181,12 @@ def test_manifest_lists_every_file_with_checksum_size_and_counts(release):
     assert files["trizod_dataset.parquet"]["n_chains"] == len(CHAINS)
     assert files["trizod_shifts.parquet"]["n_rows"] == 2 * len(CHAINS)
     assert files["test/TriZOD_test_set.fasta"]["n_sequences"] == 2
-    assert files["disorder_trizod.fasta"]["n_sequences"] == 5
-    assert files["udonpred/trizod_tolerant/test.jsonl"]["n_records"] == 2
-    assert files["crosswalk/test_set_crosswalk.tsv"]["n_rows"] == 4
-    assert files["class_balance.tsv"]["n_rows"] == 6
-    assert files["bmrb_files.sha256"]["n_files"] == 3
+    assert files["provenance/crosswalk/test_set_crosswalk.tsv"]["n_rows"] == 4
+    assert files["provenance/class_balance.tsv"]["n_rows"] == 6
+    assert files["provenance/bmrb_files.sha256"]["n_files"] == 3
     assert manifest["total_bytes"] == sum(f["bytes"] for f in files.values())
-    assert "MANIFEST.json and SHA256SUMS" in manifest["total_bytes_covers"]
-    assert manifest["validation"]["file"] == "VALIDATION.json"
+    assert "except MANIFEST.json itself" in manifest["total_bytes_covers"]
+    assert manifest["validation"]["file"] == "provenance/VALIDATION.json"
     assert manifest["validation"]["paths_rewritten"] is False
 
 
@@ -191,7 +215,10 @@ def test_manifest_records_the_release_identity(release, inputs):
     assert snap["name"] == "bmrb_entries_2026-11-01"
     assert snap["n_entries"] == 3 and snap["n_files"] == 3
     assert snap["entry_list_sha256"] == "a" * 64
-    assert snap["files_table_sha256"] == m["files"]["bmrb_files.sha256"]["sha256"]
+    assert (
+        snap["files_table_sha256"]
+        == m["files"]["provenance/bmrb_files.sha256"]["sha256"]
+    )
     assert "xref_sources" in m
     assert m["leakage"]["rule"] == "either"
     assert m["parquet"]["split_counts"]["test_trizod"] == 2
@@ -206,7 +233,7 @@ def test_manifest_records_the_release_identity(release, inputs):
     }
 
 
-def test_sha256sums_checks_every_file(release):
+def test_sha256sums_checks_every_uploaded_file(release):
     out = release["out"]
     lines = (out / "SHA256SUMS").read_text().splitlines()
     listed = {}
@@ -218,7 +245,8 @@ def test_sha256sums_checks_every_file(release):
 
 
 def test_bmrb_files_table_is_sha256sum_format_in_numeric_order(release, inputs):
-    lines = (release["out"] / "bmrb_files.sha256").read_text().splitlines()
+    lines = (release["tree"] / "provenance" / "bmrb_files.sha256").read_text()
+    lines = lines.splitlines()
     paths = [line.split("  ", 1)[1] for line in lines]
     assert paths == [
         "bmr1001/bmr1001_3.str",
@@ -252,51 +280,55 @@ def test_rendered_docs_carry_this_builds_identity(release):
         assert ri.DATASET_VERSION in text, name
         assert "TriZOD-test v1.0" in text, name
         assert "CC BY 4.0" in text, name
+        assert "UdonPred view" not in text and "999" not in text, name
         assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
     readme = (out / "README.md").read_text()
-    assert "TriZOD-test v1.0 (n = 2)" in readme
-    assert "scored by `cccccc` (trizod-cccccc" in " ".join(readme.split())
-    assert "`known_issues.tsv`" in readme and "`VALIDATION.json`" in readme
-    assert "scores.json" not in readme
-    assert "a filter on `entry_id` reads one row group" in " ".join(readme.split())
-    assert "**Rows:** 10 scored protein chains" in readme
-    assert "π = 0.186 [0.141, 0.244]" in readme
-    assert "| train, tolerant | 3 |" in readme  # class-balance table
-    assert "`v0.0.1_3` | 3 | 1 | 1 |" in readme  # crosswalk overlap table
-    assert "Trizod348" in readme and "v0.3.0" in readme
     flat = " ".join(readme.split())
-    assert "(1 and 2 of the 2 test chains)" in flat  # CheZOD clean subsets
-    assert f"The **v{ri.PREVIOUS_VERSION}** test set is TriZOD-test v1.0" in flat
+    assert "The test set is TriZOD-test v1.0 (n = 2)." in flat
+    assert "Scored by TriZOD `cccccc`, Parquet built by `" in flat
+    assert "`known_issues.tsv`" in readme and "`VALIDATION.json`" in readme
+    assert f"`{ri.TEST_ARCHIVE}`" in readme and f"`{ri.PROVENANCE_ARCHIVE}`" in readme
+    assert "scores.json" not in readme
+    assert "π = 0.186 [0.141, 0.244]" in readme
+    assert "Trizod348" in readme and "v0.3.0" in readme
+    assert f"The v{ri.PREVIOUS_VERSION} test set is TriZOD-test v1.0" in flat
     assert "test_retired" not in readme and "retired" not in readme
+    datasheet = (out / "datasheet.md").read_text()
+    assert "| train, tolerant | 3 |" in datasheet  # class-balance table
     changelog = (out / "CHANGELOG.md").read_text()
     # the previous published version's counts beside this build's
     assert "| strict | 3,929 | 5 | 1,599 | 1 |" in changelog
-    assert "not assessed" in changelog  # no --pkl-dir, --ionic-drivers
+    assert "not assessed" in changelog.lower()  # no --pkl-dir, --ionic-drivers
     flat = " ".join(changelog.split())
     assert "exactly the 400 chains that formed the test set" in flat
     assert "The leakage targets are TriZOD-test v1.0 and CheZOD117" in flat
-    assert "### Columns: 85 → " in changelog
+    assert "Columns 85 → 86" in flat
 
 
-def test_views_carry_the_cuts_and_the_test_set_name(release):
-    out = release["out"]
-    deploy = json.loads((out / "disorder_trizod.summary.json").read_text())
-    assert deploy["cuts"]["values"] == [0.15, 0.35, 0.70]
-    assert deploy["dataset_version"] == ri.DATASET_VERSION
-    assert deploy["test_set"].startswith("TriZOD-test v1.0")
-    readme = (out / "udonpred" / "README.md").read_text()
-    assert "TriZOD-test v1.0 (n = 2)" in readme
-    assert "retired" not in readme
-    assert "G >= 0.35" in readme and "k >= 10" in readme
-    assert "## Class balance" in readme
-    summary = json.loads((out / "udonpred" / "export_summary.json").read_text())
-    assert summary["test_set"]["name"] == "TriZOD-test v1.0"
-    assert "calibration" in summary["source"]["metadata"]
+def test_the_documents_are_short():
+    """Each fact has one home: the README stays a page, the CHANGELOG lists
+    changes only (best-practice research, 2026-11-28)."""
+    from trizod import paths as repo_paths
+
+    docs = repo_paths.repo_root() / "docs" / "dataset"
+    limits = {"bundle-README.md": 6000, "datasheet.md": 6000, "CHANGELOG.md": 3500}
+    for name, limit in limits.items():
+        assert len((docs / name).read_text()) <= limit, name
+
+
+def test_no_predictor_specific_view_ships(release):
+    """The deposit holds TriZOD's own tables; the views one predictor trains on
+    (UdonPred's JSONL, the SETH/ODiNPred-style FASTA) are made from the Parquet
+    by `trizod dataset export-jsonl` / `trizod dataset deploy`, not shipped."""
+    files = _files(release["out"])
+    assert not [f for f in files if f.startswith("udonpred") or "disorder_trizod" in f]
+    readme = (release["out"] / "README.md").read_text()
+    assert "export-jsonl" in readme
 
 
 def test_the_crosswalk_names_the_release_relatively(release):
     payload = json.loads(
-        (release["out"] / "crosswalk" / "test_set_crosswalk.json").read_text()
+        (release["tree"] / "provenance/crosswalk/test_set_crosswalk.json").read_text()
     )
     assert payload["release"]["path"] == "trizod_dataset.parquet"
 
@@ -535,20 +567,15 @@ def test_calibration_input_without_the_design_columns_is_the_same_data(
 
 
 def test_no_shipped_file_names_a_path_of_this_machine(release, inputs):
-    out = release["out"]
+    tree = release["tree"]
     root = str(inputs["root"].resolve())
-    for p in out.rglob("*"):
+    for p in tree.rglob("*"):
         if p.is_file() and p.suffix in (".json", ".md", ".tsv", ".cff", ""):
             assert root not in p.read_text(), p
-    assert finalize.machine_paths(out, [inputs["root"]]) == []
-    cw = json.loads((out / "crosswalk" / "test_set_crosswalk.json").read_text())
+    assert finalize.machine_paths(tree, [inputs["root"]]) == []
+    cw = json.loads((tree / "provenance/crosswalk/test_set_crosswalk.json").read_text())
     source = {s["name"]: s["source"] for s in cw["sets"]}["v0.0.1_3"]
     assert source["spec"] == "fasta:earlier.fasta" and source["path"] == "earlier.fasta"
-    deploy = json.loads((out / "disorder_trizod.summary.json").read_text())
-    assert deploy["out"] == "disorder_trizod.fasta"
-    assert deploy["scored_dir"] == "<package bundle>/scores"
-    udon = json.loads((out / "udonpred" / "export_summary.json").read_text())
-    assert udon["source"]["path"] == "trizod_dataset.parquet"
 
 
 def test_machine_paths_finds_an_absolute_path(tmp_path):
@@ -674,27 +701,13 @@ def test_the_deposit_describes_the_release_without_development_history(release):
         text = (out / name).read_text()
         hits = [s for s in HISTORY_STRINGS if s in text]
         assert not hits, (name, hits)
-    files = _files(out)
+    files = _files(release["tree"])
     assert "test/nearest_neighbour_baseline.json" not in files
     assert "test/TriZOD_test_set.provenance.json" not in files
-    assert not any(f.startswith("known_issues_inputs/snapshot_drift") for f in files)
+    assert not any("snapshot_drift" in f for f in files)
     manifest = json.dumps(release["manifest"])
     for s in ("nearest_neighbour", "snapshot_drift", "previous_build", "pin_trimmed"):
         assert s not in manifest, s
-
-
-def test_the_readme_crosswalk_table_lists_the_published_sets_only():
-    payload = {
-        "overlap": [
-            {"set": name, "n_sequences": 3, "test": 1, "in_tolerant_training": 1}
-            | dict.fromkeys(("train_unfiltered", "redundant", "excluded", "absent"), 0)
-            for name in ("v0.3.0_365", "pin_2026-08-11_460", "final")
-        ]
-    }
-    table = finalize._crosswalk_table(payload)
-    assert "`v0.3.0_365`" in table
-    assert "pin_" not in table and "`final`" not in table
-    assert "Retired" not in table
 
 
 def test_nothing_of_the_retirement_scheme_is_left():
@@ -710,19 +723,20 @@ def test_nothing_of_the_retirement_scheme_is_left():
 
 
 def test_the_validation_decisions_ship_beside_the_results(release):
-    out, manifest = release["out"], release["manifest"]
-    text = (out / "VALIDATION.md").read_text()
+    tree, manifest = release["tree"], release["manifest"]
+    text = (tree / "provenance" / "VALIDATION.md").read_text()
     assert "{{" not in text and "<!-- Template" not in text
     for check in ("A3", "E21", "E20 / E22", "E26", "C8", "C12", "G37"):
         assert f"## {check}" in text, check
     assert "Pending" in text and "TriZOD-test v1.0" in text
-    assert manifest["validation"]["decisions"] == "VALIDATION.md"
-    assert "VALIDATION.md" in manifest["files"]
+    assert manifest["validation"]["decisions"] == "provenance/VALIDATION.md"
+    assert "provenance/VALIDATION.md" in manifest["files"]
 
 
 def test_the_test_components_are_the_stated_resampling_unit(release):
     out, manifest = release["out"], release["manifest"]
-    lines = (out / "test" / "TriZOD_test_set_components.tsv").read_text().splitlines()
+    lines = (release["tree"] / "test" / "TriZOD_test_set_components.tsv").read_text()
+    lines = lines.splitlines()
     assert lines[0] == "id\tcomponent\tcomponent_size"
     assert len(lines) - 1 == manifest["parquet"]["split_counts"]["test_trizod"]
     block = manifest["residual_similarity"]["test_components"]
@@ -737,10 +751,11 @@ def test_the_test_components_are_the_stated_resampling_unit(release):
 def test_the_leakage_claim_is_the_searched_rule(release):
     readme = " ".join((release["out"] / "README.md").read_text().split())
     assert "no training chain aligns to a test chain" not in readme
-    assert "no alignment that mmseqs2 reports between a training chain" in readme
+    assert "No alignment that mmseqs2 reports between a training chain" in readme
     assert "--min-seq-id 0" in readme
     assert "CheZOD-disjoint at cluster level" not in readme
-    assert "lipopolysaccharide (LPS) micelles and bilayers" in readme
+    datasheet = " ".join((release["out"] / "datasheet.md").read_text().split())
+    assert "lipopolysaccharide (LPS) micelles and bilayers" in datasheet
 
 
 def test_residual_similarity_is_documented_and_counted(release):
@@ -754,19 +769,22 @@ def test_residual_similarity_is_documented_and_counted(release):
         "shared_constructs",
     }
     assert block["shared_accessions"]["pairs_meeting_rule"] == 0
-    header = (out / "test" / "test_training_shared_accessions.tsv").read_text()
+    header = (
+        release["tree"] / "provenance" / "test_training_shared_accessions.tsv"
+    ).read_text()
     assert header.splitlines()[0].split("\t")[-1] == "decision"
-    changelog = " ".join((out / "CHANGELOG.md").read_text().split())
-    assert "tolerant training representatives" in changelog
-    assert "share a UniProt accession" in changelog
-    assert "checked against one criterion" in changelog
-    assert "none meets the criterion" in changelog
+    datasheet = " ".join((out / "datasheet.md").read_text().split())
+    n_remote = block["remote_homologs"]["test_chains"]
+    assert f"{n_remote} test chains have a remote homologue in training" in datasheet
     assert block["shared_constructs"]["failing"] == []
 
 
 def test_the_residual_similarity_table_describes_the_split(release):
     out, manifest = release["out"], release["manifest"]
-    lines = (out / "test" / "test_residual_similarity.tsv").read_text().splitlines()
+    lines = (
+        release["tree"] / "provenance" / "test_residual_similarity.tsv"
+    ).read_text()
+    lines = lines.splitlines()
     header = lines[0].split("\t")
     assert header[:3] == ["test_id", "length", "scored_residues"]
     assert {"best_pident", "best_bits", "meets_evalue_1e-3", "meets_27_bits"} <= set(
@@ -776,7 +794,7 @@ def test_the_residual_similarity_table_describes_the_split(release):
     n_test = manifest["parquet"]["split_counts"]["test_trizod"]
     assert len(lines) - 1 == n_test
     block = manifest["residual_similarity"]["closest_training_chain"]
-    assert block["table"] == "test/test_residual_similarity.tsv"
+    assert block["table"] == "provenance/test_residual_similarity.tsv"
     assert block["test_chains"] == n_test
     assert (
         block["training_representatives"]
@@ -788,14 +806,18 @@ def test_the_residual_similarity_table_describes_the_split(release):
     }
     assert block["closest_hit_meets"] == meets
     assert not [k for k in block if "baseline" in k or "auc" in k]
+    datasheet = " ".join((out / "datasheet.md").read_text().split())
+    assert "`provenance/test_residual_similarity.tsv`" in datasheet
     for name in ("README.md", "datasheet.md", "CHANGELOG.md"):
-        text = " ".join((out / name).read_text().split())
-        assert "`test/test_residual_similarity.tsv`" in text, name
-        assert "baseline" not in text, name
+        assert "baseline" not in (out / name).read_text(), name
 
 
-def test_croissant_lists_every_file_with_the_manifest_checksums(release):
+def test_croissant_lists_every_uploaded_file_with_its_checksum(release):
     out, manifest = release["out"], release["manifest"]
+    sums = dict(
+        reversed(line.split("  ", 1))
+        for line in (out / "SHA256SUMS").read_text().splitlines()
+    )
     doc = json.loads((out / "croissant.json").read_text())
     assert doc["conformsTo"] == [
         "http://mlcommons.org/croissant/1.0",
@@ -804,16 +826,15 @@ def test_croissant_lists_every_file_with_the_manifest_checksums(release):
     assert doc["version"] == ri.DATASET_VERSION
     assert doc["license"] == ri.DATA_LICENSE_URL
     dist = {d["contentUrl"]: d for d in doc["distribution"]}
-    assert set(dist) == set(manifest["files"]) - {"croissant.json"}
+    assert set(dist) == EXPECTED_FILES - {"croissant.json", "SHA256SUMS"}
     for rel, d in dist.items():
         assert d["@type"] == "cr:FileObject"
-        assert d["sha256"] == manifest["files"][rel]["sha256"], rel
-        assert d["contentSize"] == f"{manifest['files'][rel]['bytes']} B", rel
+        assert d["sha256"] == sums[rel], rel
+        assert d["contentSize"] == f"{(out / rel).stat().st_size} B", rel
     assert dist["trizod_dataset.parquet"]["encodingFormat"] == "application/x-parquet"
-    assert "croissant.json" in manifest["files"]
+    assert dist[ri.PROVENANCE_ARCHIVE]["encodingFormat"] == "application/zip"
     assert manifest["croissant"]["distribution_excludes"] == [
         "croissant.json",
-        "MANIFEST.json",
         "SHA256SUMS",
     ]
 
@@ -861,7 +882,7 @@ def test_croissant_describes_every_parquet_column_and_the_splits(release):
     assert any("BMRB" in s for s in [doc["rai:dataCollection"]])
     assert any(s.startswith("Score") for s in doc["rai:dataPreprocessingProtocol"])
     assert any(s.startswith("Intended.") for s in doc["rai:dataUseCases"])
-    assert "test set is a fixed list" in doc["rai:dataReleaseMaintenancePlan"]
+    assert "is a fixed list" in doc["rai:dataReleaseMaintenancePlan"]
 
 
 def test_croissant_loads_with_mlcroissant(release):
@@ -888,14 +909,13 @@ def test_known_issue_inputs_ship_under_their_role(tmp_path):
     )
     assert got == {
         "construct_caveats": {
-            "file": "known_issues_inputs/construct_caveats.tsv",
+            "file": "provenance/known_issues_inputs/construct_caveats.tsv",
             "source": "caveat_log.tsv",
             "sha256": hashlib.sha256(src.read_bytes()).hexdigest(),
         }
     }
-    assert (out / "known_issues_inputs" / "construct_caveats.tsv").read_text() == (
-        src.read_text()
-    )
+    inputs = out / "provenance" / "known_issues_inputs"
+    assert (inputs / "construct_caveats.tsv").read_text() == (src.read_text())
     assert set(finalize.KNOWN_ISSUE_INPUTS) == {"construct_caveats", "ionic_drivers"}
 
 

@@ -42,7 +42,7 @@ STRICT_IONIC_CAP_M = 0.5
 PRESSURE_PLACEHOLDER_PA_MAX = 10.0
 #: Where finalize ships the per-chain tables it was given: every
 #: known_issues.tsv row that cites one names its path in the deposit.
-INPUTS_DIR = "known_issues_inputs"
+INPUTS_DIR = "provenance/known_issues_inputs"
 #: Evidence of a ``temperature_placeholder_rescore`` row.
 TEMPERATURE_PLACEHOLDER_EVIDENCE = (
     "deposited 273 K read as not deposited; scored at the 298 K default"

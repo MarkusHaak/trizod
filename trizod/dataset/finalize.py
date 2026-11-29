@@ -1,58 +1,43 @@
 #!/usr/bin/env python3
-"""Assemble the TriZOD deposit: every hand-over file in one folder, one MANIFEST.
+"""Assemble the TriZOD deposit: the files to upload, in one folder.
 
 ``trizod dataset finalize`` is the last step of a release. It takes the
 release Parquet built by ``scripts/build_parquet_dataset.py`` (with
 ``--calibration``), the package bundle it was built from (``trizod dataset
-package``), the shift table and the BMRB snapshot, and writes into ``--out``::
+package``), the shift table and the BMRB snapshot, and writes into ``--out``
+exactly what is uploaded. Zenodo has no folders, so the tables and documents
+are flat and the rest is packed into two archives::
 
     trizod_dataset.parquet          the canonical table (copied)
     trizod_shifts.parquet           the chemical-shift companion (copied)
-    disorder_trizod.fasta           deploy FASTA, regenerated from the bundle
-    disorder_trizod.summary.json
-    udonpred/                       UdonPred v2 JSONL view (export-jsonl)
-    crosswalk/                      test-set crosswalk (test-crosswalk):
-                                    test_set_crosswalk.{tsv,json},
-                                    test_set_overlap.tsv
-    test/                           the bundle's test FASTAs (TriZOD-test,
-                                    CheZOD117 and its original sequences) and
-                                    the test-set labels table
-    test/TriZOD_test_set_components.tsv
-                                    homology components of the test set under
-                                    the leakage rule, the resampling unit
-    test/test_training_shared_accessions.tsv
-                                    test x training pairs sharing a UniProt
-                                    accession, with the decision
-    test/shared_construct_review.tsv
-                                    the reviewed shared-construct pairs
-    test/test_residual_similarity.tsv
-                                    each test chain's closest tolerant training
-                                    representative at any identity (identity,
-                                    coverage, bit score): a description of the
-                                    split
-    croissant.json                  MLCommons Croissant 1.0 + RAI 1.0 metadata:
-                                    every file with SHA-256, the Parquet's
-                                    columns, the splits
-    class_balance.tsv               per-split label distribution
+    README.md, datasheet.md,        rendered from the docs/dataset/ templates
+    CHANGELOG.md                    with the counts of this build
+    columns.md                      the column dictionary
     known_issues.tsv                per-chain known issues of the released
                                     chains (chain_id, issue, evidence)
-    known_issues_inputs/            the per-chain tables finalize was given
-                                    (construct caveats, ionic drivers), cited
-                                    by known_issues.tsv
-    bmrb_files.sha256               per-file SHA-256 of the BMRB snapshot
-    VALIDATION.json, VALIDATION.md  the final audit's results and the human
-                                    decisions it asks for (--validation;
-                                    VALIDATION.md is rendered from
-                                    docs/dataset/VALIDATION_decisions.md)
-    README.md, datasheet.md,        rendered from docs/dataset/ templates with
-    CHANGELOG.md                    the counts of this build
-    columns.md                      the column dictionary
-    LICENSE.md, CITATION.cff, zenodo.json
-    MANIFEST.json                   every file: SHA-256, bytes, row/chain
-                                    counts; version, licence, commits, snapshot
-                                    and xref-source hashes, cuts, calibration,
-                                    leakage rule
-    SHA256SUMS                      ``sha256sum -c`` over every other file
+    LICENSE.md
+    croissant.json                  MLCommons Croissant 1.0 + RAI 1.0: the
+                                    uploaded files with SHA-256, the Parquet's
+                                    columns, the splits
+    SHA256SUMS                      ``sha256sum -c`` over every uploaded file
+    trizod_test_v<n>.zip            test/: the test FASTAs (TriZOD-test,
+                                    CheZOD117 and its original sequences), the
+                                    test-set labels and the homology components
+                                    of the test set (the resampling unit)
+    trizod_provenance_v<version>.zip
+                                    provenance/: MANIFEST.json (every file with
+                                    SHA-256, bytes and counts; commits,
+                                    snapshot and xref-source hashes, cuts,
+                                    calibration, leakage rule),
+                                    bmrb_files.sha256, class_balance.tsv,
+                                    crosswalk/ (earlier test sets against this
+                                    release), the test-set similarity audits,
+                                    known_issues_inputs/ and, with
+                                    --validation, VALIDATION.json/.md
+
+The views one predictor trains on (UdonPred's JSONL, the SETH/ODiNPred-style
+FASTA) are not part of the deposit: ``trizod dataset export-jsonl`` and
+``trizod dataset deploy`` make them.
 
 Two commits are recorded apart: the **scoring commit** scored the entries and
 ran the dataset chain into the package bundle (its ``pipeline_version``, or
@@ -72,7 +57,7 @@ and pressure units), the construct-caveat and ionic-driver tables
 assessed, never silently left out.
 
 The step is deterministic: the same inputs and output path give byte-identical
-files. Nothing is uploaded.
+files, archives included. Nothing is uploaded.
 
 Usage
 -----
@@ -94,6 +79,7 @@ import hashlib
 import json
 import re
 import shutil
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -102,7 +88,6 @@ from trizod.dataset import class_balance as cb
 from trizod.dataset import (
     construct_span,
     croissant,
-    deploy_fasta,
     export_jsonl,
     testset_crosswalk,
 )
@@ -124,9 +109,6 @@ COLUMNS_DOC = "columns.md"
 #: The human decisions of the final audit, rendered into the deposit's
 #: VALIDATION.md beside VALIDATION.json.
 VALIDATION_DECISIONS = "VALIDATION_decisions.md"
-#: Crosswalk sets named so are test-set pins of the code repository, never
-#: published: ``crosswalk/`` lists them, the README's table does not.
-UNPUBLISHED_SET_PREFIX = "pin_"
 #: Counts of the previous published version (``release_info.PREVIOUS_VERSION``,
 #: v0.4.0, Zenodo, 2026-11-19), for the CHANGELOG: rows, columns, scored
 #: records and training representatives per tier, test chains. From its
@@ -182,10 +164,14 @@ _READ = (
 STRICT_IONIC_CAP_M = ki.STRICT_IONIC_CAP_M
 #: What ``total_bytes`` of MANIFEST.json covers.
 TOTAL_BYTES_COVERS = (
-    "the files listed under files, i.e. every file of the deposit except "
-    "MANIFEST.json and SHA256SUMS, which describe the others; n_files counts "
-    "all of them"
+    "the files listed under files: every file of the deposit, archive members "
+    "under their path in the archive, except MANIFEST.json itself and the "
+    "files written after it (croissant.json, SHA256SUMS)"
 )
+#: Folders finalize packs into one archive each (Zenodo has no folders).
+ARCHIVES = {ri.TEST_DIR: ri.TEST_ARCHIVE, ri.PROVENANCE_DIR: ri.PROVENANCE_ARCHIVE}
+#: Fixed member timestamp, so the same files give a byte-identical archive.
+_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z0-9_]+)\s*\}\}")
 #: The maintainer note at the top of a template, dropped when rendering.
 _TEMPLATE_NOTE = re.compile(r"<!-- Template:.*?-->\n*", re.S)
@@ -381,6 +367,28 @@ def file_entry(path: Path) -> dict:
     return entry
 
 
+def pack(out: Path) -> dict[str, list[str]]:
+    """Zip every folder of :data:`ARCHIVES` into its archive in ``out`` and
+    remove the folder; returns ``{archive: members}``. The same files give a
+    byte-identical archive (members sorted, fixed timestamps and modes)."""
+    packed = {}
+    for folder, name in ARCHIVES.items():
+        src = out / folder
+        if not src.is_dir():
+            continue
+        members = sorted(p for p in src.rglob("*") if p.is_file())
+        with zipfile.ZipFile(out / name, "w") as zf:
+            for path in members:
+                info = zipfile.ZipInfo(path.relative_to(out).as_posix(), _ZIP_DATE)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = 0o644 << 16
+                zf.writestr(info, path.read_bytes(), compresslevel=9)
+        packed[name] = [p.relative_to(out).as_posix() for p in members]
+        shutil.rmtree(src)
+    return packed
+
+
 def write_checksums(out: Path, skip=("SHA256SUMS",)) -> Path:
     """``SHA256SUMS`` (``sha256sum -c`` format) over every file under ``out``."""
     lines = []
@@ -445,8 +453,8 @@ def scrub_json_paths(path: Path, anchors) -> bool:
     """Rewrite every string value of a JSON file that is an absolute path as a
     path relative to the first of ``anchors`` holding it (the deposit, the
     package bundle, the data root, the checkout), else its file name. Returns
-    whether the file changed. Used on files other modules write (the deploy
-    summary, the crosswalk, the UdonPred export summary)."""
+    whether the file changed. Used on files other modules write (the
+    crosswalk, VALIDATION.json)."""
     text = path.read_text()
     data = json.loads(text)
     clean = _scrub(data, anchors)
@@ -508,19 +516,6 @@ def _tier_table(bundle_manifest: dict, reps: dict) -> str:
     return "\n".join(lines)
 
 
-def _split_table(split_counts: dict) -> str:
-    order = (
-        "train",
-        "redundant",
-        "test_trizod",
-        "test_chezod117",
-        "excluded",
-    )
-    lines = ["| Split | Chains |", "|---|--:|"]
-    lines += [f"| `{s}` | {_fmt(split_counts.get(s, 0))} |" for s in order]
-    return "\n".join(lines)
-
-
 def _changelog_tier_table(bundle_manifest: dict, reps: dict) -> str:
     tiers = bundle_manifest.get("tiers", {})
     lines = [
@@ -535,58 +530,6 @@ def _changelog_tier_table(bundle_manifest: dict, reps: dict) -> str:
             f"| {t} | {_fmt(PREVIOUS['tier_records'][t])} "
             f"| {_fmt(now) if now is not None else '–'} "
             f"| {_fmt(PREVIOUS['train_reps'][t])} | {_fmt(reps[t])} |"
-        )
-    return "\n".join(lines)
-
-
-def _rule_table(flags: dict) -> str:
-    rows = [
-        (
-            "High pressure: `pressure_bar` ≥ 400 bar (`high_pressure`)",
-            "tolerant, moderate, strict",
-            flags["high_pressure"],
-        ),
-        (
-            "Membrane-mimetic sample, class rule (`membrane_mimetic_sample`)",
-            "moderate, strict",
-            flags["membrane_mimetic_sample"],
-        ),
-        (
-            f"Ionic strength above {STRICT_IONIC_CAP_M} M (`ionic_strength`)",
-            "strict",
-            flags["ionic_strength_above_strict_cap"],
-        ),
-        (
-            "Deposited 273 K read as not deposited (`temperature_placeholder`); "
-            "re-scored at the 298 K default",
-            "strict",
-            flags["temperature_placeholder"],
-        ),
-    ]
-    lines = ["| Rule (flag column) | Excluded from | Release chains flagged |"]
-    lines.append("|---|---|--:|")
-    lines += [f"| {a} | {b} | {_fmt(n)} |" for a, b, n in rows]
-    return "\n".join(lines)
-
-
-def _crosswalk_table(payload: dict) -> str:
-    """The README's overlap table: the published earlier test sets only
-    (``crosswalk/`` lists every set)."""
-    lines = [
-        "| Set | Sequences | Still test | Training, tolerant or stricter "
-        "| Training, unfiltered only | Redundant | Excluded or absent |",
-        "|---|--:|--:|--:|--:|--:|--:|",
-    ]
-    for rec in payload["overlap"]:
-        if rec["set"] == testset_crosswalk.FINAL_SET or rec["set"].startswith(
-            UNPUBLISHED_SET_PREFIX
-        ):
-            continue
-        lines.append(
-            f"| `{rec['set']}` | {_fmt(rec['n_sequences'])} | {_fmt(rec['test'])} "
-            f"| {_fmt(rec['in_tolerant_training'])} "
-            f"| {_fmt(rec['train_unfiltered'])} | {_fmt(rec['redundant'])} "
-            f"| {_fmt(rec['excluded'] + rec['absent'])} |"
         )
     return "\n".join(lines)
 
@@ -671,31 +614,6 @@ def _calibration_values(calibration: dict | None) -> dict[str, str]:
     }
 
 
-def straddling_entries(path: Path) -> list[str]:
-    """``entry_id`` values whose rows cross a row-group boundary of a Parquet
-    sorted by ``entry_id`` (from the row-group statistics)."""
-    import pyarrow.parquet as pq
-
-    md = pq.ParquetFile(path).metadata
-    names = [md.schema.column(i).name for i in range(md.num_columns)]
-    if "entry_id" not in names:
-        return []
-    col = names.index("entry_id")
-    bounds = []
-    for i in range(md.num_row_groups):
-        st = md.row_group(i).column(col).statistics
-        if st is None or not st.has_min_max:
-            return []
-        bounds.append((st.min, st.max))
-    return sorted(
-        {
-            bounds[i][1]
-            for i in range(len(bounds) - 1)
-            if bounds[i][1] == bounds[i + 1][0]
-        }
-    )
-
-
 def changes_and_issues(
     rows: list[dict],
     bundle: Path,
@@ -719,6 +637,7 @@ def changes_and_issues(
     rows_by_id = {r["id"]: r for r in rows}
     issues: list[tuple[str, str, str]] = list(extra_issues or [])
     assessed = {}
+    not_assessed = []
     cur = ki.load_build(bundle)
     values = {"chezod117_placeholders": ki.chezod_placeholder_text(rows)}
     issues += ki.temperature_placeholder_rows(rows)
@@ -733,6 +652,7 @@ def changes_and_issues(
         issues += cond_rows
         assessed["conditions"] = f"BmrbEntry pickles, {text['unread']} chains unread"
     else:
+        not_assessed.append("pH* and pD readings, temperature and pressure units")
         missing = "not assessed for this deposit (finalize ran without --pkl-dir)"
         values.update(
             ph_scale_summary=f"pH* and pD chains {missing}.",
@@ -775,6 +695,7 @@ def changes_and_issues(
         values["ionic_drivers"] = drivers["text"]
         assessed["ionic_drivers"] = Path(ionic_drivers).name
     else:
+        not_assessed.append("ionic strengths against the sample components")
         values["ionic_drivers"] = (
             "Ionic strengths are used as deposited, also where the sample's own "
             "components imply another value (per-chain list not assessed for "
@@ -794,6 +715,11 @@ def changes_and_issues(
     values["known_issue_counts"] = (
         ", ".join(f"`{k}` {_fmt(n)}" for k, n in by_issue.items()) or "none"
     )
+    values["not_assessed"] = (
+        f"Not assessed for this deposit: {'; '.join(not_assessed)}."
+        if not_assessed
+        else ""
+    )
     summary = {"file": "known_issues.tsv", "by_issue": by_issue, "inputs": assessed}
     return values, issues, summary
 
@@ -806,17 +732,20 @@ def read_construct_review(rows: list[dict], path: Path | None = None) -> dict:
     return {"path": path, **rsim.shared_construct_issues(sc.read_review(path), rows)}
 
 
-def residual_outputs(rows: list[dict], test_out: Path, constructs: dict) -> dict:
+def residual_outputs(
+    rows: list[dict], test_out: Path, prov_out: Path, constructs: dict
+) -> dict:
     """What remains below the leakage rule (:mod:`residual_similarity`):
-    writes ``TriZOD_test_set_components.tsv``,
-    ``test_training_shared_accessions.tsv`` and ``shared_construct_review.tsv``
-    (``constructs``: :func:`read_construct_review`) into ``test_out``; returns
+    writes ``TriZOD_test_set_components.tsv`` (the resampling unit) into
+    ``test_out``, and ``test_training_shared_accessions.tsv``,
+    ``test_residual_similarity.tsv`` and ``shared_construct_review.tsv``
+    (``constructs``: :func:`read_construct_review`) into ``prov_out``; returns
     the doc values, the known-issue rows and the MANIFEST block."""
     n_test = sum(1 for r in rows if r["split"] == "test_trizod")
     comp = rsim.test_components(rows)
     rsim.write_components(comp, test_out / "TriZOD_test_set_components.tsv")
     acc = rsim.shared_accessions(rows)
-    rsim.write_shared_accessions(acc, test_out / "test_training_shared_accessions.tsv")
+    rsim.write_shared_accessions(acc, prov_out / "test_training_shared_accessions.tsv")
     acc_summary = rsim.shared_accession_summary(acc)
     _check(
         acc_summary["pairs_meeting_rule"] == 0,
@@ -826,11 +755,12 @@ def residual_outputs(rows: list[dict], test_out: Path, constructs: dict) -> dict
     remote = rsim.remote_homologs(rows)
     closest = rsim.closest_training_chains(rows, remote=set(remote["best"]))
     rsim.write_similarity_table(
-        closest["table"], test_out / Path(rsim.SIMILARITY_TABLE).name
+        closest["table"], prov_out / Path(rsim.SIMILARITY_TABLE).name
     )
-    _copy(constructs["path"], test_out / "shared_construct_review.tsv")
+    _copy(constructs["path"], prov_out / "shared_construct_review.tsv")
     values = {
         "n_test_components": _fmt(comp["n"]),
+        "n_remote_homolog_test": _fmt(len(remote["best"])),
         "test_components": rsim.components_text(comp, n_test),
         "shared_accessions": rsim.shared_accession_text(acc_summary),
         "remote_homologs": rsim.remote_homolog_text(remote),
@@ -887,7 +817,7 @@ def residual_outputs(rows: list[dict], test_out: Path, constructs: dict) -> dict
             "closest_hit_meets": closest["summary"]["closest_hit_meets"],
         },
         "shared_constructs": {
-            "file": "test/shared_construct_review.tsv",
+            "file": "provenance/shared_construct_review.tsv",
             "criterion": (
                 f"a test chain that, after tag stripping, shares an identical run "
                 f"of >= {sc.RUN_MIN} residues with a training chain over >= "
@@ -938,18 +868,14 @@ def doc_values(
     calibration: dict | None,
     shifts: dict,
     snapshot: dict | None,
-    crosswalk: dict,
     *,
     scoring: dict | None = None,
-    straddling: list[str] | None = None,
-    validation: bool = False,
     extra: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Every ``{{placeholder}}`` value of the docs templates, from this build."""
     test_set = _meta_json(meta, "test_set") or {}
     commit = _meta_json(meta, "code_commit") or {}
     scoring = scoring or {}
-    straddling = straddling or []
     leakage = bundle_manifest.get("leakage", {})
     rule = leakage.get("rule")
     split = summary["split_counts"]
@@ -965,6 +891,8 @@ def doc_values(
         "code_license": ri.CODE_LICENSE,
         "bmrb_acknowledgement": ri.BMRB_ACKNOWLEDGEMENT,
         "test_set_name": ri.TEST_SET_NAME,
+        "test_archive": ri.TEST_ARCHIVE,
+        "provenance_archive": ri.PROVENANCE_ARCHIVE,
         "test_set_label": test_set.get(
             "label", ri.testset_label(split.get("test_trizod", 0))
         ),
@@ -984,19 +912,12 @@ def doc_values(
         "n_test_previous": _fmt(PREVIOUS["test_trizod"]),
         "n_shifts": _fmt(shifts["n_rows"]),
         "n_shift_chains": _fmt(shifts["n_chains"]),
-        "n_train_tolerant": _fmt(summary["train_reps"]["tolerant"]),
         "tier_table": _tier_table(bundle_manifest, summary["train_reps"]),
         "changelog_tier_table": _changelog_tier_table(
             bundle_manifest, summary["train_reps"]
         ),
-        "split_table": _split_table(split),
-        "rule_table": _rule_table(summary["rule_flags"]),
-        "n_temperature_placeholder": _fmt(
-            summary["rule_flags"]["temperature_placeholder"]
-        ),
         "class_balance_table": cb.markdown(class_table),
         "class_balance_notes": cb.notes(),
-        "crosswalk_table": _crosswalk_table(crosswalk),
         "scored_residues": _fmt(summary["scored_residues"]),
         "share_k_lt_10": (
             f"{100 * summary['share_k_lt_10']:.1f} %"
@@ -1013,19 +934,6 @@ def doc_values(
         "scoring_commit": (scoring.get("commit") or "not recorded")
         + ("-dirty" if scoring.get("dirty") else ""),
         "scoring_pipeline_version": scoring.get("pipeline_version") or "not recorded",
-        "row_group_note": (
-            f"one row group, or two for the {_fmt(len(straddling))} entries whose "
-            f"rows cross a group boundary ({', '.join(straddling)})"
-            if straddling
-            else "one row group"
-        ),
-        "validation_row": (
-            "| `VALIDATION.json`, `VALIDATION.md` | Results of the release audit "
-            "this deposit passed, check by check, and the human decisions it "
-            "records |"
-            if validation
-            else ""
-        ),
         "snapshot_name": snap.get("name", "not recorded"),
         "snapshot_n_entries": (
             _fmt(snap["n_entries"]) if "n_entries" in snap else "not recorded"
@@ -1342,8 +1250,10 @@ def assemble(
     _copy(shifts, out / "trizod_shifts.parquet")
     shifts_entry = file_entry(out / "trizod_shifts.parquet")
 
-    # 2. test-set files
-    test_out = out / "test"
+    # 2. test-set files (packed into TEST_ARCHIVE) and the build record
+    # (PROVENANCE_ARCHIVE)
+    test_out = out / ri.TEST_DIR
+    prov_out = out / ri.PROVENANCE_DIR
     for src in sorted((bundle / "test").glob("*.fasta")):
         _copy(src, test_out / src.name)
     labels = bundle / "test" / "TriZOD_test_set_labels.tsv"
@@ -1352,39 +1262,18 @@ def assemble(
     # the pin's provenance (trizod/dataset/pinned/) records how the pin was
     # drawn and trimmed across development builds: it stays in the code
     # repository, the deposit describes the test set as released
-    residual = residual_outputs(rows, test_out, constructs)
+    residual = residual_outputs(rows, test_out, prov_out, constructs)
 
-    # 3. views, regenerated from this build
-    deploy_fasta.main(
-        [
-            "--root",
-            str(root),
-            "--scored-dir",
-            str(bundle / "scores"),
-            "--reps-dir",
-            str(bundle / "train"),
-            "--test-fasta",
-            str(bundle / "test" / "TriZOD_test_set.fasta"),
-            "--out",
-            str(out / "disorder_trizod.fasta"),
-        ]
-    )
-    deploy = json.loads((out / "disorder_trizod.summary.json").read_text())
-    _check(
-        deploy["n_train"] == summary["train_reps"]["tolerant"]
-        and deploy["n_test"] == summary["split_counts"].get("test_trizod", 0),
-        "the deploy FASTA disagrees with the Parquet's tolerant training set "
-        "or test set",
-    )
-    export_jsonl.export(out / "trizod_dataset.parquet", out / "udonpred")
-    crosswalk = testset_crosswalk.run_on_parquet(
+    # 3. the test-set crosswalk (the views one predictor trains on are made from
+    # the Parquet by `trizod dataset export-jsonl` / `deploy`, not shipped)
+    testset_crosswalk.run_on_parquet(
         sets,
         out / "trizod_dataset.parquet",
-        out / "crosswalk",
+        prov_out / "crosswalk",
         release_path="trizod_dataset.parquet",
     )
-    # deploy_fasta, export_jsonl and testset_crosswalk record the paths they
-    # read and wrote; no path of this machine may ship (G35)
+    # testset_crosswalk records the paths it read and wrote; no path of this
+    # machine may ship (G35)
     anchors = [
         out,
         (bundle, "<package bundle>/"),
@@ -1392,26 +1281,22 @@ def assemble(
         repo_paths.data_root(),
         root,
     ]
-    for rel in (
-        "disorder_trizod.summary.json",
-        "udonpred/export_summary.json",
-        "crosswalk/test_set_crosswalk.json",
-    ):
+    for rel in (f"{ri.PROVENANCE_DIR}/crosswalk/test_set_crosswalk.json",):
         if (out / rel).is_file():
             scrub_json_paths(out / rel, anchors)
 
     # 4. provenance tables
-    files_table = snapshot_files_table(entry_files, out / "bmrb_files.sha256")
+    files_table = snapshot_files_table(entry_files, prov_out / "bmrb_files.sha256")
     class_table = cb.compute(rows, calibration)
-    cb.write_tsv(class_table, out / "class_balance.tsv")
+    cb.write_tsv(class_table, prov_out / "class_balance.tsv")
     validation_entry = None
     if validation is not None:
-        _copy(Path(validation), out / "VALIDATION.json")
+        _copy(Path(validation), prov_out / "VALIDATION.json")
         validation_entry = {
-            "file": "VALIDATION.json",
+            "file": f"{ri.PROVENANCE_DIR}/VALIDATION.json",
             "source_sha256": ri.sha256_file(validation),
-            "paths_rewritten": scrub_json_paths(out / "VALIDATION.json", anchors),
-            "decisions": "VALIDATION.md",
+            "paths_rewritten": scrub_json_paths(prov_out / "VALIDATION.json", anchors),
+            "decisions": f"{ri.PROVENANCE_DIR}/VALIDATION.md",
         }
     changes, issue_rows, issues_summary = changes_and_issues(
         rows,
@@ -1435,6 +1320,13 @@ def assemble(
     )
     issues_summary["inputs_shipped"] = shipped_inputs
     changes.update(residual["values"])
+    changes["provenance_contents"] = ", ".join(
+        ["`MANIFEST.json` (every file, commit and input hash)", "BMRB file hashes",
+         "class balance", "earlier test sets against this release (`crosswalk/`)",
+         "test-set similarity audits"]
+        + (["the known-issue input tables"] if shipped_inputs else [])
+        + (["the release audit (`VALIDATION.json`, `VALIDATION.md`)"] if validation is not None else [])
+    )  # fmt: skip
     changes["known_issues_inputs_row"] = (
         f"| `{ki.INPUTS_DIR}/` | The per-chain tables that `known_issues.tsv` "
         "cites ("
@@ -1453,10 +1345,7 @@ def assemble(
         calibration,
         shifts_entry,
         snapshot,
-        crosswalk,
         scoring=scoring,
-        straddling=straddling_entries(out / "trizod_dataset.parquet"),
-        validation=validation is not None,
         extra=changes,
     )
     for template, name in TEMPLATES.items():
@@ -1464,7 +1353,7 @@ def assemble(
         (out / name).write_text(render_template(text, values, template))
     if validation is not None:
         text = (docs / VALIDATION_DECISIONS).read_text()
-        (out / "VALIDATION.md").write_text(
+        (prov_out / "VALIDATION.md").write_text(
             render_template(text, values, VALIDATION_DECISIONS)
         )
     columns = (docs / COLUMNS_DOC).read_text()
@@ -1472,16 +1361,9 @@ def assemble(
     _check(not missing, f"{COLUMNS_DOC} does not document {missing}")
     (out / COLUMNS_DOC).write_text(columns)
     (out / "LICENSE.md").write_text(license_text())
-    _copy(root / "CITATION.cff", out / "CITATION.cff")
-    _copy(root / ".zenodo.json", out / "zenodo.json")
 
-    # 6. Croissant (G41): every file written so far, the Parquet's columns,
-    # the splits and the datasheet's RAI answers
-    croissant_path = croissant.write(out, version=version, doi=doi)
-    problems = croissant.check(croissant_path)
-    _check(not problems, f"croissant.json does not match the deposit: {problems[:5]}")
-
-    # 7. MANIFEST + checksums
+    # 6. MANIFEST (in the provenance archive): every file of the deposit with
+    # its archive path, before packing
     files = {
         p.relative_to(out).as_posix(): file_entry(p)
         for p in sorted(out.rglob("*"))
@@ -1540,7 +1422,7 @@ def assemble(
         "calibration": calibration,
         "bmrb_snapshot": {
             **(snapshot or {}),
-            "files_table": "bmrb_files.sha256",
+            "files_table": f"{ri.PROVENANCE_DIR}/bmrb_files.sha256",
             **files_table,
         },
         "xref_sources": _meta_json(meta, "xref_sources"),
@@ -1566,14 +1448,14 @@ def assemble(
             "distribution_excludes": list(croissant.SELF_DESCRIBING),
             "record_sets": ["splits", "chains"],
         },
-        "n_files": len(files) + 2,  # + MANIFEST.json, SHA256SUMS
+        "archives": {name: f"{folder}/" for folder, name in ARCHIVES.items()},
+        "n_files": len(files),
         "total_bytes": sum(f["bytes"] for f in files.values()),
         "total_bytes_covers": TOTAL_BYTES_COVERS,
         "files": files,
     }
     manifest = _scrub(manifest, anchors)
-    _json(out / "MANIFEST.json", manifest)
-    write_checksums(out)
+    _json(prov_out / "MANIFEST.json", manifest)
     stray = machine_paths(
         out,
         [
@@ -1592,6 +1474,15 @@ def assemble(
         f"absolute paths of this machine in the deposit: {stray[:10]} -- rebuild "
         "the Parquet with this checkout, or make the writer record a relative path",
     )
+
+    # 7. the archives, then Croissant (G41: the uploaded files, the Parquet's
+    # columns, the splits, the datasheet's RAI answers) and the checksums of
+    # every uploaded file
+    pack(out)
+    croissant_path = croissant.write(out, version=version, doi=doi, root=root)
+    problems = croissant.check(croissant_path)
+    _check(not problems, f"croissant.json does not match the deposit: {problems[:5]}")
+    write_checksums(out)
     return manifest
 
 

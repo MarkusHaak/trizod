@@ -25,9 +25,9 @@ stays out of strict. Decision of 17 November 2026.
 
 **No per-row overlap column.** Earlier TriZOD test sets are not comparable
 with this one, and a per-row column would have to be redefined at every
-release. The deposit ships `crosswalk/` instead: every earlier test set, and
-where each of its sequences is in this release (exact match, a lower bound),
-with the clean-subset rule in the README. The overlap with
+release. The deposit ships `provenance/crosswalk/` instead: every earlier test
+set, and where each of its sequences is in this release (exact match, a lower
+bound). The overlap with
 UdonPred's published training data (figshare 10.6084/m9.figshare.31444642) is
 computed after the freeze, once the download is approved.
 
@@ -105,7 +105,7 @@ each rebuild, not carried over. Audit record only, no defect.
 ## G37: maintainer sign-off
 
 **Pending.** After the hand-over the UdonPred maintainer runs
-`python run.py train` with ProstT5 embeddings on the shipped `udonpred/`
-`trizod_tolerant/` view and confirms the `{id, x_0, y}` / 999 schema in
+`python run.py train` with ProstT5 embeddings on the `trizod_tolerant/` view
+that `trizod dataset export-jsonl` makes from the Parquet and confirms the `{id, x_0, y}` / 999 schema in
 writing. Record the sign-off (name, date, the deposit's MANIFEST SHA-256) here
 and re-run finalize; publication waits for it.

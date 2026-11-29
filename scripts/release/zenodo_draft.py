@@ -10,16 +10,20 @@ Personal access tokens with the scopes deposit:write and deposit:actions, then s
 
 (the command prompts for the token, so it never lands in the shell history).
 
+The files are the output folder of ``trizod dataset finalize``, uploaded as they
+are; the record metadata comes from the repository's ``.zenodo.json``
+(``--metadata`` to use another file).
+
 Usage:
-    # new version of the latest published record, metadata from zenodo.json, upload all files
+    # new version of the latest published record: metadata, then all files
     uv run --with requests python scripts/release/zenodo_draft.py new-version \\
-        --record 21381698 --files data/release/zenodo-upload-v0.4.0 --dry-run
-    # fill an existing draft: metadata from zenodo.json, then all files (or --metadata-only)
+        --record 21381698 --files data/release/trizod-dataset-v0.4.1 --dry-run
+    # fill an existing draft: metadata, then replace all its files (or --metadata-only)
     uv run --with requests python scripts/release/zenodo_draft.py fill \\
-        --draft <deposition id> --files data/release/zenodo-upload-v0.4.0 [--metadata-only]
-    # replace some files in an existing draft (e.g. after patching the reserved DOI)
+        --draft <deposition id> --files data/release/trizod-dataset-v0.4.1 [--metadata-only]
+    # replace some files in an existing draft
     uv run --with requests python scripts/release/zenodo_draft.py replace-files \\
-        --draft <deposition id> data/release/zenodo-upload-v0.4.0/CITATION.cff ...
+        --draft <deposition id> data/release/trizod-dataset-v0.4.1/README.md ...
     # show a draft's state (metadata summary, files, reserved DOI)
     uv run --with requests python scripts/release/zenodo_draft.py show --draft <deposition id>
 """
@@ -121,8 +125,12 @@ def _md5(path: Path) -> str:
     return h.hexdigest()
 
 
-def load_metadata(files_dir: Path, tag_url: str | None) -> dict:
-    z = json.loads((files_dir / "zenodo.json").read_text())
+#: The record metadata: the repository's GitHub-Zenodo file.
+METADATA = Path(__file__).resolve().parents[2] / ".zenodo.json"
+
+
+def load_metadata(meta_path: Path, tag_url: str | None) -> dict:
+    z = json.loads(Path(meta_path).read_text())
     md = {k: z[k] for k in METADATA_KEYS if k in z}
     md["publication_date"] = datetime.date.today().isoformat()
     md["prereserve_doi"] = True
@@ -176,9 +184,11 @@ def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
             )
 
 
-def new_version(s, record: int, files_dir: Path, tag_url: str | None, dry: bool):
+def new_version(
+    s, record: int, files_dir: Path, tag_url: str | None, dry: bool, meta: Path
+):
     paths = sorted(p for p in files_dir.iterdir() if p.is_file())
-    md = load_metadata(files_dir, tag_url)
+    md = load_metadata(meta, tag_url)
     print(f"new version of record {record}: {len(paths)} files from {files_dir}")
     print(
         f"  metadata: {md['title']!r}, version {md.get('version')}, "
@@ -191,12 +201,19 @@ def new_version(s, record: int, files_dir: Path, tag_url: str | None, dry: bool)
     # The records API creates the version (the legacy newversion action answers 403
     # for a token without deposit:actions); the legacy deposit API fills it.
     r = _call(lambda: s.post(f"{API}/records/{record}/versions"), "new version")
-    fill(s, int(r["id"]), files_dir, tag_url, upload_files=True)
+    fill(s, int(r["id"]), files_dir, tag_url, upload_files=True, meta=meta)
 
 
-def fill(s, draft_id: int, files_dir: Path, tag_url: str | None, upload_files: bool):
-    """Set the draft's metadata from zenodo.json; with upload_files, replace all its files."""
-    md = load_metadata(files_dir, tag_url)
+def fill(
+    s,
+    draft_id: int,
+    files_dir: Path,
+    tag_url: str | None,
+    upload_files: bool,
+    meta: Path = METADATA,
+):
+    """Set the draft's metadata from ``meta``; with upload_files, replace all its files."""
+    md = load_metadata(meta, tag_url)
     draft = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
     if draft.get("submitted"):
         sys.exit("that deposition is published; files can only change in a new version")
@@ -259,6 +276,7 @@ def main(argv=None):
     a.add_argument("--files", type=Path, required=True)
     a.add_argument("--tag-url", default=None)
     a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--metadata", type=Path, default=METADATA)
     b = sub.add_parser("replace-files")
     b.add_argument("--draft", type=int, required=True)
     b.add_argument("paths", type=Path, nargs="+")
@@ -270,15 +288,27 @@ def main(argv=None):
     f.add_argument("--files", type=Path, required=True)
     f.add_argument("--tag-url", default=None)
     f.add_argument("--metadata-only", action="store_true")
+    f.add_argument("--metadata", type=Path, default=METADATA)
     args = ap.parse_args(argv)
     if args.cmd == "new-version" and args.dry_run:
-        new_version(None, args.record, args.files, args.tag_url, dry=True)
+        new_version(
+            None, args.record, args.files, args.tag_url, dry=True, meta=args.metadata
+        )
         return
     s = _session()
     if args.cmd == "new-version":
-        new_version(s, args.record, args.files, args.tag_url, dry=False)
+        new_version(
+            s, args.record, args.files, args.tag_url, dry=False, meta=args.metadata
+        )
     elif args.cmd == "fill":
-        fill(s, args.draft, args.files, args.tag_url, not args.metadata_only)
+        fill(
+            s,
+            args.draft,
+            args.files,
+            args.tag_url,
+            not args.metadata_only,
+            meta=args.metadata,
+        )
     elif args.cmd == "replace-files":
         replace_files(s, args.draft, args.paths, args.dry_run)
     else:

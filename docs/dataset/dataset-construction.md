@@ -394,31 +394,33 @@ column dictionary, generated from the column contract.
 
 ## 6a. Assemble the deposit
 
-`trizod dataset finalize` collects the hand-over into one folder: the Parquet
-and the shift table; the deploy FASTA, regenerated from the bundle; the UdonPred
-v2 JSONL view and the test-set crosswalk, generated from the Parquet; the test
-FASTAs (including the 117 original CheZOD117 sequences)
-with the labels table; `class_balance.tsv`;
-`known_issues.tsv` (one row per chain and issue: `chain_id`, `issue`,
-`evidence`); `bmrb_files.sha256` (the SHA-256 of every snapshot entry file);
-`VALIDATION.json` of the final audit when given (`--validation`), with
-`VALIDATION.md`, rendered from `docs/dataset/VALIDATION_decisions.md`: the
-human decisions the release checklist asks for; the test set's homology
-components (`test/TriZOD_test_set_components.tsv`, the resampling unit), the
-test × training pairs sharing a UniProt accession
-(`test/test_training_shared_accessions.tsv`), the shared-construct review
-(`test/shared_construct_review.tsv`) and each test chain's closest tolerant
-training representative at any identity (`test/test_residual_similarity.tsv`),
-all computed from the Parquet (`trizod.dataset.residual_similarity`); the
-per-chain tables finalize was given (`known_issues_inputs/`); the README,
-datasheet and CHANGELOG rendered from the templates in `docs/dataset/` with the
-build's own counts; `columns.md`, `LICENSE.md`, `CITATION.cff` and
-`zenodo.json`; and one `MANIFEST.json` over every file (SHA-256, size, row and
-chain counts, version and version DOI, licence, the scoring commit apart from
-the build and finalize commits, snapshot and cross-reference-source hashes,
-cuts, calibration and threshold-framework commit, leakage rule, known-issue
-counts; `total_bytes` covers every file but `MANIFEST.json` and `SHA256SUMS`)
-plus `SHA256SUMS`.
+`trizod dataset finalize` writes exactly the files to upload. Zenodo has no
+folders, so the tables and documents are flat and the rest is packed into two
+deterministic archives:
+
+| Uploaded file | Content |
+|---|---|
+| `trizod_dataset.parquet`, `trizod_shifts.parquet` | the two tables |
+| `README.md`, `datasheet.md`, `CHANGELOG.md` | rendered from the templates in `docs/dataset/` with the build's own counts |
+| `columns.md` | the column dictionary |
+| `known_issues.tsv` | one row per chain and issue: `chain_id`, `issue`, `evidence` |
+| `LICENSE.md`, `croissant.json`, `SHA256SUMS` | licence; Croissant 1.0 + RAI (the uploaded files, the columns, the splits); checksums of every uploaded file |
+| `trizod_test_v<n>.zip` | `test/`: the test FASTAs (with the 117 original CheZOD117 sequences), the labels table and the test set's homology components (`TriZOD_test_set_components.tsv`, the resampling unit) |
+| `trizod_provenance_v<version>.zip` | `provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `crosswalk/`, the audits below the leakage rule, `known_issues_inputs/` and, with `--validation`, `VALIDATION.json` and `VALIDATION.md` |
+
+The audits below the leakage rule, computed from the Parquet
+(`trizod.dataset.residual_similarity`), are the test × training pairs sharing a
+UniProt accession (`test_training_shared_accessions.tsv`), the shared-construct
+review (`shared_construct_review.tsv`) and each test chain's closest tolerant
+training representative at any identity (`test_residual_similarity.tsv`).
+`MANIFEST.json` lists every file under its path in the archive (SHA-256, size,
+row and chain counts) with the version and version DOI, licence, the scoring
+commit apart from the build and finalize commits, snapshot and
+cross-reference-source hashes, cuts, calibration and threshold-framework
+commit, leakage rule and known-issue counts. The views one predictor trains on
+are not part of the deposit: `trizod dataset export-jsonl` writes UdonPred's
+JSONL from the Parquet, and `trizod dataset deploy` the SETH/ODiNPred-style
+FASTA from the bundle.
 
 The deposit describes the release as it is: the CHANGELOG compares it with
 the previous published version only, and `known_issues.tsv` lists properties
@@ -444,10 +446,10 @@ assessed".
 Finalize refuses a Parquet without calibration, test FASTAs that disagree with
 the Parquet, a Parquet whose scoring commit differs from the bundle's, a
 snapshot whose file count differs from the one the Parquet names, and any
-shipped file that still names an absolute path of the build machine (the deploy
-summary, crosswalk and UdonPred export summary record deposit-, bundle- or
-repo-relative paths after finalize rewrites them). The same inputs give
-byte-identical files in any output folder.
+shipped file that still names an absolute path of the build machine (the
+crosswalk records deposit-, bundle- or repo-relative paths after finalize
+rewrites them). The same inputs give byte-identical files, archives included,
+in any output folder.
 
 ## 7. How training is separated from the test sets
 

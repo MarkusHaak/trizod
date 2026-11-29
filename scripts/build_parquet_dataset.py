@@ -122,7 +122,12 @@ from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
 from trizod.dataset.designed import DESIGN_SEMANTICS, DesignedEntity, load_designed
-from trizod.dataset.mmseqs import describe_rule
+from trizod.dataset.mmseqs import (
+    LEAKAGE_MIN_BITS,
+    LEAKAGE_MIN_SEQ_ID,
+    LEAKAGE_MIN_TEST_COV,
+    describe_rule,
+)
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
 from trizod.dataset.tiers import (
     LABEL_SOURCE_RULE,
@@ -717,19 +722,23 @@ SCORES_JSON_NOT_CARRIED = frozenset(BACKBONE + BB_EXTRA_ATOM_IDS)
 # column dictionary
 # --------------------------------------------------------------------------- #
 
-NEVER_NULL = "never null"
-_PER_RESIDUE = "list never null, as long as `sequence`"
-_POOL_NULL = "null when the chain is in no tier's redundancy-reduction pool"
-_COMP_NULL = "null when the entry has no composition record"
-_ATOM_NAMES = {
-    "C": "carbonyl C",
-    "CA": "Cα",
-    "CB": "Cβ",
-    "H": "amide H",
-    "HA": "Hα",
-    "HB": "Hβ",
-    "N": "amide N",
-}
+NEVER_NULL = "never"
+_POOL_NULL = "in no pool"
+_COMP_NULL = "unclassified"
+_NOT_READ = "entry not read; empty: none"
+_NO_FIELD = "record lacks it"
+_NOT_DEPOSITED = "not deposited nor imputed"
+#: Backbone atoms as the dictionary's header names them.
+_ATOM_NAMES = {"C": "C carbonyl"}
+
+
+def _leakage_short() -> str:
+    """The leakage criterion in short (``describe_rule`` has every option)."""
+    return (
+        f"≥ {LEAKAGE_MIN_SEQ_ID * 100:g} % identity over "
+        f"≥ {LEAKAGE_MIN_TEST_COV * 100:g} % of either chain, "
+        f"≥ {LEAKAGE_MIN_BITS:g} bits"
+    )
 
 
 @dataclass(frozen=True)
@@ -750,55 +759,30 @@ def _doc(
 
 
 def _offset_docs() -> dict[str, ColumnDoc]:
+    """The 21 offset columns; their shared rules (units, 0.0, the
+    ``--max-offset`` null) are stated once in the dictionary's header."""
     docs = {}
     for a in BACKBONE:
-        atom = f"{_ATOM_NAMES[a]} ({a})"
-        no_shift = (
-            f"0.0 where no offset was applied, including every chain without a "
-            f"{a} shift (nothing to correct, not a measured zero)"
-        )
-        rejected = (
-            f"null where the row's record (`label_tier_source` tolerant) rejected "
-            f"atom type {a} by `--max-offset` and masked it out of the score; "
-            f"`lacs_off_{a}_ppm` is still set there"
-        )
+        w = f"{REFINED_WEIGHTS[a]:g}"
         docs[off_sigma_col(a)] = _doc(
-            f"POTENCI/AIC residual referencing offset of the {atom} shifts, in "
-            f"multiples of the per-atom POTENCI RMSD REFINED_WEIGHTS[{a}] = "
-            f"{REFINED_WEIGHTS[a]:g} ppm -- NOT ppm. `--max-offset` is compared "
-            f"against it. {no_shift}",
-            rejected,
+            f"Offset in σ = {w} ppm", "rejected by `--max-offset`"
         )
-        docs[lacs_off_ppm_col(a)] = _doc(
-            f"LACS referencing offset of the {atom} shifts, in ppm. 0.0 where "
-            "LACS applied none: too few observations, an atom it does not "
-            f"correct, or no {a} shift in the chain",
-            "never null for a scored chain (null only if the build's scores.json "
-            "record lacks the field)",
-        )
+        docs[lacs_off_ppm_col(a)] = _doc("LACS offset", _NO_FIELD)
         docs[total_off_ppm_col(a)] = _doc(
-            f"Total referencing offset of the {atom} shifts in ppm: "
-            f"`lacs_off_{a}_ppm + off_{a}_sigma × {REFINED_WEIGHTS[a]:g}`. "
-            "Subtract it from a deposited shift to get the shift TriZOD scored "
-            f"(never add the other two columns: different units). {no_shift}",
-            f"null exactly where `off_{a}_sigma` is: {rejected}",
+            f"`lacs_off_{a}_ppm + off_{a}_sigma × {w}`", f"as `off_{a}_sigma`"
         )
     return docs
 
 
 def _overlap_docs() -> dict[str, ColumnDoc]:
     what = {
-        "chezod117": "CheZOD117 (the released chains plus the 117 original "
-        "sequences SETH published)",
+        "chezod117": "CheZOD117 (released chains + SETH's 117 originals)",
         "chezod1325": "CheZOD1325 (allseqs1325, ODiNPred's training set)",
-        "chezod1174": "CheZOD1174 (the SETH and ADOPT training set)",
+        "chezod1174": "CheZOD1174 (SETH and ADOPT training set)",
     }
     return {
         co.overlap_column(name): _doc(
-            f"The chain meets the leakage criterion ({describe_rule('either')}) "
-            f"against at least one sequence of {what[name]}. Benchmark a "
-            "predictor trained on that set on the test chains where it is false",
-            "null when the overlap was not computed",
+            f"Leakage criterion met against {what[name]}", "not computed"
         )
         for name in co.CHEZOD_SETS
     }
@@ -807,284 +791,199 @@ def _overlap_docs() -> dict[str, ColumnDoc]:
 #: Meaning and null/NaN rule of every column in ``COLUMNS``, keyed by name.
 #: ``tests/test_column_dictionary.py`` fails when a column lacks an entry, and
 #: when ``docs/dataset/columns.md`` differs from :func:`column_dictionary_markdown`.
+#: Rules shared by many columns are stated once in that function's header.
 COLUMN_DOCS: dict[str, ColumnDoc] = {
     "id": _doc(
-        "Chain ID `entryID_stID_entityAssemID_entityID`: BMRB entry, assigned "
-        "chemical-shift list, entity assembly and entity. Unique per row; the "
-        "join key of every view and of `trizod_shifts.parquet`"
+        "Chain ID `entryID_stID_entityAssemID_entityID`, unique; joins "
+        "`trizod_shifts.parquet`"
     ),
-    "entry_id": _doc("BMRB entry ID, a string (the sort key: '10001' < '979')"),
-    "entity_id": _doc("BMRB `_Entity.ID` of the chain"),
-    "entity_assem_id": _doc("BMRB `_Entity_assembly.ID` of the chain"),
-    "st_id": _doc("BMRB `_Assigned_chem_shift_list.ID` the labels are scored from"),
-    "entity_name": _doc("`_Entity.Name`", "null when the entry names no entity"),
+    "entry_id": _doc("BMRB entry ID, a string (sort key: '10001' < '979')"),
+    "entity_id": _doc("BMRB `_Entity.ID`"),
+    "entity_assem_id": _doc("BMRB `_Entity_assembly.ID`"),
+    "st_id": _doc("BMRB `_Assigned_chem_shift_list.ID` the labels come from"),
+    "entity_name": _doc("`_Entity.Name`", "not named"),
     "sequence": _doc(
-        "One-letter sequence as scored: the 20 standard residues plus X, U and "
-        "Z (metadata `sequence_alphabet`). Every per-residue list is aligned "
-        "1:1 to it"
+        "Sequence as scored: 20 standard residues + X, U, Z (metadata "
+        "`sequence_alphabet`)"
     ),
     "length": _doc("Length of `sequence`"),
     "gscores": _doc(
-        "Per-residue TriZOD G-score, 0–1, higher = more disordered: THE label. "
-        "Cuts (metadata `cuts`): ordered G < 0.15, disordered G ≥ 0.35, "
-        "confidently disordered G ≥ 0.70",
-        f"{_PER_RESIDUE}; element NaN exactly where `mask` is false",
+        "G-score, 0–1, higher = more disordered: the label. Ordered "
+        f"G < {ri.ORDERED_CUT:.2f}, disordered ≥ {ri.DISORDER_CUT:.2f}, "
+        f"confidently disordered ≥ {ri.CONFIDENT_DISORDER_CUT:.2f} (metadata "
+        "`cuts`)",
+        "NaN where not `mask`",
         nullable=False,
     ),
     "zscores": _doc(
-        "Per-residue CheZOD Z-score (unbounded; grows with the shift count k)",
-        f"{_PER_RESIDUE}; element NaN exactly where `mask` is false",
+        "CheZOD Z-score; unbounded, grows with k",
+        "NaN where not `mask`",
         nullable=False,
     ),
     "k": _doc(
-        "Per-residue number of backbone chemical shifts behind the residue's "
-        "score (its own and its neighbours'); 0 = none. k > 0 does not imply a "
-        "score. k ≥ 10 is a conventional reliability cut (metadata `cuts`)",
-        f"{_PER_RESIDUE}; elements never null (0 where no shift)",
-        nullable=False,
+        "Backbone shifts behind the score (own + neighbours'); "
+        f"k ≥ {ri.K_MIN_RELIABLE}: conventional reliability cut"
     ),
-    "mask": _doc(
-        "Per-residue: true iff the residue is scored, i.e. its G (and Z) is "
-        "finite. Where false, G and Z are NaN here and 999 in the UdonPred "
-        "view and the deploy FASTA. Mask on this column, not on k",
-        f"{_PER_RESIDUE}; elements never null",
-        nullable=False,
-    ),
-    "n_scored": _doc("Number of scored residues, `sum(mask)`"),
-    "split": _doc(
-        "train / redundant / test_trizod / test_chezod117 / excluded "
-        "(metadata `split_values`)"
-    ),
+    "mask": _doc("Scored: G (and Z) finite. Mask on this, not on k"),
+    "n_scored": _doc("`sum(mask)`"),
+    "split": _doc("train / redundant / test_trizod / test_chezod117 / excluded"),
     "train_tier": _doc(
-        "Strictest tier at which the chain is a training representative. The "
-        "training set of tier T is `split == 'train'` and `train_tier` at T or "
-        "stricter (tiers nest: unfiltered ⊃ tolerant ⊃ moderate ⊃ strict)",
-        "null unless `split == 'train'`",
+        "Strictest tier with the chain as training representative; tier T "
+        "trains on `split == 'train'` with `train_tier` T or stricter",
+        "not train",
     ),
     "pool_tier": _doc(
-        "Strictest tier whose redundancy-reduction pool contains the chain", _POOL_NULL
-    ),
-    "cluster_repr": _doc(
-        "Training representative heading the chain's 50 %/80 % mmseqs cluster",
+        "Strictest tier whose redundancy pool holds the chain",
         _POOL_NULL,
     ),
+    "cluster_repr": _doc("Representative of its 50 %/80 % mmseqs cluster", _POOL_NULL),
     "quality": _doc(
-        "Quality score that picked the cluster representative: tier rank × 10⁶ "
-        "+ backbone positions × backbone atom types − max |POTENCI residual|",
+        "Representative score: tier rank × 10⁶ + backbone positions × "
+        "atom types − max absolute POTENCI residual",
         _POOL_NULL,
     ),
-    "exp_method": _doc(
-        "`_Entry.Experimental_method`", "null when the entry does not declare it"
-    ),
+    "exp_method": _doc("`_Entry.Experimental_method`", "not declared"),
     "exp_method_subtype": _doc(
-        "`_Entry.Experimental_method_subtype` (e.g. SOLUTION)",
-        "null when the entry does not declare it (about a quarter of BMRB)",
+        "`_Entry.Experimental_method_subtype`, e.g. SOLUTION", "not declared"
     ),
     "ph": _doc(
-        "Sample pH from the shift list's sample condition list. A pH* (meter) "
-        "reading is used as is; a pD is converted to "
-        f"pD − {PD_TO_PH_STAR_OFFSET:g} (`known_issues.tsv` lists the chains). "
-        "7.0 imputed where none was deposited, except at strict, which "
-        "requires it",
-        "null when not deposited and not imputed, or outside the valid range",
+        "Sample pH; a pH* (meter) reading is used as is, a pD becomes "
+        f"pD − {PD_TO_PH_STAR_OFFSET:g}. 7.0 imputed if absent, except at strict",
+        f"{_NOT_DEPOSITED}, or out of range",
     ),
     "temperature": _doc(
-        "Sample temperature in K; 298 K imputed where none was deposited or a "
-        "273 K placeholder was read as not deposited (`temperature_placeholder`)",
-        "null when not deposited and not imputed",
+        "K; 298 imputed if absent or a 273 K placeholder", _NOT_DEPOSITED
     ),
     "ionic_strength": _doc(
-        "Sample ionic strength in M as deposited; 0.1 M imputed where none was "
-        "deposited, except at strict",
-        "null when not deposited and not imputed, or invalid (negative)",
+        "M; 0.1 imputed if absent, except at strict",
+        f"{_NOT_DEPOSITED}, or negative",
     ),
     "total_bbshifts": _doc(
-        "Backbone shifts (H, HA, HB, C, CA, CB, N) deposited on the chain, "
-        "terminal residues not counted",
-        "null when the shifts could not be mapped onto the sequence",
+        "Backbone shifts deposited on the chain, termini excluded",
+        "not mappable to `sequence`",
     ),
     "bbshift_positions_post": _doc(
-        "Residues with at least one backbone shift used in the score",
-        "null when the chain was not scored",
+        "Residues with a backbone shift used in the score", "not scored"
     ),
     "bbshift_types_post": _doc(
-        "Backbone atom types with shifts used in the score (at most 7)",
-        "null when the chain was not scored",
+        "Backbone atom types used in the score (≤ 7)", "not scored"
     ),
-    "citation_title": _doc(
-        "Title of the entry's primary citation", "null when none deposited"
-    ),
-    "citation_doi": _doc(
-        "DOI of the entry's primary citation", "null when none deposited"
-    ),
+    "citation_title": _doc("Primary citation title", "none"),
+    "citation_doi": _doc("Primary citation DOI", "none"),
     **_offset_docs(),
     "physical_state": _doc(
-        "`_Entity_assembly.Physical_state` of the chain's assembly, lower-cased "
-        "(native, intrinsically disordered, denatured, …); the tiers deny "
-        "non-native states",
-        "null when not deposited",
+        "`_Entity_assembly.Physical_state`, lower-cased; tiers from tolerant up "
+        "deny non-native states",
+        "not deposited",
     ),
     "cosolvent_evidence": _doc(
-        "Does the entry name a perturbing cosolvent (urea, guanidinium, TFE, "
-        "HFIP, DMSO, methanol, ethanol, SDS, …) in its sample components, "
-        "solvent system or sample text?",
-        "null only when the scores.json record lacks the field",
+        "Entry names a perturbing cosolvent (urea, guanidinium, TFE, DMSO, SDS, …)",
+        _NO_FIELD,
     ),
     "sample_state_evidence": _doc(
-        "solution / solid / unknown, from `_Sample.Type`, "
-        "`_Experiment.Sample_state` and the experiment names",
-        "null only when the scores.json record lacks the field",
+        "solution / solid / unknown, from sample type, state and experiment names",
+        _NO_FIELD,
     ),
     "membrane_mimetic": _doc(
-        "';'-joined membrane-mimetic classes recognised in the chain's samples "
-        "(phospholipid, bicelle, nanodisc, LPS, SDS, DPC, CHAPS, …), counted by "
-        "the class rule or not, or set by a reviewed override (`unnamed "
-        "mimetic`: an integral membrane protein whose deposition names no "
-        "mimetic). Descriptive; the filter reads `membrane_mimetic_sample`",
-        "null when none is recognised",
+        "';'-joined mimetic classes found, counted or not; descriptive: filter "
+        "on `membrane_mimetic_sample` (metadata `membrane_mimetic_semantics`)",
+        "none found",
     ),
     "n_entities": _doc(
-        "Distinct `_Entity` records of the entry (a homodimer is 1)", _COMP_NULL
+        "Distinct `_Entity` records of the entry (homodimer = 1)", _COMP_NULL
     ),
-    "has_non_polymer": _doc("The entry has a non-polymer entity", _COMP_NULL),
-    "has_nucleic": _doc("The entry has a DNA/RNA entity", _COMP_NULL),
-    "has_metal": _doc("The entry has a metal (ion or cofactor)", _COMP_NULL),
-    "has_metal_ion": _doc("The entry has a free metal ion", _COMP_NULL),
-    "has_metal_cofactor": _doc("The entry has a metal-containing cofactor", _COMP_NULL),
-    "has_water": _doc(
-        "The entry lists a water entity (not counted as a member)", _COMP_NULL
-    ),
+    "has_non_polymer": _doc("Entry has a non-polymer entity", _COMP_NULL),
+    "has_nucleic": _doc("Entry has a DNA/RNA entity", _COMP_NULL),
+    "has_metal": _doc("Entry has a metal (ion or cofactor)", _COMP_NULL),
+    "has_metal_ion": _doc("Entry has a free metal ion", _COMP_NULL),
+    "has_metal_cofactor": _doc("Entry has a metal-containing cofactor", _COMP_NULL),
+    "has_water": _doc("Entry lists a water entity (not a member)", _COMP_NULL),
     "has_other_ligand": _doc(
-        "The entry declares a ligand entity of type saccharide or with no type "
-        "(with a component ID); ordinary ligands are in `has_non_polymer` and "
-        "`ligand_comp_ids`",
+        "Entry has a saccharide or untyped ligand entity with a component ID "
+        "(other ligands: `has_non_polymer`)",
         _COMP_NULL,
     ),
-    "metal_comp_ids": _doc(
-        "Chemical-component IDs of the metals (empty list: none)", _COMP_NULL
-    ),
-    "ligand_comp_ids": _doc(
-        "Chemical-component IDs of the ligands (empty list: none)", _COMP_NULL
-    ),
-    "ligand_names": _doc("Names of the ligands (empty list: none)", _COMP_NULL),
+    "metal_comp_ids": _doc("Metal component IDs; empty = none", _COMP_NULL),
+    "ligand_comp_ids": _doc("Ligand component IDs; empty = none", _COMP_NULL),
+    "ligand_names": _doc("Ligand names; empty = none", _COMP_NULL),
     "multi_protein_assembly": _doc(
-        "An assembly holds more than one distinct non-water entity, protein or not "
-        "(a ligand, metal or nucleic acid counts)",
+        "An assembly holds > 1 distinct non-water entity, protein or not",
         _COMP_NULL,
     ),
     "n_entity_assembly_rows": _doc(
-        "`_Entity_assembly` rows of the chain's entity (raw copy count; "
-        "inflated by alternative-conformer depositions)",
+        "`_Entity_assembly` rows of the chain's entity; inflated by conformers",
         _COMP_NULL,
     ),
     "n_copies": _doc(
-        "Conservative lower bound on the copies of a polymer entity, the largest "
-        "over all polymer entities of the entry; not a stoichiometry (metadata "
+        "Lower bound on a polymer entity's copies, max over the entry (metadata "
         "`n_copies_semantics`)",
-        f"{_COMP_NULL}, or the classifier errored on it",
+        f"{_COMP_NULL} or classifier error",
     ),
     "has_conformational_isomer": _doc(
-        "Assembly rows name conformers (cis/trans, major/minor, …), so "
-        "`n_entity_assembly_rows` over-counts copies",
+        "Assembly rows name conformers, so `n_entity_assembly_rows` over-counts",
         _COMP_NULL,
     ),
     "is_bound": _doc(
-        "Bound-complex verdict of `trizod dataset build`: the entry holds a "
-        "non-polymer entity anywhere (metal ion, cofactor, ligand or capping "
-        "group), a nucleic-acid entity, or `multi_protein_assembly`. Set per "
-        "entry, so every chain of the entry inherits it; homo-oligomers are not "
-        "bound. Bound chains keep their labels but are in no training pool",
+        "Entry has a non-polymer (metal, cofactor, ligand, capping group) or "
+        "nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are "
+        "not bound. In no training pool",
         _COMP_NULL,
     ),
     "label_tier": _doc(
-        "Strictest tier whose pool still contains the pinned test sequence: "
-        "strict for every test_trizod row (the test set is resolved against "
-        "the strict tier)",
-        "null unless `split` is test_trizod",
+        "Strictest tier whose pool holds the pinned test sequence; always strict",
+        "not test_trizod",
     ),
     "pressure_bar": _doc(
-        "Sample pressure in bar from the shift list's sample condition list, "
-        "converted from the deposited unit. A deposited '1 Pa' or '1.013 Pa' "
-        "(almost certainly one atmosphere) is stored as deposited, about 1e-5 "
-        "bar; '1013 bar' is read as hPa (one atmosphere). `known_issues.tsv` "
-        "lists both (`pressure_placeholder_pa`, `pressure_hpa_as_bar`); no tier "
-        "is affected",
-        "null when not recorded or the unit is unknown (passes as ambient)",
+        "Bar, from the deposited unit; '1 Pa' / '1.013 Pa' kept (≈ 1e-5 bar), "
+        "900–1100 'bar' read as hPa (metadata `pressure_bar_semantics`)",
+        "not recorded or unit unknown (passes as ambient)",
     ),
     "label_tier_source": _doc(
-        "Tier whose scores.json record supplied the row's labels and offsets "
-        "(metadata `label_source`)"
+        "Tier whose record supplied labels and offsets (metadata `label_source`)"
     ),
-    "xrefs": _doc(
-        "Every UniProt / PDB link of the chain, a struct (db, accession, "
-        "source, identity, coverage, origin, raw_db, raw_accession, details); "
-        "metadata `xrefs_semantics`",
-        "null when the entry was not read; empty when it declares no link",
-    ),
+    "xrefs": _doc("UniProt / PDB links (metadata `xrefs_semantics`)", _NOT_READ),
     "uniprot_ids": _doc(
-        "The chain's own UniProt accessions at its best evidence level "
-        "(author, else sifts, else 100 %/100 % hits)",
-        "null when the entry was not read; empty when there is none",
+        "The chain's own UniProt accessions at its best evidence level: author, "
+        "else sifts, else 100 %/100 % hits",
+        _NOT_READ,
     ),
     "uniprot_source": _doc(
         "Evidence level of `uniprot_ids`: author / sifts / unspecified / blast",
-        "null when `uniprot_ids` is empty or the entry was not read",
+        "`uniprot_ids` empty or not read",
     ),
-    "pdb_ids": _doc(
-        "Distinct PDB IDs from `exact` and `author` links",
-        "null when the entry was not read; empty when there is none",
-    ),
+    "pdb_ids": _doc("PDB IDs of `exact` and `author` links", _NOT_READ),
     "membrane_mimetic_sample": _doc(
-        "Class-rule verdict: the chain's sample is a membrane mimetic "
-        "(metadata `membrane_mimetic_sample_semantics`); excluded from moderate "
-        "and strict. Lipopolysaccharide (LPS) micelles and bilayers count as "
-        "membrane mimetics. False also when no sample component could be read",
-        "null only if the build's scores.json record lacks the field",
+        "Class rule: the sample is a membrane mimetic (LPS counts; false if "
+        "unreadable); excluded at moderate and strict (metadata "
+        "`membrane_mimetic_sample_semantics`)",
+        _NO_FIELD,
     ),
     "temperature_placeholder": _doc(
-        "The deposited temperature was exactly 273 K with no stated 0 °C and "
-        "was read as not deposited: the chain is scored at the 298 K default "
-        "and strict excludes it",
-        "null only if the build's scores.json record lacks the field",
+        "Exactly 273 K, no 0 °C stated: read as absent, scored at 298 K; "
+        "excluded at strict",
+        _NO_FIELD,
     ),
     "high_pressure": _doc(
-        "`pressure_bar >= 400`: the ceiling of the tolerant, moderate and strict tiers",
-        "null when no pressure was recorded or its unit is missing or unknown "
-        "(passes as ambient): filter with `high_pressure IS NOT TRUE`, not "
-        "`== False`",
+        f"`pressure_bar >= {HIGH_PRESSURE_BAR:g}`; excluded from tolerant up",
+        "`pressure_bar` null (passes as ambient): filter "
+        "`high_pressure IS NOT TRUE`, not `== False`",
     ),
     **_overlap_docs(),
     "sequence_group": _doc(
-        f"Same-sequence link: `{SEQUENCE_GROUP_PREFIX}` + the first "
-        f"{SEQUENCE_GROUP_HEX} hex characters of the SHA-256 of the upper-case "
-        "`sequence`, shared by every chain whose `sequence` is identical, in "
-        "every split (`split` says which chain is test). A function of the "
-        "sequence alone, so stable across releases. Overlay replicate "
-        'measurements with `groupby("sequence_group")`: their per-residue lists '
-        "align position by position. Other constructs of the same protein (tag, "
-        "truncation, mutant) usually share `uniprot_ids` but not `sequence_group`; "
-        "overlaying them needs a residue alignment, which the release does not "
-        "provide (metadata `sequence_group_semantics`)"
+        f"`{SEQUENCE_GROUP_PREFIX}` + {SEQUENCE_GROUP_HEX} hex of SHA-256 of the "
+        "upper-case `sequence`: identical sequences, any split; stable across "
+        "releases. Other constructs usually share `uniprot_ids`, need an "
+        "alignment (metadata `sequence_group_semantics`)"
     ),
     "sequence_group_size": _doc(
-        "Number of chains of this release, across every split, in the chain's "
-        "`sequence_group`; 1 = no other chain has this sequence"
+        "Chains in the `sequence_group`, all splits (1 = unique)"
     ),
     "design_class": _doc(
-        "Design status of the chain's BMRB entity, from the hand-curated list "
-        "`trizod/dataset/data/designed_entities.tsv`: `de_novo` (sequence "
-        "designed from scratch) or `redesigned` (natural protein substantially "
-        "re-engineered by design: computational redesign, core repacking, "
-        "consensus design, Trp-cage-type miniproteins)",
-        "null for every chain not on the list: screened and not identified as "
-        "designed (point mutants, fusions, synthetic peptides of natural "
-        "sequence and library-selected binders count as not designed)",
+        "`de_novo` / `redesigned`, hand-curated (metadata `design_semantics`)",
+        "not identified as designed",
     ),
     "is_designed": _doc(
-        "`design_class` is not null. False means the design screen (BMRB/PDB "
-        "'synthetic construct' source, PDB 'DE NOVO PROTEIN' class, design "
-        "wording in titles and keywords, each hit read by hand) did not "
-        "identify the chain as designed"
+        "`design_class` not null; false = not identified by the design screen"
     ),
 }
 
@@ -1101,44 +1000,63 @@ def arrow_type_doc(token: str) -> str:
 def column_dictionary_markdown() -> str:
     """The column dictionary (``docs/dataset/columns.md``), from ``COLUMNS``
     and ``COLUMN_DOCS``. Every Arrow field is declared nullable in the schema;
-    the table's ``Nullable`` column says whether the release can hold a null."""
+    the table's null cell starts with ``never`` exactly where the release
+    holds no null (:func:`trizod.dataset.croissant.read_columns` reads it)."""
     missing = [c.name for c in COLUMNS if c.name not in COLUMN_DOCS]
     extra = sorted(set(COLUMN_DOCS) - {c.name for c in COLUMNS})
     if missing or extra:
         raise ValueError(f"COLUMN_DOCS out of step: missing {missing}, extra {extra}")
+    atoms = ", ".join(_ATOM_NAMES.get(a, a) for a in BACKBONE)
     lines = [
         "# TriZOD dataset: column dictionary",
         "",
-        "<!-- Generated by `scripts/build_parquet_dataset.py "
-        "--write-column-dictionary docs/dataset/columns.md` from `COLUMNS` and "
-        "`COLUMN_DOCS`. Do not edit by hand: "
-        "tests/test_column_dictionary.py fails when it differs. -->",
+        "<!-- Generated by scripts/build_parquet_dataset.py "
+        "--write-column-dictionary; do not edit. -->",
         "",
-        f"`trizod_dataset.parquet` has {len(COLUMNS)} columns, one row per "
-        "scored protein chain, in this order. Per-residue columns are lists "
-        "aligned 1:1 to `sequence`. A residue is scored where `mask` is true; "
-        "`gscores` and `zscores` are NaN exactly where it is false (999 in "
-        "the UdonPred view and the deploy FASTA). A shift "
-        "count k > 0 does not imply a score. Null means unknown or not "
-        "recorded, never a default. *Nullable* says whether a null can occur "
-        "in the release (every Arrow field is declared nullable). The table "
-        "metadata (`pyarrow.parquet.read_schema(path).metadata`) restates the "
-        "semantics of the flag columns, the cuts and the provenance. "
-        "*scores.json* below is the build-internal per-tier score file each "
-        "row was read from (`label_tier_source`); it is not shipped.",
+        f"`trizod_dataset.parquet`: one row per scored protein chain, "
+        f"{len(COLUMNS)} columns in this order.",
         "",
-        "| # | Column | Arrow type | Nullable | Meaning | Null / NaN rule |",
-        "|--:|---|---|---|---|---|",
+        "- Per-residue lists (`gscores`, `zscores`, `k`, `mask`) align 1:1 to "
+        "`sequence`. A residue is scored where `mask` is true; `gscores` and "
+        "`zscores` are NaN exactly where it is false. k > 0 does not imply a "
+        "score.",
+        "- Null = unknown or not recorded, never a default; *never* = no null in "
+        "the release (the schema marks every field nullable). *Record*: the "
+        "build's per-tier score record of the row (`label_tier_source`; not "
+        "shipped).",
+        "- Tiers nest: " + " ⊃ ".join(TIER_ORDER) + ".",
+        f"- Offsets per backbone atom ({atoms}): `off_<atom>_sigma`, POTENCI/AIC, "
+        "in multiples of the per-atom POTENCI RMSD σ (what `--max-offset` "
+        "tests); `lacs_off_<atom>_ppm`, LACS, in ppm; `total_off_<atom>_ppm`, "
+        "ppm, to subtract from a deposited shift to get the shift TriZOD "
+        "scored. Never add the first two. 0.0 = none applied, also where the "
+        "atom has no shift. `off_` and `total_off_` are null, `lacs_off_` set, "
+        "where a tolerant record rejected the atom by `--max-offset` (metadata "
+        "`offset_columns`).",
+        f"- `*_overlap` leakage criterion: {_leakage_short()} (metadata "
+        "`chezod_overlap_semantics`).",
+        "- Table metadata (`pyarrow.parquet.read_schema(path).metadata`): full "
+        "semantics of the flag columns, cuts and provenance, cited as "
+        "*metadata `key`*.",
+        "",
+        "| # | Column | Arrow type | Meaning | Null / NaN |",
+        "|--:|---|---|---|---|",
     ]
     for i, col in enumerate(COLUMNS, 1):
         doc = COLUMN_DOCS[col.name]
+        if doc.nullable and doc.null_rule.startswith(NEVER_NULL):
+            # croissant.read_columns reads "never..." as not nullable
+            raise ValueError(f"{col.name}: a nullable column's rule says never")
+        if not doc.nullable and doc.null_rule != NEVER_NULL:
+            null = f"{NEVER_NULL}; {doc.null_rule}"
+        else:
+            null = doc.null_rule
         cells = [
             str(i),
             f"`{col.name}`",
             f"`{arrow_type_doc(col.arrow)}`",
-            "yes" if doc.nullable else "no",
             doc.meaning,
-            doc.null_rule,
+            null,
         ]
         lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
     return "\n".join(lines) + "\n"

@@ -68,7 +68,7 @@ def test_the_mask_rule_is_finite_g_not_k_zero():
     assert "finite" in mask
     assert "k == 0" not in COLUMNS_MD.read_text()
     assert "not on k" in mask
-    assert "999" in mask
+    assert "NaN exactly where it is false" in COLUMNS_MD.read_text()
 
 
 def test_nullability_matches_the_build(tmp_path):
@@ -92,7 +92,7 @@ def test_the_sequence_group_columns_are_documented():
     rows = _table_rows(COLUMNS_MD.read_text())
     for name, arrow in (("sequence_group", "string"), ("sequence_group_size", "int32")):
         assert rows[name][2] == f"`{arrow}`", name
-        assert rows[name][3] == "no", name
+        assert rows[name][4] == "never", name
         assert builder.COLUMN_DOCS[name].null_rule == builder.NEVER_NULL, name
     group = " ".join(rows["sequence_group"])
     for word in ("SHA-256", "identical", "split", "uniprot_ids", "alignment"):
