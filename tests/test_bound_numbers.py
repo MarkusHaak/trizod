@@ -83,14 +83,28 @@ def test_fig4d_helpers():
     assert fb._partner_trivial("PEP:tag|len=4")
     assert not fb._partner_trivial("ION:ZN")
     assert not fb._partner_trivial("PEP:eIF4E|len=217")
-    # every drawn case has a macro stem and an identical-construct pair
-    assert {c.macro for c in fb.CASES if c.panel} == {
-        "FourEBP",
-        "RCAN",
-        "ACTR",
-        "NTAIL",
-        "ProT",
-    }
+    # the drawn cases; RCAN1 and ACTR stay in Supplementary Table 17 (plan ID) only
+    assert {c.macro for c in fb.CASES if c.panel} == {"FourEBP", "NTAIL", "ProT"}
+    assert {"RCAN", "ACTR"} <= {c.macro for c in fb.CASES}
+
+
+def test_bound_trend_bootstrap_and_drawing():
+    """Supplementary Fig. S23: deterministic cluster bootstrap; every bin is drawn."""
+    pytest.importorskip("matplotlib")
+    s23 = _import("scripts/figures/paper", "supp_s23_bound_trend")
+    rng = np.random.default_rng(0)
+    v, clu = rng.normal(0.02, 0.1, (60, 2)), np.repeat(np.arange(20), 3)
+    lo, hi = s23._boot_mean(v, clu)
+    lo2, hi2 = s23._boot_mean(v, clu)
+    assert (lo == lo2).all() and (hi == hi2).all()
+    assert (lo < v.mean(0)).all() and (v.mean(0) < hi).all()
+    bins = list(zip(s23.EDGES[:-1], s23.EDGES[1:]))
+    est = {f"{side}{k}": (0.02, 0.01, 0.03) for side in ("more", "less") for k in range(len(bins))}  # fmt: skip
+    seq = s23.pd.DataFrame({"mean": rng.normal(0.02, 0.1, 60)})
+    part = {"est": est, "seq": seq}
+    fig = s23.draw({"bins": bins, "bf": part, "ff": part, "n_more": 3, "n_less": 1})
+    assert len(fig.axes) == 2
+    assert len(fig.axes[0].patches) == 2 * len(bins)
 
 
 @pytest.fixture(scope="module")

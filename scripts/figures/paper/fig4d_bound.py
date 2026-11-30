@@ -2,12 +2,16 @@
 """Fig. 4d -- labels of bound chains follow the bound state.
 
 Left, per-residue G of one construct deposited free (solid) and bound (dashed), in UniProt
-numbering, for four systems known to fold on binding and a fuzzy control:
+numbering, for two systems known to fold on binding and a fuzzy control (``Case.panel``;
+RCAN1 and ACTR are computed for Supplementary Table 17 but not drawn: RCAN1 is perdeuterated,
+and free and bound ACTR come from two studies). Grey, the area between the two profiles; its
+signed mean is the Delta G printed above each profile:
 
 * 4E-BP1 on eIF4E (BMRB 27003 / 26997), RCAN1 on calcineurin (27801 / 27997), ACTR on the
   CBP NCBD (15397 / 5228, two studies of one laboratory), measles NTAIL on XD (6566 / 6567)
   and prothymosin alpha on histone H1 (27215 / 27216, a fuzzy complex).
-* Grey, the residues the cited structural study reports ordered in the complex (column
+* Regions (not drawn since 2026-11-30; Supplementary Table 17 and ``in_region`` of
+  fig4d_profiles.csv), the residues the cited study reports ordered in the complex (column
   paper_region of harden_C01/regions.csv, one rule for all cases): 4E-BP1 54-72 and 78-83
   (Peter et al. 2015, PDB 4UED), RCAN1 129-138, 142-145 and 154-159 (Li et al. 2020), the
   ACTR helices 1049-1060, 1069-1075 and 1078-1088 (PDB 1KBH) and NTAIL 487-502 (PDB 1T6O).
@@ -15,7 +19,7 @@ numbering, for four systems known to fold on binding and a fuzzy control:
   on UniProt by a gapped alignment (``Case.numbering``) and only the span that matches
   UniProt in both chains is drawn and compared (tags excluded). The drop in G (Delta G) is
   the mean of G_free - G_bound over residues of that span scored in both chains (the whole
-  span, not only the grey residues); its 95 % CI comes from a
+  span, not only the reported regions); its 95 % CI comes from a
   circular moving-block bootstrap over those residues (blocks of 9, 10,000 replicates,
   seed 0). The same drop is also computed from the carbon shifts (CA, CB, C) present in both
   chains: the deposited shifts are re-scored with the TriZOD scoring code in a subprocess
@@ -28,10 +32,11 @@ dropped. Bound-unbound pairs need a non-trivial partner (BMRB entity records), b
 native, |dpH| <= 0.5 and |dT| <= 5 K; a residue counts when its shift count k differs by at
 most 2 between the chains. A residue switches when G >= 0.70 in one chain and G < 0.15 in
 the other. Each sequence counts once, by the sign of its mean net switches over its pairs:
-the bars give the share of sequences with at least one switch in which the bound chain is the
-ordered one, against the same share for unbound replicate pairs oriented at random (once per
-pair, seed 20261127). 95 % Wilson intervals; the cluster bootstrap of the analysis
-(MMseqs2 50 % clusters, 4,000 replicates) is in ``fig4d_numbers.json``.
+the bars count the sequences with a net switch by its direction from the free to the bound
+chain; with no effect of binding the two directions would be equally frequent. Unbound replicate pairs oriented at random (one draw, seed
+20261127) are even by construction, so they are computed (``null``, Supplementary Note 8) but
+not drawn. The Wilson interval of the share and the cluster bootstrap (MMseqs2 50 % clusters,
+4,000 replicates) are in ``fig4d_numbers.json``.
 
 This ports the verified analyses of ``publication/notes/bound-unbound-research-2026-11-27/
 inventory/work`` (harden_C01 + verify_C01_stats, harden_C06/03_fus.py + verify_C06_stats,
@@ -72,6 +77,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import style_paper as sp  # noqa: E402
 
+from trizod.offsets import off_sigma_col  # noqa: E402
+
 # ----------------------------------------------------------------------------------
 # constants
 # ----------------------------------------------------------------------------------
@@ -105,10 +112,11 @@ MMSEQS = os.environ.get("TRIZOD_MMSEQS") or (
 )
 
 INK, INK_SOFT = "#000000", "#4D4D4D"
-REGION = "#E1E1E1"  # ordered region of the complex structure
+REGION = "#DADADA"  # the area between the free and the bound profile
+BAR = "#7F7F7F"  # one neutral fill: line style, not colour, tells free from bound
 REF = sp.CAT["light"]
 LINE = {"free": {"ls": "-", "lw": 0.9}, "bound": {"ls": (0, (2.6, 1.3)), "lw": 0.9}}
-W, H = sp.W_DOUBLE, 55.0  # mm, as Fig. 4c
+W, H = sp.W_DOUBLE, 41.0  # mm
 
 
 @dataclass(frozen=True)
@@ -142,10 +150,10 @@ CASES = (
          "Peter et al. 2015 (PDB 4UED): canonical helix and non-canonical motif", True),
     Case("RCAN1", "RCAN", "RCAN1", "calcineurin", "27801_1_1_1", "27997_1_1_1",
          "P53805-2", ((0, 124),), (128, 164), ((129, 138), (142, 145), (154, 159)),
-         "Li et al. 2020: a1 129-138, b1 142-145, b2 154-159", True),
+         "Li et al. 2020: a1 129-138, b1 142-145, b2 154-159", False),
     Case("ACTR", "ACTR", "ACTR", "CBP NCBD", "15397_1_1_1", "5228_1_1_1", "Q9Y6Q9",
          ((0, 1022),), (1023, 1093), ((1049, 1060), (1069, 1075), (1078, 1088)),
-         "Demarest et al. 2002 (PDB 1KBH): helices, paper numbering + 5", True),
+         "Demarest et al. 2002 (PDB 1KBH): helices, paper numbering + 5", False),
     Case("NTAIL", "NTAIL", "NTAIL", "XD", "6566_1_1_1", "6567_1_1_1", "P04851",
          ((0, 474),), (477, 505), ((487, 502),),
          "Kingston et al. 2004 (PDB 1T6O): helix", True),
@@ -435,7 +443,7 @@ def _job(r, sh: pd.DataFrame, keep: set | None, positions: set) -> dict:
          "." if pd.isna(q.ambiguity_code) else str(int(q.ambiguity_code))]
         for q in s.itertuples()
     ]  # fmt: skip
-    reject = [a for a in BACKBONE if pd.isna(getattr(r, f"off_{a}_sigma"))]
+    reject = [a for a in BACKBONE if pd.isna(getattr(r, off_sigma_col(a)))]
     return {"seq": r.sequence, "T": float(r.temperature), "pH": float(r.ph),
             "ion": float(r.ionic_strength), "rows": rows, "reject": reject}  # fmt: skip
 
@@ -445,7 +453,7 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     ids = [c.free for c in CASES] + [c.bound for c in CASES]
     cols = ["id", "entry_id", "sequence", "gscores", "k", "ph", "temperature",
             "ionic_strength", "citation_title", "is_bound", "split"] + [
-        f"off_{a}_sigma" for a in BACKBONE]  # fmt: skip
+        off_sigma_col(a) for a in BACKBONE]  # fmt: skip
     df = load_chains(cols)
     df = df[df.id.isin(ids)].set_index("id")
     sh = load_shifts(
@@ -927,7 +935,7 @@ def direction_pairs(refresh: bool = False):
     """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
     cols = ["id", "entry_id", "entity_id", "entity_name", "sequence", "gscores", "k", "mask",
             "ph", "temperature", "physical_state", "cosolvent_evidence",
-            "membrane_mimetic_sample", "high_pressure", "sample_state_evidence", "is_bound",
+            "membrane_mimetic_sample", "pressure_bar", "sample_state_evidence", "is_bound",
             "sequence_group", "sequence_group_size", "citation_doi", "cluster_repr",
             "metal_comp_ids", "has_metal_cofactor"]  # fmt: skip
     df = load_chains(cols)
@@ -936,7 +944,7 @@ def direction_pairs(refresh: bool = False):
     df.loc[df.is_bound == False, "partner_class"] = "free"  # noqa: E712
     df["trivial"] = df.trivial.fillna(False).astype(bool)
     df["nonnative"] = (df.physical_state.isin(NONNATIVE) | (df.cosolvent_evidence == True)  # noqa: E712
-                       | (df.membrane_mimetic_sample == True) | (df.high_pressure == True)  # noqa: E712
+                       | (df.membrane_mimetic_sample == True) | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)  # noqa: E712
                        | (df.sample_state_evidence == "solid"))  # fmt: skip
     cand = candidate_pairs(df)
     sh = load_shifts(set(cand.a) | set(cand.b)).drop_duplicates(
@@ -1115,13 +1123,10 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
 # ----------------------------------------------------------------------------------
 # drawing
 # ----------------------------------------------------------------------------------
-LEFT = 9.0  # left edge of the profile grid, mm
-GRID_W = 101.0  # width of the 3-column profile grid
-COL_GAP = 4.2
-AX_H = 13.8
-ROW_TOP = (47.3, 23.0)  # top edge of the axes of the two rows, mm from the bottom
-# direction axes x0, y0, w, h (mm): baseline on the bottom row's x-axes, top on the top row's
-DIR = (123.0, ROW_TOP[1] - AX_H, 35.0, ROW_TOP[0] - (ROW_TOP[1] - AX_H))
+LEFT = 11.0  # left edge of the profile row, mm
+PW, COL_GAP = 32.0, 4.0  # width of one profile and the gap between two
+AX_Y0, AX_H = 8.6, 21.0
+DIR = (125.0, AX_Y0, 33.0, AX_H)  # direction axes, level with the profiles
 
 
 def _ax(fig, x0, y0, w, h, **kw):
@@ -1141,79 +1146,69 @@ def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
     from matplotlib.ticker import MaxNLocator
 
     fig = sp.figure(W, H)
-    cases = [c for c in CASES if c.panel]
-    pw = (GRID_W - 2 * COL_GAP) / 3
     Ti = T.set_index("case")
-    for n, c in enumerate(cases):
-        row, col = divmod(n, 3)
-        x0 = LEFT + col * (pw + COL_GAP)
-        ax = _ax(fig, x0, ROW_TOP[row] - AX_H, pw, AX_H)
+    for n, c in enumerate(c for c in CASES if c.panel):
+        ax = _ax(fig, LEFT + n * (PW + COL_GAP), AX_Y0, PW, AX_H)
         p = Pr[(Pr.case == c.key) & Pr.in_span]
         x = p.uniprot_pos.to_numpy()
-        for a, z in c.regions:
-            ax.axvspan(a - 0.5, z + 0.5, color=REGION, lw=0, zorder=0)
-        ax.axhline(G_BIN, color=REF, lw=0.6, ls=(0, (1.2, 1.2)), zorder=1)
+        # the area between the curves IS the quantity compared; its signed mean is Delta G
+        ax.fill_between(x, p.G_bound, p.G_free, color=REGION, lw=0, zorder=1)
+        ax.axhline(G_BIN, color=REF, lw=0.6, ls=(0, (1.2, 1.2)), zorder=2)
         ax.plot(x, p.G_free, color=INK, zorder=3, **LINE["free"])
         ax.plot(x, p.G_bound, color=INK, zorder=3, **LINE["bound"])
         ax.set_xlim(x.min() - 0.5, x.max() + 0.5)
-        ax.set_ylim(0, 1.0)
+        ax.set_ylim(0, 1.02)
         ax.set_yticks([0, G_BIN, 1.0])
-        ax.set_yticklabels(["0", f"{G_BIN:.2f}", "1"] if col == 0 else [])
+        ax.set_yticklabels(["0", f"{G_BIN:.2f}", "1"] if n == 0 else [])
         ax.xaxis.set_major_locator(
             MaxNLocator(4, integer=True, steps=[1, 2, 2.5, 5, 10])
         )
-        if col == 0:
+        if n == 0:
             ax.set_ylabel("G-score")
-        r = Ti.loc[c.key]
+        if n == 1:
+            ax.set_xlabel("UniProt residue number")
         ax.set_title(
-            f"{c.protein}:{c.partner}\nΔG {_fmt(r.dG)} [{_fmt(r.dG_lo)}, {_fmt(r.dG_hi)}]",
+            f"{c.protein} + {c.partner}\nmean ΔG {_fmt(Ti.loc[c.key].dG)}",
             fontsize=sp.FS_TICK,
-            pad=1.5,
-            linespacing=1.05,
+            pad=2.0,
+            linespacing=1.1,
         )
-    # key in the empty sixth cell
-    kx, ky = LEFT + 2 * (pw + COL_GAP) + 1.0, ROW_TOP[1] - 1.5
-    items = [("line", LINE["free"], "free chain"), ("line", LINE["bound"], "bound chain"),
-             ("patch", None, "ordered in the complex"), ("ref", None, f"G = {G_BIN:.2f}")]  # fmt: skip
-    for i, (kind, st, lab) in enumerate(items):
-        y = (ky - i * 3.3) / H
-        if kind == "patch":
-            fig.add_artist(Rectangle((kx / W, y - 1.2 / H), 5.0 / W, 2.4 / H,
+    # key above the profiles, as in Fig. 4c
+    y, xk = (H - 1.6) / H, LEFT
+    for kind, lab, w in (
+        ("free", "free", 12.5),
+        ("bound", "bound", 15.5),
+        ("area", "difference ΔG (free − bound)".replace("−", "\N{MINUS SIGN}"), 0),
+    ):
+        if kind == "area":
+            fig.add_artist(Rectangle((xk / W, y - 1.1 / H), 5.0 / W, 2.2 / H,
                                      transform=fig.transFigure, facecolor=REGION, lw=0))  # fmt: skip
         else:
-            kw = st if kind == "line" else {"ls": (0, (1.2, 1.2)), "lw": 0.6}
-            colr = INK if kind == "line" else REF
-            fig.add_artist(Line2D([kx / W, (kx + 5.0) / W], [y, y], color=colr,
-                                  transform=fig.transFigure, **kw))  # fmt: skip
-        fig.text((kx + 6.2) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
-    fig.text((LEFT + GRID_W / 2) / W, 0.8 / H, "UniProt residue number", ha="center",
-             va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
+            fig.add_artist(Line2D([xk / W, (xk + 5.0) / W], [y, y], color=INK,
+                                  transform=fig.transFigure, **LINE[kind]))  # fmt: skip
+        fig.text((xk + 6.0) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
+        xk += w
 
-    # --- direction summary ---------------------------------------------------------
+    # --- direction summary: sequences whose labels switch from the free to the bound chain ---
+    o = direc["primary"]
     axd = _ax(fig, *DIR)
-    bars = [
-        ("primary", "Bound vs\nunbound", INK),
-        ("null", "Unbound\nreplicates", "white"),
-    ]
-    for i, (k, _lab, fc) in enumerate(bars):
-        o = direc[k]
-        lo, hi = o["share_wilson"]
-        axd.bar(i, o["share"], width=0.58, color=fc, edgecolor=INK, lw=0.6, zorder=2)
-        axd.errorbar(i, o["share"], yerr=[[o["share"] - lo], [hi - o["share"]]], color=INK_SOFT,
-                     lw=0.7, capsize=1.6, capthick=0.7, zorder=3)  # fmt: skip
-        axd.text(i, hi + 0.03, f"{o['seq_fwd']}/{o['seq_flip']}", ha="center", va="bottom",
-                 fontsize=sp.FS_TICK)  # fmt: skip
-    # chance (0.5), dotted like the G cut so it is not read as a bound-chain trace
-    axd.axhline(0.5, color=REF, lw=0.6, ls=(0, (1.2, 1.2)), zorder=1)
-    axd.set_xlim(-0.6, 1.6)
-    axd.set_ylim(0, 1.12)
-    axd.set_yticks([0, 0.5, 1.0])
-    axd.set_yticklabels(["0", "0.5", "1"])
-    axd.set_xticks([0, 1])
-    axd.set_xticklabels([b[1] for b in bars], linespacing=1.0)
-    axd.tick_params(axis="x", length=0)
-    axd.set_ylabel("Bound (random) chain\nis the ordered one", linespacing=1.05)
-    axd.set_title("Which chain is ordered?", fontsize=sp.FS_BODY, pad=2.0)
+    rows = (
+        ("disordered \N{RIGHTWARDS ARROW} ordered", o["seq_fwd"]),
+        ("ordered \N{RIGHTWARDS ARROW} disordered", o["seq_rev"]),
+    )
+    for i, (lab, v) in enumerate(rows):
+        axd.barh(-i, v, height=0.36, color=BAR, lw=0, zorder=2)
+        axd.text(1.0, -i + 0.23, lab, ha="left", va="bottom", fontsize=sp.FS_TICK)
+        axd.text(v + 1.0, -i, f"{v}", ha="left", va="center", fontsize=sp.FS_TICK)
+    axd.text(1.0, -1.72, f"no net switch: {o['seq_tie']}", ha="left", va="center",
+             fontsize=sp.FS_TICK, color=INK_SOFT)  # fmt: skip
+    axd.set_xlim(0, 58)
+    axd.set_ylim(-2.0, 0.75)
+    axd.set_xticks([0, 20, 40])
+    axd.set_yticks([])
+    axd.set_xlabel("Sequences")
+    axd.set_title(f"Free to bound,\n{o['n_seq']} sequences", fontsize=sp.FS_TICK,
+                  pad=2.0, linespacing=1.1)  # fmt: skip
     sp.fig_label(fig, "d", 0.0, 0.0)
     return fig
 

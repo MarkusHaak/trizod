@@ -40,6 +40,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from trizod.offsets import lacs_off_ppm_col, off_sigma_col
+
 REPO = Path(__file__).resolve().parents[2]
 PAPER_DIR = REPO / "scripts" / "figures" / "paper"
 POOL = ("train", "redundant", "test_trizod", "test_chezod117")
@@ -142,7 +144,7 @@ def census(fb, df: pd.DataFrame, clu_all: dict) -> dict:
         ~d.physical_state.fillna("").str.contains(NONNAT_C15)
         & ~d.cosolvent_evidence.fillna(False).astype(bool)
         & ~d.membrane_mimetic_sample.fillna(False).astype(bool)
-        & ~d.high_pressure.fillna(False).astype(bool)
+        & ~(d.pressure_bar >= fb.sp.HIGH_PRESSURE_BAR)
         & (d.sample_state_evidence != "solid")
     )
     G = [fb.garr(g) for g in d.gscores]
@@ -601,6 +603,15 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"sequences with a net confident switch (bound-unbound pairs, all controls) | {src}",
     )
     M.add(
+        "nDirSeqRev",
+        I(pr["seq_rev"]),
+        f"sequences whose net confident switches make the free chain the ordered one | {src}",
+    )
+    lo, hi = pr["share_wilson"]
+    for nm, v, lab in (("", pr["share"], "share"), ("Lo", lo, "Wilson 95% CI low"),
+                       ("Hi", hi, "Wilson 95% CI high")):  # fmt: skip
+        M.add(f"pctDirSeqFwd{nm}", P(v), f"nDirSeqFwd of nDirSeqFlip, {lab} | {src}")
+    M.add(
         "nDirSeqTested",
         I(pr["n_seq"]),
         f"sequences with a bound-unbound pair passing the controls | {src}",
@@ -635,6 +646,21 @@ def build(fb, R: dict, extra: dict) -> Macros:
                        ("nucleic", "Nuc", "nucleic-acid partners"), ("metal", "Met", "metal-ion partners")):  # fmt: skip
         M.add(f"nDir{nm}Fwd", I(D[k]["seq_fwd"]), f"as nDirSeqFwd, {lab} | {src}")
         M.add(f"nDir{nm}Flip", I(D[k]["seq_flip"]), f"as nDirSeqFlip, {lab} | {src}")
+
+    tr = extra["trend"]
+    src = "src: supp_s23_bound_trend.analysis"
+    b, f = tr["bf"], tr["ff"]
+    M.add("nTrendSeqs", I(b["n_seq"]), f"sequences with a bound-unbound pair of Fig. 4d, right, sharing >= 10 residues at matched shift count | {src}")  # fmt: skip
+    M.add("nTrendRepSeqs", I(f["n_seq"]), f"the same for unbound replicate pairs | {src}")  # fmt: skip
+    for nm, e in (("", b["est"]), ("Rep", f["est"])):
+        v, lo, hi = e["mean"]
+        lab = "replicates" if nm else "free minus bound"
+        M.add(f"dGTrend{nm}", F(v, 3), f"mean Delta G per sequence, {lab} | {src}")
+        M.add(f"dGTrend{nm}Lo", F(lo, 3), f"95% CI low (cluster bootstrap), {lab} | {src}")  # fmt: skip
+        M.add(f"dGTrend{nm}Hi", F(hi, 3), f"95% CI high (cluster bootstrap), {lab} | {src}")  # fmt: skip
+    M.add("dGTrendMedian", F(b["median"], 3), f"median over sequences of the mean Delta G | {src}")  # fmt: skip
+    M.add("pctTrendSmall", P(b["est"]["small"][0]), f"residues whose G differs by less than 0.1 | {src}")  # fmt: skip
+    M.add("pctTrendSmallRep", P(f["est"]["small"][0]), f"the same for unbound replicates | {src}")  # fmt: skip
 
     cen = extra["census"]
     src = "src: bound_numbers.census (harden_C13/C15)"
@@ -919,9 +945,9 @@ def main(argv=None) -> None:
     R = fb.compute(args.refresh)
     cols = ["id", "entry_id", "entity_id", "entity_name", "sequence", "sequence_group", "is_bound",
             "gscores", "n_scored", "physical_state", "cosolvent_evidence", "membrane_mimetic_sample",
-            "membrane_mimetic", "high_pressure", "sample_state_evidence", "citation_title",
+            "membrane_mimetic", "pressure_bar", "sample_state_evidence", "citation_title",
             "citation_doi", "split", "length", "n_copies", "has_other_ligand", "metal_comp_ids",
-            "has_metal_cofactor", "lacs_off_CA_ppm", "off_CB_sigma", "total_bbshifts"]  # fmt: skip
+            "has_metal_cofactor", lacs_off_ppm_col("CA"), off_sigma_col("CB"), "total_bbshifts"]  # fmt: skip
     df = fb.load_chains(cols)
     seqs = df.drop_duplicates("sequence_group")
     clu_all = fb.cluster50(
@@ -937,6 +963,7 @@ def main(argv=None) -> None:
         "shifts": shift_counts(fb, df, clu_all, redep),
         "para": paramagnetic(fb, df, clu_all),
         "missed": missed_partners(fb, df),
+        "trend": paper("supp_s23_bound_trend").analysis(args.refresh),
     }
     M = build(fb, R, extra)
     header = (f"release {fb.sp.PQ_DIR.name}/{fb.sp.PQ_MAIN.name} ({len(df):,} chains); "
@@ -949,6 +976,8 @@ def main(argv=None) -> None:
             "fig4d": {"cases": R["cases"].to_dict(orient="records"), "fus": R["fus"],
                       "direction": R["direction"]}, **extra}  # fmt: skip
     fb.CACHE.mkdir(parents=True, exist_ok=True)  # the full dump stays out of the draft
+    for kind in ("bf", "ff"):  # the per-sequence table is in S23_sequences.csv
+        dump["trend"][kind].pop("seq")
     (fb.CACHE / "numbers_bound.json").write_text(
         json.dumps(dump, indent=1, default=str)
     )
