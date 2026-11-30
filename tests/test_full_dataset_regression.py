@@ -25,7 +25,7 @@ difference fails.
 Run (``-m slow``; the test is deselected by default)::
 
     TRIZOD_DATA_ROOT=<checkout holding data/> \\
-    TRIZOD_REGRESSION_BUILD=rebuild-2026-11-17b \\
+    TRIZOD_REGRESSION_BUILD=rebuild-2026-11-17d \\
         uv run --with pyarrow python -m pytest tests/test_full_dataset_regression.py \\
         -m slow -v
 
@@ -116,7 +116,7 @@ def _build_root() -> Path | None:
 BUILD_ROOT = _build_root()
 SKIP_REASON = (
     "set TRIZOD_REGRESSION_BUILD to a build under data/interim (e.g. "
-    "rebuild-2026-11-17b) and TRIZOD_DATA_ROOT to the checkout holding data/"
+    "rebuild-2026-11-17d) and TRIZOD_DATA_ROOT to the checkout holding data/"
 )
 
 

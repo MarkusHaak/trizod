@@ -42,7 +42,7 @@ uv run --with pyarrow python -m pytest tests/          # the gate (keep `python 
 uv run ruff check trizod/ tests/ && uv run ruff format --check trizod/ tests/
 ```
 
-The data-backed tests read the data root from `TRIZOD_DATA_ROOT` (a checkout holding `data/`; a git worktree has none) and the BMRB snapshot from `TRIZOD_BMRB_DIR`; without them they skip. The full-dataset regression (`-m slow`) re-scores a seeded subset of a named build (`TRIZOD_REGRESSION_BUILD`, e.g. `rebuild-2026-11-17b`) and compares every field with that build's `scores.json`.
+The data-backed tests read the data root from `TRIZOD_DATA_ROOT` (a checkout holding `data/`; a git worktree has none) and the BMRB snapshot from `TRIZOD_BMRB_DIR`; without them they skip. The full-dataset regression (`-m slow`) re-scores a seeded subset of a named build (`TRIZOD_REGRESSION_BUILD`, e.g. `rebuild-2026-11-17d`) and compares every field with that build's `scores.json`.
 
 ## Project status
 
