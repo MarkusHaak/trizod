@@ -64,6 +64,19 @@ from trizod.provenance import file_sha256
 
 REPO = paths.ROOT  # the code checkout: scripts/, docs/, trizod/
 
+
+def checkout_label(p: Path | str, repo: Path = REPO) -> str:
+    """``p`` relative to the code checkout, else to the main checkout around a nested
+    worktree (``data/`` lives there). For labels in files that leave this machine: they
+    must not name a home folder. A path outside both stays as it is."""
+    p = Path(p)
+    main = next((d for d in repo.parents if (d / ".git").is_dir()), None)
+    for base in (repo, main):
+        if base is not None and p.is_relative_to(base):
+            return str(p.relative_to(base))
+    return str(p)
+
+
 # ----------------------------------------------------------------------------------
 # G-score cuts: the calibrated three-cut scheme, set HERE ONLY
 # ----------------------------------------------------------------------------------

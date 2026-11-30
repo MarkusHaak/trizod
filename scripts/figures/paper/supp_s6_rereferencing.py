@@ -384,7 +384,7 @@ def load_ablation(folder: Path = ABLATION_DIR) -> dict | None:
         "agreement": A,
         "differences": Dd,
         "large_ppm": float(res["parameters"]["large_offset_ppm"]),
-        "folder": str(folder),
+        "folder": pc.checkout_label(folder),
         "n_boot": int(res["parameters"]["n_boot"]),
         "input_sha256": res.get("input_sha256", {}),
     }

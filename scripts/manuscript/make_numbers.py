@@ -423,7 +423,7 @@ def rel(p: Path) -> str:
     for base in (str(REPO) + "/", str(PATHS.root) + "/"):
         if s.startswith(base):
             return s[len(base) :]
-    return s
+    return cfg.checkout_label(p)
 
 
 def paper(mod: str):

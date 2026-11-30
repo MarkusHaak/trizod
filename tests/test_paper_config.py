@@ -121,3 +121,19 @@ def test_is_perturbed_rule():
     # states=False: the one-factor pairs match the state instead of excluding it
     assert sp.is_perturbed(df, states=False).tolist()[1] is False
     assert sp.HIGH_PRESSURE_BAR == 400.0
+
+
+def test_checkout_label_names_no_home_folder(tmp_path):
+    """Labels written into shared files are relative to the main checkout, also from a
+    worktree nested in it and for a build folder beside the data root."""
+    main = tmp_path / "trizod"
+    (main / ".git").mkdir(parents=True)
+    wt = main / ".claude" / "worktrees" / "w"
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: elsewhere")
+    log = main / "data" / "interim" / "rebuild" / "run.log"
+    assert pc.checkout_label(log, repo=wt) == "data/interim/rebuild/run.log"
+    assert pc.checkout_label(wt / "docs" / "a.md", repo=wt) == "docs/a.md"
+    assert pc.checkout_label(main / "docs" / "a.md", repo=main) == "docs/a.md"
+    outside = tmp_path / "other" / "x.csv"
+    assert pc.checkout_label(outside, repo=wt) == str(outside)
