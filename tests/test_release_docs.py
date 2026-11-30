@@ -60,6 +60,7 @@ def test_zenodo_json_states_version_licence_and_test_set():
     assert data["version"] == ri.DATASET_VERSION
     assert data["license"] == "cc-by-4.0"
     assert ri.TEST_SET_NAME in data["description"]
+    assert "unchanged since" not in data["description"]
     assert "MIT" in data["notes"] and "BMRB" in data["notes"]
     assert data["upload_type"] == "dataset"
 

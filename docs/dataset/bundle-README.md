@@ -32,8 +32,8 @@ g, mask = train.gscores.iloc[0], train["mask"].iloc[0]          # g is NaN where
   ordered G < {{cut_ordered}}, disordered G ≥ {{cut_disordered}}, confidently
   disordered G ≥ {{cut_confident}}. `k` counts the shifts behind a score; labels
   with k < 10 are less reproducible.
-- **Test sets:** the {{test_set_name}} (`test_trizod`, n = {{n_test}}, unchanged
-  since v{{test_set_since}}) and CheZOD117 (`test_chezod117`, n = {{n_chezod117}}).
+- **Test sets:** the {{test_set_name}} (`test_trizod`, n = {{n_test}}) and
+  CheZOD117 (`test_chezod117`, n = {{n_chezod117}}).
   Training is separated from both at {{leakage_rule_short}}, as searched by mmseqs2.
 - **Evaluation:** Spearman per residue and per chain, AUC at G ≥ {{cut_disordered}};
   for confidence intervals resample `test_component`, not chains. Earlier TriZOD

@@ -1,7 +1,7 @@
 # TriZOD dataset — construction note
 
 A single end-to-end reference for how the TriZOD disorder dataset is built:
-dataset release **v0.4.1**, the TriZOD test set unchanged since v0.4.0, data licensed
+dataset release **v0.4.1** with the TriZOD test set, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
 figure
 `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`

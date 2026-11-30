@@ -279,7 +279,7 @@ def test_rendered_docs_carry_this_builds_identity(release):
         assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
     readme = (out / "README.md").read_text()
     flat = " ".join(readme.split())
-    assert f"n = 2, unchanged since v{ri.TEST_SET_SINCE}" in flat
+    assert "(`test_trizod`, n = 2)" in flat
     assert "scored by `cccccc`, built by `" in flat
     assert "`known_issues.tsv`" in readme
     assert f"`{ri.PROVENANCE_ARCHIVE}`" in readme and ".zip" not in readme.replace(
@@ -842,6 +842,24 @@ def test_croissant_lists_every_uploaded_file_with_its_checksum(release):
         "croissant.json",
         "SHA256SUMS",
     ]
+
+
+def test_no_deposit_text_dates_the_test_set(release):
+    """The test set is named, never dated: "unchanged since v0.4.0" on a 0.4.1
+    page reads as a stale version. The machine field ``unchanged_since`` stays."""
+    import pyarrow.parquet as pq
+
+    out = release["out"]
+    for name in (
+        "README.md",
+        "datasheet.md",
+        "CHANGELOG.md",
+        "columns.md",
+        "croissant.json",
+    ):
+        assert "unchanged since" not in (out / name).read_text(), name
+    meta = pq.read_schema(out / "trizod_dataset.parquet").metadata
+    assert all(b"unchanged since" not in v for v in meta.values())
 
 
 def test_croissant_describes_every_parquet_column_and_the_splits(release):

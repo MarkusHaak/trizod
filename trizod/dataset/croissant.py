@@ -121,9 +121,8 @@ SPLITS = (
     (
         "test_trizod",
         "cr:TestSplit",
-        f"The {ri.TEST_SET_NAME}, a fixed list of strict-tier chains unchanged "
-        f"since v{ri.TEST_SET_SINCE}, held out from training under the leakage "
-        "rule; resample its test_component, not chains",
+        f"The {ri.TEST_SET_NAME}, a fixed list of strict-tier chains held out from "
+        "training under the leakage rule; resample its test_component, not chains",
     ),
     (
         "test_chezod117",

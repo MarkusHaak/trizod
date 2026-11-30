@@ -40,7 +40,7 @@ TEST_SET_NAME = "TriZOD test set"
 TEST_SET_SINCE = "0.4.0"
 #: The test-set policy, as the Parquet metadata ``test_set`` states it.
 TEST_SET_POLICY = (
-    f"a fixed list of chains, unchanged since v{TEST_SET_SINCE}: a pinned chain "
+    "a fixed list of chains: a pinned chain "
     "that no longer qualifies (it leaves the strict tier, meets the leakage "
     "criterion against CheZOD117, or nearly duplicates another test chain) stops "
     "the build, and a change to the list is stated in the CHANGELOG of the "

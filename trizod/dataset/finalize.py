@@ -885,7 +885,6 @@ def doc_values(
         "code_license": ri.CODE_LICENSE,
         "bmrb_acknowledgement": ri.BMRB_ACKNOWLEDGEMENT,
         "test_set_name": ri.TEST_SET_NAME,
-        "test_set_since": ri.TEST_SET_SINCE,
         "provenance_archive": ri.PROVENANCE_ARCHIVE,
         "test_set_label": test_set.get(
             "label", ri.testset_label(split.get("test_trizod", 0))
