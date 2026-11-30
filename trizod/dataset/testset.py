@@ -3,19 +3,48 @@
 
 DEFAULT mode: emit the committed pin. Loads the pinned test set from
 ``trizod/dataset/pinned/TriZOD_test_set.fasta`` and resolves it against the
-*current* TOLERANT-tier pool (``trizod.dataset.testset.resolve_pinned_testset``,
+*current* STRICT-tier pool (``trizod.dataset.testset.resolve_pinned_testset``,
 no mmseqs involved) so entry IDs stay valid as the dataset snapshot evolves.
 
-Why tolerant and not strict: the test set is a set of *sequences*, and its
-defining property — CheZOD-disjointness at 30 % id / 80 % cov — belongs to the
-sequences and is invariant under any filter change. "Drawn from the strict
-tier" describes the 2026-07 construction, not an ongoing invariant, and the
-per-residue labels come from ``scores.json`` either way. Resolving against
-strict silently shrinks the published set whenever a rescore moves a chain
-across the offset thresholds (15 of the 365 as of the post-#20 rescore), which
-breaks comparability with the released v0.3.0 numbers. Each resolved chain
-therefore carries a ``label_tier`` — the strictest tier its sequence still
-satisfies — so consumers can restrict to the strict subset if they want it.
+Why strict: the TriZOD test set is defined as strict-tier sequences (2026-11).
+It was drawn from the strict tier, and its labels are meant to carry the
+strictest guarantees the release makes -- no membrane mimetic, no kilobar
+pressure, deposited ambient conditions. Its defining property beyond that,
+CheZOD-disjointness at 30 % id / 80 % cov, belongs to the sequences and holds
+under any filter change. (From 2026-08 to 2026-11 the pin was resolved against
+the tolerant pool, to keep the v0.3.0 test set whole; ``--resolve-tier`` still
+allows that.) Each resolved chain carries a ``label_tier`` -- the strictest
+tier its sequence still satisfies -- which is ``strict`` for every chain under
+the default.
+
+THE TEST SET IS A FIXED LIST: the TriZOD test set
+(:data:`trizod.dataset.release_info.TEST_SET_NAME`, unchanged since
+:data:`~trizod.dataset.release_info.TEST_SET_SINCE`) is exactly the chains of
+the pin, and it never shrinks silently. A pinned chain that no longer
+qualifies stops this step with :class:`PinnedTestSetError` (a ``SystemExit``
+from :func:`main`) that names every problem and says the list can change only
+deliberately: a new pin, ``TEST_SET_SINCE`` set to the new dataset version,
+and a CHANGELOG entry.
+Three gates, all checked before anything is written, all problems reported at
+once:
+
+* a pinned sequence that does not resolve against the ``--resolve-tier`` pool
+  (strict), e.g. after a rule change, a rescore or a withdrawn entry
+  (:func:`unresolved_problems`);
+* a pinned chain that meets the leakage criterion of ``trizod.dataset.mmseqs``
+  (>= 30 % identity over >= 80 % of either chain, >= 27 bits, either search
+  direction) against a CheZOD117 sequence -- a released CheZOD117 chain or
+  one of the 117 original sequences SETH published (two of which, "hmbdi" and
+  "6078", are no release chain) (:func:`find_chezod117_overlaps`,
+  :func:`chezod117_problems`);
+* two pinned chains that are near-duplicates: >= 50 % identity over >= 80 %
+  of EITHER chain (the coverage the release uses everywhere else; the 50 % is
+  the test set's own clustering threshold) (:func:`find_within_test_pairs`,
+  :func:`within_test_problems`).
+
+The two automatic checks run mmseqs and need the original CheZOD117 FASTA.
+The leakage targets of the redundancy step are this test set and CheZOD117,
+nothing else.
 
 ``--redraw`` mode (requires ``--confirm-redraw``): reproduces the original
 TriZOD test-set recipe (Senoner & Heinzinger, 2024) on the *current* dataset
@@ -37,10 +66,12 @@ in-distribution TriZOD test set is. The result is written to
 TriZOD-test leakage target.
 
 Outputs (``<work-dir>/testset/``):
-  TriZOD_test_set.fasta      one record per representative (pinned or redrawn)
+  TriZOD_test_set.fasta      one record per representative (pinned or redrawn),
+                             header label_tier=... pinned_id=...
   TriZOD_test_set_labels.tsv per chain: current ID, pinned (v0.3.0) ID,
-                             whether the ID was substituted, and label_tier —
-                             this file *is* the released-ID mapping table
+                             whether the ID was substituted, label_tier and
+                             length — this file *is* the released-ID mapping
+                             table
   build_test_set_summary.json
   (``--redraw`` additionally writes TriZOD_test_set_clu.tsv: 50/80 cluster
   membership, and overwrites the committed pin + its provenance sidecar)
@@ -60,8 +91,10 @@ import random
 import shutil
 from pathlib import Path
 
+from trizod.dataset import mmseqs as mm
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
 from trizod.dataset.paths import resolve_paths
+from trizod.dataset.release_info import TEST_SET_NAME
 from trizod.io.fasta import read_fasta, write_fasta
 
 SEED = 42
@@ -71,8 +104,15 @@ CHEZOD_PREFIX = "CHEZOD__"
 # Strictest first: the first tier whose pool holds a sequence is its label_tier.
 TIER_ORDER = ("strict", "moderate", "tolerant", "unfiltered")
 # Tier the pin is resolved against — see the module docstring for why.
-RESOLVE_TIER = "tolerant"
+RESOLVE_TIER = "strict"
 UNKNOWN_TIER = "unknown"
+#: What a pinned-mode run writes; removed before the gates run, so a failed
+#: run cannot leave an older test set behind for the next step to read.
+OUTPUTS = (
+    "TriZOD_test_set.fasta",
+    "TriZOD_test_set_labels.tsv",
+    "build_test_set_summary.json",
+)
 
 REDRAW_WARNING = """\
 !! --redraw DESTROYS COMPARABILITY WITH EVERY PUBLISHED TriZOD RELEASE !!
@@ -121,11 +161,12 @@ def resolve_pinned_testset(
     pool: dict[str, str],
     tier_pools: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, str], dict]:
-    """Resolve pinned test sequences against the current ``pool`` (tolerant).
+    """Resolve pinned test sequences against the current ``pool`` (strict).
 
     Each pinned sequence maps to its pinned entry ID if that entry is still in
     the pool, else to the lowest-numbered current entry sharing the identical
-    sequence. A pinned sequence absent from the pool is dropped.
+    sequence. A pinned sequence absent from the pool is listed in
+    ``info["dropped"]``; :func:`main` refuses it (:func:`unresolved_problems`).
 
     ``tier_pools`` ({tier: {id: seq}}, strictest first — see
     :func:`load_tier_pools`) supplies each resolved chain's ``label_tier``: the
@@ -334,6 +375,134 @@ def _write_pin(pin_path, test_recs: dict[str, str]) -> None:
     )
 
 
+class PinnedTestSetError(RuntimeError):
+    """The pinned test set no longer holds as it is: it needs a new version
+    (:func:`require_unchanged`)."""
+
+
+def require_unchanged(problems: list[str]) -> None:
+    """Raise :class:`PinnedTestSetError` listing ``problems`` (one line each)
+    unless there are none: the test set never shrinks silently."""
+    if not problems:
+        return
+    raise PinnedTestSetError(
+        f"{TEST_SET_NAME} no longer holds as pinned ({len(problems)} "
+        "problem(s)):\n  - "
+        + "\n  - ".join(problems)
+        + f"\nThe {TEST_SET_NAME} is a fixed list of chains and never shrinks "
+        "silently. Fix the cause, or change the list deliberately: a new pin "
+        "(trizod/dataset/pinned/TriZOD_test_set.fasta and its provenance), "
+        "TEST_SET_SINCE in trizod/dataset/release_info.py set to the new "
+        "dataset version, and a CHANGELOG entry."
+    )
+
+
+def unresolved_problems(
+    info: dict, pinned: dict[str, str], tier: str = RESOLVE_TIER
+) -> list[str]:
+    """One problem per pinned sequence that :func:`resolve_pinned_testset`
+    could not resolve against the ``tier`` pool (``info["dropped"]``)."""
+    return [
+        f"{pid} ({len(pinned[pid])} aa): the pinned sequence is not in the {tier} pool"
+        for pid in info["dropped"]
+    ]
+
+
+def chezod117_problems(hits) -> list[str]:
+    """One problem per test chain that meets the leakage criterion against a
+    CheZOD117 sequence (hits of :func:`find_chezod117_overlaps`: the test
+    chain is ``train_id``, the CheZOD117 sequence ``test_id``): its strongest
+    hit, and any other CheZOD117 sequence it hits (a released chain and its
+    original sequence usually both do), in a stable order."""
+    by_chain: dict[str, list] = {}
+    for h in mm.strongest_per_pair(
+        sorted(hits, key=lambda h: (_entry_sort_key(h.train_id), -h.bits, h.test_id))
+    ):
+        by_chain.setdefault(h.train_id, []).append(h)
+    out = []
+    for cid, chain_hits in by_chain.items():
+        h, others = chain_hits[0], [o.test_id for o in chain_hits[1:]]
+        out.append(
+            f"{cid} meets the leakage criterion against CheZOD117 {h.test_id} "
+            f"({h.pident:.1f} % identity over {h.train_cov * 100:.0f} % of the "
+            f"test chain / {h.test_cov * 100:.0f} % of the CheZOD117 sequence, "
+            f"{h.bits:g} bits, {h.direction} search)"
+            + (f"; also against {', '.join(others)}" if others else "")
+        )
+    return out
+
+
+def within_test_problems(hits) -> list[str]:
+    """One problem per near-duplicate pair of test chains (hits of
+    :func:`find_within_test_pairs`), in a stable order."""
+    out = []
+    for h in sorted(
+        hits,
+        key=lambda h: tuple(sorted((h.train_id, h.test_id), key=_entry_sort_key)),
+    ):
+        cov = {h.train_id: h.train_cov, h.test_id: h.test_cov}
+        a, b = sorted(cov, key=_entry_sort_key)
+        out.append(
+            f"{a} and {b} are near-duplicates within the test set "
+            f"({h.pident:.1f} % identity over {cov[a] * 100:.0f} % / "
+            f"{cov[b] * 100:.0f} % of the two chains, {h.bits:g} bits)"
+        )
+    return out
+
+
+def find_chezod117_overlaps(
+    test_recs: dict[str, str], chezod117: dict[str, str], work: Path
+) -> list[mm.LeakageHit]:
+    """Test chains that meet the leakage criterion (rule ``either``) against a
+    CheZOD117 sequence, in either search direction. In each hit the TriZOD
+    test chain is ``train_id`` and the CheZOD117 sequence ``test_id``."""
+    work.mkdir(parents=True, exist_ok=True)
+    test_fa, chezod_fa = work / "trizod_test.fasta", work / "chezod117.fasta"
+    write_fasta(test_recs, test_fa)
+    write_fasta(chezod117, chezod_fa)
+    return mm.find_leaks(
+        test_fa,
+        chezod_fa,
+        work / "chezod117_hits.tsv",
+        work / "tmp_chezod117",
+        work / "chezod117_search.log",
+        rule="either",
+    )
+
+
+def find_within_test_pairs(
+    test_recs: dict[str, str], work: Path
+) -> list[mm.LeakageHit]:
+    """Pairs of distinct test chains at >= 50 % identity over >= 80 % of
+    either chain (and the bit floor), one hit per unordered pair. The search
+    reports alignments of any identity (``--min-seq-id 0``, so alternatives
+    behind a weaker best alignment are seen); the 50 % is applied to each."""
+    work.mkdir(parents=True, exist_ok=True)
+    fa = work / "trizod_test.fasta"
+    write_fasta(test_recs, fa)
+    hits = mm.search_both_directions(
+        fa,
+        fa,
+        work / "within_test_hits.tsv",
+        work / "tmp_within_test",
+        work / "within_test_search.log",
+    )
+    pairs: dict[frozenset, mm.LeakageHit] = {}
+    for h in hits:
+        if h.train_id != h.test_id and mm.is_leak(
+            h, rule="either", min_seq_id=mm.WITHIN_TEST_MIN_SEQ_ID
+        ):
+            pairs.setdefault(frozenset((h.train_id, h.test_id)), h)
+    return list(pairs.values())
+
+
+def _write_fasta_with_attrs(path: Path, recs: dict[str, str], attrs: dict) -> None:
+    with path.open("w") as fh:
+        for rid, seq in recs.items():
+            tokens = " ".join(f"{k}={v}" for k, v in attrs[rid].items())
+            fh.write(f">{rid} {tokens}\n{seq}\n")
+
+
 def _write_testset(out: Path, test_recs: dict[str, str], info: dict) -> None:
     """Emit the resolved test set: annotated FASTA + the label/ID-map TSV.
 
@@ -341,14 +510,17 @@ def _write_testset(out: Path, test_recs: dict[str, str], info: dict) -> None:
     ID so the sequence file is self-describing; every consumer in the chain
     keys on the first header token, as the per-tier pool FASTAs already do.
     """
-    label_tiers = info["label_tiers"]
-    pinned_of = {row["test_id"]: row["pinned_id"] for row in info["id_map"]}
-    with (out / "TriZOD_test_set.fasta").open("w") as fh:
-        for rid, seq in test_recs.items():
-            fh.write(
-                f">{rid} label_tier={label_tiers[rid]} "
-                f"pinned_id={pinned_of[rid]}\n{seq}\n"
-            )
+    _write_fasta_with_attrs(
+        out / "TriZOD_test_set.fasta",
+        test_recs,
+        {
+            row["test_id"]: {
+                "label_tier": row["label_tier"],
+                "pinned_id": row["pinned_id"],
+            }
+            for row in info["id_map"]
+        },
+    )
     with (out / "TriZOD_test_set_labels.tsv").open("w") as fh:
         fh.write("test_id\tpinned_id\tsubstituted\tlabel_tier\tlength\n")
         for row in info["id_map"]:
@@ -390,7 +562,8 @@ def main(argv=None) -> None:
         choices=TIER_ORDER,
         default=RESOLVE_TIER,
         help=f"pool the pinned sequences are resolved against "
-        f"(default: {RESOLVE_TIER}; see the module docstring)",
+        f"(default: {RESOLVE_TIER}; see the module docstring). A pinned "
+        "sequence outside it stops the step: the test set needs a new version",
     )
     args = ap.parse_args(argv)
     paths = resolve_paths(args.work_dir, args.root)
@@ -425,18 +598,55 @@ def main(argv=None) -> None:
             f"{paths.final_dataset / args.resolve_tier / f'{args.resolve_tier}.fasta'}."
             f" Run `trizod dataset build` first."
         )
+    for name in OUTPUTS:
+        (out / name).unlink(missing_ok=True)
     pinned = read_fasta(paths.pinned_testset)
     test_recs, info = resolve_pinned_testset(pinned, pool, tier_pools=tier_pools)
 
+    # The gates (release audit E23/E24; dataset release 0.4.1): CheZOD117
+    # overlaps and within-test near-duplicates stop the step like an
+    # unresolved pinned sequence does -- the test set never shrinks silently.
+    if not shutil.which("mmseqs"):
+        raise SystemExit("mmseqs binary not found in PATH (test-set checks)")
+    for src in (paths.chezod117, paths.chezod117_original):
+        if not src.exists():
+            raise SystemExit(
+                f"CheZOD117 sequences not found at {src}: the test set is checked "
+                "against every released and original CheZOD117 sequence"
+            )
+    chezod117 = {**read_fasta(paths.chezod117), **read_fasta(paths.chezod117_original)}
+    work = out / "_checks"
+    if work.exists():
+        shutil.rmtree(work)
+    overlaps = find_chezod117_overlaps(test_recs, chezod117, work)
+    pair_hits = find_within_test_pairs(test_recs, work)
+    try:
+        require_unchanged(
+            unresolved_problems(info, pinned, args.resolve_tier)
+            + chezod117_problems(overlaps)
+            + within_test_problems(pair_hits)
+        )
+    except PinnedTestSetError as err:
+        raise SystemExit(str(err)) from None
+
     _write_testset(out, test_recs, info)
-    summary = {"mode": "pinned", "resolve_tier": args.resolve_tier, **info}
+    summary = {
+        "mode": "pinned",
+        "resolve_tier": args.resolve_tier,
+        "test_set_name": TEST_SET_NAME,
+        "test_set_size": len(test_recs),
+        **info,
+        "leakage_criterion": mm.describe_rule("either"),
+        "chezod117_overlaps": [],
+        "within_test_criterion": (
+            f">= {mm.WITHIN_TEST_MIN_SEQ_ID * 100:g} % identity over >= "
+            f"{mm.LEAKAGE_MIN_COV * 100:g} % of either chain, >= "
+            f"{mm.LEAKAGE_MIN_BITS:g} bits"
+        ),
+        "within_test_pairs": [],
+    }
     (out / "build_test_set_summary.json").write_text(json.dumps(summary, indent=2))
 
-    if info["dropped"]:
-        print(
-            f"WARNING: {len(info['dropped'])} pinned sequences are no longer in "
-            f"the {args.resolve_tier} pool and were dropped: {info['dropped']}"
-        )
     if info["substitutions"]:
         print(
             f"WARNING: {len(info['substitutions'])} pinned representatives were "
@@ -448,13 +658,15 @@ def main(argv=None) -> None:
     non_strict = {t: n for t, n in info["label_tier_counts"].items() if t != "strict"}
     if non_strict:
         print(
-            f"NOTE: {sum(non_strict.values())} test chains no longer meet the "
-            f"strict criteria (label_tier: {non_strict}); they are retained so "
-            f"the published test set stays comparable across releases."
+            f"NOTE: {sum(non_strict.values())} test chains do not meet the "
+            f"strict criteria (label_tier: {non_strict}); they are retained "
+            f"because the pin was resolved against {args.resolve_tier}, not "
+            f"strict."
         )
     print(
-        f"TriZOD test set (pinned, resolved against {args.resolve_tier}): "
-        f"{len(test_recs)} sequences -> {out / 'TriZOD_test_set.fasta'}"
+        f"{TEST_SET_NAME} (pinned, resolved against {args.resolve_tier}; no "
+        f"CheZOD117 overlap, no within-test duplicate): {len(test_recs)} "
+        f"sequences -> {out / 'TriZOD_test_set.fasta'}"
     )
 
 

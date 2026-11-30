@@ -22,6 +22,7 @@ from trizod.dataset.mmseqs import (
     LEAKAGE_RULES,
     LEAKAGE_RULES_HELP,
 )
+from trizod.dataset.release_info import DATASET_VERSION
 
 app = typer.Typer(
     rich_markup_mode=None,
@@ -245,6 +246,26 @@ def score(
         "--exclude-paramagnetic/--no-exclude-paramagnetic",
         help="Exclude entries flagged as paramagnetic in the BMRB assembly or entity metadata.",
     ),
+    max_pressure_bar: float | None = typer.Option(
+        None,
+        "--max-pressure-bar",
+        help=(
+            "Exclude entries whose scored shift table's sample condition list "
+            "records a pressure at or above this value, in bar. A pressure that "
+            "is not recorded is taken as ambient and passes."
+        ),
+    ),
+    exclude_membrane_mimetic: bool | None = typer.Option(
+        None,
+        "--exclude-membrane-mimetic/--no-exclude-membrane-mimetic",
+        help=(
+            "Exclude entries whose sample is a membrane mimetic: a bilayer "
+            "lipid or assembly, or a dedicated micelle former (SDS, DPC, DHPC, "
+            "LMPG, LDAO, ...) at any concentration, or an additive-class "
+            "detergent (CHAPS, DDM, Triton, ...) at or above its CMC. See "
+            "trizod/bmrb/membrane.py."
+        ),
+    ),
     score_types: list[ScoreType] = typer.Option(
         [ScoreType.zscores, ScoreType.gscores],
         "--score-types",
@@ -383,6 +404,10 @@ def score(
         exclude_paramagnetic=bool(
             resolve(exclude_paramagnetic, "exclude-paramagnetic")
         ),
+        max_pressure_bar=float(resolve(max_pressure_bar, "max-pressure-bar")),
+        exclude_membrane_mimetic=bool(
+            resolve(exclude_membrane_mimetic, "exclude-membrane-mimetic")
+        ),
         score_types=[s.value for s in score_types],
         offset_correction=offset_correction,
         rereference_mode=rereference_mode.value,
@@ -443,7 +468,11 @@ def _validate_and_prepare_paths(args):
 
 dataset_app = typer.Typer(
     rich_markup_mode=None,
-    help="Build the redundancy-reduced, leakage-free TriZOD dataset.",
+    help=(
+        "Build the redundancy-reduced TriZOD dataset, its training sets "
+        "separated from the test sets at 30 % identity over 80 % of either "
+        "chain (searched in both directions), and assemble the deposit."
+    ),
 )
 app.add_typer(dataset_app, name="dataset")
 
@@ -498,7 +527,12 @@ def _dataset_testset(
         ),
     ),
 ):
-    """Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes the pin."""
+    """Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes the pin.
+
+    Stops with an error when a pinned chain no longer qualifies (not in the
+    strict pool, a CheZOD117 overlap, a within-test duplicate): the test set
+    never shrinks silently; a change is a new pin, stated in the CHANGELOG.
+    """
     from trizod.dataset import testset
 
     argv = _wd_argv(work_dir, root)
@@ -550,7 +584,7 @@ def _dataset_representatives(
 
 @dataset_app.command("package")
 def _dataset_package(
-    version: str = typer.Option("2026-07", "--version"),
+    version: str = typer.Option(DATASET_VERSION, "--version"),
     include_str: bool = typer.Option(False, "--include-str"),
     out: str | None = typer.Option(None, "--out"),
     work_dir: str | None = typer.Option(None, "--work-dir"),
@@ -563,7 +597,7 @@ def _dataset_package(
         "is an error.",
     ),
 ):
-    """Assemble the Zenodo release bundle + MANIFEST + leakage gate."""
+    """Stage the package bundle (input of the Parquet) + MANIFEST + leakage gate."""
     from trizod.dataset import package_release
 
     argv = ["--version", version]
@@ -592,3 +626,188 @@ def _dataset_deploy(
     if out is not None:
         argv += ["--out", out]
     deploy_fasta.main(argv + _wd_argv(work_dir, root))
+
+
+@dataset_app.command("export-jsonl")
+def _dataset_export_jsonl(
+    parquet: str = typer.Option(..., "--parquet", help="Release Parquet."),
+    out: str | None = typer.Option(
+        None, "--out", help="Output directory (default: <parquet dir>/udonpred)."
+    ),
+    tier: list[str] | None = typer.Option(
+        None,
+        "--tier",
+        help="Training tier to export, repeatable (default: tolerant, moderate, strict).",
+    ),
+    valid_fraction: float | None = typer.Option(
+        None,
+        "--valid-fraction",
+        help=(
+            "Fraction of each tier's homology components drawn into valid "
+            "(default: 0.10)."
+        ),
+    ),
+    seed: int | None = typer.Option(
+        None, "--seed", help="Seed of the valid draw (default: 42)."
+    ),
+):
+    """Write the UdonPred v2 JSONL view ({train,valid,test}.jsonl per tier) of the Parquet."""
+    from trizod.dataset import export_jsonl
+
+    argv = ["--parquet", parquet]
+    if out is not None:
+        argv += ["--out", out]
+    for t in tier or []:
+        argv += ["--tier", t]
+    if valid_fraction is not None:
+        argv += ["--valid-fraction", str(valid_fraction)]
+    if seed is not None:
+        argv += ["--seed", str(seed)]
+    export_jsonl.main(argv)
+
+
+@dataset_app.command("test-crosswalk")
+def _dataset_test_crosswalk(
+    parquet: str = typer.Option(..., "--parquet", help="Final release Parquet."),
+    out: str | None = typer.Option(
+        None, "--out", help="Output directory (default: <parquet dir>/crosswalk)."
+    ),
+    root: str | None = typer.Option(
+        None, "--root", help="Directory holding data/ for the default earlier sets."
+    ),
+    sets: list[str] | None = typer.Option(
+        None,
+        "--set",
+        help="NAME=fasta:PATH|parquet:PATH|git:REV:PATH, repeatable; replaces the defaults.",
+    ),
+):
+    """Crosswalk of every TriZOD test set and its status in the final release."""
+    from trizod.dataset import testset_crosswalk
+
+    argv = ["--parquet", parquet]
+    if out is not None:
+        argv += ["--out", out]
+    if root is not None:
+        argv += ["--root", root]
+    for s in sets or []:
+        argv += ["--set", s]
+    testset_crosswalk.main(argv)
+
+
+@dataset_app.command("finalize")
+def _dataset_finalize(
+    parquet: str = typer.Option(..., "--parquet", help="Release Parquet."),
+    shifts: str = typer.Option(..., "--shifts", help="trizod_shifts.parquet."),
+    bundle: str = typer.Option(
+        ..., "--bundle", help="Package bundle the Parquet was built from."
+    ),
+    bmrb_dir: str = typer.Option(
+        ..., "--bmrb-dir", help="BMRB snapshot directory (per-file SHA-256 table)."
+    ),
+    out: str = typer.Option(..., "--out", help="Release folder to write."),
+    crosswalk_root: str | None = typer.Option(
+        None,
+        "--crosswalk-root",
+        help="Checkout holding data/ for the crosswalk's earlier test sets.",
+    ),
+    sets: list[str] | None = typer.Option(
+        None,
+        "--set",
+        help="NAME=fasta:PATH|parquet:PATH|git:REV:PATH, repeatable; replaces "
+        "the crosswalk's default earlier sets.",
+    ),
+    validation: str | None = typer.Option(
+        None, "--validation", help="VALIDATION.json of the final audit."
+    ),
+    allow_uncalibrated: bool = typer.Option(
+        False,
+        "--allow-uncalibrated",
+        help="Accept a Parquet built without --calibration (dry runs only).",
+    ),
+    allow_calibration_mismatch: bool = typer.Option(
+        False,
+        "--allow-calibration-mismatch",
+        help="Accept a Parquet whose data differ from the calibration's input "
+        "(dry runs only).",
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace a non-empty --out."),
+    pkl_dir: str | None = typer.Option(
+        None,
+        "--pkl-dir",
+        help="The build's BmrbEntry pickle cache: pH*/pD, temperature and "
+        "pressure-unit issues per chain.",
+    ),
+    construct_caveats: str | None = typer.Option(
+        None,
+        "--construct-caveats",
+        help="Construct / sample caveat table (class, id).",
+    ),
+    ionic_drivers: str | None = typer.Option(
+        None,
+        "--ionic-drivers",
+        help="Ionic-strength driver log (chains whose deposited ionic strength "
+        "contradicts their sample components).",
+    ),
+    scoring_commit: str | None = typer.Option(
+        None,
+        "--scoring-commit",
+        help="Commit that scored the entries (default: the bundle's pipeline_version).",
+    ),
+    calibration_input: str | None = typer.Option(
+        None,
+        "--calibration-input",
+        help="The Parquet the threshold framework calibrated on.",
+    ),
+    xref_sources: str | None = typer.Option(
+        None,
+        "--xref-sources",
+        help="The dated cross-reference sources (SEQRES, SIFTS): the "
+        "outside-UniProt-span caveat is measured at residue level.",
+    ),
+    construct_review: str | None = typer.Option(
+        None,
+        "--construct-review",
+        help="The shared-construct review (default: the committed table).",
+    ),
+):
+    """Assemble the deposit: Parquet, views, crosswalk, test FASTAs, rendered
+    docs, class balance, known issues, snapshot hashes, MANIFEST.json and
+    SHA256SUMS."""
+    from trizod.dataset import finalize
+
+    argv = [
+        "--parquet",
+        parquet,
+        "--shifts",
+        shifts,
+        "--bundle",
+        bundle,
+        "--bmrb-dir",
+        bmrb_dir,
+        "--out",
+        out,
+    ]
+    if crosswalk_root is not None:
+        argv += ["--crosswalk-root", crosswalk_root]
+    for s_ in sets or []:
+        argv += ["--set", s_]
+    if validation is not None:
+        argv += ["--validation", validation]
+    if allow_uncalibrated:
+        argv.append("--allow-uncalibrated")
+    if allow_calibration_mismatch:
+        argv.append("--allow-calibration-mismatch")
+    if force:
+        argv.append("--force")
+    for flag, value in (
+        ("--pkl-dir", pkl_dir),
+        ("--construct-caveats", construct_caveats),
+        ("--ionic-drivers", ionic_drivers),
+        ("--scoring-commit", scoring_commit),
+        ("--calibration-input", calibration_input),
+        ("--xref-sources", xref_sources),
+        ("--construct-review", construct_review),
+    ):
+        if value is not None:
+            argv += [flag, value]
+    finalize.main(argv)

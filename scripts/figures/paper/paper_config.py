@@ -1,8 +1,16 @@
-"""Build selection and input-keyed caches, shared by the paper figures and ``make_numbers``.
+"""Build selection, G-score cuts, split values and input-keyed caches, shared by the paper
+figures and ``make_numbers``.
 
-One place decides which build the paper describes, so the artwork (``style_paper``) and the
-prose (``scripts/manuscript/make_numbers.py``) can never read two builds. This module
-imports neither matplotlib nor pyarrow.
+One place decides which build the paper describes and where the G-score cuts lie, so the
+artwork (``style_paper``) and the prose (``scripts/manuscript/make_numbers.py``,
+``threshold_numbers.py``) can never read two builds or two cuts. This module imports neither
+matplotlib nor pyarrow.
+
+**G-score cuts** (:data:`G_ORD`, :data:`G_DIS`, :data:`G_CONF`). The three calibrated cuts
+are defined here and nowhere else; ``style_paper`` re-exports them and both numbers scripts
+import them. Convention: a residue is disordered at G >= t, never G > t.
+
+**Split values** (:data:`TEST_SPLITS`): the release Parquet's ``split`` column.
 
 **Build selection** (:func:`resolve`). The default is the build of record, the 2026-11-11
 snapshot rebuild at ``trizod-a481315`` in ``data/interim/rebuild-2026-11-11/`` of the
@@ -19,11 +27,16 @@ variable               what                                                 defa
 ``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/rebuild_2026-11-11.log``
 ``TRIZOD_PKL_DIR``     the build's BmrbEntry pickles                        ``<root>/tmp/bmrb_entries``
 ``TRIZOD_DRAW_DIR``    the 2026-08-11 test-set draw (``_tmp/``)             ``<build>/testset`` if it holds ``_tmp/``, else ``<checkout>/data/interim/build/testset``
+``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               ``<root>/data/interim/chezod_verification``
 ``TRIZOD_CACHE_DIR``   the generators' caches                               ``tmp/`` of the code checkout
 =====================  ===================================================  ==============================
 
 The four build variables (build, release, bundle, log) go together: setting some of them
-but not all raises, so a partial override never mixes two builds.
+but not all raises, so a partial override never mixes two builds. ``TRIZOD_CHEZOD_VER``
+names the folder of one CheZOD1325 reproduction run (``trizod_potenci_only.json``,
+``reproduce_summary.json``, ``summary.json``, ``per_entry.csv``; written by
+``scripts/validation/reproduce_chezod.py`` and ``verify_chezod_parsing.py``); the
+figures and ``make_numbers`` read that folder only through :attr:`Build.chezod_ver`.
 
 **Input-keyed caches** (:func:`keyed_json`). A cache is valid only for the inputs it was
 computed from. Its key is a digest of everything that decides the result, typically
@@ -50,6 +63,45 @@ from trizod.io.atomic import atomic_write
 from trizod.provenance import file_sha256
 
 REPO = paths.ROOT  # the code checkout: scripts/, docs/, trizod/
+
+
+def checkout_label(p: Path | str, repo: Path = REPO) -> str:
+    """``p`` relative to the code checkout, else to the main checkout around a nested
+    worktree (``data/`` lives there). For labels in files that leave this machine: they
+    must not name a home folder. A path outside both stays as it is."""
+    p = Path(p)
+    main = next((d for d in repo.parents if (d / ".git").is_dir()), None)
+    for base in (repo, main):
+        if base is not None and p.is_relative_to(base):
+            return str(p.relative_to(base))
+    return str(p)
+
+
+# ----------------------------------------------------------------------------------
+# G-score cuts: the calibrated three-cut scheme, set HERE ONLY
+# ----------------------------------------------------------------------------------
+# The cuts of the threshold framework (publication notes, manuscript-revision-2026-11,
+# "Threshold framework soundness check", section 1; scripts/validation/threshold_calibration/
+# framework): the smallest G at which the posterior probability of disorder reaches 0.10 /
+# 0.50 / 0.90 at the reference-consensus prevalence of the strict tier's unbound chains,
+# reported as multiples of 0.05 under the dated rule "keep each value while it lies inside the
+# 95 % interval of its strict-tier estimate, else take the nearest multiple of 0.05 inside the
+# interval". The recalibration on the rebuilt strict tier may still move a value: change it
+# here, and the figures (style_paper), numbers.tex (make_numbers) and numbers_threshold.tex
+# (threshold_numbers, which checks the framework's paper values against these) follow.
+# Convention (checklist F32): disordered at G >= t; ordered at G < t.
+G_ORD = 0.15  # ordered edge: a residue with G < G_ORD is (confidently) ordered
+G_DIS = 0.35  # the binary cut: a residue with G >= G_DIS is disordered
+G_CONF = 0.70  # disordered edge: a residue with G >= G_CONF is confidently disordered
+# Zones of the paper: ordered G < G_ORD; ambiguous G_ORD <= G < G_DIS; disordered G >= G_DIS
+# (the binary call), of which confidently disordered G >= G_CONF. Supplementary Fig. S20 and
+# threshold_numbers call G_ORD <= G < G_CONF the indeterminate zone.
+
+# ----------------------------------------------------------------------------------
+# split values of the release Parquet (scripts/build_parquet_dataset.py)
+# ----------------------------------------------------------------------------------
+# train / redundant / excluded / test_trizod / test_chezod117
+TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets: never training
 
 # ----------------------------------------------------------------------------------
 # build of record
@@ -97,13 +149,16 @@ def cache_root() -> Path:
 class Build:
     """Input locations of one build (see the module docstring)."""
 
-    root: Path  # data root: data/raw, data/external, data/interim/chezod_verification, tmp/
+    root: Path  # data root: data/raw, data/external, tmp/
     build: Path  # final_dataset/, testset/, mmseqs/
     release: Path  # trizod_dataset.parquet, trizod_shifts.parquet (+ post-build files)
     bundle: Path  # MANIFEST.json, scores/, train/, test/
     log: Path  # build log
     pkl: Path  # BmrbEntry pickle cache of the build
     draw: Path  # the 2026-08-11 test-set draw (_tmp/, TriZOD_test_set_clu.tsv)
+    # the CheZOD1325 reproduction run (LACS off): trizod_potenci_only.json,
+    # reproduce_summary.json, summary.json, per_entry.csv
+    chezod_ver: Path
 
     @property
     def pq_main(self) -> Path:
@@ -154,6 +209,7 @@ def resolve(root: Path | None = None) -> Build:
         draw=env_path(
             "TRIZOD_DRAW_DIR", _draw_dir(testset, L.interim_build / "testset")
         ),
+        chezod_ver=env_path("TRIZOD_CHEZOD_VER", L.interim_chezod_verification),
     )
 
 

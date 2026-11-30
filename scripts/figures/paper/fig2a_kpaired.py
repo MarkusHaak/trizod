@@ -2,17 +2,21 @@
 """Fig. 3b (Fig. 2b on 11 Nov 2026, Fig. 2a before) -- same residue, different shift count.
 
 For every sequence carried by non-bound chains from at least two BMRB entries,
-draw up to 30 chain pairs (seeded), drop same-entry pairs, and compare each
+draw up to 30 chain pairs (seeded), drop same-entry pairs and identical-data
+re-depositions (``fig3_replicates.redeposition_pairs``; dropped after the seeded draw, like
+same-entry pairs, since 19 Nov 2026), and compare each
 co-scored residue: dZ and dG are the higher-k chain minus the lower-k chain at
 that residue, and dk = |k_a - k_b|. Residues are split by the replicate
-consensus (median G over all chains with that sequence): ordered < 0.3,
-disordered > 0.7. The dk = 0 bin is the built-in null.
+consensus (median G over all chains with that sequence) at the paper's cuts: ordered
+G < ``style_paper.G_ORD``, (confidently) disordered G >= ``style_paper.G_CONF``, the rest
+intermediate and not drawn (ordered < 0.3 and disordered > 0.7 until 17 Nov 2026). The
+dk = 0 bin is the built-in null.
 
 This is a faithful port of the scratch analysis ``trust_first/kpaired.py``
 (the source of the writing plan's preview numbers and of the ``\\kpair*``
 macros in ``numbers.tex``, which ``scripts/manuscript/make_numbers.py``
 recomputes with the same code): same pair sampling (``random.Random(0)`` over
-``groupby('sequence')`` order), same thresholds, same bins.
+``groupby('sequence')`` order), same bins; the consensus classes use the shared cuts.
 
 The two y axes are scaled to the same fraction of each score's own
 ordered-to-disordered difference (median score of ordered- vs disordered-
@@ -47,6 +51,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fig3_replicates as fr  # noqa: E402
 import style_paper as sp  # noqa: E402
 
 # italic k in the same sans-serif face as the text (mathtext defaults to DejaVu)
@@ -62,21 +67,23 @@ PARQUET = sp.PQ_MAIN
 
 MAX_PAIRS_PER_SEQ = 30
 SEED = 0
-ORDERED_MAX = 0.3  # replicate-consensus G below this: ordered
-DISORDERED_MIN = 0.7  # replicate-consensus G above this: disordered
+ORDERED_MAX = sp.G_ORD  # replicate-consensus G below this: ordered
+DISORDERED_MIN = sp.G_CONF  # replicate-consensus G at or above this: disordered
 BIN_EDGES = [-0.5, 0.5, 3, 6, 9, 21]
 BIN_LABELS = ["0", "1–3", "4–6", "7–9", "≥10"]
 OUT_NAME = "fig3b_kpaired"  # Fig. 3b (fig2b_kpaired.pdf on 11 Nov, fig2a.pdf before)
 
 
 def residue_pairs(parquet: Path) -> pd.DataFrame:
-    """Return one row per co-scored residue of each sampled replicate pair."""
+    """Return one row per co-scored residue of each sampled replicate pair (the release
+    ``trizod_shifts.parquet`` next to ``parquet`` decides the re-depositions)."""
     import pyarrow.parquet as pq
 
     df = pq.read_table(
         parquet,
         columns=["id", "entry_id", "sequence", "gscores", "zscores", "k", "is_bound"],
     ).to_pandas()
+    redep = fr.redeposition_pairs(df, Path(parquet).with_name("trizod_shifts.parquet"))
     df = df[~df.is_bound]
     rng = random.Random(SEED)
     out = []
@@ -91,9 +98,9 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
         pairs = list(itertools.combinations(range(len(g)), 2))
         if len(pairs) > MAX_PAIRS_PER_SEQ:
             pairs = rng.sample(pairs, MAX_PAIRS_PER_SEQ)
-        ent = g.entry_id.values
+        ent, cid = g.entry_id.values, g["id"].values
         for a, b in pairs:
-            if ent[a] == ent[b]:
+            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
                 continue
             m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
             if m.sum() == 0:
@@ -118,7 +125,7 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
     R["state"] = np.where(
         R.cons < ORDERED_MAX,
         "ordered",
-        np.where(R.cons > DISORDERED_MIN, "disordered", "intermediate"),
+        np.where(R.cons >= DISORDERED_MIN, "disordered", "intermediate"),
     )
     return R
 

@@ -10,24 +10,45 @@ in the original TriZOD report (Senoner & Heinzinger, 2024):
      script. CheZOD1325 was used at this step (to exclude its clusters
      from the random sample) but is NOT a training-leakage target.
   2. Test-set leakage removal of every tier's deduplicated FASTA against
-     the combined test set (CheZOD117 + TriZOD test), in TWO stages
+     the combined test set (CheZOD117 as released, the 117 ORIGINAL CheZOD117
+     sequences as SETH published them -- two of which, "hmbdi" and "6078", are
+     no release chain, and none of which is identical to its release chain
+     (release audit E23) -- and the TriZOD test set; since dataset release
+     0.4.1 nothing else is a leakage target), in TWO stages
      (matching the manuscript redundancy-reduction figure):
        2a. stage-1 "remove all cluster members": cluster the unfiltered
            superset together with the test sequences at 30% id / 80%
            coverage of BOTH sequences (--cov-mode 0) and drop every
            training sequence that shares a cluster with a test sequence
            (catches transitive leakage A~B~test that a direct search
-           misses).
+           misses). mmseqs' greedy set cover breaks ties by input order, so
+           the input is canonical: the training chains in sequence-ID order,
+           then every leakage target, the files merged and sorted by ID
+           (``build_combined_testset``, ``write_stage1_input``). Which file
+           a target comes from -- TriZOD test or CheZOD117 -- and the order
+           of the files no longer change the removed set (re-audit
+           2026-11-17b dry run: moving four test chains to another target
+           file flipped 6514_1_1_1 and eight other chains).
        2b. stage-2 "search & remove": easy-search the training sequences
-           (query) against the test sets (target) -- once, on the unfiltered
+           against the test sets IN BOTH DIRECTIONS (training as query, and
+           test as query; release audit E22) -- once, on the unfiltered
            superset, whose hits restricted to a tier's IDs are that tier's
-           hits (the tiers nest, and E-values depend only on the test target
-           DB) -- and drop every training chain with an alignment of >= 30%
-           identity over >= 80% of the TEST chain (``--leakage-rule test``)
+           hits (the tiers nest, and the criterion is a bit score, which
+           depends on neither the database size nor the direction) -- and
+           drop every TRAINING chain with an alignment of >= 30% identity and
+           >= 27 bits over >= 80% of the TEST chain (``--leakage-rule test``)
            or of the test OR the training chain (``--leakage-rule either``,
-           the default, i.e. of the shorter chain; decision D2). Coverage is
-           the aligned span, gaps included (--cov-mode 1 -c 0 with the 80 %
-           applied to the parsed spans, see
+           the default, i.e. of the shorter chain; decision D2). Any reported
+           alignment counts, the best one or one of up to 10 alternative
+           ones (``--alt-ali 10``; release re-audit 2026-11-17b: a repeat or
+           tandem construct can meet the rule on its second alignment only,
+           e.g. 51068_1_1_1 ~ test 51080_1_1_1), at any identity: the search
+           runs with ``--min-seq-id 0`` and the 30 % is applied to each
+           alignment, because mmseqs computes no alternative behind a best
+           alignment below ``--min-seq-id`` (release validation 2026-11-17c:
+           36490_1_1_1 and 50596_1_1_1). A test chain
+           is never removed here. Coverage is the aligned span, gaps included
+           (--cov-mode 1 -c 0 with the 80 % applied to the parsed spans, see
            ``trizod.dataset.mmseqs.leakage_search_cmd`` / ``is_leak``). This
            is the leakage criterion: a longer training construct that
            contains a test protein, or a pair whose length ratio is below
@@ -72,6 +93,7 @@ from trizod.dataset.mmseqs import (
     cluster_tsv_groups,
     describe_rule,
     find_leaks,
+    reverse_hits_path,
     run,
     write_leakage_rule,
 )
@@ -124,37 +146,81 @@ def filter_fasta_by_ids(fa_in: Path, remove_ids: set[str], fa_out: Path) -> int:
     return kept
 
 
-def filter_tsv_by_query(tsv_in: Path, keep_ids: set[str], tsv_out: Path) -> None:
-    """Copy the rows of an mmseqs hit TSV whose query (first column) is in
-    ``keep_ids``, in their original order."""
+def filter_tsv_by_query(
+    tsv_in: Path, keep_ids: set[str], tsv_out: Path, column: int = 0
+) -> None:
+    """Copy the rows of an mmseqs hit TSV whose ``column`` (default the query)
+    is in ``keep_ids``, in their original order."""
     with open(tsv_in) as f, open(tsv_out, "w") as o:
         for line in f:
-            if line.strip() and line.split("\t", 1)[0] in keep_ids:
+            if line.strip() and line.split("\t")[column] in keep_ids:
                 o.write(line)
 
 
+def leakage_target_sources(
+    chezod: Path, testset_dir: Path, chezod_original: Path | None = None
+) -> list[Path]:
+    """The FASTAs every training chain is checked against: CheZOD117 as
+    released, the original CheZOD117 sequences (``chezod_original``, when
+    given) and the TriZOD test set -- nothing else."""
+    sources = [chezod]
+    if chezod_original is not None:
+        sources.append(chezod_original)
+    sources.append(testset_dir / "TriZOD_test_set.fasta")
+    return sources
+
+
+def canonical_id_key(rec_id: str) -> tuple:
+    """Natural sort key of a sequence ID (``9_1_1_1`` < ``100_1_1_1``; a name
+    such as the original CheZOD117 ``hmbdi`` sorts after the numbers of its
+    position), never comparing an int with a str."""
+    return tuple(
+        (0, int(p), "") if p.isdigit() else (1, 0, p) for p in rec_id.split("_")
+    )
+
+
 def build_combined_testset(sources: list[Path], out: Path) -> dict[str, str]:
-    """Concatenate the test-set FASTAs into `out`, de-duplicating by header
-    token and asserting no two test sets share a sequence ID. Returns the
-    {test_id: source_name} map of every retained test sequence."""
+    """Merge the leakage-target FASTAs into `out`, every record (header line
+    kept) in :func:`canonical_id_key` order, so the file depends on the
+    records alone, not on which source holds which or on the order of the
+    sources; no two sources may share a sequence ID. Returns the
+    {test_id: source_name} map of every target."""
     seen: dict[str, str] = {}
+    records: dict[str, list[str]] = {}
+    for src in sources:
+        lines = None
+        for line in open(src):
+            if line.startswith(">"):
+                tok = line[1:].split()[0]
+                if tok in seen:
+                    raise SystemExit(
+                        f"test-set ID collision: {tok} in both "
+                        f"{seen[tok]} and {src.name}"
+                    )
+                seen[tok] = src.name
+                lines = records[tok] = [line if line.endswith("\n") else line + "\n"]
+            elif lines is not None:
+                lines.append(line if line.endswith("\n") else line + "\n")
     with open(out, "w") as o:
-        for src in sources:
-            write_record = False
-            for line in open(src):
-                if line.startswith(">"):
-                    tok = line[1:].split()[0]
-                    if tok in seen:
-                        raise SystemExit(
-                            f"test-set ID collision: {tok} in both "
-                            f"{seen[tok]} and {src.name}"
-                        )
-                    seen[tok] = src.name
-                    write_record = True
-                    o.write(line)
-                elif write_record:
-                    o.write(line)
+        for tok in sorted(records, key=canonical_id_key):
+            o.writelines(records[tok])
     return seen
+
+
+def write_stage1_input(super_fa: Path, combined_test: Path, out: Path) -> Path:
+    """The stage-1 clustering input: every training chain of ``super_fa``, then
+    every target of ``combined_test`` tagged with ``TEST_PREFIX``, each block
+    in :func:`canonical_id_key` order and one ``>ID`` line per record, so the
+    input -- and with it mmseqs' tie-breaking -- depends on the records alone,
+    not on the order or grouping of the files they came from."""
+    train = read_fasta(super_fa)
+    test = read_fasta(combined_test)
+    with open(out, "w") as o:
+        for rid in sorted(train, key=canonical_id_key):
+            o.write(f">{rid}\n{train[rid]}\n")
+        for rid in sorted(test, key=canonical_id_key):
+            o.write(f">{TEST_PREFIX}{rid}\n{test[rid]}\n")
+    return out
 
 
 def stage1_cluster_member_removal(
@@ -169,12 +235,9 @@ def stage1_cluster_member_removal(
     and so a cluster's test-contact is detectable from the membership alone.
     """
     test_ids = set(fasta_ids(combined_test))
-    stage1_in = out / "stage1_cluster_input.fasta"
-    with open(stage1_in, "w") as o:
-        for line in open(super_fa):  # training superset, own headers
-            o.write(line)
-        for line in open(combined_test):  # test seqs, TESTSET__-prefixed
-            o.write((">" + TEST_PREFIX + line[1:]) if line.startswith(">") else line)
+    stage1_in = write_stage1_input(
+        super_fa, combined_test, out / "stage1_cluster_input.fasta"
+    )
 
     prefix = tmp / "stage1"
     run(
@@ -223,15 +286,19 @@ def stage2_search_removal(
     """Stage-2 "search & remove".
 
     Return the training IDs with an alignment to any test chain of >= 30 %
-    identity over >= 80 % of the TEST chain (rule ``"test"``) or of the test
-    or the training chain (rule ``"either"``). The search runs training
-    (query) against test (target) without a coverage threshold inside mmseqs
-    (which would skip pairs by length ratio) and keeps alignments whose span
+    identity and >= ``LEAKAGE_MIN_BITS`` bits over >= 80 % of the TEST chain
+    (rule ``"test"``) or of the test or the training chain (rule
+    ``"either"``), found by either search direction (training as query, test
+    as query) -- the best alignment of the pair or any alternative one
+    (``trizod.dataset.mmseqs.LEAKAGE_ALT_ALI``). The searches run without a
+    coverage threshold inside mmseqs
+    (which would skip pairs by length ratio) and keep alignments whose span
     covers >= 80 % of the test chain, so a training chain that contains a
     test protein is caught however long it is, and a shorter one whose gapped
     alignment spans the test chain is caught too. Under ``"either"`` an
     alignment that covers >= 80 % of the training chain also counts, which
-    catches a training fragment of a longer test chain.
+    catches a training fragment of a longer test chain. Only training IDs are
+    returned: the training partner of a hit is removed, never the test chain.
     """
     return {
         h.train_id
@@ -270,6 +337,7 @@ def main(argv=None):
     out = paths.mmseqs
     tmp = out / "_tmp"
     chezod = paths.chezod117
+    chezod_original = paths.chezod117_original
     trizod_test = paths.testset / "TriZOD_test_set.fasta"
 
     out.mkdir(parents=True, exist_ok=True)
@@ -288,15 +356,25 @@ def main(argv=None):
 
     print(f"Leakage rule: {rule} ({describe_rule(rule)})")
     print("Inputs:")
+    if not chezod_original.exists():
+        raise SystemExit(
+            f"original CheZOD117 sequences not found at {chezod_original}: they "
+            "are leakage targets (release audit E23)"
+        )
     print(f"  CheZOD117:    {chezod}  ({count_fasta(chezod)} sequences)")
+    print(
+        f"  CheZOD117 (original): {chezod_original}  "
+        f"({count_fasta(chezod_original)} sequences)"
+    )
     print(f"  TriZOD test:  {trizod_test}  ({count_fasta(trizod_test)} sequences)")
+    sources = leakage_target_sources(chezod, paths.testset, chezod_original)
     for tier in TIERS:
         fa = final / tier / f"{tier}.fasta"
         print(f"  {tier:>10}: {fa}  ({count_fasta(fa)} sequences)")
     print()
 
     combined = out / "combined_testset.fasta"
-    test_map = build_combined_testset([chezod, trizod_test], combined)
+    test_map = build_combined_testset(sources, combined)
     print(f"Combined test set: {combined} ({len(test_map)} sequences)\n")
 
     # ---- Step A0: stage-1 cluster-membership removal (vs test sets) ----
@@ -311,12 +389,13 @@ def main(argv=None):
     print()
 
     # ---------------- Step A: stage-2 easy-search vs test sets ----------
-    # One search, of the unfiltered superset. Every tier FASTA is a subset of
-    # it -- same IDs, same sequences (build names each sequence by its global
-    # representative in every tier) -- and the training chains are the queries,
-    # so each one is aligned independently, with E-values computed against the
-    # test target DB alone: a tier's hits are the superset's hits restricted to
-    # the tier's IDs, which is what a per-tier search would report.
+    # One search per direction, of the unfiltered superset. Every tier FASTA is
+    # a subset of it -- same IDs, same sequences (build names each sequence by
+    # its global representative in every tier) -- every training x test pair is
+    # aligned independently (no prefilter), and the criterion is a bit score,
+    # which no database size enters: a tier's hits are the superset's hits
+    # restricted to the tier's IDs, which is what a per-tier search would
+    # report.
     print(f"=== Step A: stage-2 easy-search vs test sets ({describe_rule(rule)}) ===")
     unfiltered_hits = out / "unfiltered_testset_hits.tsv"
     all_hit_ids = stage2_search_removal(
@@ -345,6 +424,13 @@ def main(argv=None):
         if tier != "unfiltered":
             filter_tsv_by_query(
                 unfiltered_hits, tier_ids, out / f"{tier}_testset_hits.tsv"
+            )
+            # the reverse search's training chain is its target (column 2)
+            filter_tsv_by_query(
+                reverse_hits_path(unfiltered_hits),
+                tier_ids,
+                reverse_hits_path(out / f"{tier}_testset_hits.tsv"),
+                column=1,
             )
         hit_ids = all_hit_ids & tier_ids
         leaked_tier = leaked & tier_ids

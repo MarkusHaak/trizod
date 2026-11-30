@@ -1,0 +1,144 @@
+"""scripts/release/zenodo_draft.py against a fake Zenodo (no network).
+
+Two guarantees: a bad path changes nothing on Zenodo (a joined path once deleted
+a draft file and then failed to upload), and the record page opens on README.md.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "zenodo_draft", ROOT / "scripts" / "release" / "zenodo_draft.py"
+)
+zd = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(zd)
+
+DRAFT = 42
+DEPOSITION = f"{zd.API}/deposit/depositions/{DRAFT}"
+RECORD_DRAFT = f"{zd.API}/records/{DRAFT}/draft"
+
+
+class _Resp:
+    def __init__(self, data, status=200):
+        self._data, self.status_code = data, status
+        self.ok, self.content, self.text = status < 400, b"{}", json.dumps(data)
+
+    def json(self):
+        return self._data
+
+
+class FakeZenodo:
+    """Answers the routes it is given and records every request."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def _send(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        if (method, url) not in self.routes:
+            raise AssertionError(f"unexpected request {method} {url}")
+        answer = self.routes[(method, url)]
+        return _Resp(answer(kw) if callable(answer) else answer)
+
+    def get(self, url, **kw):
+        return self._send("GET", url, **kw)
+
+    def put(self, url, **kw):
+        return self._send("PUT", url, **kw)
+
+    def delete(self, url, **kw):
+        return self._send("DELETE", url, **kw)
+
+    def post(self, url, **kw):
+        return self._send("POST", url, **kw)
+
+
+def _deposition(*names):
+    return {
+        "id": DRAFT,
+        "submitted": False,
+        "links": {"bucket": "https://bucket", "self": DEPOSITION},
+        "metadata": {},
+        "files": [
+            {"filename": n, "links": {"self": f"{DEPOSITION}/files/{n}"}} for n in names
+        ],
+    }
+
+
+def test_replace_files_with_a_missing_path_changes_nothing(tmp_path):
+    (tmp_path / "README.md").write_text("x")
+    joined = Path(f"{tmp_path / 'README.md'} {tmp_path / 'SHA256SUMS'}")
+    zen = FakeZenodo({("GET", DEPOSITION): _deposition("README.md", "SHA256SUMS")})
+    with pytest.raises(SystemExit, match="each path as its own argument"):
+        zd.replace_files(zen, DRAFT, [tmp_path / "README.md", joined], dry=False)
+    assert zen.calls == []
+
+
+def test_fill_with_an_empty_folder_changes_nothing(tmp_path):
+    meta = tmp_path / "zenodo.json"
+    meta.write_text(json.dumps({"title": "t", "version": "0"}))
+    (tmp_path / "empty").mkdir()
+    zen = FakeZenodo({("GET", DEPOSITION): _deposition("README.md")})
+    with pytest.raises(SystemExit, match="no files"):
+        zd.fill(zen, DRAFT, tmp_path / "empty", None, upload_files=True, meta=meta)
+    assert zen.calls == []
+
+
+def test_set_default_preview_sends_readme_and_the_licence_by_id():
+    metadata = {
+        "title": "TriZOD",
+        "rights": [{"id": "cc-by-4.0", "icon": "cc-by-icon", "title": {"en": "CC BY"}}],
+    }
+    record = {
+        "id": DRAFT,
+        "is_published": False,
+        "access": {"record": "public"},
+        "metadata": metadata,
+        "pids": {"doi": {"identifier": "10.5281/zenodo.42"}},
+        "custom_fields": {},
+        "files": {"enabled": True, "order": []},
+        "links": {"self": RECORD_DRAFT},
+    }
+    sent = {}
+
+    def put(kw):
+        sent.update(json.loads(kw["data"]))
+        return {**record, "files": sent["files"]}
+
+    zen = FakeZenodo({("GET", RECORD_DRAFT): record, ("PUT", RECORD_DRAFT): put})
+    zd.set_default_preview(zen, DRAFT)
+    assert sent["files"] == {"enabled": True, "default_preview": "README.md"}
+    assert sent["metadata"]["rights"] == [{"id": "cc-by-4.0"}]
+    assert sent["metadata"]["title"] == "TriZOD"
+    assert sent["pids"] == record["pids"] and sent["access"] == record["access"]
+    assert "links" not in sent and "id" not in sent
+
+
+def test_set_default_preview_refuses_a_published_record():
+    zen = FakeZenodo({("GET", RECORD_DRAFT): {"is_published": True, "metadata": {}}})
+    with pytest.raises(SystemExit, match="published"):
+        zd.set_default_preview(zen, DRAFT)
+    assert [c[0] for c in zen.calls] == ["GET"]
+
+
+def test_replacing_the_readme_sets_it_as_the_preview_again(tmp_path, monkeypatch):
+    readme = tmp_path / "README.md"
+    readme.write_text("x")
+    zen = FakeZenodo(
+        {
+            ("GET", DEPOSITION): _deposition("README.md"),
+            ("DELETE", f"{DEPOSITION}/files/README.md"): {},
+        }
+    )
+    previews = []
+    monkeypatch.setattr(zd, "upload", lambda s, d, paths, dry: None)
+    monkeypatch.setattr(zd, "show", lambda s, draft: _deposition("README.md"))
+    monkeypatch.setattr(zd, "set_default_preview", lambda s, d: previews.append(d))
+    zd.replace_files(zen, DRAFT, [readme], dry=False)
+    assert previews == [DRAFT]

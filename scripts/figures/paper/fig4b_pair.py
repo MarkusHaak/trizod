@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fig. 4b -- one protein measured at two temperatures, chosen by rule, and its denominator.
+"""Fig. 4c -- one protein measured at two temperatures, chosen by rule, and its denominator.
 
 The example is the top-ranked pair of ``fig3_replicates.one_factor_pairs()`` (rule in that
 function's docstring and in blueprint 6.5): two non-bound chains of one sequence from one
@@ -7,24 +7,30 @@ study, deposited in different BMRB entries, in the same physical state, without 
 membrane mimetic, solid sample or high pressure, with deposited pH, temperature and ionic
 strength, that differ in exactly ONE factor (temperature: |dT| >= 10 K at |dpH| <= 0.2;
 pH: |dpH| >= 1 at |dT| <= 2 K; ionic strength equal), with >= 50 co-scored residues. Pairs
-rank by their longest run of residues that cross from G > 0.65 in one chain to G < 0.35 in
-the other, if the rest of the chain agrees (median |dG| < 0.06) and the median shift counts
-k differ by at most 2. Nothing is picked by hand: the generator draws whatever pair ranks
+rank by their longest run of residues that cross from confidently disordered in one chain
+(G >= ``style_paper.G_CONF``) to not disordered in the other (G < ``style_paper.G_DIS``, the binary cut;
+``fig3_replicates.CROSS_HI`` / ``CROSS_LO``, G > 0.65 vs G < 0.35 until 17 Nov 2026), if the
+rest of the chain agrees (median |dG| < 0.06) and the median shift counts k differ by at
+most 2. Nothing is picked by hand: the generator draws whatever pair ranks
 first, and fails loudly if none ranks.
 
 Left: the unfiltered G-score profiles of the two chains (Parquet labels, the labels of the
 condition comparison in Fig. 4a), solid for the lower and dashed for the higher value of the
-changed factor; every crossing residue is shaded; below, the shift count k of each chain per
-residue on the shared k scale, sp.K_CMAP (blank = residue not scored). Right: the denominator --
-the per-pair mean |dG| of every qualifying pair (the measure of Fig. 4a), one dot per pair,
-with their median and the drawn pair marked, so the example is seen in its distribution.
+changed factor, named by one line-style key above the panel (18 Nov 2026; until then the
+values were written on the curves); every crossing residue is shaded, and a second key line
+names the shade (23 Nov 2026, author review); below, the shift count
+k of each chain per residue on the shared k scale, sp.K_CMAP (blank = residue not scored).
+Right ("All n pairs"): the denominator -- one dot per qualifying pair (one sequence at two
+conditions in one study), y the pair's mean |dG| (the measure of Fig. 4a), with the median
+line and the drawn pair (filled, "pair at left") labelled, so the example is seen in its
+distribution.
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig4b_pair.py \\
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig4b.pdf`` (78 x 55 mm, placed at 1:1);
-``<out-dir>/source_data/fig4b_profiles.csv`` (one row per residue) and
-``fig4b_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data); prints the
+Outputs: ``<out-dir>/fig4c.pdf`` (160 x 55 mm, the full-width second row of Fig. 4, placed
+at 1:1); ``<out-dir>/source_data/fig4c_profiles.csv`` (one row per residue) and
+``fig4c_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data); prints the
 plotted numbers.
 """
 
@@ -34,7 +40,6 @@ import json
 import sys
 from pathlib import Path
 
-import matplotlib as mpl
 import numpy as np
 import pandas as pd
 
@@ -51,20 +56,32 @@ sp.plt.rcParams.update(
     }
 )
 
-W, H = sp.W_SINGLE, 55.0  # mm; one cell of the 2 x 2 Fig. 4 grid
-# profile + k strips (left), denominator strip (right); all in mm from the bottom-left
-PROF = (9.7, 16.0, 45.3, 35.5)  # x0, y0, w, h
-K_H, K_GAP = 2.4, 0.5  # height of one k strip, gap between strips
-K_TOP = PROF[1] - 1.2  # top of the upper k strip
-DEN = (62.8, 21.5, 7.0, 30.0)  # the denominator strip
-CBAR = (60.5, 10.2, 14.0, 1.6)  # k colour bar, level with the k strips
+# 24 Nov 2026 (author review): the panel moved from a 78 mm cell (Fig. 4b) to the full-width
+# second row (Fig. 4c); the extra width goes to the profile, the right-hand parts keep their size.
+W, H = sp.W_DOUBLE, 55.0  # mm
+WIDEN = W - sp.W_SINGLE  # width added to the profile over the old 78 mm cell
+# profile + k strips (left), denominator strip (right); all in mm from the bottom-left.
+# 18 Nov 2026 (figure review): the profile gave 4 mm of width to the labels left of the
+# denominator strip ("pair at left", "median") and 2 mm of height to the line-style key
+# above it, which replaced the labels written on the curves.
+# 24 Nov 2026 (author review, second pass): the key is one row (line styles and the grey band
+# side by side), and k is drawn as coloured bars whose height is k, as in Fig. 1b, so the
+# separate colour bar is gone; the profile regains the 3.3 mm of the old second key line.
+PROF = (9.7, 18.2, 41.3 + WIDEN, 31.3)  # x0, y0, w, h
+K_H, K_GAP = 4.0, 0.8  # height of one k track, gap between tracks
+K_TOP = PROF[1] - 1.4  # top of the upper k track
+# the denominator strip; its top 1.5 mm below the profile's, so its title clears the key
+DEN = (63.3 + WIDEN, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
+KEY_Y = H - 2.2  # the one-row key above the profile, after the letter (as Fig. 4a)
+KEY_LEN = 5.5  # length of a key's line sample, mm
+BAND_W, BAND_H = 2.0, 2.6  # the grey-band key patch, mm (a residue band in miniature)
 SHADE = (
     0.0,
     0.0,
     0.0,
     0.09,
 )  # crossing residues: ink at 9 % (a highlight, not an entity)
-REF = sp.CAT["light"]  # G = 0.35 / 0.65 guides
+REF = sp.CAT["light"]  # guides at G = CROSS_LO / CROSS_HI (G_DIS / G_CONF)
 LINE = {"a": {"ls": "-", "lw": 1.0}, "b": {"ls": (0, (2.6, 1.3)), "lw": 1.0}}
 JITTER_SEED = 0
 
@@ -86,8 +103,8 @@ def profiles(D: fr.Data, top) -> pd.DataFrame:
     ga, gb = D.G_unf[top.a], D.G_unf[top.b]
     ka, kb = D.K_unf[top.a], D.K_unf[top.b]
     with np.errstate(invalid="ignore"):
-        cross_a = (ga > fr.CROSS_HI) & (gb < fr.CROSS_LO)  # a disordered, b ordered
-        cross_b = (gb > fr.CROSS_HI) & (ga < fr.CROSS_LO)
+        cross_a = (ga >= fr.CROSS_HI) & (gb < fr.CROSS_LO)  # a disordered, b ordered
+        cross_b = (gb >= fr.CROSS_HI) & (ga < fr.CROSS_LO)
     seq = top.sequence
     return pd.DataFrame(
         {
@@ -115,29 +132,50 @@ def _ax(fig, x0, y0, w, h, **kw):
 
 
 def _shade(ax, res, y0=None, y1=None):
-    for r in res:
-        ax.axvspan(r - 0.5, r + 0.5, color=SHADE, lw=0, zorder=0)
+    """One span per run of consecutive residues: per-residue spans leave hairline seams
+    (thin vertical lines) between neighbours in browser renderings of the PDF."""
+    rs = sorted({int(r) for r in res})
+    runs = []
+    for r in rs:
+        if runs and r == runs[-1][1] + 1:
+            runs[-1][1] = r
+        else:
+            runs.append([r, r])
+    for a, b in runs:
+        ax.axvspan(a - 0.5, b + 0.5, color=SHADE, lw=0, zorder=0)
 
 
-def _label_run(ax, g, lo, hi, text, room=0.13):
-    """Name profile ``g`` at its run of residues lo..hi (1-based): above the run's highest
-    point when there is ``room`` (data units) below the top of the axes, else to the right
-    of the run's end."""
-    i = int(np.nanargmax(g[lo - 1 : hi])) + lo
-    if g[i - 1] + room < ax.get_ylim()[1]:
-        sp.direct_label(
-            ax, i, g[i - 1], text, dx_mm=0, dy_mm=0.8, ha="center", va="bottom"
-        )
-    else:
-        sp.direct_label(
-            ax,
-            hi + 0.5,
-            np.nanmax(g[lo - 1 : hi]),
-            text,
-            dx_mm=0.8,
-            ha="left",
-            va="top",
-        )
+def _band_words(top) -> str:
+    """What a grey band marks, in the changed factor's words: 'G ≥ 0.70 at one temperature,
+    < 0.35 at the other' (fr.CROSS_HI / fr.CROSS_LO)."""
+    factor = "temperature" if top.factor == "temperature" else "pH"
+    return (f"G ≥ {fr.CROSS_HI:.2f} at one {factor}, "
+            f"< {fr.CROSS_LO:.2f} at the other")  # fmt: skip
+
+
+def _line_key(fig, top) -> None:
+    """The one-row key above the axes, after the panel letter (as the key of Fig. 4a): a
+    line sample in each chain's style with the value of the changed factor ("278 K", solid;
+    "303 K", dashed), then a grey patch in the shade of the bands and what they mark (author
+    reviews 23 and 24 Nov 2026: the grey explained in the figure, all keys in one row)."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
+
+    def _right(t) -> float:  # right end of a text, mm
+        fig.canvas.draw()
+        return t.get_window_extent().x1 / fig.dpi / sp.MM
+
+    xk, y = 5.0, KEY_Y / H
+    for side in ("a", "b"):
+        fig.add_artist(Line2D([xk / W, (xk + KEY_LEN) / W], [y, y], color=sp.INK,
+                              transform=fig.transFigure, **LINE[side]))  # fmt: skip
+        t = fig.text((xk + KEY_LEN + 1.2) / W, y, _value(top, side), ha="left",
+                     va="center", fontsize=sp.FS_BODY)  # fmt: skip
+        xk = _right(t) + 3.5
+    fig.add_artist(Rectangle((xk / W, (KEY_Y - BAND_H / 2) / H), BAND_W / W, BAND_H / H,
+                             transform=fig.transFigure, facecolor=SHADE, lw=0))  # fmt: skip
+    fig.text((xk + BAND_W + 1.2) / W, y, _band_words(top), ha="left", va="center",
+             fontsize=sp.FS_BODY)  # fmt: skip
 
 
 def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
@@ -157,51 +195,55 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     ax.set_xlim(0.5, n + 0.5)
     ax.set_ylim(0, 1.0)
     ax.set_yticks([0, fr.CROSS_LO, fr.CROSS_HI, 1.0])
-    ax.set_yticklabels(["0", f"{fr.CROSS_LO:g}", f"{fr.CROSS_HI:g}", "1"])
+    ax.set_yticklabels(["0", f"{fr.CROSS_LO:.2f}", f"{fr.CROSS_HI:.2f}", "1"])
     ax.set_ylabel("G-score")
     ax.tick_params(axis="x", labelbottom=False)
     ax.spines["bottom"].set_visible(False)
     ax.tick_params(axis="x", length=0)
-    # direct labels: each line named above its own highest stretch where it alone is high
-    sel_a = Pr["disordered_in"].to_numpy() == top.a
-    sel_b = Pr["disordered_in"].to_numpy() == top.b
-    for g, sel, side in ((ga, sel_a, "a"), (gb, sel_b, "b")):
-        if sel.any():
-            runs = fr._runs(sel)
-            s, e = max(runs, key=lambda r: r[1] - r[0])
-            _label_run(ax, g, s + 1, e + 1, _value(top, side))
+    _line_key(fig, top)  # one key for both lines (figure review 18 Nov 2026)
 
-    # --- k strips -------------------------------------------------------------------
-    cmap = mpl.colormaps[sp.K_CMAP].copy()
-    cmap.set_bad("white")
-    norm = mpl.colors.Normalize(*sp.K_RANGE)
+    # --- k tracks: bar height and colour are the shift count k (as Fig. 1b) --------------
     for j, side in enumerate(("a", "b")):
         cid = top[side]
         y0 = K_TOP - (j + 1) * K_H - j * K_GAP
         axk = _ax(fig, PROF[0], y0, PROF[2], K_H, sharex=ax)
-        k = Pr[f"k_{cid}"].to_numpy(float)[None, :]
-        axk.imshow(np.ma.masked_invalid(k), cmap=cmap, norm=norm, aspect="auto",
-                   extent=(0.5, n + 0.5, 0, 1), interpolation="nearest", zorder=1)  # fmt: skip
-        axk.set_yticks([0.5])
-        axk.set_yticklabels([_value(top, side)])
-        axk.tick_params(axis="y", length=0)
-        for s_ in axk.spines.values():
-            s_.set_visible(False)
+        k = Pr[f"k_{cid}"].to_numpy(float)
+        ok = np.isfinite(k)
+        axk.bar(x[ok], k[ok], width=0.8, color=[sp.k_color(v) for v in k[ok]], lw=0,
+                zorder=2)  # fmt: skip
+        axk.set_ylim(0, sp.K_RANGE[1])
+        # the k scale on the right; the condition on the left, as a row label
+        axk.yaxis.tick_right()
+        axk.set_yticks([0, sp.K_RANGE[1]])
+        # tick labels on the lower track only, so the two scales do not touch
+        axk.tick_params(axis="y", length=1.5, pad=1.0, labelsize=sp.FS_SMALL,
+                        labelright=j == 1)  # fmt: skip
+        for name, s_ in axk.spines.items():
+            s_.set_visible(name in ("right", "bottom"))
+        axk.spines["bottom"].set_color(sp.CAT["light"])
+        axk.text(-0.012, 0.5, _value(top, side), transform=axk.transAxes, ha="right",
+                 va="center", fontsize=sp.FS_BODY)  # fmt: skip
         if j == 0:
             axk.tick_params(axis="x", labelbottom=False, length=0)
         else:
             axk.set_xlabel("Residue")
             ticks = [1, *range(20, n + 1, 20)]
             axk.set_xticks(ticks)
-    # k colour bar
-    cax = _ax(fig, *CBAR)
-    cb = fig.colorbar(mpl.cm.ScalarMappable(norm=norm, cmap=sp.K_CMAP), cax=cax,
-                      orientation="horizontal", ticks=[1, 11, 21])  # fmt: skip
-    cb.outline.set_visible(False)
-    cax.tick_params(length=1.5, pad=1.0)
-    cax.set_title("Shift count $\\mathit{k}$", fontsize=sp.FS_BODY, pad=2.0)
+    # one title for both tracks, right of their k scale (where the colour bar was)
+    fig.text(
+        (PROF[0] + PROF[2] + 5.0) / W,
+        (K_TOP - K_H - K_GAP / 2) / H,
+        "Shift count $\\mathit{k}$",
+        ha="left",
+        va="center",
+        fontsize=sp.FS_BODY,
+    )
 
     # --- denominator: every qualifying pair ------------------------------------------
+    # One dot per replicate pair (one sequence at two conditions in one study); y, that
+    # pair's |dG| (mean over its co-scored residues, the measure of Fig. 4a). Titled
+    # "All n pairs"; the filled dot is named as the pair drawn at the left, the line as the
+    # median (figure review 18 Nov 2026: the strip had to explain itself).
     axd = _ax(fig, *DEN)
     v = P["mean_absdg"].to_numpy(float)
     rng = np.random.default_rng(JITTER_SEED)
@@ -212,14 +254,13 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     axd.plot(jit[is_top], v[is_top], ls="", marker="o", ms=3.6, mfc=sp.INK, mec=sp.INK, zorder=4)  # fmt: skip
     med = float(np.median(v))
     axd.plot([-0.45, 0.45], [med, med], color=sp.INK, lw=1.0, zorder=2)
-    sp.direct_label(axd, -0.45, med, "median", dx_mm=-0.6, ha="right")
-    sp.direct_label(
-        axd, jit[is_top][0] - 0.05, v[is_top][0], "shown", dx_mm=-1.2, ha="right"
-    )
+    # both labels start at one x left of the strip, so they read as one column
+    sp.direct_label(axd, -0.6, med, "median", dx_mm=-0.8, ha="right")
+    sp.direct_label(axd, -0.6, v[is_top][0], "pair at left", dx_mm=-0.8, ha="right")
     axd.set_xlim(-0.6, 0.6)
     ymax = 0.1 * np.ceil(v.max() / 0.1 + 1e-9)
     axd.set_ylim(0, ymax)
-    # no tick label at the top, where the "n pairs" title sits
+    # no tick label at the top, where the title sits
     yt = np.round(np.arange(0, ymax - 0.05, 0.1), 1)
     axd.set_yticks(yt)
     axd.set_yticklabels([f"{v:g}" for v in yt])
@@ -229,10 +270,10 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     axd.spines["right"].set_visible(True)
     axd.spines["bottom"].set_visible(False)
     axd.set_xticks([])
-    axd.set_ylabel("|ΔG| of the pair")  # the quantity of Fig. 4a, named the same way
-    axd.set_title(f"{len(v)} pairs", fontsize=sp.FS_BODY, pad=2.0)
+    axd.set_ylabel("|ΔG| of each pair")  # the quantity of Fig. 4a, named the same way
+    axd.set_title(f"All {len(v)} pairs", fontsize=sp.FS_BODY, pad=2.0)
 
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    sp.fig_label(fig, "c", 0.0, 0.0)
     return fig
 
 
@@ -242,11 +283,11 @@ def main(argv=None) -> None:
     Pr = profiles(D, top)
     out = sp.out_dir("source_data")
     out.mkdir(parents=True, exist_ok=True)
-    Pr.to_csv(out / "fig4b_profiles.csv", index=False, float_format="%.4f")
+    Pr.to_csv(out / "fig4c_profiles.csv", index=False, float_format="%.4f")
     P.drop(columns=["sequence"]).to_csv(
-        out / "fig4b_pairs.csv", index=False, float_format="%.4f"
+        out / "fig4c_pairs.csv", index=False, float_format="%.4f"
     )
-    pdf = sp.save(draw(Pr, P, top), "fig4b")
+    pdf = sp.save(draw(Pr, P, top), "fig4c")
     nums = {
         "rule": "fig3_replicates.one_factor_pairs (blueprint 6.5); top = rank 1",
         "n_pairs": int(len(P)),
@@ -267,7 +308,7 @@ def main(argv=None) -> None:
             "medk": [top.medk_a, top.medk_b], "citation_title": top.citation_title,
         },
     }  # fmt: skip
-    (out / "fig4b_numbers.json").write_text(
+    (out / "fig4c_numbers.json").write_text(
         json.dumps(nums, indent=1, ensure_ascii=False)
     )
     print(json.dumps(nums, indent=1, ensure_ascii=False))

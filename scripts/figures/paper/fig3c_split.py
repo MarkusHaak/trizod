@@ -4,32 +4,42 @@
 (The file keeps its old name until the scripts are renumbered at layout freeze; it made
 Fig. 3c and 3d of the 11 Nov draft.)
 
-a. For each held-out chain (TriZOD test + CheZOD117), its closest training
-representative: identity against alignment coverage. The search is the build's own
-stage-2 leakage search (``trizod.dataset.mmseqs.leakage_search_options``: training
-chains as query, the held-out chains as target database, ``--alignment-mode 3
---cov-mode 1 -c 0 -s 7.5 --comp-bias-corr 0 --mask 0 --prefilter-mode 2``, E <= 1e-3),
-with one change: ``--min-seq-id`` is lowered from 0.3 to 0.2, so near misses below the
+a. For each held-out chain (TriZOD test + CheZOD117), its nearest training
+representative, i.e. its alignment with the highest bit score: identity against
+alignment coverage. The search is the forward
+half of the build's stage-2 leakage search (``trizod.dataset.mmseqs.leakage_search_options``:
+training chains as query, the held-out chains as target database, ``--alignment-mode 3
+--cov-mode 1 -c 0 -s 7.5 --comp-bias-corr 0 --mask 0 --prefilter-mode 2 -e 100 --alt-ali
+10``), with ``--min-seq-id 0.2`` instead of the build's 0, so near misses below the
 identity threshold are drawn too. Because the held-out chains are the target database,
 every E-value is the one the build saw, whatever training set is searched. The query is
 the unfiltered tier's representatives (``train/unfiltered/train_unfiltered_best.fasta``);
-the representatives of every stricter tier are a subset of them, so the closest
-unfiltered representative is the closest representative of any tier.
+the representatives of every stricter tier are a subset of them, so the nearest
+unfiltered representative is at least as close as the nearest of any tier.
 
 Coverage is the build's (aligned span / chain length, gaps included). Under the
 build's leakage rule (``MANIFEST.json`` ``leakage.rule``; "either" since the 2026-11
 build) the x axis is the larger of the two coverages, i.e. the better-covered chain,
-and the shaded region is what the rule removes from training: identity >= 30 % over
->= 80 % of the test OR the training chain. Under rule "test" the x axis is the
-test-chain coverage. Each held-out chain is drawn at one alignment: an in-region one if
-any exists (none should, for a build that passed its gate), otherwise the one with the
-largest identity x coverage. Chains without any reported alignment are not drawn; the
-key ("Shown:") gives drawn and total chains per set. Counts by tier and rule are written
-to ``fig5ab_numbers.json``.
+and the hatched region is the identity and coverage part of the rule: identity >= 30 %
+over >= 80 % of the test OR the training chain. Under rule "test" the x axis is the
+test-chain coverage. The rule removes a training chain only if the alignment also scores
+>= 27 bits (``mmseqs.LEAKAGE_MIN_BITS``), the floor that keeps chance alignments of short
+chains out; the label beside the region states the full rule. Each held-out chain is drawn
+at its alignment with the highest bit score (ties: identity x coverage, then identity),
+its nearest homologue in training (19 Nov 2026, author review). Until then an in-region
+alignment was drawn whenever one existed; with ``-e 100`` that was a chance alignment to a
+short training chain for 514 of 515 chains. Since 23 Nov 2026 (author review) only
+alignments of >= 27 bits are drawn: a sub-floor alignment is no evidence of homology and
+the rule leaves it in training, so open sub-floor markers inside the region only confused;
+a marker in the region would now be a leak (none should exist for a build that passed its
+gate). Two key lines above the axes: the sets ("Shown:", drawn and total chains per set)
+and what is drawn (chains with a hit of >= 27 bits, and how many lie in the region).
+Counts by tier and rule (every rule with the bit floor) are written to
+``fig5ab_numbers.json``.
 
-b. Share of chains by disorder class -- the share of a chain's scored residues with
-G > 0.65 is <= 10 %, 10-90 % or >= 90 % (the key gives the classes; "mostly disordered"
-is avoided because the text uses it for > 50 %) --
+b. Share of chains by disorder class -- the share of a chain's scored residues that are
+disordered at the binary cut (G >= G_DIS) is <= 10 %, 10-90 % or >= 90 % (the key gives the
+classes; "mostly disordered" is avoided because the text uses it for > 50 %) --
 for the TriZOD test set, CheZOD117 and the training representatives of every tier, each
 with its own tier's labels (``scores/<tier>/scores.json``). The test sets use their
 released Parquet labels: the unfiltered labels, except for the CheZOD117 chains whose
@@ -37,9 +47,9 @@ release label is the tolerant one (\nTolerantLabelDiffTestCheZOD); these are als
 labels Fig. 5c evaluates.
 
 Encodings (``style_paper`` entities): TriZOD test = blue circles, CheZOD117 = vermillion
-triangles (row markers in b too); training tiers = the tier ramp and tier markers (b and
-c); the excluded region = removed (light grey hatching, dashed bounds); the disorder
-classes are an ordinal grey ramp.
+triangles (row markers in b too); training tiers
+= the tier ramp and tier markers (b and c); the excluded region = removed (light grey
+hatching, dashed bounds); the disorder classes are an ordinal grey ramp.
 
 ``MMSEQS_ARGS`` is the search of the earlier version of this panel (held-out chains as
 query against each tier's representatives); the panel no longer uses it, but
@@ -82,6 +92,7 @@ MMSEQS_ARGS = [
 ]  # fmt: skip
 PANEL_MIN_SEQ_ID = 0.2  # the panel's only change to the stage-2 options
 ID_MIN, COV_MIN = mm.LEAKAGE_MIN_SEQ_ID, mm.LEAKAGE_MIN_COV
+BITS_MIN = mm.LEAKAGE_MIN_BITS  # the rule's bit-score floor (27)
 TEST_FASTAS = {
     "test_trizod": sp.BUNDLE / "test" / "TriZOD_test_set.fasta",
     "test_chezod117": sp.BUNDLE / "test" / "CheZOD117_test_set.fasta",
@@ -97,14 +108,18 @@ SCATTER_ALPHA = 0.8
 REGION_FILL = sp.patch_kw("removed")
 REGION_LINE = "#7F7F7F"
 CLASS_COLORS = ["#DADADA", "#969696", "#3B3B3B"]  # ordered -> disordered
-# share of a chain's scored residues with G > G_DIS
+# share of a chain's scored residues with G >= G_DIS (the binary cut)
 CLASS_LABELS = ["≤10%", "10–90%", "≥90%"]
-RULES = {  # extra counts for the numbers JSON; x = the coverage the rule tests
-    "either_30_80": lambda h: (h.ident >= ID_MIN) & (np.maximum(h.test_cov, h.train_cov) >= COV_MIN),
-    "test_30_80": lambda h: (h.ident >= ID_MIN) & (h.test_cov >= COV_MIN),
-    "both_30_80": lambda h: (h.ident >= ID_MIN) & (np.minimum(h.test_cov, h.train_cov) >= COV_MIN),
-    "test_50_50": lambda h: (h.ident >= 0.50) & (h.test_cov >= 0.50),
-    "test_90_50": lambda h: (h.ident >= 0.90) & (h.test_cov >= 0.50),
+DIS_KEY = f"pct_residues_G_ge_{sp.G_DIS:.2f}"  # key in fig5ab_numbers.json
+# Extra counts for the numbers JSON; x = the coverage the rule tests. Every rule also needs
+# >= BITS_MIN bits: the search reports alignments up to E = 100, so without the floor
+# almost every chain meets every rule by a chance alignment to a short training chain.
+RULES = {
+    "either_30_80": lambda h: (h.ident >= ID_MIN) & (np.maximum(h.test_cov, h.train_cov) >= COV_MIN) & (h.bits >= BITS_MIN),
+    "test_30_80": lambda h: (h.ident >= ID_MIN) & (h.test_cov >= COV_MIN) & (h.bits >= BITS_MIN),
+    "both_30_80": lambda h: (h.ident >= ID_MIN) & (np.minimum(h.test_cov, h.train_cov) >= COV_MIN) & (h.bits >= BITS_MIN),
+    "test_50_50": lambda h: (h.ident >= 0.50) & (h.test_cov >= 0.50) & (h.bits >= BITS_MIN),
+    "test_90_50": lambda h: (h.ident >= 0.90) & (h.test_cov >= 0.50) & (h.bits >= BITS_MIN),
 }  # fmt: skip
 
 
@@ -162,30 +177,36 @@ def run_search(work: Path, refresh: bool) -> pd.DataFrame:
 
 
 def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: str):
-    h = hits.copy()
+    h = hits[hits["test_id"].isin(set_of)].copy()
     h["set"] = h["test_id"].map(set_of)
     h["ttier"] = h["train_id"].map(rep_tier)
     h["trank"] = h["ttier"].map(sp.RANK)
     h["xcov"] = np.maximum(h.test_cov, h.train_cov) if rule == "either" else h.test_cov
+    # in_region: identity and coverage only (the hatched area); leak: also >= BITS_MIN bits,
+    # i.e. the build's full rule (trizod.dataset.mmseqs.is_leak, forward direction)
     h["in_region"] = (h.ident >= ID_MIN) & (h.xcov >= COV_MIN)
+    h["leak"] = h.in_region & (h.bits >= BITS_MIN)
     h["score"] = h.ident * h.xcov
 
     rows = []
     for q, s in set_of.items():
         g = h[h["test_id"] == q]
         if g.empty:
-            rows.append({"id": q, "set": s, "has_hit": False, "in_region": False})
+            rows.append({"id": q, "set": s, "has_hit": False, "in_region": False,
+                         "leak": False})  # fmt: skip
             continue
-        inr = g[g.in_region]
-        if len(inr):
-            best = inr.sort_values(["trank", "ident", "xcov"], ascending=False).iloc[0]
-        else:
-            best = g.sort_values(["score", "ident"], ascending=False).iloc[0]
+        # the nearest homologue: the highest bit score (ties: identity x coverage, then
+        # identity, then the strictest tier); since 19 Nov 2026, before an in-region
+        # alignment was preferred, which with E <= 100 was a chance alignment for 514 of 515
+        best = g.sort_values(
+            ["bits", "score", "ident", "trank"], ascending=False, kind="stable"
+        ).iloc[0]
         rows.append({
             "id": q, "set": s, "has_hit": True, "target": best.train_id, "ident": best.ident,
             "xcov": best.xcov, "test_cov": best.test_cov, "train_cov": best.train_cov,
             "test_len": best.test_len, "train_len": best.train_len, "evalue": best.evalue,
-            "ttier": best.ttier, "in_region": bool(best.in_region),
+            "ttier": best.ttier, "in_region": bool(best.in_region), "bits": best.bits,
+            "leak": bool(best.leak),
         })  # fmt: skip
     P = pd.DataFrame(rows)
 
@@ -200,8 +221,8 @@ def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: 
                 for name, rule_ in RULES.items()
             }
             c[s]["any_hit"] = int(ss["test_id"].nunique())
-        c["reps_in_region_any_test_chain"] = int(
-            own[own.in_region]["train_id"].nunique()
+        c["reps_in_region_any_test_chain"] = int(  # full rule: region and bit floor
+            own[own.leak]["train_id"].nunique()
         )
         counts[t] = c
     return h, P, counts
@@ -215,12 +236,12 @@ def disorder_strip(test_ids: dict, reps: dict):
     def dis_frac(g) -> float:
         g = np.asarray(g, float)
         g = g[np.isfinite(g)]
-        return np.nan if g.size == 0 else float((g > sp.G_DIS).mean())
+        return np.nan if g.size == 0 else float((g >= sp.G_DIS).mean())
 
     def res_share(gs) -> float:
         a = np.concatenate([np.asarray(g, float) for g in gs])
         a = a[np.isfinite(a)]
-        return float(100 * (a > sp.G_DIS).mean())
+        return float(100 * (a >= sp.G_DIS).mean())
 
     sets = [  # the order of the rows in Fig. 5b
         ("TriZOD test", [g_unf[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
@@ -249,7 +270,7 @@ def disorder_strip(test_ids: dict, reps: dict):
         ]
         strip.append({
             "set": name, "n": int(fr.size), "shares": [float(x) for x in sh], "color": col,
-            "pct_residues_G_gt_065": round(res_share(gs), 2),
+            DIS_KEY: round(res_share(gs), 2),
             "chains_gt_50pct_disordered": int((fr > 0.5).sum()),
         })  # fmt: skip
     return strip
@@ -262,11 +283,21 @@ AX_Y0_AB, AX_H_AB = 9.5, 40.5  # bottom and height of both axes, mm
 Y_LIM_A = (17.5, 102.0)  # identity (%): no marker on an axis
 X_LIM_A = (-2.0, 102.0)  # coverage (%)
 EDGE = "white"  # thin white edge separates overlapping markers
+RULE_Y_A = (
+    91.0  # Fig. 5a: identity (%) of the top of the rule label, below the 100 % row
+)
 MARK_X, LABEL_X = 1.8, 3.6  # Fig. 5b row labels: marker centre and text start, mm
 
 
 def draw_a(P: pd.DataFrame, rule: str):
-    """Fig. 5a: each held-out chain against its closest training representative."""
+    """Fig. 5a: each held-out chain at its nearest training representative (highest bit score).
+
+    Hatched, the identity and coverage part of the leakage rule; the label beside it gives
+    the full rule, bit floor included (19 Nov 2026, author review: test chains seemed to sit
+    in the removed region). Only alignments at or above the bit floor are drawn (23 Nov
+    2026): one in the region would be a leak. Two key lines above the axes: the sets with
+    the chains drawn of all chains (top) and what is drawn, with the count in the region
+    (on the key baseline shared with Fig. 5b)."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -279,15 +310,23 @@ def draw_a(P: pd.DataFrame, rule: str):
     ax.plot(
         [x0, x0, X_LIM_A[1]], [hi, y0, y0], **sp.line_kw("removed", lw=0.7), zorder=1
     )
-    ax.text((x0 + X_LIM_A[1]) / 2, (y0 + hi) / 2, "Removed\nfrom\ntraining", ha="center",
-            va="center", color=sp.INK_SOFT, fontsize=sp.FS_BODY, linespacing=1.1,
-            bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.6})  # fmt: skip
-    pts = P[P.has_hit]
+    # the full rule, right-aligned against the region's left edge, in the gap between the
+    # chains at 100 % identity and the cloud below
+    ax.text(x0 - 1.5, RULE_Y_A,
+            f"Removed from training:\n≥{100 * ID_MIN:.0f}% identity over ≥{100 * COV_MIN:.0f}% of\n"
+            f"{'either chain' if rule == 'either' else 'the test chain'} and ≥{BITS_MIN:g} bits",
+            ha="right", va="top", color=sp.INK, fontsize=sp.FS_BODY,
+            linespacing=1.15)  # fmt: skip
+    # only alignments at or above the bit floor (23 Nov 2026, author review: open sub-floor
+    # markers inside the hatched region read as leaks); chains without one are not drawn
+    shown = P.has_hit & (P.bits >= BITS_MIN)
+    pts = P[shown]
     for s in ("test_trizod", "test_chezod117"):
         lab, col, marker, size = SET_STYLE[s]
         sub = pts[pts.set == s]
-        ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker, facecolor=col,
-                   edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA, zorder=3)  # fmt: skip
+        ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker,
+                   facecolor=col, edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
+                   zorder=3)  # fmt: skip
     ax.set_xlim(*X_LIM_A)
     ax.set_ylim(*Y_LIM_A)
     ax.set_xticks([0, 20, 40, 60, 80, 100])
@@ -295,23 +334,31 @@ def draw_a(P: pd.DataFrame, rule: str):
     ax.set_xlabel("Coverage of the better-covered chain (%)" if rule == "either"
                   else "Coverage of the held-out chain (%)")  # fmt: skip
     ax.set_ylabel("Identity to the closest\ntraining representative (%)")
-    # key above the axes: marker, set, chains drawn of all chains
-    y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
+    # key above the axes, top line: marker, set, chains drawn of all chains (open markers
+    # when every drawn alignment is below the bit floor, as in the plot)
+    y_key = (AX_Y0_AB + AX_H_AB + 5.8) / H
     t = fig.text(5.0 / W, y_key, "Shown:", ha="left", va="center", fontsize=sp.FS_BODY)
     fig.canvas.draw()
     xk = t.get_window_extent(fig.canvas.get_renderer()).x1 / fig.dpi / sp.MM + 1.6
     for s in ("test_trizod", "test_chezod117"):
         lab, col, marker, size = SET_STYLE[s]
         n_all = int((P.set == s).sum())
-        n_drawn = int(((P.set == s) & P.has_hit).sum())
-        fig.add_artist(Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure,
-                              **sp.marker_kw("test" if s == "test_trizod" else "chezod117",
-                                             ms=3.6)))  # fmt: skip
+        n_drawn = int(((P.set == s) & shown).sum())
+        mk = sp.marker_kw("test" if s == "test_trizod" else "chezod117", ms=3.6)
+        fig.add_artist(
+            Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure, **mk)
+        )
         t = fig.text((xk + 2.4) / W, y_key, f"{lab} ({n_drawn} of {n_all})", ha="left",
                      va="center", fontsize=sp.FS_BODY)  # fmt: skip
         fig.canvas.draw()
         bb = t.get_window_extent(fig.canvas.get_renderer())
         xk = bb.x1 / fig.dpi / sp.MM + 3.5
+    # second line, on the key baseline shared with Fig. 5b: what "shown" means
+    y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
+    fig.text(5.0 / W, y_key,
+             f"test chains with a training hit of ≥ {BITS_MIN:g} bits "
+             f"({int((pts.in_region).sum())} in the hatched region)",
+             ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
     sp.fig_label(fig, "a", 0.0, 0.0)
     return fig
 
@@ -364,7 +411,7 @@ def draw_b(strip: list):
              va="center", fontsize=sp.FS_BODY)  # fmt: skip
     # class key above the axes, one row, preceded by its title
     y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    t = fig.text(5.0 / W, y_key, f"Residues with G > {sp.G_DIS}:", ha="left", va="center",
+    t = fig.text(5.0 / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:", ha="left", va="center",
                  fontsize=sp.FS_BODY)  # fmt: skip
     fig.canvas.draw()
     rnd = fig.canvas.get_renderer()
@@ -404,11 +451,12 @@ def main(argv=None) -> None:
 
     hits = run_search(args.work_dir, args.refresh)
     H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
-    n_in = int(P.in_region.sum())
-    if n_in:
+    n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
+    print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
+          f"{BITS_MIN:g} bits (leaks): {n_leak}", file=sys.stderr)  # fmt: skip
+    if n_leak:
         print(
-            f"WARNING: {n_in} held-out chains lie in the excluded region",
-            file=sys.stderr,
+            f"WARNING: {n_leak} alignments meet the full leakage rule", file=sys.stderr
         )
     strip = disorder_strip(test_ids, reps)
 
@@ -421,6 +469,19 @@ def main(argv=None) -> None:
             "drawn": int(((P.set == s) & P.has_hit).sum()),
             "no_hit": int(((P.set == s) & ~P.has_hit).sum()),
             "in_region": int(((P.set == s) & P.in_region).sum()),
+            "in_region_below_bit_floor": int(
+                ((P.set == s) & P.in_region & (P.bits < BITS_MIN)).sum()
+            ),
+            "in_region_at_or_above_bit_floor": int(
+                ((P.set == s) & P.in_region & (P.bits >= BITS_MIN)).sum()
+            ),
+            "drawn_at_or_above_bit_floor": int(
+                ((P.set == s) & (P.bits >= BITS_MIN)).sum()
+            ),
+            "bits_drawn": {
+                q: float(P[(P.set == s) & P.has_hit].bits.agg(q))
+                for q in ("min", "median", "max")
+            },
             "max_identity_drawn": round(
                 float(P[(P.set == s) & P.has_hit].ident.max()), 3
             ),
@@ -432,16 +493,22 @@ def main(argv=None) -> None:
             "release": sp.RELEASE,
             "pipeline": sp.PIPELINE,
             "search": f"mmseqs easy-search train_unfiltered_best.fasta (query) vs TriZOD_test_set.fasta + "
-            f"CheZOD117_test_set.fasta (target) {' '.join(panel_search_options())} (mmseqs {mmseqs_version()}); "
+            "CheZOD117_test_set.fasta (target) "
+            f"{' '.join(panel_search_options())} (mmseqs {mmseqs_version()}); "
             "the build's stage-2 options with --min-seq-id lowered from 0.3",
+            "disorder_cut": f"G >= {sp.G_DIS:.2f} (style_paper.G_DIS)",
             "leakage_rule": rule,
             "x": "max(test-chain, training-chain coverage)"
             if rule == "either"
             else "test-chain coverage",
-            "region": f"identity >= {ID_MIN} and x >= {COV_MIN} (removed from training by the build)",
-            "plotted_alignment": "per held-out chain: an in-region alignment if any, else the largest identity x x",
+            "region": f"identity >= {ID_MIN} and x >= {COV_MIN} (hatched); the build removes a training chain "
+            f"only if the alignment also scores >= {BITS_MIN:g} bits",
+            "fill": f"filled marker: alignment >= {BITS_MIN:g} bits; open marker: below",
+            "plotted_alignment": "per held-out chain: its alignment with the highest bit score (ties: identity x x, "
+            "then identity)",
             "cumulative": "a chain counts at tier t if an alignment to a representative of tier t satisfies the rule; "
-            "one search, E-values against the held-out target database as in the build",
+            "one search, E-values against the held-out target database as in the build; every rule, and "
+            f"reps_in_region_any_test_chain, also requires >= {BITS_MIN:g} bits",
             "rules": {
                 "either_30_80": ">= 30 % identity over >= 80 % of the test or the training chain",
                 "test_30_80": ">= 30 % identity over >= 80 % of the test chain",
@@ -452,6 +519,12 @@ def main(argv=None) -> None:
         },
         "counts_by_tier": counts,
         "plotted_points": plotted,
+        "alignments_in_region": {  # every reported alignment, not only the drawn ones
+            "any": int(H.in_region.sum()),
+            "chains": int(H[H.in_region].test_id.nunique()),
+            f"at_or_above_{BITS_MIN:g}_bits": int(H.leak.sum()),
+            "max_bits": float(H[H.in_region].bits.max()) if H.in_region.any() else None,
+        },
         "median_identity_of_plotted_alignment": float(P[P.has_hit].ident.median()),
         "b_disorder_class_pct": {
             s["set"]: {
@@ -462,7 +535,7 @@ def main(argv=None) -> None:
                         [round(100 * v, 1) for v in s["shares"]],
                     )
                 ),
-                "pct_residues_G_gt_065": s["pct_residues_G_gt_065"],
+                DIS_KEY: s[DIS_KEY],
                 "chains_gt_50pct_disordered": s["chains_gt_50pct_disordered"],
             }
             for s in strip
@@ -477,7 +550,7 @@ def main(argv=None) -> None:
                 "set": s["set"],
                 "n": s["n"],
                 **dict(zip(["le10", "10to90", "ge90"], s["shares"])),
-                "pct_residues_G_gt_065": s["pct_residues_G_gt_065"],
+                DIS_KEY: s[DIS_KEY],
             }
             for s in strip
         ]

@@ -185,6 +185,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     # one nucleus per row; the y labels name entry, tier and nucleus, so the marks need
     # no colour: open = deposited, filled = re-referenced, arrow = the LACS correction
     axb = ax_mm(88, 8, 70, 60)
+    # tier of a training representative, else its split
     order = {"strict": 0, "moderate": 1, "tolerant": 2, "unfiltered": 3, "excluded": 4}
     E = E.copy()
     E["o"] = E.tier.map(order)

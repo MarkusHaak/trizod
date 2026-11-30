@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trizod"
-version = "0.2.0"
+version = "0.4.1"
 description = "Modern disorder scores for BMRB data"
 readme = "README.md"
 license = "MIT"
@@ -38,7 +38,7 @@ dependencies = [
 figures = ["matplotlib>=3.9.4"]
 
 [project.urls]
-Repository = "https://github.com/tsenoner/trizod"
+Repository = "https://github.com/MarkusHaak/trizod"
 
 [project.scripts]
 trizod = "trizod.cli.main:app"

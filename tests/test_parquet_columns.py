@@ -15,14 +15,16 @@ of silently never shipping.
 
 import importlib.util
 import json
+import re
 import sys
 
 import pandas as pd
 import pytest
 
 from trizod import paths
-from trizod.bmrb.bmrb import EntityAssemblyRow
+from trizod.bmrb.bmrb import HIGH_PRESSURE_BAR, EntityAssemblyRow
 from trizod.dataset import composition as comp
+from trizod.dataset.designed import DesignedEntity
 from trizod.offsets import (
     lacs_off_ppm_col,
     off_sigma_col,
@@ -51,9 +53,11 @@ builder = _load_builder()
 
 SCORE_TYPES = ["zscores", "gscores"]
 
-#: The 28 non-offset columns published in v0.3.0, in order, with their Arrow
-#: types. Pinned literally: consumers of the deposit index on these, so they may
-#: be appended to but never reordered, renamed or retyped.
+#: The 28 non-offset columns published in v0.3.0, in their v0.3.0 order, with
+#: their Arrow types. Pinned literally as a historical record: consumers of the
+#: deposit read these by name, so a kept one is never renamed or retyped. Since
+#: v0.4.1 the order is RELEASE_ORDER (not append-only), and a documented set is
+#: removed (REMOVED_IN_V041).
 PUBLISHED_V030_HEAD = [
     ("id", "string"),
     ("entry_id", "string"),
@@ -100,11 +104,46 @@ OFFSET_RENAMED_2026_08 = {
 #: has to do the sigma->ppm arithmetic downstream.
 OFFSET_APPENDED_2026_08 = [(f"total_off_{a}_ppm", "float64") for a in builder.BACKBONE]
 
+#: The 42 columns of v0.3.0 under their v0.3.0 names (offsets before the
+#: 2026-08 rename).
 PUBLISHED_V030 = [
     *PUBLISHED_V030_HEAD,
-    *[(f"off_{a}_sigma", "float32") for a in builder.BACKBONE],
-    *[(f"lacs_off_{a}_ppm", "float32") for a in builder.BACKBONE],
+    *[(f"off_{a}", "float32") for a in builder.BACKBONE],
+    *[(f"lacs_off_{a}", "float32") for a in builder.BACKBONE],
 ]
+
+#: Columns deliberately removed from the chain table in the v0.4.1 schema
+#: revision, with the reason and where the information still is. The upstream
+#: build (scores.json, the composition cache, the test FASTA header) still
+#: carries them; only the Parquet does not.
+REMOVED_IN_V041 = {
+    "exp_method": "constant (NMR) in the release: the method filter selected it",
+    "quality": "build-internal ranking score of the cluster representatives",
+    "label_tier": "always 'strict' on test_trizod rows (resolved against strict)",
+    "high_pressure": "= pressure_bar >= 400 (null where pressure_bar is null)",
+    "n_entity_assembly_rows": "a parser row count; n_copies holds stoichiometry",
+    "is_designed": "= design_class IS NOT NULL",
+}
+
+#: ``detect_bound()`` keys the classifier emits but the Parquet does not carry.
+COMPOSITION_NOT_CARRIED = frozenset({"n_entity_assembly_rows"})
+
+#: The release's column count after the revision (v0.4.0 shipped 85).
+RELEASE_COLUMN_COUNT = 81
+
+#: Read first, together, by a browser index (trizoddb range requests).
+BROWSER_INDEX_COLUMNS = [
+    "id",
+    "entry_id",
+    "entity_name",
+    "uniprot_ids",
+    "split",
+    "train_tier",
+    "sequence_group",
+]
+
+#: The large per-residue lists (and the xref structs), last in the file.
+PER_RESIDUE_TAIL = ["sequence", "gscores", "zscores", "k", "mask", "xrefs"]
 
 
 # --------------------------------------------------------------------------- #
@@ -134,11 +173,13 @@ def _scored_frame():
         "physical_state": ["native"],
         "cosolvent_evidence": [False],
         "membrane_mimetic": ["SDS;micelle"],
+        "membrane_mimetic_sample": [True],
         "citation_DOI": ["10.1000/xyz"],
         "citation_title": ["A title"],
         "ionic_strength": [0.15],
         "pH": [7.0],
         "temperature": [298.0],
+        "temperature_placeholder": [False],
         "pressure_bar": [1.01325],
         "bbshift_positions_post": [n],
         "bbshift_types_post": [3],
@@ -215,35 +256,36 @@ def test_sample_state_annotations_reach_the_parquet(key):
     assert key in builder.SCORES_JSON_SOURCES
 
 
-def test_pressure_bar_is_appended_to_the_contract():
-    """Sample pressure in bar, appended after every v0.4.0 column, float32 like
-    ph/temperature, and read from the scores.json key of the same name."""
-    names = [c.name for c in builder.COLUMNS]
-    col = builder.COLUMNS[names.index("pressure_bar")]
+def _column(name):
+    (col,) = [c for c in builder.COLUMNS if c.name == name]
+    return col
+
+
+def test_pressure_bar_is_in_the_contract():
+    """Sample pressure in bar, float32 like ph/temperature, and read from the
+    scores.json key of the same name."""
+    col = _column("pressure_bar")
     assert (col.name, col.arrow, col.origin, col.source) == (
         "pressure_bar",
         "float32",
         "scores",
         "pressure_bar",
     )
-    assert names.index("pressure_bar") == names.index("label_tier") + 1
     assert "pressure_bar" in builder.SCORES_JSON_SOURCES
 
 
-def test_label_tier_source_is_appended_after_pressure_bar():
+def test_label_tier_source_is_a_derived_column():
     """The tier whose scores.json record supplied the row's labels and offsets
-    (audit I-01): a derived string, appended after every published column."""
-    names = [c.name for c in builder.COLUMNS]
-    col = builder.COLUMNS[names.index("label_tier_source")]
+    (audit I-01): a derived string."""
+    col = _column("label_tier_source")
     assert (col.name, col.arrow, col.origin) == (
         "label_tier_source",
         "string",
         "derived",
     )
-    assert names.index("label_tier_source") == names.index("pressure_bar") + 1
 
 
-#: UniProt / PDB cross-references (2026-11-13), appended in this order.
+#: UniProt / PDB cross-references (2026-11-13).
 XREF_COLUMNS = [
     ("xrefs", "list<xref>"),
     ("uniprot_ids", "list<string>"),
@@ -252,11 +294,82 @@ XREF_COLUMNS = [
 ]
 
 
-def test_xref_columns_are_appended_last():
-    tail = [(c.name, c.arrow) for c in builder.COLUMNS[-len(XREF_COLUMNS) :]]
-    assert tail == XREF_COLUMNS
-    names = [c.name for c in builder.COLUMNS]
-    assert names.index("xrefs") == names.index("label_tier_source") + 1
+def test_xref_columns_are_declared_with_their_types():
+    declared = [(c.name, c.arrow) for c in builder.COLUMNS]
+    for column in XREF_COLUMNS:
+        assert column in declared, column
+
+
+#: Tier-rule provenance (2026-11): one flag per condition rule that is not
+#: already a plain condition column (the pressure rule reads pressure_bar).
+TIER_RULE_COLUMNS = [
+    ("membrane_mimetic_sample", "bool", "membrane_mimetic_sample"),
+    ("temperature_placeholder", "bool", "temperature_placeholder"),
+]
+
+
+def test_tier_rule_columns_are_copied_from_scores_json():
+    for name, arrow, source in TIER_RULE_COLUMNS:
+        col = _column(name)
+        assert (col.arrow, col.origin, col.source) == (arrow, "scores", source)
+        assert source in builder.SCORES_JSON_SOURCES
+
+
+def test_tier_rule_columns_are_copied_and_the_pressure_rule_is_recoverable(tmp_path):
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _record(
+                "12345",
+                "12345_1_1_1",
+                membrane_mimetic_sample=True,
+                temperature_placeholder=True,
+                pressure_bar=2500.0,
+            ),
+            _record(
+                "23456",
+                "23456_1_1_1",
+                membrane_mimetic_sample=False,
+                temperature_placeholder=False,
+                pressure_bar=399.9,
+            ),
+            _record("34567", "34567_1_1_1", pressure_bar=400.0),
+            _record("99999", "99999_1_1_1", pressure_bar=None),  # not recorded
+        ],
+    )
+    cols = builder.collect_columns(bundle, None)
+    assert cols["membrane_mimetic_sample"][:2] == [True, False]
+    assert cols["temperature_placeholder"][:2] == [True, False]
+    # absent keys (a scores.json from before the rules) stay null, never False
+    assert cols["membrane_mimetic_sample"][3] is None
+    assert cols["temperature_placeholder"][3] is None
+    # no high_pressure column: the tier filter's threshold (>= 400 bar) is read
+    # off pressure_bar, which keeps the boundary and the unrecorded null
+    assert "high_pressure" not in cols
+    assert cols["pressure_bar"][:3] == pytest.approx([2500.0, 399.9, 400.0])
+    assert cols["pressure_bar"][3] is None
+    recovered = [
+        None if bar is None else bar >= HIGH_PRESSURE_BAR
+        for bar in cols["pressure_bar"]
+    ]
+    assert recovered == [True, False, True, None]
+
+
+def test_tier_rule_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    metadata = pq.read_schema(sorted_parquet).metadata
+    for key in (
+        b"membrane_mimetic_sample_semantics",
+        b"temperature_placeholder_semantics",
+    ):
+        assert metadata[key].decode(), key
+    # the pressure rule is stated on pressure_bar itself, not on a derived flag
+    assert b"high_pressure_semantics" not in metadata
+    pressure = metadata[b"pressure_bar_semantics"].decode()
+    assert "400" in pressure and "ambient" in pressure
+    assert "high_pressure" not in pressure
+    assert b"never filtered" not in metadata[b"pressure_bar_semantics"]
+    assert b"annotation only" not in metadata[b"membrane_mimetic_semantics"]
 
 
 # --------------------------------------------------------------------------- #
@@ -295,30 +408,96 @@ class _StubEntry:
 
 
 def test_parquet_carries_every_composition_column():
-    """Every ``detect_bound()`` label must map to a Parquet column, and no
-    Parquet column may claim a composition key the classifier never emits."""
-    assert set(comp.detect_bound(_StubEntry())) == builder.COMPOSITION_SOURCES
+    """Every ``detect_bound()`` label must map to a Parquet column or be
+    deliberately not carried, and no Parquet column may claim a composition key
+    the classifier never emits."""
+    emitted = set(comp.detect_bound(_StubEntry()))
+    assert emitted - COMPOSITION_NOT_CARRIED == builder.COMPOSITION_SOURCES
+    # the not-carried key is still emitted (the cache is unchanged) and removed
+    # on purpose, not lost
+    assert emitted >= COMPOSITION_NOT_CARRIED
+    assert set(REMOVED_IN_V041) >= COMPOSITION_NOT_CARRIED
 
 
 # --------------------------------------------------------------------------- #
-# the published layout may only be appended to
+# the published layout: release order, documented removals, one rename
 # --------------------------------------------------------------------------- #
 
 
-def test_published_v030_columns_are_unchanged():
-    published = [(c.name, c.arrow) for c in builder.COLUMNS[: len(PUBLISHED_V030)]]
-    assert published == PUBLISHED_V030
+def test_the_columns_follow_the_release_order():
+    """v0.4.1 fixes the order (RELEASE_ORDER) instead of appending: the
+    browser-index columns first, so a range request reads them together, the
+    21 offsets next to last, and the large per-residue lists last."""
+    names = [c.name for c in builder.COLUMNS]
+    assert names == list(builder.RELEASE_ORDER)
+    assert names[: len(BROWSER_INDEX_COLUMNS)] == BROWSER_INDEX_COLUMNS
+    assert names[-len(PER_RESIDUE_TAIL) :] == PER_RESIDUE_TAIL
+    offsets = [
+        *(off_sigma_col(a) for a in builder.BACKBONE),
+        *(lacs_off_ppm_col(a) for a in builder.BACKBONE),
+        *(total_off_ppm_col(a) for a in builder.BACKBONE),
+    ]
+    assert len(offsets) == 21
+    before_tail = len(names) - len(PER_RESIDUE_TAIL)
+    assert names[before_tail - len(offsets) : before_tail] == offsets
+
+
+def test_the_built_file_has_the_release_order(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    assert pq.read_schema(sorted_parquet).names == list(builder.RELEASE_ORDER)
+
+
+def test_the_removed_columns_are_gone_and_their_information_is_not(sorted_parquet):
+    """The six columns of the v0.4.1 schema revision are absent from the
+    contract, the dictionary and the file; each is a constant, a build internal,
+    or recomputable from a kept column."""
+    pq = pytest.importorskip("pyarrow.parquet")
+    names = {c.name for c in builder.COLUMNS}
+    grouped = {name for _, group in builder.COLUMN_GROUPS for name in group}
+    schema = pq.read_schema(sorted_parquet)
+    for name in REMOVED_IN_V041:
+        assert name not in names, name
+        assert name not in builder.COLUMN_DOCS, name
+        assert name not in grouped, name
+        assert name not in schema.names, name
+    # where the information still is
+    assert {"pressure_bar", "design_class", "n_copies", "split"} <= names
+    assert "exp_method" in builder.SCORES_JSON_NOT_CARRIED
+    # their metadata went with them
+    metadata = schema.metadata
+    assert b"high_pressure_semantics" not in metadata
+    assert b"label_tier_semantics" not in metadata
+    null = metadata[b"null_semantics"].decode()
+    assert not re.search(r"\bquality\b|\blabel_tier\b", null), null
+    composition = metadata[b"composition_join"].decode()
+    assert "n_entity_assembly_rows" not in composition
+    assert "n_copies" in composition
+
+
+def test_published_v030_columns_survive_except_the_documented_removals():
+    """Every v0.3.0 column still ships under its v0.3.0 name and Arrow type,
+    except the offsets (renamed 2026-08) and the columns removed in v0.4.1."""
+    declared = {c.name: c.arrow for c in builder.COLUMNS}
+    expected = {
+        OFFSET_RENAMED_2026_08.get(name, name): arrow
+        for name, arrow in PUBLISHED_V030
+        if name not in REMOVED_IN_V041
+    }
+    assert {name: declared.get(name) for name in expected} == expected
+    v030 = {name for name, _ in PUBLISHED_V030}
+    assert v030 & set(REMOVED_IN_V041) == {"exp_method", "quality"}
 
 
 def test_the_offset_rename_is_the_only_rename_and_it_is_complete():
     """No v0.3.0 name may survive under its old, unit-ambiguous spelling, and
-    every one of them must have a successor."""
+    every one of them must have a successor. Every other v0.3.0 name that no
+    longer ships is a documented removal, not a rename."""
     names = {c.name for c in builder.COLUMNS}
     for old, new in OFFSET_RENAMED_2026_08.items():
         assert old not in names, f"{old} still shipped alongside {new}"
         assert new in names, f"{old} was dropped instead of renamed to {new}"
-    head = [(c.name, c.arrow) for c in builder.COLUMNS[: len(PUBLISHED_V030_HEAD)]]
-    assert head == PUBLISHED_V030_HEAD
+    gone = {name for name, _ in PUBLISHED_V030} - names
+    assert gone - set(REMOVED_IN_V041) == set(OFFSET_RENAMED_2026_08)
 
 
 def test_total_offset_column_is_appended_for_every_atom():
@@ -329,10 +508,10 @@ def test_total_offset_column_is_appended_for_every_atom():
         assert column in declared, column
 
 
-def test_new_columns_are_appended_after_the_published_ones():
+def test_column_names_are_unique_and_counted():
     names = [c.name for c in builder.COLUMNS]
     assert len(names) == len(set(names)), "duplicate Parquet column name"
-    assert len(names) > len(PUBLISHED_V030)
+    assert len(names) == RELEASE_COLUMN_COUNT
 
 
 def test_every_column_declares_a_known_arrow_type():
@@ -349,10 +528,14 @@ def test_arrow_schema_matches_the_column_contract():
 
 
 # --------------------------------------------------------------------------- #
-# joining: composition on entry ID, label_tier on chain ID, nulls for misses
+# joining: composition on entry ID, test-set membership on chain ID, nulls
 # --------------------------------------------------------------------------- #
 
-COMPOSITION_HEADER = ["entryID", *sorted(builder.COMPOSITION_SOURCES)]
+#: The cache's header: every classifier key, carried or not (as on disk).
+COMPOSITION_HEADER = [
+    "entryID",
+    *sorted(builder.COMPOSITION_SOURCES | COMPOSITION_NOT_CARRIED),
+]
 
 
 def _write_bundle(root, *, records, test_trizod_header=None):
@@ -437,7 +620,7 @@ def test_composition_joins_on_entry_id_and_missing_entries_are_null(tmp_path):
                 "ligand_comp_ids": "CA;ZN",
                 "ligand_names": "",
                 "multi_protein_assembly": "False",
-                "n_entity_assembly_rows": "2",
+                "n_entity_assembly_rows": "2",  # in the cache, not the Parquet
                 "n_copies": "2",
                 "has_conformational_isomer": "False",
                 "is_bound": "True",
@@ -457,6 +640,8 @@ def test_composition_joins_on_entry_id_and_missing_entries_are_null(tmp_path):
     # an entry with no composition row is null everywhere, never False/0
     for name in builder.COMPOSITION_SOURCES:
         assert _one(cols, name, 2) is None, name
+    # a cache column the Parquet does not carry is read past, not shipped
+    assert not COMPOSITION_NOT_CARRIED & set(cols)
 
 
 def test_stale_composition_cache_yields_nulls_not_a_crash(tmp_path):
@@ -484,20 +669,60 @@ def test_skip_composition_leaves_every_composition_column_null(tmp_path):
         assert _one(cols, name) is None, name
 
 
-def test_label_tier_comes_from_the_test_fasta_header(tmp_path):
+def test_the_test_fasta_header_drives_split_membership(tmp_path):
+    """The TriZOD test FASTA (whose header still carries ``label_tier=``)
+    makes the ``test_trizod`` rows and their ``test_component``; the header's
+    label tier is not carried into the Parquet."""
     bundle = _write_bundle(
         tmp_path / "bundle",
         records=[_record("12345", "12345_1_1_1"), _record("99999", "99999_1_1_1")],
         test_trizod_header=">12345_1_1_1 label_tier=tolerant pinned_id=12345_1_1_1",
     )
     cols = builder.collect_columns(bundle, None)
-    assert _one(cols, "label_tier", 0) == "tolerant"
-    assert _one(cols, "split", 0) == "test_trizod"
-    # every non-test row: no label_tier, and no invented one
-    assert _one(cols, "label_tier", 1) is None
+    assert cols["split"] == ["test_trizod", "excluded"]
+    # a lone test chain is its own component; a non-test row has none
+    assert cols["test_component"] == ["12345_1_1_1", None]
+    assert "label_tier" not in cols
 
 
-def test_label_tier_null_when_the_bundle_predates_the_header(tmp_path):
+def test_a_stray_test_fasta_beside_the_test_set_makes_no_split(tmp_path):
+    """Dataset release 0.4.1: no chain is set aside. Only the TriZOD test FASTA
+    and CheZOD117 make test rows; any other FASTA under test/ (such as the
+    retired-chain file of a v0.4.0 bundle) is not read, and a chain in no
+    pool is excluded like any other."""
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _record("12345", "12345_1_1_1"),
+            _record("23456", "23456_1_1_1"),
+            _record("99999", "99999_1_1_1"),
+        ],
+        test_trizod_header=">12345_1_1_1 label_tier=strict pinned_id=12345_1_1_1",
+    )
+    (bundle / "test" / "TriZOD_test_retired.fasta").write_text(
+        ">23456_1_1_1 label_tier=moderate pinned_id=23456_1_1_1 reason=not_strict\n"
+        "AAAA\n"
+    )
+    cols = builder.collect_columns(bundle, None)
+    assert cols["split"] == ["test_trizod", "excluded", "excluded"]
+    assert cols["test_component"] == ["12345_1_1_1", None, None]
+    assert "retired_reason" not in cols
+
+
+def test_the_split_values_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    metadata = pq.read_schema(sorted_parquet).metadata
+    assert metadata[b"split_values"] == (
+        b"train,redundant,test_chezod117,test_trizod,excluded"
+    )
+    assert not [k for k, v in metadata.items() if b"test_retired" in v], "retired"
+    assert b"test_retired_semantics" not in metadata
+    assert "retired_reason" not in pq.read_schema(sorted_parquet).names
+
+
+def test_a_bare_test_fasta_header_still_makes_a_test_row(tmp_path):
+    """A bundle staged before the header carried ``key=value`` tokens: the ID
+    alone makes the test row."""
     bundle = _write_bundle(
         tmp_path / "bundle",
         records=[_record("12345", "12345_1_1_1")],
@@ -505,7 +730,7 @@ def test_label_tier_null_when_the_bundle_predates_the_header(tmp_path):
     )
     cols = builder.collect_columns(bundle, None)
     assert _one(cols, "split") == "test_trizod"
-    assert _one(cols, "label_tier") is None
+    assert _one(cols, "test_component") == "12345_1_1_1"
 
 
 def test_sample_state_columns_are_copied_from_scores_json(tmp_path):
@@ -556,7 +781,7 @@ def test_pressure_bar_semantics_are_declared_in_the_file(sorted_parquet):
     pq = pytest.importorskip("pyarrow.parquet")
     metadata = pq.read_schema(sorted_parquet).metadata
     semantics = metadata[b"pressure_bar_semantics"].decode()
-    assert "bar" in semantics and "never filtered" in semantics
+    assert "bar" in semantics and "400" in semantics
 
 
 def test_label_source_rule_is_declared_in_the_file(sorted_parquet):
@@ -566,7 +791,7 @@ def test_label_source_rule_is_declared_in_the_file(sorted_parquet):
 
 
 def test_published_columns_still_populate(tmp_path):
-    """The additive change must not disturb the 42 existing columns."""
+    """Reordering and removing columns must not disturb the kept ones' values."""
     bundle = _write_bundle(
         tmp_path / "bundle",
         records=[
@@ -921,3 +1146,234 @@ def test_external_sources_are_recorded_in_the_file(xref_bundle, external, tmp_pa
     assert recorded["min_identity"] == 95.0
     builder.build(bundle, out, None, xrefs=xrefs)
     assert b"snapshot only" in pq.read_schema(out).metadata[b"xref_sources"]
+
+
+# ----------------- CheZOD overlap flags (audit E23/E24)
+
+AUDIT_COLUMNS = [
+    ("chezod117_overlap", "bool"),
+    ("chezod1325_overlap", "bool"),
+    ("chezod1174_overlap", "bool"),
+]
+
+
+def test_the_audit_columns_are_declared_in_order():
+    declared = [(c.name, c.arrow) for c in builder.COLUMNS]
+    for column in AUDIT_COLUMNS:
+        assert column in declared, column
+    positions = [declared.index(column) for column in AUDIT_COLUMNS]
+    assert positions == sorted(positions)
+
+
+def test_chezod_overlap_flags_come_from_the_overlap_sets(tmp_path):
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[_record("12345", "12345_1_1_1"), _record("23456", "23456_1_1_1")],
+    )
+    overlaps = {
+        "chezod117": {"12345_1_1_1"},
+        "chezod1325": {"12345_1_1_1", "23456_1_1_1"},
+        "chezod1174": set(),
+    }
+    cols = builder.collect_columns(bundle, None, chezod_overlaps=overlaps)
+    assert cols["chezod117_overlap"] == [True, False]
+    assert cols["chezod1325_overlap"] == [True, True]
+    assert cols["chezod1174_overlap"] == [False, False]
+
+
+def test_chezod_overlap_flags_are_null_when_not_computed(tmp_path):
+    bundle = _write_bundle(tmp_path / "bundle", records=[_record("1", "1_1_1_1")])
+    cols = builder.collect_columns(bundle, None)
+    for name in ("chezod117_overlap", "chezod1325_overlap", "chezod1174_overlap"):
+        assert cols[name] == [None], name
+
+
+def test_the_overlap_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    metadata = pq.read_schema(sorted_parquet).metadata
+    text = metadata[b"chezod_overlap_semantics"].decode()
+    for word in ("CheZOD117", "CheZOD1325", "CheZOD1174", "80 %", "either"):
+        assert word in text, word
+    null = " ".join(metadata[b"null_semantics"].decode().split())
+    assert "<set>_overlap flags when the overlap was not computed" in null
+    assert "test_component for every row but test_trizod" in null
+    assert b"20 standard" in metadata[b"sequence_alphabet"]
+
+
+# ----------------- same-sequence link (sequence_group, 2026-11-17)
+
+SEQUENCE_GROUP_COLUMNS = [
+    ("sequence_group", "string"),
+    ("sequence_group_size", "int32"),
+]
+UBIQUITIN = (
+    "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
+)
+
+
+def _seq_record(entry_id, chain_id, seq):
+    n = len(seq)
+    return _record(
+        entry_id,
+        chain_id,
+        seq=seq,
+        k=[3] * n,
+        zscores=[1.0] * n,
+        gscores=[0.5] * n,
+    )
+
+
+def test_the_sequence_group_columns_are_declared():
+    """Both derived; ``sequence_group`` is one of the browser-index columns."""
+    for name, arrow in SEQUENCE_GROUP_COLUMNS:
+        col = _column(name)
+        assert (col.arrow, col.origin) == (arrow, "derived"), name
+    assert "sequence_group" in BROWSER_INDEX_COLUMNS
+
+
+# ----------------- designed proteins (design_class, 2026-11-24)
+
+
+def test_design_and_test_component_columns_are_derived():
+    """The curated design class (its boolean, ``is_designed``, is gone: it was
+    ``design_class IS NOT NULL``) and the test set's resampling unit."""
+    for name, arrow in (("design_class", "string"), ("test_component", "string")):
+        col = _column(name)
+        assert (col.arrow, col.origin) == (arrow, "derived"), name
+    assert "is_designed" not in {c.name for c in builder.COLUMNS}
+
+
+def test_design_class_joins_on_entry_and_entity(tmp_path):
+    """Entity-level join: a designed entity gets its class, a natural partner in
+    the same entry and an unlisted entry get null; "designed" is
+    ``design_class`` not null, which no other chain is."""
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _record("30312", "30312_1_1_1"),
+            _record("30312", "30312_1_2_2", entityID="2"),
+            _record("12345", "12345_1_1_1"),
+        ],
+    )
+    designed = {("30312", "1"): DesignedEntity("30312", "1", "de_novo", "text", "mini")}
+    cols = builder.collect_columns(bundle, None, designed=designed)
+    got = dict(zip(cols["id"], cols["design_class"]))
+    assert got == {
+        "30312_1_1_1": "de_novo",
+        "30312_1_2_2": None,
+        "12345_1_1_1": None,
+    }
+    assert [c is not None for c in cols["design_class"]] == [True, False, False]
+    assert "is_designed" not in cols
+
+
+def test_design_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    doc = pq.read_schema(sorted_parquet).metadata[b"design_semantics"].decode()
+    assert "designed_entities.tsv" in doc and "design_class" in doc
+
+
+def test_the_sequence_group_id_is_a_function_of_the_sequence_alone():
+    """Stable across releases: ``seq-`` + the first 16 hex characters of the
+    SHA-256 of the upper-case sequence. Pinned literally, so a change of the
+    formula (which would rename every group of every release) fails here."""
+    gid = builder.sequence_group_id(UBIQUITIN)
+    assert gid == "seq-233b4b0b8c461609"
+    assert builder.sequence_group_id("AAAA") == "seq-63c1dd951ffedf6f"
+    assert builder.sequence_group_id(UBIQUITIN.lower()) == gid
+    assert builder.sequence_group_id(UBIQUITIN[:-1]) != gid
+    assert gid.startswith("seq-") and len(gid) == 4 + 16
+    int(gid[4:], 16)
+
+
+def test_identical_sequences_share_a_group_whose_size_counts_them(tmp_path):
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _seq_record("5387", "5387_1_1_1", UBIQUITIN),
+            _seq_record("6457", "6457_1_1_1", UBIQUITIN),
+            _seq_record("6457", "6457_2_1_1", UBIQUITIN),
+            _seq_record("7777", "7777_1_1_1", UBIQUITIN[:-2]),  # a construct
+            _seq_record("8888", "8888_1_1_1", "MKVL"),
+        ],
+    )
+    cols = builder.collect_columns(bundle, None)
+    groups, sizes = cols["sequence_group"], cols["sequence_group_size"]
+    ubq = builder.sequence_group_id(UBIQUITIN)
+    assert groups[:3] == [ubq] * 3
+    assert sizes == [3, 3, 3, 1, 1]
+    assert len(set(groups)) == 3
+    assert groups[3] != ubq
+    for seq, gid in zip(cols["sequence"], groups):
+        assert gid == builder.sequence_group_id(seq)
+
+
+def test_the_group_does_not_depend_on_the_other_rows(tmp_path):
+    """The same sequence gets the same ID whatever else the release holds."""
+    one = _write_bundle(
+        tmp_path / "one", records=[_seq_record("5387", "5387_1_1_1", UBIQUITIN)]
+    )
+    two = _write_bundle(
+        tmp_path / "two",
+        records=[
+            _seq_record("9999", "9999_3_1_2", "MKVL"),
+            _seq_record("6457", "6457_1_1_1", UBIQUITIN),
+        ],
+    )
+    a = builder.collect_columns(one, None)["sequence_group"]
+    b = builder.collect_columns(two, None)["sequence_group"]
+    assert a[0] == b[1] == builder.sequence_group_id(UBIQUITIN)
+
+
+def test_the_group_spans_every_split(tmp_path):
+    """A test chain and an identical excluded chain share the group: overlaying
+    test against train is the consumer's call, and ``split`` says which is
+    which."""
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _seq_record("12345", "12345_1_1_1", "AAAA"),
+            _seq_record("23456", "23456_1_1_1", "AAAA"),
+        ],
+        test_trizod_header=">12345_1_1_1 label_tier=strict pinned_id=12345_1_1_1",
+    )
+    cols = builder.collect_columns(bundle, None)
+    assert cols["split"] == ["test_trizod", "excluded"]
+    assert cols["sequence_group"][0] == cols["sequence_group"][1]
+    assert cols["sequence_group_size"] == [2, 2]
+
+
+def test_a_sequence_group_collision_fails_the_build():
+    seqs = ["AAAA", "MKVL", "AAAA"]
+    groups = builder.sequence_groups(seqs)
+    assert groups["AAAA"] == (builder.sequence_group_id("AAAA"), 2)
+    assert groups["MKVL"] == (builder.sequence_group_id("MKVL"), 1)
+    with pytest.raises(SystemExit, match="collision"):
+        builder.sequence_groups(seqs, group_id=lambda s: "seq-0000000000000000")
+
+
+def test_the_sequence_group_is_set_on_every_row_of_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    table = pq.read_table(
+        sorted_parquet, columns=["sequence", "sequence_group", "sequence_group_size"]
+    ).to_pydict()
+    assert all(g is not None for g in table["sequence_group"])
+    assert all(s is not None for s in table["sequence_group_size"])
+    # the five sorted_parquet chains all carry the default sequence "AAAA"
+    assert set(table["sequence_group"]) == {builder.sequence_group_id("AAAA")}
+    assert table["sequence_group_size"] == [5] * 5
+
+
+def test_the_sequence_group_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    text = pq.read_schema(sorted_parquet).metadata[b"sequence_group_semantics"].decode()
+    for word in (
+        "SHA-256",
+        "seq-",
+        "sequence_group_size",
+        "split",
+        "uniprot_ids",
+        "alignment",
+        "groupby",
+    ):
+        assert word in text, word

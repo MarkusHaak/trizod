@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import pytest
 
@@ -6,6 +7,10 @@ from trizod.dataset import testset
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.testset import resolve_pinned_testset
 from trizod.io.fasta import count_fasta, read_fasta, write_fasta
+
+requires_mmseqs = pytest.mark.skipif(
+    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
+)
 
 
 def test_pinned_testset_path_and_file_present():
@@ -16,7 +21,7 @@ def test_pinned_testset_path_and_file_present():
     # Count must match the committed provenance (FASTA + provenance are written
     # together by _write_pin), so an intentional redraw can't leave this stale.
     prov = json.loads(paths.pinned_testset.with_suffix(".provenance.json").read_text())
-    assert count_fasta(paths.pinned_testset) == prov["count"]  # currently 365
+    assert count_fasta(paths.pinned_testset) == prov["count"] == 400
 
 
 def test_pinned_exact_match():
@@ -82,9 +87,23 @@ def _setup_root_and_wd(tmp_path, pin_records, tier_records):
         with (tier_dir / f"{tier}.fasta").open("w") as fh:
             for rid, seq in records.items():
                 fh.write(f">{rid} tier={tier}\n{seq}\n")
+    # CheZOD117, released and original: the test chains are checked against
+    # them (release audit E23); unrelated to every test chain here
+    ext = root / "data" / "external"
+    (ext / "chezod117").mkdir(parents=True)
+    write_fasta(
+        {"9_1_1_1": "MKTAYIAKQRQISFVKSHFSRQ"},
+        ext / "chezod117" / "CheZOD117_test_set.fasta",
+    )
+    (ext / "chezod" / "seth_github").mkdir(parents=True)
+    write_fasta(
+        {"hmbdi": "KHDHHQGHTHSGKGHACHHEHN"},
+        ext / "chezod" / "seth_github" / "CheZOD117_test_set_sequences.fasta",
+    )
     return root, wd
 
 
+@requires_mmseqs
 def test_main_pinned_mode_emits_pinned_set(tmp_path):
     pool = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC", "300_1_1_1": "GG"}
     root, wd = _setup_root_and_wd(
@@ -100,8 +119,8 @@ def test_main_pinned_mode_emits_pinned_set(tmp_path):
 def test_main_missing_pin_errors(tmp_path):
     root = tmp_path / "root"
     wd = tmp_path / "wd"
-    (wd / "final_dataset" / "tolerant").mkdir(parents=True)
-    (wd / "final_dataset" / "tolerant" / "tolerant.fasta").write_text(">1_1_1_1\nAA\n")
+    (wd / "final_dataset" / "strict").mkdir(parents=True)
+    (wd / "final_dataset" / "strict" / "strict.fasta").write_text(">1_1_1_1\nAA\n")
     with pytest.raises(SystemExit):
         testset.main(["--work-dir", str(wd), "--root", str(root)])
 
@@ -150,21 +169,30 @@ def test_label_tier_independent_of_tier_pool_argument_order():
     assert info["label_tiers"] == {"100_1_1_1": "strict"}
 
 
-def test_resolve_against_tolerant_keeps_chain_that_left_strict():
-    # 200 dropped out of strict on the post-#20 rescore but is still tolerant:
-    # resolving against tolerant keeps it, labelled non-strict.
+def test_the_test_set_is_resolved_against_strict():
+    # The TriZOD test set is defined as strict-tier sequences (2026-11).
+    assert testset.RESOLVE_TIER == "strict"
+
+
+def test_resolve_against_strict_drops_chain_that_left_strict():
+    # 200 left strict after a rule change but is still tolerant: the strict
+    # resolution lists it as dropped (the test-set step refuses that: a new
+    # change to the list). A looser pool would keep it, labelled non-strict --
+    # that is what label_tier is for.
     strict = {"100_1_1_1": "AAAA"}
     tolerant = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
     pinned = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
-    recs_strict, info_strict = resolve_pinned_testset(pinned, strict)
-    assert info_strict["dropped"] == ["200_1_1_1"]
     recs, info = resolve_pinned_testset(
+        pinned, strict, tier_pools={"strict": strict, "tolerant": tolerant}
+    )
+    assert set(recs) == {"100_1_1_1"}
+    assert info["dropped"] == ["200_1_1_1"]
+    assert info["label_tier_counts"] == {"strict": 1}
+    recs_tol, info_tol = resolve_pinned_testset(
         pinned, tolerant, tier_pools={"strict": strict, "tolerant": tolerant}
     )
-    assert set(recs) == {"100_1_1_1", "200_1_1_1"}
-    assert info["dropped"] == []
-    assert info["label_tiers"]["200_1_1_1"] == "tolerant"
-    assert len(recs) > len(recs_strict)
+    assert set(recs_tol) == {"100_1_1_1", "200_1_1_1"}
+    assert info_tol["label_tiers"]["200_1_1_1"] == "tolerant"
 
 
 def test_id_map_covers_every_resolved_chain_and_flags_substitution():
@@ -186,17 +214,38 @@ def test_id_map_covers_every_resolved_chain_and_flags_substitution():
     assert by_pin["999_1_1_1"]["substituted"] is True
 
 
-def test_main_resolves_against_tolerant_and_writes_labels(tmp_path):
+def _three_tier_pin(tmp_path):
     # 200 is only in tolerant, 300 only in moderate+tolerant.
     strict = {"100_1_1_1": "AAAA"}
     moderate = {"100_1_1_1": "AAAA", "300_1_1_1": "GGGG"}
     tolerant = {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC", "300_1_1_1": "GGGG"}
-    root, wd = _setup_root_and_wd(
+    return _setup_root_and_wd(
         tmp_path,
         pin_records={"100_1_1_1": "AAAA", "200_1_1_1": "CCCC", "300_1_1_1": "GGGG"},
         tier_records={"strict": strict, "moderate": moderate, "tolerant": tolerant},
     )
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
+
+
+@requires_mmseqs
+def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
+    # 200 (tolerant only) and 300 (moderate) left strict: the test set never
+    # shrinks silently, so the step stops and asks for a deliberate change to the list
+    # instead of setting them aside.
+    root, wd = _three_tier_pin(tmp_path)
+    with pytest.raises(SystemExit) as err:
+        testset.main(["--work-dir", str(wd), "--root", str(root)])
+    msg = str(err.value)
+    assert "200_1_1_1" in msg and "300_1_1_1" in msg
+    assert "100_1_1_1" not in msg
+    assert not (wd / "testset" / "TriZOD_test_set.fasta").exists()
+
+
+@requires_mmseqs
+def test_main_with_a_looser_resolve_tier_writes_labels(tmp_path):
+    root, wd = _three_tier_pin(tmp_path)
+    testset.main(
+        ["--work-dir", str(wd), "--root", str(root), "--resolve-tier", "tolerant"]
+    )
 
     out_dir = wd / "testset"
     assert read_fasta(out_dir / "TriZOD_test_set.fasta") == {
@@ -233,13 +282,14 @@ def test_main_resolves_against_tolerant_and_writes_labels(tmp_path):
     assert summary["label_tier_counts"] == {"strict": 1, "moderate": 1, "tolerant": 1}
 
 
+@requires_mmseqs
 def test_main_records_id_substitution_in_label_map(tmp_path):
     # The pinned representative 999 lost its pool ID to the lower-numbered 50.
-    tolerant = {"50_1_1_1": "AAAA"}
+    strict = {"50_1_1_1": "AAAA"}
     root, wd = _setup_root_and_wd(
         tmp_path,
         pin_records={"999_1_1_1": "AAAA"},
-        tier_records={"tolerant": tolerant},
+        tier_records={"strict": strict},
     )
     testset.main(["--work-dir", str(wd), "--root", str(root)])
     rows = [
@@ -284,31 +334,25 @@ def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
     assert not (stale / "TriZOD_test_set_labels.tsv").exists()
 
 
-def test_all_pinned_sequences_resolve_against_the_tolerant_pool():
-    """Guard the D2 promise on whatever pool is actually on disk.
+def test_every_pinned_sequence_resolves_against_strict():
+    """Guard the pin on whatever pools are actually on disk.
 
     The ``data/interim/build`` artefacts can be stale relative to
     ``data/interim/scored`` (they are rebuilt only by ``trizod dataset
     build``); this reads what is there and skips if the build has never run.
     """
     paths = resolve_paths()
-    tolerant = paths.final_dataset / "tolerant" / "tolerant.fasta"
-    if not tolerant.exists():
-        pytest.skip(f"no built tolerant pool at {tolerant}")
+    strict = paths.final_dataset / "strict" / "strict.fasta"
+    if not strict.exists():
+        pytest.skip(f"no built strict pool at {strict}")
     pinned = read_fasta(paths.pinned_testset)
     tier_pools = testset.load_tier_pools(paths.final_dataset)
     recs, info = resolve_pinned_testset(
-        pinned, tier_pools["tolerant"], tier_pools=tier_pools
+        pinned, tier_pools["strict"], tier_pools=tier_pools
     )
-    # The invariant, not the count: every pinned sequence must resolve against
-    # the pool it is served from. Asserting a specific number here would make
-    # this test fail on every legitimate redraw while saying nothing about
-    # whether the pin is still honoured. The current pin was redrawn from the
-    # final strict pool, so nothing should drop; a drop means the pool moved
-    # under a pin that was supposed to be resolvable against it.
-    assert info["dropped"] == [], (
-        f"pinned sequences absent from the tolerant pool: {info}"
-    )
+    # Every pinned sequence is a test chain; one outside strict means the test
+    # set needs a new version (the test-set step refuses it).
+    assert testset.unresolved_problems(info, pinned) == []
     assert len(recs) == len(pinned)
 
 
@@ -320,3 +364,24 @@ def test_write_pin_writes_fasta_and_provenance(tmp_path):
     assert prov["count"] == 2
     assert prov["mode"] == "redraw"
     assert prov["seed"] == testset.SEED
+
+
+def test_the_pin_is_exactly_the_v040_test_set():
+    """The TriZOD test set is exactly the 400 chains that form ``test_trizod`` in
+    the published v0.4.0 Parquet (dataset release 0.4.1), matched by
+    sequence; skipped where the v0.4.0 deposit is not on disk."""
+    from trizod import paths as tpaths
+
+    parquet = (
+        tpaths.layout(tpaths.data_root()).release
+        / "trizod-dataset-v0.4.0"
+        / "trizod_dataset.parquet"
+    )
+    if not parquet.exists():
+        pytest.skip(f"no v0.4.0 deposit at {parquet}")
+    pq = pytest.importorskip("pyarrow.parquet")
+    rows = pq.read_table(parquet, columns=["split", "sequence"]).to_pylist()
+    v040_test = {r["sequence"] for r in rows if r["split"] == "test_trizod"}
+    pinned = read_fasta(resolve_paths().pinned_testset)
+    assert len(v040_test) == 400
+    assert set(pinned.values()) == v040_test

@@ -6,18 +6,19 @@ published CheZOD1325 Z-scores, for two re-referencing modes:
 
 * ``potenci-only`` -- re-referencing by LACS disabled; POTENCI random coil +
   AIC offset correction + CheZOD Z, i.e. the CheZOD-equivalent method.
-  Input: ``data/interim/chezod_verification/trizod_potenci_only.json``.
-  **PRE-BUILD**: this run dates from 2026-06-22, before the 2026-10 build
-  (develop ``5b8147a``). It must be re-run on 2026-10 code
-  (``scripts/validation/reproduce_chezod.py`` docstring gives the command)
-  before submission; the macros ``\\maeCheZODPotenciOnly*`` carry the same
-  pre-build value. The file also predates the offset-column rename, so it is
-  read with a lenient loader (only ``seq`` and ``zscores`` are needed here).
-  ``--potenci-only PATH`` reads a re-run from elsewhere.
+  Input: ``trizod_potenci_only.json`` of the CheZOD reproduction run that
+  ``style_paper.CHEZOD_VER`` names (``paper_config.Build.chezod_ver``,
+  ``$TRIZOD_CHEZOD_VER``), the folder ``make_numbers`` reads for the
+  ``\\maeCheZODPotenciOnly*`` macros. The paper's run is the release-code run of
+  2026-11-28 (snapshot 2026-11-11,
+  ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``). The
+  June 2026 run predates the offset-column rename, so the file is read with a
+  lenient loader (only ``seq`` and ``zscores`` are needed here).
+  ``--potenci-only PATH`` reads another run.
 
   The artwork carries no provenance mark (11 Nov 2026 redesign): the draft's
   coordinator states the run's vintage outside the figure. ``is_prebuild`` only
-  reports it on stdout.
+  reports on stdout whether the run predates the offset-column rename.
 * ``both`` -- LACS then POTENCI/AIC, the mode of the released labels. Input:
   the 2026-10 released unfiltered labels
   (``release_bundle/.../scores/unfiltered/scores.json``), i.e. current code.
@@ -70,7 +71,8 @@ from fig2a_kpaired import (  # noqa: E402  (row layout)
 from trizod.figures.chezod import load_chezod, stats  # noqa: E402
 from trizod.offsets import off_sigma_col, total_off_ppm_col  # noqa: E402
 
-PO = sp.CHEZOD_VER / "trizod_potenci_only.json"  # pre-build (2026-06-22)
+# the CheZOD reproduction run (LACS off; paper_config.Build.chezod_ver)
+PO = sp.CHEZOD_VER / "trizod_potenci_only.json"
 BOTH = sp.BUNDLE / "scores" / "unfiltered" / "scores.json"  # 2026-10 release
 WITHIN = 0.1  # "within 0.1 Z at every residue"
 FLOOR = 1e-3  # errors below this are drawn at the floor (log axis)

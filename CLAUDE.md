@@ -4,13 +4,13 @@
 - Package manager: `uv`
 - Install: `uv sync --group dev`
 - Run CLI: `uv run trizod --help`
-- Run tests: `uv run pytest tests/ -v`
+- Run tests: `uv run --with pyarrow python -m pytest tests/ -v` (keep `python -m`: a bare `uv run --with pyarrow pytest` skipped the Parquet tests silently under uv 0.13.8)
 - Lint: `uv run ruff check trizod/` and `uv run ruff format --check trizod/`
 
 ## Before Every Commit
 1. `uv run ruff check trizod/ tests/`
 2. `uv run ruff format --check trizod/ tests/`
-3. `uv run pytest tests/ -v`
+3. `uv run --with pyarrow python -m pytest tests/ -v`
 All three must pass.
 
 ## Architecture
@@ -20,6 +20,7 @@ All three must pass.
 - `trizod/cache.py` — POTENCI prediction cache (`load_potenci_cache()`/`save_potenci_cache()`, content-addressed by seq+T+pH+ion).
 - `trizod/io/` — I/O helpers: `fasta.py` (FASTA read/write) and `str_writer.py` (`write_rereferenced_str()`, re-referenced NMR-STAR emission).
 - `trizod/bmrb/bmrb.py` — BMRB NMR-STAR file parsing (Entity, Assembly, SampleConditions, ShiftTable, BmrbEntry)
+- `trizod/bmrb/membrane.py` — membrane-mimetic class table (regex → class, CMC, MW) and the per-sample rule behind `membrane_mimetic_sample`
 - `trizod/bmrb/xrefs.py` — per-chain UniProt/PDB cross-references with provenance (`exact`/`author`/`sifts`/`unspecified`/`blast`), read straight from the NMR-STAR files by `scripts/build_parquet_dataset.py --bmrb-dir`; kept out of `bmrb.py` so it does not change `bmrb_parser_version()` (cache key)
 - `trizod/bmrb/xref_sources.py` — dated external sources for the cross-references (BMRB–PDB match list, wwPDB SEQRES, SIFTS), SHA-256-verified against their `MANIFEST.json`; used via `build_parquet_dataset.py --xref-sources`
 - `trizod/potenci/potenci.py` — POTENCI random coil shift predictions (public API: `get_pred_shifts()`)
@@ -49,6 +50,8 @@ All three must pass.
 - 4 stringency tiers: `unfiltered`, `tolerant`, `moderate`, `strict`
 - `filter_defaults` DataFrame in `trizod/trizod.py` defines defaults per tier
 - Individual filters overridable via CLI args
+- Condition rules (2026-11): `max-pressure-bar` (400 bar from tolerant up; unrecorded = ambient), `exclude-membrane-mimetic` (moderate + strict; class rule in `trizod/bmrb/membrane.py`, verdict in `membrane_mimetic_sample`), strict `ionic-strength-range` [0, 0.5] M, and the 273 K placeholder (`SampleConditions.get_temperature()`: exactly "273"/"273.0" K read as not deposited unless the entry text states 0 °C; flagged `temperature_placeholder`)
+- The TriZOD test set is resolved against the strict pool (`trizod/dataset/testset.py`, `RESOLVE_TIER`). The pin (`trizod/dataset/pinned/TriZOD_test_set.fasta`, 400 chains = the v0.4.0 test set) is a fixed list: the TriZOD test set has no version of its own (the dataset version identifies it; `release_info.TEST_SET_SINCE` = the version since which it is unchanged) and never shrinks silently. A pinned chain that leaves strict, meets the leakage criterion against CheZOD117, or nearly duplicates another test chain stops `trizod dataset test-set` with an error; a change to the list is deliberate (new pin + provenance, `TEST_SET_SINCE`, CHANGELOG). Nothing is set aside: no "retired" chains, no extra leakage targets
 - `print_filter_losses()` (in `trizod/pipeline.py`) reports per-filter counts (filtered + uniquely filtered)
 - See `docs/filtering.md` for full reference
 
@@ -66,15 +69,25 @@ All three must pass.
 - Always show staged files and proposed commit message, then wait for user approval before committing
 
 ## Dataset Build (`trizod dataset ...`)
-The redundancy-reduced, leakage-free dataset is built by a chain of subcommands
+The redundancy-reduced dataset (training separated from the test sets at the leakage
+criterion below; never claim zero leakage) is built by a chain of subcommands
 (modules in `trizod/dataset/`, orchestrated end-to-end by `scripts/build_dataset.sh`):
 - `trizod dataset build` (`build.py`) — bound-complex removal + exact-sequence dedup + quality ranking → `final_dataset/`
-- `trizod dataset test-set` (`testset.py`) — recreate the seeded, CheZOD-free TriZOD test set → `testset/`
+- `trizod dataset test-set` (`testset.py`) — resolve the pinned TriZOD test set (a fixed list; CheZOD-disjoint at cluster level) and gate it (any pinned chain that no longer qualifies is an error: a new test-set version) → `testset/`
 - `trizod dataset redundancy` (`redundancy.py`) — two-stage test-set leakage removal + mmseqs clustering → `mmseqs/`
 - `trizod dataset representatives` (`representatives.py`) — override mmseqs cluster reps with the quality-best member
-- `trizod dataset package` (`package_release.py`) — assemble the Zenodo release bundle + MANIFEST + leakage gate
+- `trizod dataset package` (`package_release.py`) — stage the package bundle (input of the Parquet) + MANIFEST + leakage gate
 - `trizod dataset deploy` (`deploy_fasta.py`) — build the UdonPred-handoff FASTA (per-residue G-score labels)
-- Shared helpers: `composition.py` (bound-complex classifier), `mmseqs.py` (mmseqs wrappers), `paths.py` (path resolution), `trizod/io/fasta.py`
+- `trizod dataset export-jsonl` (`export_jsonl.py`) — the UdonPred v2 view of the release Parquet: `trizod_<tier>/{train,valid,test}.jsonl` (`id`, `x_0`, `y`; 999 = masked), cluster-seeded valid split, checked back against the Parquet
+- `trizod dataset test-crosswalk` (`testset_crosswalk.py`) — every earlier TriZOD test set (Trizod348, v0.2.0, the pins, v0.3.0) against the final release, by exact sequence
+- `trizod dataset finalize` (`finalize.py`) — assemble exactly the files to upload (11; Zenodo has no folders): the two Parquets (test sets = rows; resampling unit = column `test_component`), README/datasheet/CHANGELOG rendered from the `docs/dataset/` templates (keep them short), `columns.md`, `known_issues.tsv`, LICENSE, `croissant.json`, `SHA256SUMS`, and one deterministic archive `trizod_provenance_v<version>.zip` (`provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `test_set/` pin record + CheZOD117 originals, crosswalk, similarity audits, known-issue inputs). Predictor-specific views (UdonPred JSONL, deploy FASTA) are not shipped. Deterministic; refuses an uncalibrated Parquet
+- Release identity: `release_info.py` — dataset version (0.4.1), test-set name ("TriZOD test set", no own version; `TEST_SET_SINCE` 0.4.0), licences (data CC BY 4.0, code MIT), the G cuts 0.15 / 0.35 / 0.70 (G >= t; metadata only, never label columns), the k >= 10 note, snapshot/calibration readers. `CITATION.cff`, `.zenodo.json` and `pyproject.toml` must agree with it (`tests/test_release_docs.py`)
+- `class_balance.py` — per-split zone shares, k < 10 share, length, pi and posterior at the cuts (F33)
+- Parquet metadata + column dictionary: `scripts/build_parquet_dataset.py` (`table_metadata()`, `COLUMN_DOCS`; `--calibration <framework dir>`; `--write-column-dictionary docs/dataset/columns.md`)
+- `designed.py` — hand-curated designed-protein list (`data/designed_entities.tsv`) → the Parquet's `design_class`
+- Shared helpers: `composition.py` (bound-complex classifier), `mmseqs.py` (mmseqs wrappers; the leakage criterion: >= 30 % id over >= 80 % of either chain, >= 27 bits, searched in both directions), `chezod_overlap.py` (per-chain CheZOD117/1325/1174 overlap flags of the Parquet), `paths.py` (path resolution), `trizod/io/fasta.py`
+- Leakage targets: the TriZOD test set and CheZOD117 (released chains + the 117 original SETH sequences in `data/external/chezod/seth_github/`), nothing else. `test-set` gates the pin (not strict, CheZOD117 overlap, within-test duplicate: an error, never a quiet removal); a test chain meeting the shared-construct criterion (`shared_constructs.py`) stops `finalize`
+- Membrane-mimetic rule: `trizod/bmrb/membrane.py`; reviewed title-only entries in `trizod/dataset/data/membrane_overrides.tsv`
 
 ## Scripts
 - `scripts/build_dataset.sh` — run the full `trizod dataset` chain end-to-end
@@ -99,16 +112,22 @@ The redundancy-reduced, leakage-free dataset is built by a chain of subcommands
 - `tests/test_str_writer.py` — re-referenced NMR-STAR emission
 - `tests/test_xrefs.py` — UniProt/PDB cross-reference parsing, normalisation and which accessions reach `uniprot_ids`
 - `tests/test_xref_sources.py` — dated external sources: manifest check, sequence matching, per-chain SIFTS assignment
+- `tests/test_release_metadata.py` / `tests/test_column_dictionary.py` / `tests/test_class_balance.py` / `tests/test_finalize.py` / `tests/test_release_docs.py` — release identity in the Parquet metadata, the generated column dictionary, the class-balance table, the deposit assembly (synthetic bundle in `tests/_release_fixtures.py`) and version/licence/wording consistency (run with `uv run --with pyarrow`)
+- `tests/test_membrane_mimetic.py` — membrane-mimetic class rule, entity-linked components, sample-level fallback, override table
+- `tests/test_leakage_coverage.py` — leakage criterion, both search directions, bit floor, release gate (every train/redundant row)
+- `tests/test_testset_gates.py` — the test-set gates: unresolved pinned sequence, CheZOD117 overlap, within-test duplicate (each an error asking for a deliberate change to the list)
+- `tests/test_chezod_overlap.py` — CheZOD overlap flags
+- `tests/test_sequence_alphabet.py` — trailing non-letters stripped, internal ones mapped to X
 - `tests/test_chezod_equality.py` — CheZOD reproduction regression
 - `tests/test_full_dataset_regression.py` — full-dataset regression (requires data/)
-- Pipeline/regression tests require BMRB data in `data/raw/bmrb_entries/`
+- Pipeline/regression tests require BMRB data in `data/raw/bmrb_entries/`, or `TRIZOD_DATA_ROOT=<checkout holding data/>` (a worktree has no `data/`) and `TRIZOD_BMRB_DIR=<snapshot>`; `tests/test_full_dataset_regression.py` (`-m slow`) needs `TRIZOD_REGRESSION_BUILD=<build under data/interim>`
 
 ## Documentation
 - `docs/pipeline.md` / `docs/pipeline-overview.md` — pipeline walkthrough + overview
 - `docs/potenci.md` — POTENCI module: origin, API, performance, internals
 - `docs/lacs.md` — LACS module: algorithm, differences from MATLAB, API
 - `docs/filtering.md` — filter descriptions and default values per stringency level
-- `docs/dataset/` — dataset construction notes + datasheet (`dataset-construction.md`, `datasheet.md`)
+- `docs/dataset/` — `dataset-construction.md`; the deposit templates `bundle-README.md`, `datasheet.md`, `CHANGELOG.md` (rendered by `trizod dataset finalize`; type no counts into them); `columns.md` (generated column dictionary)
 - `docs/archive/` — superseded / historical material
 - Historical working snapshots are archived under `docs/archive/` (dated `260415/` … `260625/`)
 

@@ -16,7 +16,9 @@ data root (see :class:`Paths`):
   ``train/<tier>/*``, ``test/*``)
 * the build's ``{final_dataset,testset,mmseqs}/`` and its log (the ``print_filter_losses()``
   blocks and the build-step summaries)
-* ``data/interim/chezod_verification/`` (CheZOD reproduction, pre-2026-10 code)
+* the CheZOD reproduction run, LACS off (``paper_config.Build.chezod_ver``: ``$TRIZOD_CHEZOD_VER``,
+  else ``<root>/data/interim/chezod_verification/``; the paper's run is the release-code run of
+  2026-11-28 in ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11/``)
 * ``data/external/panav_offsets.json``, ``data/external/chezod/protein_nmr_1325/``
 * ``data/raw/bmrb_entries/`` (submission dates, sample pressure, organisms, alcohols)
 * ``sidechain-coverage.md`` and ``docs/filtering.md`` (documented values)
@@ -90,7 +92,35 @@ REL = "2026-10"  # release label of the build, reset from its MANIFEST in main()
 TCAP = {t: t.capitalize() for t in TIERS}
 RANK = {t: i for i, t in enumerate(TIERS)}
 ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
-G_DIS = 0.65  # binary disorder cut used throughout the paper
+# The G-score cuts are set in ONE place, scripts/figures/paper/paper_config.py (= style_paper):
+# G_ORD, ordered below it; G_DIS, the binary cut; G_CONF, confidently disordered at or above it.
+# Convention: disordered at G >= cut, ordered at G < cut. Every macro description states its
+# cut through these constants (the *_TXT strings, as printed in macro values and descriptions).
+G_ORD, G_DIS, G_CONF = cfg.G_ORD, cfg.G_DIS, cfg.G_CONF
+G_ORD_TXT, G_DIS_TXT, G_CONF_TXT = (f"{g:.2f}" for g in (G_ORD, G_DIS, G_CONF))
+# Macros this script no longer writes since the three-cut scheme (17 Nov 2026) -> what replaces
+# them; printed on every run so the draft can be updated. {set} = every set of sec_residues.
+RETIRED_MACROS = {
+    "pctGAboveHalf{set}": "pctConfDisordered{set} (G >= G_CONF; was G > 0.5)",
+    "pctResGBelowThirtyFive": "pctOrderedScoredUnfiltered + pctAmbiguousScoredUnfiltered "
+    "(or \\pctThrZoneOrdUnfiltered of numbers_threshold.tex for G < G_ORD alone)",
+    "pctResGIntermediate": "pctAmbiguousScoredUnfiltered (G_ORD <= G < G_DIS; was 0.35-0.65)",
+    # 19 Nov 2026 (author decision N24): identical-data re-depositions are no replicates in
+    # any analysis (fig3_replicates.redeposition_pairs), so the sensitivity variant without
+    # them equals the main Fig. 4c values
+    "rRepFigNoRedep{T}[Short|Lo|Hi]": "rRepFig{T}[Short|Lo|Hi] ({T} = Unfiltered/Tolerant/Moderate/Strict)",
+    "rRepFigMatchedNoRedep{T}": "rRepFigMatched{T}",
+    "nRepPairsFigNoRedep{T}": "nRepPairsFig{T}",
+    "nRepPairSeqsFigNoRedep{T}": "nRepPairSeqsFig{T}",
+    "maeRepFigNoRedep{T}": "maeRepFig{T}",
+    # dataset release 0.4.1 (23 Nov 2026): the TriZOD test set is a fixed list of chains, no
+    # pinned chain leaves it (split test_retired and column retired_reason are gone)
+    "nTestTriZODRetired": "(none: drop it)",
+    "nRetired{NotStrict|CheZODOverlap|SharedConstruct|WithinTestDuplicate}": "(none: drop it)",
+    "nRetiredInTier{T}": "(none: drop it; nExcluded{T} counts every chain outside pool and tests)",
+    "nSplitTestRetired": "(none: drop it)",
+}
+Z_DIS = 8.0  # CheZOD binary cut (Z < 8 disordered); the value of \\thrDisorderZ
 UBQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
 # the deny list of trust_first/cases.py (flag "state"), deliberately broader than the
 # non-native states of the perturbed rule (style_paper.NON_NATIVE_STATES): this is an
@@ -126,18 +156,18 @@ STABLE, PENDING, PREVIEW, PROVISIONAL, UNREPRO = (
 # pre-fix build (FROZEN_BUILD). On any later build -- the build of record is BUILD_OF_RECORD --
 # the rebuild has happened, so PENDING-REBUILD numbers are final for that build (STABLE), and
 # the PREVIEW analyses listed in RELEASE_RERUN, which read nothing but that build's release
-# (Parquet, shifts, bundle), are final too. Every other PREVIEW stays PREVIEW: the CheZOD
-# reproduction (scored with pre-release code in data/interim/chezod_verification/; it needs a
-# scoring-pipeline run), documented values, and the exploratory ports that the figure
-# definitions (\rRepFig*, \condRatioFig*, \pctDeviantFig*) supersede.
+# (Parquet, shifts, bundle), are final too. Every other PREVIEW stays PREVIEW: documented
+# values and the exploratory ports that the figure definitions (\rRepFig*, \condRatioFig*,
+# \pctDeviantFig*) supersede. The CheZOD reproduction needs its own scoring-pipeline run
+# (PATHS.chezod_ver): its numbers are STABLE when the release scoring code wrote that run, and
+# PREVIEW for an older run (chezod_run()).
 FROZEN_BUILD = cfg.FROZEN_BUILD  # = RB_FROZEN_BUILD; the pre-fix 2026-10 split
 BUILD_OF_RECORD = cfg.BUILD_OF_RECORD  # the 2026-11-11 snapshot build the paper reports
 RELEASE_RERUN = [
     (r"(nKPairs|kpair|kbin|slope[ZG]PerShift)", "paired shift-count test (Fig. 3b; fig2a_kpaired.residue_pairs definition)"),
     (r"base(AaMean|Ridge)", "sequence-only baselines (supp_s10_baselines)"),
     (r"(rhoRepResidue|rhoSqrtRepResidue|aucRepResidue)", "replicate ceilings of the baseline table (supp_s10_baselines.tier_ceilings)"),
-    (r"(rRepFigNoRedep|rRepFigMatchedNoRedep|nRepPairsFigNoRedep|nRepPairSeqsFigNoRedep|maeRepFigNoRedep|nRedepositPairsFig)",
-     "replicate r without identical-data re-depositions (Fig. 4c definition otherwise)"),
+    (r"nRedepositPairsFig", "identical-data re-depositions among the candidate replicate pairs (fig3_replicates.redeposition_pairs)"),
 ]  # fmt: skip
 BUILD = {"pipeline_version": None}  # set in main() from the MANIFEST
 RESOLVED = Counter()  # (from-status) -> count of numbers re-tagged STABLE on this build
@@ -370,7 +400,8 @@ class Paths:
         self.draw = b.draw
         self.log = b.log
         self.pkl = b.pkl
-        self.chezod_ver = L.interim_chezod_verification
+        # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
+        self.chezod_ver = b.chezod_ver
         self.panav = L.ext_panav
         self.cz1325 = L.ext_chezod_1325
         self.raw = L.raw_bmrb
@@ -392,7 +423,7 @@ def rel(p: Path) -> str:
     for base in (str(REPO) + "/", str(PATHS.root) + "/"):
         if s.startswith(base):
             return s[len(base) :]
-    return s
+    return cfg.checkout_label(p)
 
 
 def paper(mod: str):
@@ -582,6 +613,9 @@ def scan_raw() -> dict:
         rec["org"] = org
         out[eid] = rec
     return out
+
+
+MMSEQS_RELEASES = {"8cc5ce367b5638c4306c2d7cfc652dd099a4643f": "18-8cc5c"}
 
 
 def have_mmseqs() -> bool:
@@ -777,6 +811,13 @@ def cond_pairs(C) -> pd.DataFrame:
     """``fig3_replicates.condition_pairs`` (Fig. 4a pairs)."""
     fr = paper("fig3_replicates")
     return memo(C, "condition_pairs", lambda: fr.condition_pairs(rep_data(C))).copy()
+
+
+def redeposits(C) -> frozenset:
+    """``fig3_replicates.redeposition_pairs`` over every release chain (the one rule for
+    identical-data re-depositions, which no replicate analysis counts as replicates)."""
+    fr = paper("fig3_replicates")
+    return memo(C, "redeposits", lambda: fr.redeposition_pairs(C.df, PATHS.shifts))
 
 
 def ubq_chains(C) -> pd.DataFrame:
@@ -1250,7 +1291,8 @@ def sec_tiers(C):
         R.add(
             f"nLeakageStageTwo{T}",
             I(s2),
-            f"{t_}: stage-2 direct hits against the 575 test sequences",
+            f"{t_}: stage-2 direct hits against the {len(C.tests)} "
+            "test sequences (TriZOD test + CheZOD117)",
             f"{src_log} Step A",
             PENDING,
             "t3",
@@ -1335,9 +1377,10 @@ def sec_tiers(C):
         # builds after 2026-10 also drop withdrawn entries and placeholder sequences
         # (> max_unknown_fraction unknown residues) before deduplication
         n_wd, n_ph = f.get("dropped_withdrawn", 0), f.get("dropped_placeholder", 0)
-        assert excl == f["dropped_short"] + f["dropped_bound"] + n_wd + n_ph + (
-            f["kept_rows_after_filters"] - f["unique_sequences_kept"]
-        ) + tot - len(tst), (t_, excl, f, tot, len(tst))
+        dropped = f["dropped_short"] + f["dropped_bound"] + n_wd + n_ph
+        dup = f["kept_rows_after_filters"] - f["unique_sequences_kept"]
+        info = (t_, excl, f, tot, len(tst))
+        assert excl == dropped + dup + tot - len(tst), info
         if "dropped_placeholder" in f:
             R.add(
                 f"nDroppedPlaceholder{T}",
@@ -1515,7 +1558,8 @@ def sec_tiers(C):
     )
     # exclusion decomposition (chain level, audit definition)
     ex = df[df.split == "excluded"]
-    tests_seq = set(df.loc[df.split.str.startswith("test"), "sequence"])
+    # leakage targets: both test sets (cfg.TEST_SPLITS)
+    tests_seq = set(df.loc[df.split.isin(cfg.TEST_SPLITS), "sequence"])
     pool_seq = set(df.loc[df.pool_tier.notna(), "sequence"])
     # builds after 2026-10 drop placeholder sequences (mostly unknown residues) after the
     # length and bound cuts; they get their own reason instead of falling through to "homolog"
@@ -1568,7 +1612,9 @@ def sec_filter_losses(C):
         "method (sub-)type": "MethodSubtype", "temperature": "Temperature", "ionic strength": "IonicStrength", "pH": "PH",
         "peptide length": "PeptideLength", "bb shift types": "BbShiftTypes", "bb shift positions": "BbShiftPositions",
         "bb shift fraction": "BbShiftFraction", "non-canonical frac": "NoncanonicalFraction", "X fraction": "XFraction",
-        "physical state": "PhysicalState", ".*denatur.*": "KwDenatur", ".*unfold.*": "KwUnfold", ".*misfold.*": "KwMisfold",
+        "physical state": "PhysicalState",
+        # condition rules of 2026-11 (pressure: tolerant+; membrane mimetic: moderate+)
+        "pressure": "Pressure", "membrane mimetic": "MembraneMimetic", ".*denatur.*": "KwDenatur", ".*unfold.*": "KwUnfold", ".*misfold.*": "KwMisfold",
         ".*bound.*": "KwBound", ".*in complex with.*": "KwInComplexWith", ".*complexed with.*": "KwComplexedWith",
         ".*guanidin.*": "CsGuanidin", ".*GdmCl.*": "CsGdmCl", ".*Gdn-Hcl.*": "CsGdnHcl", ".*urea.*": "CsUrea", ".*TFE.*": "CsTFE",
         ".*trifluoroethanol.*": "CsTrifluoroethanol", ".*trifluoro ethanol.*": "CsTrifluoroEthanolSpaced",
@@ -1583,6 +1629,7 @@ def sec_filter_losses(C):
         ".*chloroform.*": "CsChloroform", ".*CDCl3.*": "CsCDClThree", ".*CHCl3.*": "CsCHClThree",
         ".*isopropanol.*": "CsIsopropanol", ".*2-propanol.*": "CsTwoPropanol",
         ".*isopropyl alcohol.*": "CsIsopropylAlcohol", ".*n-propanol.*": "CsNPropanol",
+        ".*isoPrOH.*": "CsIsoPrOH", ".*iPrOH.*": "CsIPrOH", ".*i-PrOH.*": "CsIDashPrOH", ".*IPA.*": "CsIPA",
         ".*1-propanol.*": "CsOnePropanol", ".*hexane.*": "CsHexane", ".*pentane.*": "CsPentane",
         ".*dioxane.*": "CsDioxane",
         "error in computation": "ErrorInComputation", "rejected due to any offset": "OffsetEntryLevel",
@@ -1843,28 +1890,67 @@ def sec_test_sets(C):
     df = C.df
     summ = json.loads((PATHS.testset / "build_test_set_summary.json").read_text())
     src = rel(PATHS.testset / "build_test_set_summary.json")
+    # The pin is resolved against one tier's pool (trizod/dataset/testset.py): the tolerant pool
+    # from 2026-08 to the 2026-11-11 build, the STRICT pool from the 2026-11-17 build on. From
+    # release 0.4.1 a pinned sequence outside that pool stops the build (the test set changes
+    # only by a new version), so none is dropped.
+    res_tier = summ.get("resolve_tier", "tolerant")
+    dropped = summ["dropped"]
     R.add(
         "nTestTriZOD",
         I(len(C.test_tz)),
-        "chains in the pinned TriZOD test set",
+        f"chains in the final TriZOD test set (the pin resolved against the {res_tier} pool)",
         "MANIFEST.json test_sets; test/TriZOD_test_set.fasta",
         STABLE,
         "abs",
         "460",
     )
     R.add(
+        "nTestTriZODPinned",
+        I(summ.get("pinned_total", summ["resolved"] + len(dropped))),
+        "sequences in the committed TriZOD test-set pin (test + dropped)",
+        src,
+        STABLE,
+        "r5",
+    )
+    R.add(
         "nTestTriZODResolved",
         I(summ["resolved"]),
-        "pinned TriZOD test sequences resolved against the tolerant pool",
+        f"pinned TriZOD test sequences resolved against the {res_tier} pool (= the final test set)",
         src,
         STABLE,
         "r5",
         "460",
     )
+    # TriZOD test chains with a relative in a CheZOD-derived training set (clean subsets for
+    # benchmarking CheZOD-trained predictors are the test chains with the flag false)
+    tz = df[df.split == "test_trizod"]
+    assert len(tz) == len(C.test_tz), (len(tz), len(C.test_tz))
+    for name, col, who in (
+        (
+            "nTestCheZODOneThreeTwoFiveOverlap",
+            "chezod1325_overlap",
+            "CheZOD1325 (ODiNPred training)",
+        ),
+        (
+            "nTestCheZODOneOneSevenFourOverlap",
+            "chezod1174_overlap",
+            "CheZOD1174 (SETH/ADOPT training)",
+        ),
+    ):
+        R.add(
+            name,
+            I(int((tz[col] == True).sum())),  # noqa: E712 -- nullable bool
+            f"TriZOD test chains flagged {col}: a relative in {who}",
+            f"trizod_dataset.parquet {col} (split = test_trizod)",
+            STABLE,
+            "r5",
+        )
     R.add(
         "nTestTriZODDropped",
         I(len(summ["dropped"])),
-        "pinned TriZOD test sequences dropped at resolution",
+        f"pinned TriZOD test sequences dropped at resolution (outside the {res_tier} pool; "
+        "from release 0.4.1 one stops the build)",
         src,
         STABLE,
         "r5",
@@ -1882,8 +1968,8 @@ def sec_test_sets(C):
     R.add(
         "nTestTriZODLabelStrict",
         I(summ["label_tier_counts"].get("strict", 0)),
-        "TriZOD test chains whose label_tier is strict",
-        src + "; Parquet label_tier",
+        "TriZOD test chains whose label_tier is strict (all of them once the pin is resolved against strict)",
+        src,
         STABLE,
         "r5",
         "460",
@@ -2153,7 +2239,10 @@ def sec_test_sets(C):
 
 
 def residue_stats(recs) -> dict:
-    L = S_ = D = D5 = Zlt8 = Zn = 0
+    """Residue- and chain-level statistics of one set (Supplementary Table T7). Zones of the
+    scored residues at the paper's cuts: ordered G < G_ORD, ambiguous G_ORD <= G < G_DIS,
+    disordered G >= G_DIS (the binary call), confidently disordered G >= G_CONF."""
+    L = S_ = D = DC = O = A = Zlt8 = Zn = 0
     Gs, cf, lens = [], [], []
     for r in recs:
         g, z = r["g"], r["z"]
@@ -2162,18 +2251,21 @@ def residue_stats(recs) -> dict:
         lens.append(len(r["seq"]))
         S_ += int(m.sum())
         gs = g[m]
-        D += int((gs > G_DIS).sum())
-        D5 += int((gs > 0.5).sum())
+        D += int((gs >= G_DIS).sum())
+        DC += int((gs >= G_CONF).sum())
+        O += int((gs < G_ORD).sum())
+        A += int(((gs >= G_ORD) & (gs < G_DIS)).sum())
         Gs.append(gs)
         zm = ~np.isnan(z)
         Zn += int(zm.sum())
         Zlt8 += int((z[zm] < 8).sum())
         if m.any():
-            cf.append(float((gs > G_DIS).mean()))
+            cf.append(float((gs >= G_DIS).mean()))
     G = np.concatenate(Gs)
     lens, cf = np.array(lens), np.array(cf)
     return {
-        "chains": len(lens), "residues": L, "scored": S_, "pscored": 100 * S_ / L, "pdis": 100 * D / S_, "pg5": 100 * D5 / S_, "pz8": 100 * Zlt8 / Zn,
+        "chains": len(lens), "residues": L, "scored": S_, "pscored": 100 * S_ / L, "pdis": 100 * D / S_, "pconf": 100 * DC / S_,
+        "pord": 100 * O / S_, "pamb": 100 * A / S_, "pz8": 100 * Zlt8 / Zn,
         "meanG": G.mean(), "medG": np.median(G), "nodis": int((cf == 0).sum()), "pnodis": 100 * (cf == 0).mean(), "most": int((cf > 0.5).sum()),
         "full": int((cf >= 0.9).sum()), "lmin": lens.min(), "l25": np.percentile(lens, 25), "lmed": np.median(lens), "lmean": lens.mean(),
         "l75": np.percentile(lens, 75), "lmax": lens.max(), "nonscored": len(lens) - len(cf),
@@ -2465,7 +2557,7 @@ def sec_residues(C):
         R.add(
             f"pctDisordered{name}",
             P(s["pdis"]),
-            f"share of scored residues with G > 0.65 in set {name} (one decimal; checked via the Precise twin)",
+            f"share of scored residues with G >= {G_DIS_TXT} in set {name} (one decimal; checked via the Precise twin)",
             src,
             st,
             sec_dis,
@@ -2473,20 +2565,38 @@ def sec_residues(C):
         R.add(
             f"pctDisorderedPrecise{name}",
             P(s["pdis"], 2),
-            f"share of scored residues with G > 0.65 in set {name} (two decimals)",
+            f"share of scored residues with G >= {G_DIS_TXT} in set {name} (two decimals)",
             src,
             st,
             sec,
             p[4],
         )
+        # zone shares (two decimals, as the Precise twin): with pctDisorderedPrecise they
+        # give ordered / ambiguous / disordered (sum 100 %) and the confidently disordered part
         R.add(
-            f"pctGAboveHalf{name}",
-            P(s["pg5"], 2),
-            f"share of scored residues with G > 0.5 in set {name}",
+            f"pctOrdered{name}",
+            P(s["pord"], 2),
+            f"share of scored residues with G < {G_ORD_TXT} (ordered) in set {name}",
             src,
             st,
             sec,
-            p[5],
+        )
+        R.add(
+            f"pctAmbiguous{name}",
+            P(s["pamb"], 2),
+            f"share of scored residues with {G_ORD_TXT} <= G < {G_DIS_TXT} (ambiguous) in set {name}",
+            src,
+            st,
+            sec,
+        )
+        # was pctGAboveHalf{name} (G > 0.5, an ad hoc cut) until 17 Nov 2026
+        R.add(
+            f"pctConfDisordered{name}",
+            P(s["pconf"], 2),
+            f"share of scored residues with G >= {G_CONF_TXT} (confidently disordered) in set {name}",
+            src,
+            st,
+            sec,
         )
         R.add(
             f"pctZBelowEight{name}",
@@ -2529,7 +2639,7 @@ def sec_residues(C):
             R.add(
                 f"nChainsNoDisorder{name}",
                 I(s["nodis"]),
-                f"chains with no residue at G > 0.65 in set {name}",
+                f"chains with no residue at G >= {G_DIS_TXT} in set {name}",
                 src,
                 st,
                 sec,
@@ -2538,7 +2648,7 @@ def sec_residues(C):
             R.add(
                 f"nChainsMostlyDisordered{name}",
                 I(s["most"]),
-                f"chains with > 50 % of scored residues at G > 0.65 in set {name}",
+                f"chains with > 50 % of scored residues at G >= {G_DIS_TXT} in set {name}",
                 src,
                 st,
                 "r5" if name.startswith("Test") else sec,
@@ -2547,7 +2657,7 @@ def sec_residues(C):
             R.add(
                 f"nChainsFullyDisordered{name}",
                 I(s["full"]),
-                f"chains with >= 90 % of scored residues at G > 0.65 in set {name}",
+                f"chains with >= 90 % of scored residues at G >= {G_DIS_TXT} in set {name}",
                 src,
                 st,
                 sec,
@@ -2610,38 +2720,18 @@ def sec_residues(C):
     R.add(
         "pctChainsNoDisorderScoredUnfiltered",
         P(C.resstats["ScoredUnfiltered"]["pnodis"]),
-        "share of released chains without any residue at G > 0.65",
+        f"share of released chains without any residue at G >= {G_DIS_TXT}",
         src,
         STABLE,
         "t7",
         "50.4",
     )
     assert C.resstats["ScoredUnfiltered"]["nonscored"] == 0
-    # G distribution over all released scored residues
-    g = np.concatenate(
-        [
-            np.asarray(x, float)[np.asarray(m_, bool)]
-            for x, m_ in zip(df.gscores, df["mask"])
-        ]
-    )
-    R.add(
-        "pctResGBelowThirtyFive",
-        P(100 * (g < 0.35).mean()),
-        "share of released scored residues with G < 0.35",
-        "Parquet gscores",
-        STABLE,
-        "r5",
-        "83.6",
-    )
-    R.add(
-        "pctResGIntermediate",
-        P(100 * ((g >= 0.35) & (g <= 0.65)).mean()),
-        "share of released scored residues with 0.35 <= G <= 0.65",
-        "Parquet gscores",
-        STABLE,
-        "r5",
-        "5.5",
-    )
+    # The release-wide bands \pctResGBelowThirtyFive (G < 0.35) and \pctResGIntermediate
+    # (0.35 <= G <= 0.65) of the single-cut era are gone (RETIRED_MACROS): the zone shares of
+    # every set are the pctOrdered / pctAmbiguous / pctDisordered / pctConfDisordered macros
+    # above (ScoredUnfiltered = all released chains), and numbers_threshold.tex has the
+    # framework's own release-wide shares (\pctThrZone*Unfiltered, \pctThrBinaryUnfiltered).
     # tolerant residue count under Parquet labels
     tolp = int(
         sum(
@@ -2810,7 +2900,7 @@ def sec_tolerant_labels(C):
         both = ~np.isnan(gt) & ~np.isnan(gu)
         d = np.abs(gt[both] - gu[both])
         changed += int((d > 0).sum())
-        cross += int(((gt[both] > G_DIS) != (gu[both] > G_DIS)).sum())
+        cross += int(((gt[both] >= G_DIS) != (gu[both] >= G_DIS)).sum())
     ds = set(diff)
     reps_t = ds & C.reps["tolerant"]
     rep_d, rep_sw = [], 0
@@ -2861,7 +2951,7 @@ def sec_tolerant_labels(C):
     R.add(
         "nTolerantLabelCrossResidues",
         I(cross),
-        "of them crossing G = 0.65",
+        f"of them crossing G = {G_DIS_TXT}",
         src,
         PENDING,
         "r4",
@@ -2950,7 +3040,14 @@ def sec_annotations(C):
             ("Bound", (df.is_bound == True, "is_bound")),  # noqa: E712
             ("Metal", (df.has_metal == True, "has_metal")),  # noqa: E712
             ("Nucleic", (df.has_nucleic == True, "has_nucleic")),  # noqa: E712
-            ("Membrane", (df.membrane_mimetic.notna(), "membrane_mimetic not null")),
+            (
+                "Membrane",
+                (
+                    paper("style_paper").membrane_sample(df),
+                    "a membrane-mimetic sample (membrane_mimetic_sample; before the "
+                    "2026-11-17 build, membrane_mimetic not null)",
+                ),
+            ),
             ("Cosolvent", (df.cosolvent_evidence == True, "cosolvent_evidence")),  # noqa: E712
             ("MultiCopy", (df.n_copies.fillna(0) > 1, "n_copies > 1")),
             (
@@ -3020,7 +3117,7 @@ def sec_annotations(C):
             len(sub),
             float(np.mean(pcm)),
             float(np.mean(allg)),
-            float((allg > G_DIS).mean()),
+            float((allg >= G_DIS).mean()),
         )
 
     n1, a1, r1_, f1 = gstats(df[train & selh])
@@ -3104,7 +3201,7 @@ def sec_annotations(C):
     R.add(
         "pctDisorderedHomoOligomerReps",
         P(100 * f1),
-        "share of residues at G > 0.65, homo-oligomer representatives",
+        f"share of residues at G >= {G_DIS_TXT}, homo-oligomer representatives",
         src,
         PENDING,
         "r6",
@@ -3113,7 +3210,7 @@ def sec_annotations(C):
     R.add(
         "pctDisorderedOtherReps",
         P(100 * f0),
-        "share of residues at G > 0.65, remaining representatives",
+        f"share of residues at G >= {G_DIS_TXT}, remaining representatives",
         src,
         PENDING,
         "r6",
@@ -3707,7 +3804,8 @@ def sec_panav(C):
     src = (
         rel(PATHS.panav)
         + " x Parquet total_off_*_ppm, matched by (entry_id, st_id) with fig2b_panav.match_st "
-        "(loop index -> _Assigned_chem_shift_list.ID cached in tmp/paper_figs/panav_loop_to_st_id.json)"
+        "(loop index -> _Assigned_chem_shift_list.ID cached in tmp/paper_figs/panav_loop_to_st_id.json, "
+        "tied to the snapshot; PANAV placeholders for nuclei a list has no shift of masked)"
     )
     R.add(
         "nPanavEntriesAll",
@@ -3724,7 +3822,6 @@ def sec_panav(C):
         rel(PATHS.panav),
         STABLE,
         "r2",
-        "7,674",
     )
     R.add(
         "nPanavListsMatched",
@@ -3733,7 +3830,6 @@ def sec_panav(C):
         src,
         STABLE,
         "r2",
-        "7,620",
     )
     R.add(
         "nPanavEntriesMatched",
@@ -3742,7 +3838,6 @@ def sec_panav(C):
         src,
         STABLE,
         "r2",
-        "7,370",
     )
     for key, name, d_ in (
         ("unscored", "NotScored", "PANAV shift lists without a scored chain"),
@@ -3751,6 +3846,17 @@ def sec_panav(C):
         ("multi", "MultiChain", "matched PANAV shift lists holding more than one scored chain (represented by the chain with most backbone shifts)"),
     ):  # fmt: skip
         R.add(f"nPanavLists{name}", I(st[key]), d_, src, STABLE, "r2")
+    for a in f2b.ATOMS:
+        A = a.capitalize() if len(a) == 1 else a[0] + a[1:].lower()
+        R.add(
+            f"nPanavPlaceholder{A}",
+            I(st[f"placeholder_{a}"]),
+            f"matched PANAV shift lists without any {a} shift, whose PANAV {a} value is a "
+            "panav.jar placeholder (0.80 ppm for CB, 0 otherwise) and is excluded",
+            src,
+            STABLE,
+            "off",
+        )
     R.add(
         "panavWindowCarbonPpm",
         F(f2b.LIMS["CA"], 0),
@@ -4539,7 +4645,7 @@ def rep_loo(C) -> pd.DataFrame:
             if m.sum() < 5:
                 continue
             d = np.abs(G[j][m] - cons[m])
-            flip = (G[j][m] > G_DIS) != (cons[m] > G_DIS)
+            flip = (G[j][m] >= G_DIS) != (cons[m] >= G_DIS)
             rows.append(
                 {
                     "id": r.id,
@@ -4555,6 +4661,7 @@ def rep_loo(C) -> pd.DataFrame:
 
 def sec_replicates(C):
     df = C.df
+    redep = redeposits(C)  # identical-data re-depositions: never a replicate pair
     src_loo = "Parquet + per-tier scores.json IDs; LOO consensus over exact-sequence groups with >= 3 entries (port of trust_first/rep_tier_k.py)"
     c = rep_loo(C)
     C.rep_chain = c
@@ -4626,7 +4733,7 @@ def sec_replicates(C):
             R.add(
                 f"pctRepFlipExcl{T}{sfx}",
                 P(100 * ex.flip.mean()),
-                f"mean flip rate at G = 0.65, exclusive {t_} ({scope})",
+                f"mean flip rate at G = {G_DIS_TXT}, exclusive {t_} ({scope})",
                 src_loo,
                 PREVIEW,
                 "r4",
@@ -4662,7 +4769,7 @@ def sec_replicates(C):
             R.add(
                 f"pctRepFlipCum{T}{sfx}",
                 P(100 * cu.flip.mean()),
-                f"mean flip rate at G = 0.65, cumulative {t_} ({scope})",
+                f"mean flip rate at G = {G_DIS_TXT}, cumulative {t_} ({scope})",
                 src_loo,
                 PREVIEW,
                 "r4",
@@ -4812,6 +4919,10 @@ def sec_replicates(C):
             if a["entry_id"] != b_["entry_id"]
         ]
         rng.shuffle(cand)
+        # re-depositions leave the drawn order before the cap (seeded stream unchanged)
+        cand = [
+            (a, b_) for a, b_ in cand if frozenset((a["id"], b_["id"])) not in redep
+        ]
         for a, b_ in cand[:20]:
             pairs.append((seq, a, b_))
     res = {}
@@ -4841,7 +4952,7 @@ def sec_replicates(C):
             r_["y"].append(gb[m])
             r_["n"] += 1
             r_["seqs"].add(seq)
-    srcR = "Parquet; pairs of identical-sequence non-bound chains from different entries, <= 20 pairs per sequence, seed 0 (port of user_first/ceiling_and_baseline.py)"
+    srcR = "Parquet; pairs of identical-sequence non-bound chains from different entries, identical-data re-depositions dropped (fig3_replicates.redeposition_pairs), <= 20 pairs per sequence, seed 0 (port of user_first/ceiling_and_baseline.py)"
     R.add(
         "nRepPairsResidue",
         I(len(pairs)),
@@ -4937,8 +5048,8 @@ def sec_replicates(C):
         )
         R.add(
             f"pctRepResidueFlip{tag}",
-            P(100 * np.mean((x > G_DIS) != (y > G_DIS))),
-            f"residue-level flip rate at G = 0.65, stratum {key[1]}",
+            P(100 * np.mean((x >= G_DIS) != (y >= G_DIS))),
+            f"residue-level flip rate at G = {G_DIS_TXT}, stratum {key[1]}",
             srcR,
             PREVIEW,
             "r4",
@@ -4972,6 +5083,8 @@ def sec_replicates(C):
             for a, b_ in prs:
                 if df.entry_id[a] == df.entry_id[b_]:
                     continue
+                if frozenset((df.id[a], df.id[b_])) in redep:
+                    continue  # identical-data re-deposition, dropped like a same-entry pair
                 m = np.isfinite(G[a]) & np.isfinite(G[b_])
                 if m.sum() < 10:
                     continue
@@ -4980,7 +5093,7 @@ def sec_replicates(C):
                     {
                         "seq": seq,
                         "mad": d.mean(),
-                        "flip": np.mean((G[a][m] > G_DIS) != (G[b_][m] > G_DIS)),
+                        "flip": np.mean((G[a][m] >= G_DIS) != (G[b_][m] >= G_DIS)),
                         "dph": abs(df.ph[a] - df.ph[b_]),
                         "dT": abs(df.temperature[a] - df.temperature[b_]),
                     }
@@ -4989,7 +5102,7 @@ def sec_replicates(C):
         return E[(E.dph <= 0.2) & (E.dT <= 2)], E[(E.dph >= 1) | (E.dT >= 10)]
 
     same, diff = cond_pairs(df[~df.is_bound])
-    srcE = "Parquet; non-bound replicate pairs, <= 50 pairs per sequence, seed 0; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or |dT| >= 10 K (port of one_idea/teaser.py section E)"
+    srcE = "Parquet; non-bound replicate pairs, <= 50 pairs per sequence, seed 0, identical-data re-depositions dropped after the draw; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or |dT| >= 10 K (port of one_idea/teaser.py section E)"
     R.add(
         "condMedianAbsDGSame",
         F(same.mad.median(), 3),
@@ -5011,7 +5124,7 @@ def sec_replicates(C):
     R.add(
         "pctCondFlipSame",
         P(100 * same.flip.mean()),
-        "mean flip rate at G = 0.65, same conditions",
+        f"mean flip rate at G = {G_DIS_TXT}, same conditions",
         srcE,
         PREVIEW,
         "r4",
@@ -5020,7 +5133,7 @@ def sec_replicates(C):
     R.add(
         "pctCondFlipDifferent",
         P(100 * diff.flip.mean()),
-        "mean flip rate at G = 0.65, different conditions",
+        f"mean flip rate at G = {G_DIS_TXT}, different conditions",
         srcE,
         PREVIEW,
         "r4",
@@ -5146,10 +5259,10 @@ def sec_replicates(C):
         prs = list(itertools.combinations(range(len(g)), 2))
         if len(prs) > 30:
             prs = rng.sample(prs, 30)
-        ent = g.entry_id.values
+        ent, cid = g.entry_id.values, g["id"].values
         for a, b_ in prs:
-            if ent[a] == ent[b_]:
-                continue
+            if ent[a] == ent[b_] or frozenset((cid[a], cid[b_])) in redep:
+                continue  # same entry, or an identical-data re-deposition
             mm = (
                 ~np.isnan(Gm[a])
                 & ~np.isnan(Gm[b_])
@@ -5177,7 +5290,10 @@ def sec_replicates(C):
         [-0.5, 0.5, 3, 6, 9, 21],
         labels=["Zero", "OneToThree", "FourToSix", "SevenToNine", "TenPlus"],
     )
-    srcK = "Parquet; same residue in two non-bound identical-sequence chains from different entries, <= 30 pairs per sequence, seed 0; ordered: replicate-consensus G < 0.3 (port of trust_first/kpaired.py)"
+    srcK = ("Parquet; same residue in two non-bound identical-sequence chains from different entries, <= 30 pairs per sequence, seed 0, "
+            "identical-data re-depositions dropped after the draw; "
+            f"ordered: replicate-consensus G < {G_ORD_TXT}, disordered: G >= {G_CONF_TXT} (port of trust_first/kpaired.py; "
+            "G < 0.3 / G > 0.7 until 17 Nov 2026)")  # fmt: skip
     R.add(
         "nKPairsResidue",
         I(len(KP)),
@@ -5188,12 +5304,12 @@ def sec_replicates(C):
         "145,717",
     )
     o = (
-        KP[KP.cons < 0.3]
+        KP[KP.cons < G_ORD]
         .groupby("dkbin", observed=True)
         .agg(n=("dZ", "size"), dZ=("dZ", "median"), dG=("dG", "median"))
     )
     dsd = (
-        KP[KP.cons > 0.7]
+        KP[KP.cons >= G_CONF]
         .groupby("dkbin", observed=True)
         .agg(dZ=("dZ", "median"), dG=("dG", "median"))
     )
@@ -5231,7 +5347,7 @@ def sec_replicates(C):
     R.add(
         "kpairDZDisorderedMin",
         F(dsd.dZ.min(), 2),
-        "smallest bin median dZ for disordered consensus (G > 0.7)",
+        f"smallest bin median dZ for disordered consensus (G >= {G_CONF_TXT})",
         srcK,
         PREVIEW,
         "r2",
@@ -5267,8 +5383,8 @@ def sec_replicates(C):
     # consensus split of the within-residue pairs (Fig. 2a legend: intermediate pairs not plotted)
     R.add(
         "nKPairsOrderedAll",
-        I(int((KP.cons < 0.3).sum())),
-        "residue pairs with ordered replicate consensus (G < 0.3), all dk bins (plotted in Fig. 2a)",
+        I(int((KP.cons < G_ORD).sum())),
+        f"residue pairs with ordered replicate consensus (G < {G_ORD_TXT}), all dk bins (plotted in Fig. 2a)",
         srcK,
         PREVIEW,
         "r2",
@@ -5276,8 +5392,8 @@ def sec_replicates(C):
     )
     R.add(
         "nKPairsDisorderedAll",
-        I(int((KP.cons > 0.7).sum())),
-        "residue pairs with disordered replicate consensus (G > 0.7), all dk bins (plotted in Fig. 2a)",
+        I(int((KP.cons >= G_CONF).sum())),
+        f"residue pairs with disordered replicate consensus (G >= {G_CONF_TXT}), all dk bins (plotted in Fig. 2a)",
         srcK,
         PREVIEW,
         "r2",
@@ -5285,8 +5401,8 @@ def sec_replicates(C):
     )
     R.add(
         "nKPairsIntermediate",
-        I(int(len(KP) - (KP.cons < 0.3).sum() - (KP.cons > 0.7).sum())),
-        "residue pairs with intermediate replicate consensus (0.3 <= G <= 0.7), not plotted in Fig. 2a",
+        I(int(len(KP) - (KP.cons < G_ORD).sum() - (KP.cons >= G_CONF).sum())),
+        f"residue pairs with intermediate replicate consensus ({G_ORD_TXT} <= G < {G_CONF_TXT}), not plotted in Fig. 2a",
         srcK,
         PREVIEW,
         "r2",
@@ -5307,6 +5423,8 @@ def sec_replicates(C):
         for a, b_ in prs:
             if df.entry_id[a] == df.entry_id[b_]:
                 continue
+            if frozenset((df.id[a], df.id[b_])) in redep:
+                continue  # identical-data re-deposition, dropped like a same-entry pair
             mm = np.isfinite(G[a]) & np.isfinite(G[b_])
             if mm.sum() < 10:
                 continue
@@ -5325,8 +5443,9 @@ def sec_replicates(C):
                 )
             )
     CC = pd.concat(recs, ignore_index=True)
-    oc = CC[CC.cons < 0.2]
-    srcC = "Parquet; non-bound replicate pairs, <= 50 per sequence, seed 0, residues with dk != 0; ordered: consensus G < 0.2 (port of one_idea/teaser.py section C)"
+    oc = CC[CC.cons < G_ORD]
+    srcC = ("Parquet; non-bound replicate pairs, <= 50 per sequence, seed 0, identical-data re-depositions dropped, residues with dk != 0; "
+            f"ordered: consensus G < {G_ORD_TXT} (port of one_idea/teaser.py section C; G < 0.2 until 17 Nov 2026)")  # fmt: skip
     R.add(
         "nKPairsBinned",
         I(len(CC)),
@@ -5392,14 +5511,16 @@ def sec_replicates(C):
     ok = ~np.isnan(gg) & ~np.isnan(zz)
     gg, zz, kk = gg[ok], zz[ok], kk[ok]
     T_ = pd.DataFrame({"g": gg, "z": zz, "kb": pd.cut(kk, [0, 6, 9, 12, 15, 18, 21])})
-    o = T_[T_.g < 0.2].groupby("kb", observed=True).z.median()
-    dd_ = T_[T_.g > 0.8].groupby("kb", observed=True).z.median()
+    # ordered G < G_ORD, disordered G >= G_CONF (G < 0.2 / G > 0.8 until 17 Nov 2026); the
+    # ordered definition is also supp_s2_gscore_theory's sigma calibration (\zOrderedHighK)
+    o = T_[T_.g < G_ORD].groupby("kb", observed=True).z.median()
+    dd_ = T_[T_.g >= G_CONF].groupby("kb", observed=True).z.median()
     gm = T_.groupby("kb", observed=True).g.median()
     srcP = "Parquet, unfiltered training-pool residues (display_candidates P13)"
     R.add(
         "zOrderedLowK",
         F(o.iloc[0], 2),
-        "median Z of ordered residues (G < 0.2) with k <= 6, pool residues",
+        f"median Z of ordered residues (G < {G_ORD_TXT}) with k <= 6, pool residues",
         srcP,
         PENDING,
         "r2",
@@ -5417,7 +5538,7 @@ def sec_replicates(C):
     R.add(
         "zDisorderedMin",
         F(dd_.min(), 2),
-        "lowest k-bin median Z of disordered residues (G > 0.8)",
+        f"lowest k-bin median Z of disordered residues (G >= {G_CONF_TXT})",
         srcP,
         PENDING,
         "r2",
@@ -5528,7 +5649,7 @@ def sec_ubiquitin(C):
     R.add(
         "rhoUbqZK",
         F(rz, 2),
-        "Spearman correlation of a chain's median Z over its ordered residues (G < 0.2) with "
+        f"Spearman correlation of a chain's median Z over its ordered residues (G < {G_ORD_TXT}) with "
         "its median k, over the native non-bound ubiquitin chains coloured in Fig. 2a",
         src,
         STABLE,
@@ -5780,8 +5901,8 @@ def sec_failures(C):
         )
         R.add(
             f"pctDisorderedMyo{tag}",
-            P(100 * np.nanmean(g[np.isfinite(g)] > G_DIS)),
-            f"share of SCORED residues at G > 0.65 in {cid} (the plan's figure divides by all residues)",
+            P(100 * np.nanmean(g[np.isfinite(g)] >= G_DIS)),
+            f"share of SCORED residues at G >= {G_DIS_TXT} in {cid} (the plan's figure divides by all residues)",
             "Parquet gscores",
             STABLE,
             "r6",
@@ -6091,18 +6212,77 @@ def sec_organisms(C):
     )
 
 
+def chezod_release_run(run: Path) -> bool:
+    """True when the release scoring code wrote the LACS-off run ``run`` (JSONL scores).
+
+    The release's scoring writes ``temperature_placeholder`` on every record (the 273 K rule,
+    6c1b6f2, 17 Nov 2026); the earlier runs (June 2026, 12 Nov 2026) predate it."""
+    with Path(run).open() as fh:
+        first = json.loads(next(line for line in fh if line.strip()))
+    return "temperature_placeholder" in first
+
+
+def chezod_run() -> tuple[str, str, str]:
+    """``(status, folder, note)`` of the CheZOD reproduction run (``PATHS.chezod_ver``).
+
+    STABLE when the release scoring code wrote its ``trizod_potenci_only.json``
+    (:func:`chezod_release_run`), else PREVIEW. ``folder`` is the run folder (relative to the
+    checkout that holds ``data/`` when it lies there); ``note`` names the mode, the code, the
+    run date and commit (``RUN_INFO.json`` in the folder or its parent) and the BMRB snapshot
+    that its ``subset/`` links point to. ``summary.json`` and ``per_entry.csv`` of the folder
+    are ``scripts/validation/verify_chezod_parsing.py`` on the released labels, written with
+    the run."""
+    d = PATHS.chezod_ver
+    release = chezod_release_run(d / "trizod_potenci_only.json")
+    info = next(
+        (
+            json.loads(f.read_text())
+            for f in (d / "RUN_INFO.json", d.parent / "RUN_INFO.json")
+            if f.is_file()
+        ),
+        {},
+    )
+    links = sorted((d / "subset").glob("bmr*")) if (d / "subset").is_dir() else []
+    snap = (
+        Path(os.readlink(links[0])).parent.name
+        if links and links[0].is_symlink()
+        else None
+    )
+    bits = ["LACS off", "release scoring code" if release else "pre-release code"]
+    if info.get("date"):
+        commit = info.get("code", {}).get("commit", "")
+        bits.append(f"run {info['date']}" + (f" at {commit[:7]}" if commit else ""))
+    if snap:
+        bits.append(f"BMRB {snap}")
+    folder = rel(d)
+    checkout = str(cfg.CHECKOUT) + "/"
+    if folder.startswith(checkout):
+        folder = folder[len(checkout) :]
+    return (STABLE if release else PREVIEW), folder, "; ".join(bits)
+
+
 def sec_chezod(C):
     rs = json.loads((PATHS.chezod_ver / "reproduce_summary.json").read_text())
     sm = json.loads((PATHS.chezod_ver / "summary.json").read_text())
-    src = (
-        rel(PATHS.chezod_ver / "reproduce_summary.json")
-        + " (pre-2026-10 code; re-run on 2026-10)"
+    # The LACS-off run (PATHS.chezod_ver): STABLE when the release scoring code wrote it
+    st_run, run_dir, run_note = chezod_run()
+    src = f"{run_dir}/reproduce_summary.json ({run_note})"
+    # summary.json / per_entry.csv: verify_chezod_parsing.py on the released labels
+    src_sum = (
+        f"{run_dir}/summary.json (verify_chezod_parsing.py on the {REL} released labels, "
+        f"written with the run: {run_note})"
     )
     po = rs["potenci_only_reproduction"]
     # Released mode (both): recomputed from the 2026-10 released labels with the S17 / Fig. 2c
     # code. The reproduce_summary.json contrast (0.389) came from a since-overwritten pre-build
     # scores.json and is not reproducible.
     s17 = paper("supp_s17_chezod_reproduction")
+    # prose and artwork read one run: style_paper.CHEZOD_VER is the same Build.chezod_ver
+    run_po = PATHS.chezod_ver / "trizod_potenci_only.json"
+    assert s17.PO.resolve() == run_po.resolve(), (
+        f"Supplementary Fig. 17 reads {s17.PO}, make_numbers {run_po}: set "
+        "TRIZOD_CHEZOD_VER (or the same --root and TRIZOD_DATA_ROOT)"
+    )
     d_bo = s17.per_entry(
         s17.load_chezod(s17.sp.CHEZOD_1325), s17.load_trizod(s17.BOTH), "both"
     )
@@ -6132,7 +6312,7 @@ def sec_chezod(C):
         "nCheZODBMRBIDs",
         I(sm["chezod_entries"]),
         "CheZOD1325 BMRB IDs",
-        rel(PATHS.chezod_ver / "summary.json"),
+        src_sum,
         STABLE,
         "r3",
         "1,323",
@@ -6142,7 +6322,7 @@ def sec_chezod(C):
         I(po["n"]),
         "CheZOD1325 entries scored by TriZOD in the reproduction",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "1,320",
     )
@@ -6150,8 +6330,8 @@ def sec_chezod(C):
         "listCheZODNotScored",
         S(", ".join(sm["not_scored_by_trizod"])),
         "CheZOD1325 entries TriZOD does not score",
-        rel(PATHS.chezod_ver / "summary.json"),
-        PREVIEW,
+        src_sum,
+        st_run,
         "r3",
         "6078, 6985, 4077",
     )
@@ -6160,16 +6340,51 @@ def sec_chezod(C):
         F(po["mae_median"], 3),
         "median per-entry mean absolute error vs published CheZOD Z-scores, re-referencing disabled (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.188",
+    )
+    # Order/disorder call agreement at Z = 8 on the residues both score, in the LACS-off run
+    # (TRIZOD_CHEZOD_RUN overrides the run file). Was a hand edit in numbers.tex (13 Nov) until
+    # 16 Nov.
+    run = Path(os.environ.get("TRIZOD_CHEZOD_RUN") or run_po)
+    st_call = STABLE if chezod_release_run(run) else PREVIEW
+    from trizod.figures import chezod as tzc
+
+    # s17.load_trizod also reads a run from before the offset-column rename
+    cz_all, tz_all = tzc.load_chezod(PATHS.cz1325), s17.load_trizod(run)
+    same = total = 0
+    for eid, cz in cz_all.items():
+        if eid not in tz_all:
+            continue
+        rec, off = tzc.best(cz, tz_all[eid])
+        for i, cv in enumerate(cz["z"]):
+            j = i + off
+            if cv is None or not 0 <= j < len(rec["z"]) or rec["z"][j] is None:
+                continue
+            total += 1
+            same += (cv < Z_DIS) == (rec["z"][j] < Z_DIS)
+    R.add(
+        "pctCheZODCallAgree",
+        P(100 * same / total),
+        f"residues with the same order/disorder call at Z = {Z_DIS:g} (Z < {Z_DIS:g} disordered), LACS off "
+        f"({total:,} residues scored by both)",
+        (
+            f"{run_dir}/trizod_potenci_only.json ({run_note})"
+            if run.resolve() == run_po.resolve()
+            else rel(run)
+        )
+        + " vs CheZOD1325 (best-aligned record per entry, trizod.figures.chezod.best)",
+        st_call,
+        "r3",
+        "99.4%",
     )
     R.add(
         "maeCheZODPotenciOnlyShort",
         F(po["mae_median"], 2),
         "same, two decimals (abstract)",
         src,
-        PREVIEW,
+        st_run,
         "abs",
         "0.19",
     )
@@ -6178,7 +6393,7 @@ def sec_chezod(C):
         F(po["mae_q3"], 3),
         "third quartile of that error (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.362",
     )
@@ -6187,7 +6402,7 @@ def sec_chezod(C):
         F(po["mae_p95"], 2),
         "95th percentile of that error (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "0.71",
     )
@@ -6196,7 +6411,7 @@ def sec_chezod(C):
         P(100 * po["consistent_frac"]),
         "share of entries consistent with CheZOD (potenci-only)",
         src,
-        PREVIEW,
+        st_run,
         "r3",
         "98.3",
     )
@@ -6256,7 +6471,7 @@ def sec_chezod(C):
             I(po["categories"][k_]),
             f"reproduction outcome '{k_}' (potenci-only)",
             src,
-            PREVIEW,
+            st_run,
             "r3",
             {
                 "agree": "1,263",
@@ -6280,13 +6495,13 @@ def sec_chezod(C):
             }[k_],
         )
     zc = sm["zscore_concordance_on_seq_matched"]
-    s2 = rel(PATHS.chezod_ver / "summary.json")
+    s2 = src_sum
     R.add(
         "rCheZODMedian",
         F(zc["pearson_median"], 3),
         "median per-entry Pearson r with published CheZOD Z (sequence-identical entries)",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.992",
     )
@@ -6295,7 +6510,7 @@ def sec_chezod(C):
         F(zc["pearson_q1"], 3),
         "first quartile of that r",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.975",
     )
@@ -6304,7 +6519,7 @@ def sec_chezod(C):
         F(zc["pearson_q3"], 3),
         "third quartile of that r",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "0.997",
     )
@@ -6313,7 +6528,7 @@ def sec_chezod(C):
         I(zc["n_entries"]),
         "sequence-identical entries in that comparison",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "1,224",
     )
@@ -6322,49 +6537,52 @@ def sec_chezod(C):
         I(sm["sequence_match"]["len_mismatch"]),
         "entries whose sequence length differs (tag trimming)",
         s2,
-        PREVIEW,
+        st_run,
         "r3",
         "96",
     )
     pe = pd.read_csv(PATHS.chezod_ver / "per_entry.csv")
-    doc = REPO / "docs" / "archive" / "260611" / "chezod-faithful-excursion.md"
-    if doc.exists():
-        t = doc.read_text()
-        m1 = re.search(r"all residues ≤ 0\.1 \| \*\*(\d+)\*\*", t)
-        m2 = re.search(r"all residues ≤ 0\.01 \| (\d+)", t)
-        if m1 and m2:
-            R.add(
-                "nCheZODWithinTenthAll",
-                m1.group(1),
-                "entries within 0.1 Z of CheZOD at every residue (potenci-only)",
-                rel(doc) + " (documented)",
-                PREVIEW,
-                "r3",
-                "272",
-            )
-            R.add(
-                "nCheZODWithinHundredthAll",
-                m2.group(1),
-                "entries within 0.01 Z at every residue",
-                rel(doc) + " (documented)",
-                PREVIEW,
-                "r3",
-                "186",
-            )
-    else:
-        R.unrepro(
-            "nCheZODWithinTenthAll",
-            "272",
-            "entries within 0.1 Z at every residue",
-            "docs/archive/260611/chezod-faithful-excursion.md missing",
-            "r3",
-        )
+    # Entries within 0.1 / 0.01 Z of CheZOD at every compared residue, computed from the run.
+    # Same definition as the 2026-06 documented counts (docs/archive/260611/
+    # chezod-faithful-excursion.md, "legacy verdict", scripts/validation/
+    # chezod_faithful_measure.py): best sequence-aligned record per entry
+    # (trizod.figures.chezod.best), residues both score, >= 5 of them, max |dZ| <= atol.
+    f2c = paper("fig2c_chezod")
+    res_po = f2c.per_entry(
+        tzc.load_chezod(PATHS.cz1325),
+        f2c.load_scores_lenient(run_po),
+    )
+    mx_po = np.array([v[1] for v in res_po.values()])
+    src_w = (
+        f"{run_dir}/trizod_potenci_only.json ({run_note}) vs CheZOD1325; max per-residue |dZ| "
+        "of scripts/figures/paper/fig2c_chezod.per_entry (the legacy atol verdict of "
+        "scripts/validation/chezod_faithful_measure.py)"
+    )
+    R.add(
+        "nCheZODWithinTenthAll",
+        I((mx_po <= 0.1).sum()),
+        "entries within 0.1 Z of CheZOD at every compared residue (potenci-only)",
+        src_w,
+        st_run,
+        "r3",
+        "272",
+    )
+    R.add(
+        "nCheZODWithinHundredthAll",
+        I((mx_po <= 0.01).sum()),
+        "entries within 0.01 Z at every compared residue (potenci-only)",
+        src_w,
+        st_run,
+        "r3",
+        "186",
+    )
     R.add(
         "nCheZODMaeBelowTenth",
         I((pe.mae < 0.1).sum()),
         "entries with per-entry mean absolute error < 0.1 (released-mode per_entry.csv)",
-        rel(PATHS.chezod_ver / "per_entry.csv"),
-        PREVIEW,
+        f"{run_dir}/per_entry.csv (verify_chezod_parsing.py on the {REL} released labels, "
+        f"written with the run: {run_note})",
+        st_run,
         "r3",
     )
     R.add(
@@ -6372,7 +6590,7 @@ def sec_chezod(C):
         S("15506, 15274, 15719"),
         "entries where CheZOD skipped carbonyl shifts (largest genuine discrepancies)",
         src + " genuine list",
-        PREVIEW,
+        st_run,
         "r3",
         None,
     )
@@ -6730,7 +6948,7 @@ def sec_clusters_and_leakage(C):
         tt = {i: t_ for t_ in TIERS for i in C.reps[t_]}  # strictest rep tier
         H["trank"] = H.t.map(lambda x: RANK[tt[x]])
         H["set"] = np.where(H.q.isin(set(C.test_tz)), "TriZOD", "CheZOD")
-        srcm = "mmseqs easy-search (-s 7.5, e < 1e-3) of the 575 test chains vs training representatives (port of user_first containment audit)"
+        srcm = f"mmseqs easy-search (-s 7.5, e < 1e-3) of the {len(test_recs)} test chains vs training representatives (port of user_first containment audit)"
         R.add(
             "nContainmentHits",
             I(len(H)),
@@ -6860,7 +7078,7 @@ def sec_clusters_and_leakage(C):
         f3c = paper("fig3c_split")
         args_c = list(f3c.MMSEQS_ARGS)
         srcc3 = (
-            "mmseqs easy-search " + " ".join(args_c) + " of the 575 test chains vs "
+            f"mmseqs easy-search {' '.join(args_c)} of the {len(test_recs)} test chains vs "
             "train/<tier>/train_<tier>_best.fasta, one search per tier (as scripts/figures/paper/fig3c_split.py)"
         )
         HC = []
@@ -7083,7 +7301,8 @@ def sec_baselines(C):
 
     def per_chain(y, p, ch):
         """Supplementary Note N2 protocol: per chain, Spearman rho where G takes more than one
-        value and AUC at G > 0.65 where both classes occur; medians over those chains."""
+        value and AUC at the binary cut (G >= G_DIS) where both classes occur; medians over
+        those chains."""
         from scipy.stats import rankdata, spearmanr
 
         rho, au = [], []
@@ -7092,7 +7311,7 @@ def sec_baselines(C):
             yy, pp = y[m], p[m]
             if np.unique(yy).size > 1:
                 rho.append(spearmanr(yy, pp).statistic)
-            pos = yy > G_DIS
+            pos = yy >= G_DIS
             if 0 < pos.sum() < pos.size:
                 r_ = rankdata(pp)
                 n1, n0 = pos.sum(), (~pos).sum()
@@ -7111,7 +7330,7 @@ def sec_baselines(C):
         )[0, 1]
 
     def auc(y, p):
-        pos = y > G_DIS
+        pos = y >= G_DIS
         r = pd.Series(p).rank().to_numpy()
         return (r[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (
             pos.sum() * (~pos).sum()
@@ -7122,6 +7341,8 @@ def sec_baselines(C):
         "CheZOD": stack(df[df.split == "test_chezod117"]),
     }
     out = {}
+    # a test chain never trains (as supp_s10_baselines)
+    held = df.split.isin(cfg.TEST_SPLITS)
     for t_ in TIERS:
         tr = df[
             df.train_tier.map(
@@ -7129,6 +7350,7 @@ def sec_baselines(C):
                     v is not None and v == v and RANK.get(v, -1) >= RANK[t0]
                 )
             )
+            & ~held
         ]
         XtX, Xty, ysum, ycnt = accumulate(tr)
         ymean = Xty[-1] / XtX[-1, -1]
@@ -7205,7 +7427,7 @@ def sec_baselines(C):
         R.add(
             f"nBaseChainsAuc{n}",
             I(vals[0]["n_chain_auc"]),
-            f"{n} test chains with a defined per-chain AUC (both G > 0.65 and G <= 0.65 residues)",
+            f"{n} test chains with a defined per-chain AUC (both G >= {G_DIS_TXT} and G < {G_DIS_TXT} residues)",
             srcpc,
             STABLE,
             "r5",
@@ -7244,12 +7466,15 @@ def sec_params(C):
 
     R.add(
         "thrDisorderG",
-        "0.65",
-        "binary disorder cut on G used throughout",
-        "manuscript convention (old Article.tex:219, 303, 360)",
+        G_DIS_TXT,
+        f"binary disorder cut on G used throughout: a residue is disordered at G >= {G_DIS_TXT} "
+        f"(= \\thrPaperBin of numbers_threshold.tex; ordered below {G_ORD_TXT}, confidently "
+        f"disordered from {G_CONF_TXT}: \\thrPaperOrd, \\thrPaperDis)",
+        "G_DIS of scripts/figures/paper/paper_config.py (three-cut scheme, 17 Nov 2026; "
+        "0.40 from 16 Nov 2026, 0.65 before)",
         STABLE,
         "par",
-        "0.65",
+        G_DIS_TXT,
     )
     R.add(
         "thrValErr",
@@ -7384,6 +7609,9 @@ def sec_params(C):
         if have_mmseqs()
         else "18-8cc5c"
     )
+    # The GitHub release binaries print the full commit, Homebrew's the release name: name the
+    # release (tag 18-8cc5c is commit 8cc5ce36...).
+    ver = MMSEQS_RELEASES.get(ver, ver)
     R.add(
         "mmseqsVersion",
         S(ver),
@@ -7419,6 +7647,17 @@ def sec_params(C):
         STABLE,
         "par",
         "2026-10",
+    )
+    from trizod.dataset.release_info import DATASET_VERSION
+
+    R.add(
+        "releaseSemVer",
+        S(DATASET_VERSION),
+        "dataset version of the release (Zenodo version, semantic versioning)",
+        "trizod/dataset/release_info.py DATASET_VERSION",
+        STABLE,
+        "par",
+        "0.4.0",
     )
     m = re.search(
         r"Written in row groups of (\d+) rows", C.pq_meta.get("sort_order", "")
@@ -7801,7 +8040,7 @@ def sec_fig3_replicates(C):
         R.add(f"repDevFig{T}Lo", F(r_.median_dev_lo, 3), "lower 95 % sequence-bootstrap bound of that median", src_a, st_of(t_), "r4")  # fmt: skip
         R.add(f"repDevFig{T}Hi", F(r_.median_dev_hi, 3), "upper 95 % sequence-bootstrap bound of that median", src_a, st_of(t_), "r4")  # fmt: skip
         R.add(f"pctRepDevAboveTenthFig{T}", P(100 * r_["share_dev_gt_0.1"]), f"share of those chains deviating by more than 0.1, cumulative {t_} tier", src_a, st_of(t_), "r4")  # fmt: skip
-        R.add(f"pctRepFlipFig{T}", P(100 * r_.flip), f"mean flip rate at G = 0.65 against the consensus, cumulative {t_} tier", src_a, st_of(t_), "r4")  # fmt: skip
+        R.add(f"pctRepFlipFig{T}", P(100 * r_.flip), f"mean flip rate at G = {G_DIS_TXT} against the consensus, cumulative {t_} tier", src_a, st_of(t_), "r4")  # fmt: skip
         for kb, tag in zip(fr.K_LABELS, ("KLow", "KMid", "KHigh")):
             rk = S_[(S_.kbin == kb) & (S_.tier == t_)].iloc[0]
             R.add(f"repDevFig{T}{tag}", F(rk.median_dev, 3), f"median leave-one-entry-out deviation, cumulative {t_} tier, chain median k stratum {kb}", src_a, st_of(t_), "r4")  # fmt: skip
@@ -7817,7 +8056,7 @@ def sec_fig3_replicates(C):
         R.add(f"nRepPairsFig{T}", I(b["n_pairs"]), f"replicate pairs behind that r, cumulative {t_} tier", src_r, st_of(t_), "r4")  # fmt: skip
         R.add(f"nRepPairSeqsFig{T}", I(b["n_sequences"]), f"sequences behind those pairs, cumulative {t_} tier", src_r, st_of(t_), "r4")  # fmt: skip
         R.add(f"maeRepFig{T}", F(b["mae"], 3), f"pooled residue-level mean absolute G difference between replicates, cumulative {t_} tier", src_r, st_of(t_), "r4")  # fmt: skip
-        R.add(f"pctRepPairFlipFig{T}", P(100 * b["flip"]), f"share of co-scored residues on opposite sides of G = 0.65, cumulative {t_} tier", src_r, st_of(t_), "r4")  # fmt: skip
+        R.add(f"pctRepPairFlipFig{T}", P(100 * b["flip"]), f"share of co-scored residues on opposite sides of G = {G_DIS_TXT}, cumulative {t_} tier", src_r, st_of(t_), "r4")  # fmt: skip
     R.add(
         "pctRepDevReductionFig",
         P(
@@ -7853,14 +8092,14 @@ def sec_fig3_replicates(C):
         R.add(f"condAbsDGFig{T}", F(raw[cond]["median_absdg"], 3), f"median per-pair mean |dG|, {cond} conditions, before shift-count matching", src_c, STABLE, "r4")  # fmt: skip
         R.add(f"condRFig{T}", F(raw[cond]["r"], 3), f"pooled residue-level r, {cond} conditions, before matching", src_c, STABLE, "r4")  # fmt: skip
         R.add(f"condMaeFig{T}", F(raw[cond]["mae"], 3), f"pooled residue-level MAE, {cond} conditions, before matching", src_c, STABLE, "r4")  # fmt: skip
-        R.add(f"pctCondFlipFig{T}", P(100 * raw[cond]["flip"]), f"flip rate at G = 0.65, {cond} conditions, before matching", src_c, STABLE, "r4")  # fmt: skip
+        R.add(f"pctCondFlipFig{T}", P(100 * raw[cond]["flip"]), f"flip rate at G = {G_DIS_TXT}, {cond} conditions, before matching", src_c, STABLE, "r4")  # fmt: skip
     for cond, T in (("same", "Same"), ("different", "Diff")):
         R.add(f"condAbsDGFig{T}Lo", F(mat[cond]["median_absdg_lo"], 3), f"lower 95 % bound of the median per-pair |dG|, {cond} conditions (shift-count matched bootstrap)", src_c, STABLE, "r4")  # fmt: skip
         R.add(f"condAbsDGFig{T}Hi", F(mat[cond]["median_absdg_hi"], 3), f"upper 95 % bound of the median per-pair |dG|, {cond} conditions (shift-count matched bootstrap)", src_c, STABLE, "r4")  # fmt: skip
     R.add("condAbsDGFigDiffMatched", F(mat["different"]["median_absdg"], 3), "median per-pair mean |dG|, different conditions, re-weighted to the same-condition |dk| profile", src_c, STABLE, "r4", "0.074")  # fmt: skip
     R.add("condRFigDiffMatched", F(mat["different"]["r"], 3), "pooled residue-level r, different conditions, shift-count matched", src_c, STABLE, "r4", "0.628")  # fmt: skip
     R.add("condMaeFigDiffMatched", F(mat["different"]["mae"], 3), "pooled residue-level MAE, different conditions, shift-count matched", src_c, STABLE, "r4", "0.133")  # fmt: skip
-    R.add("pctCondFlipFigDiffMatched", P(100 * mat["different"]["flip"]), "flip rate at G = 0.65, different conditions, shift-count matched", src_c, STABLE, "r4")  # fmt: skip
+    R.add("pctCondFlipFigDiffMatched", P(100 * mat["different"]["flip"]), f"flip rate at G = {G_DIS_TXT}, different conditions, shift-count matched", src_c, STABLE, "r4")  # fmt: skip
     for d_, T in ((raw, ""), (mat, "Matched")):
         rr = d_["ratio_median_absdg"]
         R.add(f"condRatioFig{T}", F(rr["est"], 2), f"ratio of median per-pair |dG|, different / same conditions{' (shift-count matched)' if T else ''}", src_c, STABLE, "r4", "1.87" if T else "1.90")  # fmt: skip
@@ -7983,8 +8222,7 @@ def write_index(path: Path, C) -> None:
         "**Status codes.** STABLE is final for this build. PENDING-REBUILD (moves with rebuild fixes (a)-(f)) occurs only on the frozen "
         f"pre-fix build `{FROZEN_BUILD}`; on a later build the rebuild has happened and those numbers are STABLE. PREVIEW is an exploratory "
         "analysis (superseded by a figure definition) or one that needs inputs other than this build's release: the CheZOD reproduction "
-        "(`data/interim/chezod_verification/`, scored with pre-release code) stays PREVIEW until it is re-run with the scoring pipeline on the "
-        "release code. PROVISIONAL is a stale DisProt number. UNREPRODUCED keeps the writing plan's value because this script cannot recompute it; "
+        "is STABLE only when its LACS-off run was scored by the release code (its source names the run), else PREVIEW. PROVISIONAL is a stale DisProt number. UNREPRODUCED keeps the writing plan's value because this script cannot recompute it; "
         "the reason is in the source column.",
         "",
         "**Status on this build.** "
@@ -8139,6 +8377,10 @@ def main(argv=None):
           f"{sum(1 for it in R.items if it.status == UNREPRO)} UNREPRODUCED ({time.time() - t0:.0f} s)")  # fmt: skip
     for it in mism:
         print(f"  DIFF {it.name}: {plainify(it.value)} vs plan {it.plan}")
+    print(f"cuts (paper_config): G_ORD {G_ORD_TXT}, G_DIS {G_DIS_TXT}, G_CONF {G_CONF_TXT}; "
+          "macros retired by the three-cut scheme:")  # fmt: skip
+    for old, new in RETIRED_MACROS.items():
+        print(f"  {old} -> {new}")
 
 
 _CANDIDATE_CODE = r"""
@@ -8182,98 +8424,24 @@ def candidate_record_counts(refresh: bool):
     return cached_json("candidate_records.json", run, refresh, inputs)
 
 
-# Identical-data re-deposition rule (audit report, "Replicate depositions"): two replicate
-# chains repeat one measurement when >= REDEP_FRAC of >= REDEP_MIN_SHARED shared backbone
-# shifts (same seq_id and atom_id) agree within REDEP_TOL_PPM of the deposited value.
-REDEP_TOL_PPM, REDEP_MIN_SHARED, REDEP_FRAC = 0.005, 20, 0.9
-
-
 def sec_front_revision(C):
     """Numbers added in the front.tex revision (31 Oct).
 
     (1) \\nCandidateRecordsApprox: the archive-size figure of abstract sentence 2 ('the archive
     holds shifts for about N protein chains'), rounded from \\nCandidateRecords; the earlier
     wording used \\nChainsScoredApprox, which counts scored chains, not chains with shifts.
-    (2) The Fig. 3a2 residue-level replicate r recomputed WITHOUT identical-data re-depositions:
-    fig3_replicates.pair_table's definition (non-bound chains, different entries, tier labels,
-    cumulative tiers, <= PAIR_CAP seeded pairs per sequence and tier, >= 10 co-scored residues,
-    sequence bootstrap), with re-deposition pairs dropped from the candidate list BEFORE the
-    per-sequence cap. Without the rule, this code reproduces \\rRepFig* exactly (checked 31 Oct).
-    PREVIEW until fig3_replicates.py and Methods M7 adopt the rule."""
+    (2) \\nRedepositPairsFig: the candidate replicate pairs (non-bound, identical sequence,
+    different entries) that are identical-data re-depositions (fig3_replicates.redeposition_pairs).
+    Until 19 Nov 2026 a sensitivity variant here recomputed the Fig. 4c r without them (the
+    \\rRepFigNoRedep* macros); since author decision N24 every replicate analysis drops them,
+    so that variant equals \\rRepFig* and is retired (RETIRED_MACROS)."""
     n_cand = next(int(plainify(it.value).replace(",", "")) for it in R.items if it.name == "nCandidateRecords")  # fmt: skip
     R.add("nCandidateRecordsApprox", I(int(round(n_cand, -3))), "candidate records rounded to the nearest thousand ('the archive holds shifts for about N protein chains', abstract)", "derived from \\nCandidateRecords (rebuild log pre-filter 'of N')", STABLE, "abs")  # fmt: skip
     fr = paper("fig3_replicates")
-    sp_ = paper("style_paper")
-    D = rep_data(C)
-    nb = D.nb
-    multi = nb.groupby("sequence")["entry_id"].transform("nunique") >= 2
-    ids = set(nb.loc[multi, "id"])
-    t = pq.read_table(
-        PATHS.shifts,
-        columns=["id", "seq_id", "atom_id", "val_ppm", "is_backbone"],
-        filters=[("is_backbone", "=", True), ("id", "in", sorted(ids))],
-    ).to_pandas()
-    t = t.drop_duplicates(["id", "seq_id", "atom_id"])
-    SH = {
-        i: pd.Series(
-            g["val_ppm"].to_numpy(float),
-            index=pd.MultiIndex.from_arrays([g["seq_id"], g["atom_id"]]),
-        )  # fmt: skip
-        for i, g in t.groupby("id", sort=False)
-    }
-
-    def redeposit(a, b):
-        sa, sb = SH.get(a), SH.get(b)
-        if sa is None or sb is None:
-            return False
-        j = sa.index.intersection(sb.index)
-        if len(j) < REDEP_MIN_SHARED:
-            return False
-        d = np.abs(sa.loc[j].to_numpy() - sb.loc[j].to_numpy())
-        return bool((d <= REDEP_TOL_PPM).mean() >= REDEP_FRAC)
-
-    rng = random.Random(fr.SEED)
-    rows, dup = [], set()
-    for seq, g in nb.groupby("sequence", sort=True):
-        if g["entry_id"].nunique() < 2:
-            continue
-        cand = []
-        for a, b in fr._seq_pairs(g, rng):
-            (dup.add((a, b)) if redeposit(a, b) else cand.append((a, b)))
-        for t_ in sp_.TIERS:
-            ids_t = D.tier_ids[t_]
-            taken = 0
-            for a, b in cand:
-                if taken >= fr.PAIR_CAP:
-                    break
-                if a not in ids_t or b not in ids_t:
-                    continue
-                ga, gb = D.g(t_, a), D.g(t_, b)
-                m = np.isfinite(ga) & np.isfinite(gb)
-                if m.sum() < fr.MIN_PAIR_RES:
-                    continue
-                taken += 1
-                x, y = ga[m], gb[m]
-                rows.append({"sequence": seq, "tier": t_, "a": a, "b": b, **fr._pair_stats(x, y),
-                             "hist": np.histogram((x + y) / 2, bins=10, range=(0, 1))[0]})  # fmt: skip
-    Pp = pd.DataFrame(rows)
-    ref = Pp[Pp.tier == "unfiltered"]
-    src = (f"make_numbers.py sec_front_revision: fig3_replicates.py pair_table definition minus identical-data "
-           f"re-depositions (>= {REDEP_FRAC:.0%} of >= {REDEP_MIN_SHARED} shared backbone shifts within "
-           f"{REDEP_TOL_PPM} ppm, trizod_shifts.parquet val_ppm), dropped before the per-sequence cap; boot_pooled")  # fmt: skip
-    R.add("nRedepositPairsFig", I(len(dup)), "candidate replicate pairs (non-bound, identical sequence, different entries) that are identical-data re-depositions", src, PREVIEW, "r4")  # fmt: skip
-    for t_ in TIERS:
-        T = TCAP[t_]
-        sub = Pp[Pp.tier == t_]
-        b = fr.boot_pooled(sub)
-        R.add(f"rRepFigNoRedep{T}", F(b["r"], 3), f"pooled residue-level replicate r without identical-data re-depositions, cumulative {t_} tier (Fig. 3a2 definition otherwise)", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Short", F(b["r"], 2), "same, two decimals", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Lo", F(b["r_lo"], 3), "lower 95 % sequence-bootstrap bound of that r", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigNoRedep{T}Hi", F(b["r_hi"], 3), "upper 95 % sequence-bootstrap bound of that r", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"rRepFigMatchedNoRedep{T}", F(fr.variance_matched_r(sub, ref), 3), f"same r re-weighted to the unfiltered tier's pair-mean G distribution, {t_}", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"nRepPairsFigNoRedep{T}", I(b["n_pairs"]), f"replicate pairs behind that r, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"nRepPairSeqsFigNoRedep{T}", I(b["n_sequences"]), f"sequences behind those pairs, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
-        R.add(f"maeRepFigNoRedep{T}", F(b["mae"], 3), f"pooled residue-level mean absolute G difference between replicates without re-depositions, cumulative {t_} tier", src, PREVIEW, "r4")  # fmt: skip
+    src = (f"scripts/figures/paper/fig3_replicates.py redeposition_pairs (>= {fr.REDEP_FRAC:.0%} of >= {fr.REDEP_MIN_SHARED} "
+           f"shared backbone shifts within {fr.REDEP_TOL_PPM} ppm, trizod_shifts.parquet val_ppm); dropped from every replicate "
+           "analysis, before the per-sequence cap")  # fmt: skip
+    R.add("nRedepositPairsFig", I(fr.n_redeposition_pairs(rep_data(C))), "candidate replicate pairs (non-bound, identical sequence, different entries) that are identical-data re-depositions", src, PREVIEW, "r4")  # fmt: skip
 
 
 def sec_discussion_revision(C):
@@ -8359,8 +8527,9 @@ def sec_methods_b_revision(C):
     assert fr.SEED == f2a.SEED == s7.SEED, (fr.SEED, f2a.SEED, s7.SEED)
     R.add("seedPairs", I(fr.SEED), "seed of the replicate-pair sampling (Figs. 2a, 3a; Supplementary Fig. S7) and of the sequence bootstraps", "scripts/figures/paper/fig3_replicates.py, fig2a_kpaired.py, supp_s7_replicates.py SEED", STABLE, "par")  # fmt: skip
     R.add("seedConditionPairs", I(fr.SEED + 1), "seed of the same- versus different-condition pair sampling (Fig. 3b)", "scripts/figures/paper/fig3_replicates.py condition_pairs(): random.Random(SEED + 1)", STABLE, "par")  # fmt: skip
-    from trizod.dataset.mmseqs import SUBSTRING_MIN_LEN
+    from trizod.dataset.mmseqs import LEAKAGE_MIN_BITS, SUBSTRING_MIN_LEN
 
+    R.add("leakageMinBits", f"{LEAKAGE_MIN_BITS:g}", "minimum bit score of a leakage alignment (stage 2 and the release gate, both search directions; independent of database size)", "trizod/dataset/mmseqs.py LEAKAGE_MIN_BITS", STABLE, "par")  # fmt: skip
     R.add("substringGateMin", I(SUBSTRING_MIN_LEN), "minimum length (residues) of an exact-substring containment that the release gate rejects", "trizod/dataset/mmseqs.py SUBSTRING_MIN_LEN (package_release gate; audit report decision D2: three containment pairs are only 21-22 aa long)", PENDING, "par")  # fmt: skip
 
 
@@ -8390,7 +8559,7 @@ def sec_review_supp_text(C):
         T = TCAP[t_]
         R.add(f"rhoRepResidue{T}", F(Cc.loc[t_, "rho_res"], 3), f"residue-level Spearman rho of G between replicate chains, cumulative {t_} tier", src_c, PREVIEW, "r5")  # fmt: skip
         R.add(f"rhoSqrtRepResidue{T}", F(math.sqrt(Cc.loc[t_, "rho_res"]), 3), f"square root of that rho (single-measurement ceiling in the protocol's metric), {t_}", src_c, PREVIEW, "r5")  # fmt: skip
-        R.add(f"aucRepResidue{T}", F(Cc.loc[t_, "auc_res"], 3), f"residue-level AUC at G > 0.65 of one replicate's G predicting the other's label, cumulative {t_} tier", src_c, PREVIEW, "r5")  # fmt: skip
+        R.add(f"aucRepResidue{T}", F(Cc.loc[t_, "auc_res"], 3), f"residue-level AUC at G >= {G_DIS_TXT} of one replicate's G predicting the other's label, cumulative {t_} tier", src_c, PREVIEW, "r5")  # fmt: skip
     # --- N2 rule 3: representatives that stay near-redundant after incremental clustering ---
     reps = read_fasta(
         PATHS.bundle / "train" / "unfiltered" / "train_unfiltered_best.fasta"
@@ -8412,8 +8581,10 @@ def sec_review_supp_text(C):
     # --- T12: per-entry error <= 0.5 Z beside the post hoc outcome classes ---
     s17 = paper("supp_s17_chezod_reproduction")
     cz = s17.load_chezod(s17.sp.CHEZOD_1325)
+    # s17.PO is that run (asserted in sec_chezod)
+    st_run, run_dir, run_note = chezod_run()
     for mode, path, T, st_, srcx in (
-        ("potenci_only", s17.PO, "PotenciOnly", PREVIEW, rel(s17.PO) + " (pre-2026-10 code; re-run on 2026-10)"),
+        ("potenci_only", s17.PO, "PotenciOnly", st_run, f"{run_dir}/trizod_potenci_only.json ({run_note})"),
         ("both", s17.BOTH, "Both", STABLE, rel(s17.BOTH) + f" ({REL} released labels)"),
     ):  # fmt: skip
         d_ = s17.per_entry(cz, s17.load_trizod(path), mode)
@@ -8529,7 +8700,7 @@ def sec_rev_results_a(C):
     * Within-residue k test (Fig. 2a): noise floor at dk = 0 and the disordered-consensus bins,
       computed with the figure's own functions.
     * LACS offsets in sigma(n) units, and how LACS and the residual offset behave in mostly
-      disordered (mean G > 0.65) vs mostly ordered (mean G < 0.2) chains.
+      disordered (mean G >= G_DIS) vs mostly ordered (mean G < G_ORD) chains.
     * PANAV: median differences per nucleus, lists from disordered chains, lists outside the
       plotting window.
     """
@@ -8541,22 +8712,22 @@ def sec_rev_results_a(C):
         return F(x, 2, sign=abs(float(x)) >= 0.005)
 
     df = C.df
-    G_ORD = 0.2  # mean-G cut for "mostly ordered" chains in the offset analyses
+    # mostly ordered: chain mean G < G_ORD (0.2 until 17 Nov 2026); mostly disordered: >= G_DIS
     R.add(
         "thrOrderedMeanG",
-        F(G_ORD, 1),
-        "mean-G cut below which a chain counts as mostly ordered in the offset analyses (mostly disordered: mean G > 0.65)",
-        "scripts/manuscript/make_numbers.py sec_rev_results_a (analysis convention)",
+        G_ORD_TXT,
+        f"mean-G cut below which a chain counts as mostly ordered in the offset analyses (mostly disordered: mean G >= {G_DIS_TXT})",
+        "G_ORD (scripts/figures/paper/paper_config.py); 0.2 until 17 Nov 2026",
         STABLE,
         "par",
     )
-    dis = (df.meanG > G_DIS).to_numpy()
+    dis = (df.meanG >= G_DIS).to_numpy()
     ordd = (df.meanG < G_ORD).to_numpy()
     srcG = "Parquet gscores (chain mean over scored residues), lacs_off_*_ppm, off_*_sigma, total_off_*_ppm, temperature"
     R.add(
         "nChainsMeanGDisordered",
         I(dis.sum()),
-        "chains with mean G > 0.65 (mostly disordered)",
+        f"chains with mean G >= {G_DIS_TXT} (mostly disordered)",
         srcG,
         STABLE,
         "r2",
@@ -8564,7 +8735,7 @@ def sec_rev_results_a(C):
     R.add(
         "nChainsMeanGOrdered",
         I(ordd.sum()),
-        "chains with mean G < 0.2 (mostly ordered)",
+        f"chains with mean G < {G_ORD_TXT} (mostly ordered)",
         srcG,
         STABLE,
         "r2",
@@ -8573,9 +8744,11 @@ def sec_rev_results_a(C):
     # ---- CheZOD reproduction: median per-entry Pearson r, per mode, sequence-identical entries
     s17 = paper("supp_s17_chezod_reproduction")
     cz = s17.load_chezod(s17.sp.CHEZOD_1325)
+    # s17.PO is that run (asserted in sec_chezod)
+    st_run, run_dir, run_note = chezod_run()
     for mode, path, status, tag, src_ in (
-        ("PotenciOnly", s17.PO, PREVIEW, "re-referencing disabled (potenci-only), pre-2026-10 code",
-         rel(s17.PO) + " (pre-2026-10 code; re-run on 2026-10) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
+        ("PotenciOnly", s17.PO, st_run, "re-referencing disabled (potenci-only)",
+         f"{run_dir}/trizod_potenci_only.json ({run_note}) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
         ("Both", s17.BOTH, STABLE, f"released mode (both: LACS + POTENCI/AIC), {REL} labels",
          rel(s17.BOTH) + f" ({REL} released labels) vs CheZOD1325, via supp_s17_chezod_reproduction.per_entry"),
     ):  # fmt: skip
@@ -8618,7 +8791,7 @@ def sec_rev_results_a(C):
     f2a = paper("fig2a_kpaired")
     KP = f2a.residue_pairs(f2a.PARQUET)
     srcK = ("Parquet via scripts/figures/paper/fig2a_kpaired.py residue_pairs (Fig. 2a; ordered: replicate-consensus "
-            "G < 0.3, disordered > 0.7, intermediate otherwise; <= 30 pairs per sequence, seed 0)")  # fmt: skip
+            f"G < {G_ORD_TXT}, disordered G >= {G_CONF_TXT}, intermediate otherwise; <= 30 pairs per sequence, seed 0)")  # fmt: skip
     lab = {
         "0": "Zero",
         "1–3": "OneToThree",
@@ -8687,8 +8860,8 @@ def sec_rev_results_a(C):
         lac = df[lacs_off_ppm_col(a)]
         nz = (lac.notna() & (lac != 0)).to_numpy()
         for cls, mk, Cl in (
-            ("mean G > 0.65", dis, "Disordered"),
-            ("mean G < 0.2", ordd, "Ordered"),
+            (f"mean G >= {G_DIS_TXT}", dis, "Disordered"),
+            (f"mean G < {G_ORD_TXT}", ordd, "Ordered"),
         ):
             v = lac[mk & nz]
             R.add(f"lacs{A}MedianNonzero{Cl}", Fs(v.median()),
@@ -8715,8 +8888,8 @@ def sec_rev_results_a(C):
         sg = df[off_sigma_col(a)]
         rnz |= (sg.notna() & (sg != 0)).to_numpy()
     for cls, mk, Cl in (
-        ("mean G > 0.65", dis, "Disordered"),
-        ("mean G < 0.2", ordd, "Ordered"),
+        (f"mean G >= {G_DIS_TXT}", dis, "Disordered"),
+        (f"mean G < {G_ORD_TXT}", ordd, "Ordered"),
     ):
         R.add(f"pctPotenciNonzeroAny{Cl}", P(100 * rnz[mk].mean()),
               f"share of chains with {cls} that carry a non-zero residual POTENCI/AIC offset on any atom", srcG, STABLE, "r2")  # fmt: skip
@@ -8724,14 +8897,14 @@ def sec_rev_results_a(C):
         df[lacs_off_ppm_col("N")].notna() & (df[lacs_off_ppm_col("N")] != 0)
     ).to_numpy()
     R.add("totalNMedianNonzeroLacsDisordered", Fs(df[total_off_ppm_col("N")][dis & lnzN].median()),
-          "median total (LACS + residual) N offset (ppm), chains with mean G > 0.65 and a non-zero LACS N offset", srcG, STABLE, "r2")  # fmt: skip
+          f"median total (LACS + residual) N offset (ppm), chains with mean G >= {G_DIS_TXT} and a non-zero LACS N offset", srcG, STABLE, "r2")  # fmt: skip
     sN = df[
         dis
         & lnzN
         & (df[off_sigma_col("N")].notna() & (df[off_sigma_col("N")] != 0)).to_numpy()
     ]
     R.add("rLacsVsResidualNDisordered", F(np.corrcoef(sN[lacs_off_ppm_col("N")], sN[off_sigma_col("N")] * REFINED_WEIGHTS["N"])[0, 1], 2),
-          "Pearson r, LACS N offset vs residual N offset (ppm), chains with mean G > 0.65 and both non-zero", srcG, STABLE, "off")  # fmt: skip
+          f"Pearson r, LACS N offset vs residual N offset (ppm), chains with mean G >= {G_DIS_TXT} and both non-zero", srcG, STABLE, "off")  # fmt: skip
 
     # ---- PANAV by disorder class and median differences (matched exactly as Fig. 2b)
     f2b = paper("fig2b_panav")
@@ -8741,12 +8914,12 @@ def sec_rev_results_a(C):
     )
     srcP = (rel(PATHS.panav) + " x Parquet total_off_*_ppm / lacs_off_*_ppm, matched by (entry_id, st_id) with "
             "fig2b_panav.match_st; chain mean G from Parquet gscores")  # fmt: skip
-    mdis = (M.meanG > G_DIS).to_numpy()
+    mdis = (M.meanG >= G_DIS).to_numpy()
     mord = (M.meanG < G_ORD).to_numpy()
     R.add(
         "nPanavListsDisordered",
         I(mdis.sum()),
-        "matched PANAV shift lists whose chain has mean G > 0.65",
+        f"matched PANAV shift lists whose chain has mean G >= {G_DIS_TXT}",
         srcP,
         STABLE,
         "r2",
@@ -8754,7 +8927,7 @@ def sec_rev_results_a(C):
     R.add(
         "nPanavListsOrdered",
         I(mord.sum()),
-        "matched PANAV shift lists whose chain has mean G < 0.2",
+        f"matched PANAV shift lists whose chain has mean G < {G_ORD_TXT}",
         srcP,
         STABLE,
         "r2",
@@ -8771,21 +8944,21 @@ def sec_rev_results_a(C):
         R.add(f"panavMedDiff{A}", Fs(np.median(d[m])),
               f"median TriZOD total {a} offset minus negated PANAV correction (ppm), all matched lists", srcP, STABLE, "r2")  # fmt: skip
         R.add(f"panavMedDiff{A}Disordered", Fs(np.median(d[m & mdis])),
-              "same, lists from chains with mean G > 0.65", srcP, STABLE, "r2" if a == "N" else "off")  # fmt: skip
+              f"same, lists from chains with mean G >= {G_DIS_TXT}", srcP, STABLE, "r2" if a == "N" else "off")  # fmt: skip
         R.add(f"panavMedDiff{A}Ordered", Fs(np.median(d[m & mord])),
-              "same, lists from chains with mean G < 0.2", srcP, STABLE, "off")  # fmt: skip
+              f"same, lists from chains with mean G < {G_ORD_TXT}", srcP, STABLE, "off")  # fmt: skip
     R.add("nPanavOutsideWindowAny", I(out_any.sum()),
           "matched lists outside the Fig. 2b window on at least one nucleus (|offset| > 4 ppm for 13C, > 6 ppm for 15N, either axis)",
           srcP, STABLE, "r2")  # fmt: skip
     s = M[mdis]
     R.add("panavNMedianDisordered", Fs(s.neg_panav_N.median()),
-          "median negated PANAV N correction (ppm), lists from chains with mean G > 0.65", srcP, STABLE, "r2")  # fmt: skip
+          f"median negated PANAV N correction (ppm), lists from chains with mean G >= {G_DIS_TXT}", srcP, STABLE, "r2")  # fmt: skip
     R.add("lacsNMedianPanavDisordered", Fs(s.trizod_lacs_N.median()),
           "median LACS N offset (ppm) on the same lists", srcP, STABLE, "r2")  # fmt: skip
     R.add("totalNMedianPanavDisordered", Fs(s.trizod_total_N.median()),
           "median TriZOD total N offset (ppm) on the same lists", srcP, STABLE, "r2")  # fmt: skip
     R.add("rPanavNDisordered", F(f2b.pearson(s.neg_panav_N.to_numpy(float), s.trizod_total_N.to_numpy(float)), 2),
-          "Pearson r, TriZOD total N offset vs negated PANAV correction, lists from chains with mean G > 0.65", srcP, STABLE, "off")  # fmt: skip
+          f"Pearson r, TriZOD total N offset vs negated PANAV correction, lists from chains with mean G >= {G_DIS_TXT}", srcP, STABLE, "off")  # fmt: skip
     R.add("panavMedAbsCaCbDiff", F((M.neg_panav_CA - M.neg_panav_CB).abs().median(), 2),
           "median |PANAV CA correction - PANAV CB correction| (ppm), all matched lists (TriZOD's LACS CA and CB offsets are one shared value)",
           srcP, STABLE, "off")  # fmt: skip
@@ -8880,7 +9053,7 @@ def sec_results_b_revision(C):
     )
     H = H[(H.fid >= 0.8) & (H.qcov >= 0.9) & (H.tcov >= 0.9) & (H.q == "ASyn")]
     ex = df[df.id.isin(set(H.t)) & (df.split == "excluded")]
-    tests_seq = set(df.loc[df.split.str.startswith("test"), "sequence"])
+    tests_seq = set(df.loc[df.split.isin(cfg.TEST_SPLITS), "sequence"])
     pool_seq = set(df.loc[df.pool_tier.notna(), "sequence"])
     bound = ex.is_bound.fillna(False).astype(bool)
     short = ~bound & (ex.length < 20)
@@ -8907,7 +9080,8 @@ def sec_results_b_revision(C):
     Cp = cond_pairs(C)
     nb = D.nb.set_index("id")
     cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
-    memb = df.set_index("id")["membrane_mimetic"].reindex(nb.index).notna()
+    # membrane-mimetic sample (style_paper.membrane_sample; as fig3b_conditions.state_signature)
+    memb = paper("style_paper").membrane_sample(nb)
     sig = pd.DataFrame(
         {
             "state": np.asarray(denied_physical_states(nb["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor.to_numpy()), bool),
@@ -8967,7 +9141,7 @@ def sec_results_b_revision(C):
         for g, m in zip(sub.gscores, sub["mask"]):
             g = np.asarray(g, float)
             m = np.asarray(m, bool) & np.isfinite(g)
-            per.append((int(m.sum()), int((g[m] > G_DIS).sum())))
+            per.append((int(m.sum()), int((g[m] >= G_DIS).sum())))
         per = np.array(per, int).reshape(-1, 2)
         n_, d_ = per.sum(0)
         return n_, d_, per
@@ -8976,9 +9150,9 @@ def sec_results_b_revision(C):
     n_, d_, per = _dis(tz)
     mostly = per[:, 1] > 0.5 * per[:, 0]
     srcd = "Parquet gscores x mask, split = test_trizod"
-    R.add("nResDisorderedSetTestTriZOD", I(d_), "scored residues with G > 0.65 in the TriZOD test set", srcd, STABLE, "r5")  # fmt: skip
-    R.add("pctDisorderedInMostlyDisorderedTestTriZOD", P(100 * per[mostly, 1].sum() / d_, 0), "share of the TriZOD test set's disordered residues (G > 0.65) that lie in its chains more than half disordered (\\nChainsMostlyDisorderedTestTriZOD)", srcd, STABLE, "r5")  # fmt: skip
-    R.add("nChainsAnyDisorderedTestTriZOD", I((per[:, 1] > 0).sum()), "TriZOD test chains with at least one residue at G > 0.65", srcd, STABLE, "r5")  # fmt: skip
+    R.add("nResDisorderedSetTestTriZOD", I(d_), f"scored residues with G >= {G_DIS_TXT} in the TriZOD test set", srcd, STABLE, "r5")  # fmt: skip
+    R.add("pctDisorderedInMostlyDisorderedTestTriZOD", P(100 * per[mostly, 1].sum() / d_, 0), f"share of the TriZOD test set's disordered residues (G >= {G_DIS_TXT}) that lie in its chains more than half disordered (\\nChainsMostlyDisorderedTestTriZOD)", srcd, STABLE, "r5")  # fmt: skip
+    R.add("nChainsAnyDisorderedTestTriZOD", I((per[:, 1] > 0).sum()), f"TriZOD test chains with at least one residue at G >= {G_DIS_TXT}", srcd, STABLE, "r5")  # fmt: skip
     clu = pd.read_csv(
         PATHS.draw / "_tmp" / "c30_cluster.tsv",
         sep="\t",
@@ -9004,7 +9178,7 @@ def sec_results_b_revision(C):
     ):
         ids = strict_mem[strict_mem.clu_cz == flag].mem
         n2, d2, _ = _dis(did.loc[ids])
-        R.add(f"pctDisorderedDrawClusters{tag}", P(100 * d2 / n2), f"share of scored residues with G > 0.65 among the strict sequences of test-draw clusters {dd}", srcc, STABLE, "r5")  # fmt: skip
+        R.add(f"pctDisorderedDrawClusters{tag}", P(100 * d2 / n2), f"share of scored residues with G >= {G_DIS_TXT} among the strict sequences of test-draw clusters {dd}", srcc, STABLE, "r5")  # fmt: skip
         R.add(f"nSeqsDrawClusters{tag}", I(len(ids)), f"strict sequences in test-draw clusters {dd}", srcc, STABLE, "r5")  # fmt: skip
 
     # (7) high-pressure chains without unit slips (S4 loader; 25704 records '1013 bar' = 1 atm in mbar)
@@ -9167,11 +9341,11 @@ def sec_methods_a_revision(C):
     R.add("nResidCaCbOppositeReps", I((opp & (df.split == "train")).sum()), "opposite-sign chains that are training representatives (frozen split)", src_o, PENDING, "off")  # fmt: skip
     # Shares for the disordered and ordered classes exist as \\pctPotenciNonzeroAny{Disordered,Ordered}
     # (sec_rev_results_a); only the intermediate class is added here, with the same definition.
-    g_ord = 0.2  # = \\thrOrderedMeanG
     rnz = (df[[off_sigma_col(a) for a in ATOMS]].fillna(0) != 0).any(axis=1)
-    mid = (df.meanG >= g_ord) & (df.meanG <= G_DIS)
-    R.add("nChainsMeanGIntermediate", I(mid.sum()), f"chains with {g_ord} <= mean G <= {G_DIS} (intermediate)", src_o, STABLE, "r4")  # fmt: skip
-    R.add("pctPotenciNonzeroAnyIntermediate", P(100 * rnz[mid].mean()), f"share of chains with {g_ord} <= mean G <= {G_DIS} that carry a non-zero residual POTENCI/AIC offset on any atom", src_o, STABLE, "r4", "66")  # fmt: skip
+    # between \\thrOrderedMeanG and \\thrDisorderG
+    mid = (df.meanG >= G_ORD) & (df.meanG < G_DIS)
+    R.add("nChainsMeanGIntermediate", I(mid.sum()), f"chains with {G_ORD_TXT} <= mean G < {G_DIS_TXT} (intermediate)", src_o, STABLE, "r4")  # fmt: skip
+    R.add("pctPotenciNonzeroAnyIntermediate", P(100 * rnz[mid].mean()), f"share of chains with {G_ORD_TXT} <= mean G < {G_DIS_TXT} that carry a non-zero residual POTENCI/AIC offset on any atom", src_o, STABLE, "r4", "66")  # fmt: skip
 
     # --- temperature unit rules ---------------------------------------------------------
     if PATHS.raw.is_dir():
@@ -9229,16 +9403,20 @@ def sec_methods_a_revision(C):
         for b, sb in tz.sequence.items()
         if sa != sb and (sa in sb or sb in sa)
     ]
-    assert len(pairs) == 1, pairs
-    inner, outer = (
-        pairs[0]
-        if len(cz.sequence[pairs[0][0]]) < len(tz.sequence[pairs[0][1]])
-        else pairs[0][::-1]
-    )
+    # one pair up to the 2026-11-11 build (CheZOD117 19482 inside test chain 19481_1_1_1); from
+    # the 2026-11-17 build on no test chain meets the leakage criterion against CheZOD117 (from
+    # release 0.4.1 one stops the build), so the two test sets share none
+    assert len(pairs) <= 1, pairs
     src_c = f"{srcq} sequence, split (exact substring between the two test sets)"
     R.add("nTestSetsContained", I(len(pairs)), "CheZOD117 / TriZOD test chain pairs in which one sequence lies inside the other (no identical sequence)", src_c, STABLE, "r5")  # fmt: skip
-    R.add("idTestContainedInner", S(inner), "the CheZOD117 chain that lies verbatim inside a TriZOD test chain", src_c, STABLE, "r5")  # fmt: skip
-    R.add("idTestContainedOuter", S(outer), "the TriZOD test chain that contains it", src_c, STABLE, "r5")  # fmt: skip
+    if pairs:
+        inner, outer = (
+            pairs[0]
+            if len(cz.sequence[pairs[0][0]]) < len(tz.sequence[pairs[0][1]])
+            else pairs[0][::-1]
+        )
+        R.add("idTestContainedInner", S(inner), "the CheZOD117 chain that lies verbatim inside a TriZOD test chain", src_c, STABLE, "r5")  # fmt: skip
+        R.add("idTestContainedOuter", S(outer), "the TriZOD test chain that contains it", src_c, STABLE, "r5")  # fmt: skip
     gate = 20  # = \\substringGateMin (sec_params); planned gate of fix (a), leakage-fix branch 98db69e
     tests = pd.concat([tz, cz])
     rev = [
@@ -9338,9 +9516,11 @@ def sec_supp_figs_revision(C):
     pot = S[S["mode"] == "potenci-only"]
     R.add("pctOffsetRecoveredPotenciMax", P(100 * pot.share_within_0p1_ppm.max()), "highest share, over CA, C, N and the added offsets, of sampled chains whose offset the POTENCI/AIC stage alone (mode potenci-only) recovers", src6d, STABLE, "off")  # fmt: skip
     # S8d: seeded gallery of replicate groups
-    g8 = s8.sp.load_main(["id", "entry_id", "sequence", "is_bound"])
-    g8["entry_id"] = g8.entry_id.astype(str)
-    _, n_elig = s8.gallery(g8)
+    # the eligible count excludes the sequences of panels a-c, as the figure does
+    g8 = s8.load()
+    _, n_elig = s8.gallery(
+        g8, s8.shown_sequences(g8.set_index("id"), s8.case_clusters(g8))
+    )
     R.add("seedReplicateGallery", str(int(s8.GALLERY_SEED)), "random seed of the replicate-group gallery (Supplementary Fig. S8d)", "supp_s8_replicate_gallery.GALLERY_SEED", STABLE, "par")  # fmt: skip
     R.add("nReplicateGallery", I(s8.N_GALLERY), "replicate groups drawn for the gallery", "supp_s8_replicate_gallery.N_GALLERY", STABLE, "par")  # fmt: skip
     R.add("minReplicateGalleryEntries", I(s8.MIN_ENTRIES), "minimum entries contributing non-bound chains of one exact sequence for the gallery draw", "supp_s8_replicate_gallery.MIN_ENTRIES", STABLE, "par")  # fmt: skip
@@ -9363,7 +9543,7 @@ def sec_story_blueprint(C):
     (2) Exact-sequence alpha-synuclein (R7 topic sentence) and ubiquitin (Fig. 2d label); these
         count one exact sequence, not the MMseqs2 case clusters of \\nCase*.
     (3) The ubiquitin selection rule (R4, Methods): ubiquitin has the most non-bound entries
-        among sequences whose non-bound chains are mostly ordered (median chain-mean G < 0.2).
+        among sequences whose non-bound chains are mostly ordered (median chain-mean G < G_ORD).
     (4) Single-study one-factor pairs (Fig. 4b, Supplementary Table 14):
         fig3_replicates.one_factor_pairs (rule in its docstring; deposited pH, temperature and
         ionic strength only); the table is written to <out-dir>/Figures/paper/fig3_data/.
@@ -9388,7 +9568,7 @@ def sec_story_blueprint(C):
     ue = next(it for it in R.items if it.name == "nUbqEntries")
     assert plainify(ue.value).replace(",", "") == str(st["n_entries_ubq_exact"])
     chk = rs_.ubq_most_entries_ordered(df)
-    R.add("checkUbqMostEntriesOrdered", "yes" if chk["top_is_ubq"] else "NO", "check, not quoted: ubiquitin has the most non-bound entries among sequences whose non-bound chains have a median chain-mean G below 0.2 "
+    R.add("checkUbqMostEntriesOrdered", "yes" if chk["top_is_ubq"] else "NO", f"check, not quoted: ubiquitin has the most non-bound entries among sequences whose non-bound chains have a median chain-mean G below {rs_.ORDERED_MAX_MEDIAN_G:.2f} "
           f"(ubiquitin {chk['top_n_entries']} entries, median chain-mean G {chk['top_median_mean_g']:.3f}; next: {chk['runner_up_n_entries']} entries)",
           "Parquet gscores (unfiltered labels), is_bound, entry_id; release_stats.ubq_most_entries_ordered", STABLE, "r2")  # fmt: skip
     R.add("nEntriesOrderedRunnerUp", I(chk["runner_up_n_entries"]), "non-bound entries of the runner-up in that ubiquitin check (the next mostly ordered sequence)", "release_stats.ubq_most_entries_ordered", STABLE, "r2")  # fmt: skip
@@ -9410,7 +9590,7 @@ def sec_story_blueprint(C):
     R.add("medAbsDGOneFactorPairs", F(Pp.mean_absdg.median(), 3), "median over the one-factor pairs of the per-pair mean |dG| over co-scored residues (the measure of \\condAbsDGFigSame)", src4, STABLE, "r4")  # fmt: skip
     R.add("medAbsDGOneFactorPairsTemp", F(tp.mean_absdg.median(), 3), "same, temperature pairs", src4, STABLE, "r4")  # fmt: skip
     R.add("medAbsDGOneFactorPairsPh", F(ph.mean_absdg.median(), 3), "same, pH pairs", src4, STABLE, "r4")  # fmt: skip
-    R.add("maxCrossRunOneFactorPh", I(ph.cross_run_len.max()), "longest run of residues crossing from G > 0.65 to G < 0.35 among the pH pairs", src4, STABLE, "r4")  # fmt: skip
+    R.add("maxCrossRunOneFactorPh", I(ph.cross_run_len.max()), f"longest run of residues crossing from G >= {G_CONF_TXT} (confidently disordered) to G < {G_DIS_TXT} (not disordered) among the pH pairs", src4, STABLE, "r4")  # fmt: skip
     R.add("nOneFactorPairsRanked", I(int(Pp.rankable.sum())), "one-factor pairs that rank (a crossing run; rest of the chain agrees, median |dG| < 0.06; median k within 2)", src4, STABLE, "r4")  # fmt: skip
     R.add("nOneFactorPairsWithImputed", I(len(P0)), "one-factor pairs if imputed pH, temperature or ionic strength were accepted (diagnostic; not the rule)", src4 + "; deposited_only=False", STABLE, "r4")  # fmt: skip
     top = fr.top_one_factor_pair(Pp)
@@ -9428,7 +9608,7 @@ def sec_story_blueprint(C):
         R.add("kMedOneFactorTopA", _num_or_int(top.medk_a), "median shift count k of \\idOneFactorTopA over co-scored residues", src4, STABLE, "r4")  # fmt: skip
         R.add("kMedOneFactorTopB", _num_or_int(top.medk_b), "median shift count k of \\idOneFactorTopB over co-scored residues", src4, STABLE, "r4")  # fmt: skip
         R.add("nOneFactorTopCoscored", I(top.n_coscored), "co-scored residues of the top-ranked pair", src4, STABLE, "r4")  # fmt: skip
-        R.add("nOneFactorTopRun", I(top.cross_run_len), "length of its longest run of residues crossing from G > 0.65 in one chain to G < 0.35 in the other", src4, STABLE, "r4")  # fmt: skip
+        R.add("nOneFactorTopRun", I(top.cross_run_len), f"length of its longest run of residues crossing from G >= {G_CONF_TXT} in one chain to G < {G_DIS_TXT} in the other", src4, STABLE, "r4")  # fmt: skip
         R.add("resOneFactorTopRunStart", I(top.cross_start), "first residue (sequence position) of that run", src4, STABLE, "r4")  # fmt: skip
         R.add("resOneFactorTopRunEnd", I(top.cross_end), "last residue (sequence position) of that run", src4, STABLE, "r4")  # fmt: skip
         R.add("idOneFactorTopDisordered", S(top.disordered_in), "the chain of the top-ranked pair that is disordered in the run", src4, STABLE, "r4")  # fmt: skip
@@ -9575,7 +9755,13 @@ def sec_review_science(C):
     src3 = "supp_s4_conditions.load: <cond>_deposited (pipeline reading, paper_raw_scan.chain_deposited) against <cond>_deposited_raw_scan (float() only)"
     for col, nm in (("ph", "Ph"), ("temperature", "Temp"), ("ionic_strength", "Ionic")):
         n_txt = int((d4[f"{col}_deposited"] & ~d4[f"{col}_deposited_raw_scan"]).sum())
-        n_rev = int((~d4[f"{col}_deposited"] & d4[f"{col}_deposited_raw_scan"]).sum())
+        rev = ~d4[f"{col}_deposited"] & d4[f"{col}_deposited_raw_scan"]
+        if col == "temperature":
+            # a deposited 273 K is read as not deposited by rule (temperature_placeholder)
+            rev &= ~d4["temperature_placeholder"].astype("boolean").fillna(
+                False
+            ).astype(bool)
+        n_rev = int(rev.sum())
         assert n_rev == 0, (col, n_rev)  # the pipeline reads every value float() reads
         R.add(f"n{nm}DepositedAsText", I(n_txt), f"chains whose deposited {col.replace('_', ' ')} is written as text the pipeline reads ('298K', '293,15', '298-303'); counted as deposited", src3, STABLE, "r4")  # fmt: skip
 

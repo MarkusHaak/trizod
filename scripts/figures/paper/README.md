@@ -88,6 +88,8 @@ optional; unset, the build of record is read (`RB` = `<checkout>/data/interim/re
 | `TRIZOD_PKL_DIR` | the build's BmrbEntry pickle cache (`make_numbers.py` and `supp_s3_filter_losses.py`) | `<root>/tmp/bmrb_entries` |
 | `TRIZOD_SIDECHAIN_DOC` | side-chain coverage report (`make_numbers.py` only) | `$TRIZOD_RELEASE_DIR/sidechain-coverage.md` when it exists, else `docs/dataset/sidechain-coverage.md` |
 | `TRIZOD_DRAW_DIR` | the 2026-08-11 test-set draw (`_tmp/`, `TriZOD_test_set_clu.tsv`; `make_numbers.py` only). A rebuild re-resolves the pinned set without redrawing it, so the draw stays in the build that drew it | `$TRIZOD_BUILD_DIR/testset` when it holds `_tmp/`, else `<checkout>/data/interim/build/testset` |
+| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11` (release code, 2026-11-28; set in `env_2026-11-24.sh`) | `<root>/data/interim/chezod_verification` |
+| `TRIZOD_REREF_ABLATION` | the re-referencing ablation (unfiltered tier rescored with `--rereference-mode` none, potenci-only and lacs; `scripts/validation/rereferencing_ablation.py`): `results.json` and the per-mode tables that Suppl. Fig. S6d (`supp_s6_rereferencing.py`) and `scripts/manuscript/ablation_numbers.py` read; S6 drops panel d when the folder is missing | `<checkout>/data/interim/rereferencing-ablation-2026-11-28` |
 | `TRIZOD_CACHE_DIR` | where the caches below go (and `make_numbers.py --work-dir`) | `tmp/` of the code checkout |
 
 The four build variables (`TRIZOD_BUILD_DIR`, `TRIZOD_RELEASE_DIR`, `TRIZOD_BUNDLE`,
@@ -96,6 +98,21 @@ a partial override never mixes two builds. The release label and pipeline versio
 from the bundle's `MANIFEST.json` (`style_paper.RELEASE`, `style_paper.PIPELINE`);
 `style_paper.IS_FROZEN` is true only on the frozen 2026-10 build, whose split predates the
 rebuild fixes.
+
+### G-score cuts and split values
+
+The three G-score cuts are set in `paper_config.py` only: `G_ORD` (ordered below, 0.15),
+`G_DIS` (the binary cut, 0.35) and `G_CONF` (confidently disordered from, 0.70), with the
+convention "disordered at G >= cut". `style_paper` re-exports them for the generators;
+`make_numbers.py` and `threshold_numbers.py` import them, and `threshold_numbers.py` and
+`supp_s20_threshold.py` stop when the calibration framework was run with other values. A
+recalibration changes the one line there. The same module names the release's split values:
+`TEST_SPLITS` (`test_trizod`, `test_chezod117`) are never training. Releases from the
+2026-11-17 build on also carry `membrane_mimetic_sample` and `temperature_placeholder`
+(v0.4.1 drops the derived `high_pressure`); `style_paper.load_main` adds them as all-null to an older release, and
+`style_paper.membrane_sample` is the one "membrane-mimetic sample" rule (`membrane_mimetic`
+now names classes, a sub-CMC additive included, so `membrane_mimetic.notna()` no longer means
+a membrane sample).
 
 Example, the frozen 2026-10 build of the first draft:
 
@@ -150,13 +167,14 @@ commit); the output names already follow the new numbering.
 | Fig. 3 | a ubiquitin | `fig1a_ubiquitin.py` (`fig3a_ubiquitin.pdf`) |
 | | b same residue, different shift count | `fig2a_kpaired.py` (`fig3b_kpaired.pdf`) |
 | | c CheZOD reproduction | `fig2c_chezod.py` (`fig3c_chezod.pdf`) |
-| Fig. 4 | a conditions, d what strict filtering removes | `fig3b_conditions.py` (`fig4a.pdf`, `fig4d.pdf`) |
-| | b one single-study pair | `fig4b_pair.py` (`fig4b.pdf`) |
-| | c size against agreement per tier | `fig3a_reliability.py` (`fig4c.pdf`) |
+| Fig. 4 | a conditions | `fig3b_conditions.py` (`fig4a.pdf`) |
+| | b size against agreement per tier | `fig3a_reliability.py` (`fig4b.pdf`) |
+| | c one single-study pair (full width) | `fig4b_pair.py` (`fig4c.pdf`) |
 | Fig. 5 | a held-out chains vs training, b disorder per set | `fig3c_split.py` (`fig5a_split.pdf`, `fig5b_disorder.pdf`) |
 | | c baselines against the replicate ceiling | `supp_s10_baselines.py` (`fig5c_baselines.pdf`) |
 
-Retired on 12 Nov 2026: Suppl. Fig. S19 (now Fig. 4d) and Suppl. Table T13 (now Table 1).
+Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. Fig. 21, still
+`fig4d.pdf` from `fig3b_conditions.py`) and Suppl. Table T13 (now Table 1).
 
 | Script | Makes | Main inputs | Data written |
 |---|---|---|---|
@@ -164,12 +182,12 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (now Fig. 4d) and Suppl. Table T13 (now 
 | `fig1b_record.py` | Fig. 1b (`fig1b.pdf`), anatomy of one chain record: shift, side-chain, k and G tracks plus a key-value card; the chain is chosen by a fixed rule (`select_example`) | Parquet, shifts Parquet, raw-scan cache (optional check that the card's conditions were deposited) | `source_data/fig1b.csv`, `fig1b_rule.csv` |
 | `fig1c_scale.py` | Fig. 1c (`fig1c.pdf`), TriZOD vs CheZOD1325 in chains, residues and clusters | Parquet, CheZOD1325 + CheZOD117 sequences, MMseqs2 | `source_data/fig1c.csv` |
 | `fig2_composition.py` | Fig. 2a-d (`fig2_composition.pdf`): pH x temperature with tier windows, annotations per tier, shifts by atom type, repeated measurements (`--refresh` re-reads the raw condition rows; a new snapshot rescans by itself, the scan cache is keyed by `BMRB_SNAPSHOT.json`) | Parquet, shifts Parquet, tiers, raw scan | `source_data/fig2{a,b,c,d}*.csv`, `fig2_summary.json` |
-| `fig2c_chezod.py` | Fig. 3c (`fig3c_chezod.pdf`), MAE vs CheZOD1325 without and with LACS (`--potenci-only PATH`) | CheZOD1325, a LACS-off run (`--potenci-only`; the paper uses `interim/chezod_verification_2026-11-12/trizod_potenci_only.json`, run on the release code), unfiltered tier | `source_data/fig3c_chezod.csv` |
+| `fig2c_chezod.py` | Fig. 3c (`fig3c_chezod.pdf`), MAE vs CheZOD1325 without and with LACS (`--potenci-only PATH`) | CheZOD1325, the LACS-off run `$TRIZOD_CHEZOD_VER/trizod_potenci_only.json` (the release-code run of 2026-11-28; `--potenci-only PATH` reads another), unfiltered tier | `source_data/fig3c_chezod.csv` |
 | `fig2a_kpaired.py` | Fig. 3b (`fig3b_kpaired.pdf`), within-residue shift-count test (`--replot` redraws from the CSV) | Parquet | `source_data/fig3b_kpaired.csv` |
 | `fig1a_ubiquitin.py` | Fig. 3a (`fig3a_ubiquitin.pdf`), ubiquitin Z/G profiles of the native-condition chains | Parquet, tiers, raw BMRB (ubiquitin entries) | `source_data/fig3a_ubiquitin*.csv` |
-| `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Fig. 4d (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
-| `fig4b_pair.py` | Fig. 4b (`fig4b.pdf`), the top single-study one-factor pair (`fig3_replicates.one_factor_pairs`) | Parquet, raw scan (deposited conditions, through `fig3_replicates`) | `source_data/fig4b_profiles.csv`, `fig4b_pairs.csv` (Suppl. Table T14) |
-| `fig3a_reliability.py` | Fig. 4c (`fig4c.pdf`), size against replicate agreement per tier | Parquet, tiers, train FASTAs | `source_data/fig4c.csv`; `fig3_data/fig3a*` |
+| `fig3b_conditions.py` | Fig. 4a (`fig4a.pdf`), same vs different conditions; Suppl. Fig. 21 (`fig4d.pdf`), annotations of the chains strict filtering removes | Parquet, tiers, raw scan | `source_data/fig4a.csv`, `fig4d.csv`; `fig3_data/fig3b*` |
+| `fig4b_pair.py` | Fig. 4c (`fig4c.pdf`, full width), the top single-study one-factor pair (`fig3_replicates.one_factor_pairs`) | Parquet, raw scan (deposited conditions, through `fig3_replicates`) | `source_data/fig4b_profiles.csv`, `fig4b_pairs.csv` (Suppl. Table T14) |
+| `fig3a_reliability.py` | Fig. 4b (`fig4b.pdf`), size against replicate agreement per tier | Parquet, tiers, train FASTAs | `source_data/fig4b.csv`; `fig3_data/fig3a*` |
 | `fig3c_split.py` | Fig. 5a (`fig5a_split.pdf`, held-out chains vs training) and Fig. 5b (`fig5b_disorder.pdf`, disorder content per set) | bundle test/train FASTAs, tiers, MMseqs2 | `fig5_data/fig5a_points.csv`, `fig5b_disorder_classes.csv`, `fig5ab_numbers.json` |
 | `supp_s10_baselines.py` | Fig. 5c (`fig5c_baselines.pdf`, `draw_main`) and Suppl. Fig. S10 (`S10.pdf`), baselines and headroom | Parquet, tiers | `suppfigs_b_data/S10_*` |
 | `fig2b_panav.py` | Suppl. Fig. S18 (`S18.pdf`), offsets vs PANAV, LACS shares | Parquet, `external/panav_offsets.json`, raw BMRB | `source_data/S18_*.csv` |
@@ -184,7 +202,7 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (now Fig. 4d) and Suppl. Table T13 (now 
 | `supp_s12_failure_cases.py` | Suppl. Fig. S12, failure cases | Parquet + shifts Parquet, tiers | `suppfigs_b_data/S12_*` |
 | `supp_s15_shift_companion.py` | Suppl. Fig. S15, shift companion table | shifts Parquet, Parquet, tiers | `suppfigs_a_data/S15*` |
 | `supp_s16_mad_flag.py` | Suppl. Fig. S16, MAD far-outlier flag | shifts Parquet, Parquet, tiers | `suppfigs_a_data/S16*` |
-| `supp_s17_chezod_reproduction.py` | Suppl. Fig. S17, CheZOD reproduction | CheZOD1325, potenci-only run, unfiltered tier | `suppfigs_b_data/S17_*` |
+| `supp_s17_chezod_reproduction.py` | Suppl. Fig. S17, CheZOD reproduction | CheZOD1325, the LACS-off run `$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, unfiltered tier | `suppfigs_b_data/S17_*` |
 
 ### Modules that are not generators
 

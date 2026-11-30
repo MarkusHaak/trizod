@@ -74,8 +74,9 @@ def load():
     ]
     tids = sp.load_tier_ids()
     sets = {t: df[df.id.isin(tids[t])] for t in TIERS}
-    sets["TriZOD test set"] = df[df.split == "test_trizod"]
-    sets["CheZOD117"] = df[df.split == "test_chezod117"]
+    tz, cz = sp.TEST_SPLITS  # test_trizod, test_chezod117
+    sets["TriZOD test set"] = df[df.split == tz]
+    sets["CheZOD117"] = df[df.split == cz]
     return df, sets
 
 

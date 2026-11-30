@@ -16,7 +16,13 @@ BUILD_VARS = pc.BUILD_VARS
 
 
 def _clear_env(monkeypatch):
-    for v in (*BUILD_VARS, "TRIZOD_DATA_ROOT", "TRIZOD_PKL_DIR", "TRIZOD_DRAW_DIR"):
+    for v in (
+        *BUILD_VARS,
+        "TRIZOD_DATA_ROOT",
+        "TRIZOD_PKL_DIR",
+        "TRIZOD_DRAW_DIR",
+        "TRIZOD_CHEZOD_VER",
+    ):
         monkeypatch.delenv(v, raising=False)
 
 
@@ -27,6 +33,7 @@ def test_default_is_build_of_record(monkeypatch, tmp_path):
     assert b.bundle == b.build / "release_bundle" / pc.RECORD_BUNDLE
     assert b.log == pc.RECORD_DIR / pc.RECORD_LOG
     assert b.pkl == tmp_path / "tmp" / "bmrb_entries"
+    assert b.chezod_ver == tmp_path / "data" / "interim" / "chezod_verification"
     assert b.pq_main.name == "trizod_dataset.parquet"
 
 
@@ -35,12 +42,14 @@ def test_env_overrides(monkeypatch, tmp_path):
     for v in BUILD_VARS:
         monkeypatch.setenv(v, str(tmp_path / v))
     monkeypatch.setenv("TRIZOD_PKL_DIR", str(tmp_path / "pkl"))
+    monkeypatch.setenv("TRIZOD_CHEZOD_VER", str(tmp_path / "chezod_run"))
     b = pc.resolve(tmp_path)
     assert b.build == tmp_path / "TRIZOD_BUILD_DIR"
     assert b.release == tmp_path / "TRIZOD_RELEASE_DIR"
     assert b.bundle == tmp_path / "TRIZOD_BUNDLE"
     assert b.log == tmp_path / "TRIZOD_REBUILD_LOG"
     assert b.pkl == tmp_path / "pkl"
+    assert b.chezod_ver == tmp_path / "chezod_run"
 
 
 def test_partial_build_override_fails(monkeypatch, tmp_path):
@@ -112,3 +121,19 @@ def test_is_perturbed_rule():
     # states=False: the one-factor pairs match the state instead of excluding it
     assert sp.is_perturbed(df, states=False).tolist()[1] is False
     assert sp.HIGH_PRESSURE_BAR == 400.0
+
+
+def test_checkout_label_names_no_home_folder(tmp_path):
+    """Labels written into shared files are relative to the main checkout, also from a
+    worktree nested in it and for a build folder beside the data root."""
+    main = tmp_path / "trizod"
+    (main / ".git").mkdir(parents=True)
+    wt = main / ".claude" / "worktrees" / "w"
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: elsewhere")
+    log = main / "data" / "interim" / "rebuild" / "run.log"
+    assert pc.checkout_label(log, repo=wt) == "data/interim/rebuild/run.log"
+    assert pc.checkout_label(wt / "docs" / "a.md", repo=wt) == "docs/a.md"
+    assert pc.checkout_label(main / "docs" / "a.md", repo=main) == "docs/a.md"
+    outside = tmp_path / "other" / "x.csv"
+    assert pc.checkout_label(outside, repo=wt) == str(outside)
