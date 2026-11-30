@@ -1003,21 +1003,27 @@ def direction_pairs(refresh: bool = False):
     return cand, res
 
 
-def _flips(r: pd.DataFrame) -> pd.DataFrame:
-    f = (r.gr >= G_CONF) & (r.go < G_ORD)  # reference (free) disordered, other ordered
-    b = (r.gr < G_ORD) & (r.go >= G_CONF)
+def _flips(r: pd.DataFrame, g_ord: float = G_ORD) -> pd.DataFrame:
+    f = (r.gr >= G_CONF) & (r.go < g_ord)  # reference (free) disordered, other ordered
+    b = (r.gr < g_ord) & (r.go >= G_CONF)
     t = pd.DataFrame({"pid": r.pid, "f": f, "r": b})
     return t.groupby("pid").sum()
 
 
-def _seq_table(pr, res, pids, mask) -> pd.DataFrame:
+def _seq_table(pr, res, pids, mask, g_ord: float = G_ORD) -> pd.DataFrame:
     r = res[mask & res.pid.isin(pids)]
-    pc = _flips(r).reindex(pids, fill_value=0)
+    pc = _flips(r, g_ord).reindex(pids, fill_value=0)
     pc = pc.join(pr.set_index("pid")[["sg", "clu"]])
     s = pc.groupby("sg").agg(F=("f", "mean"), R=("r", "mean"), npair=("f", "size"),
                              clu=("clu", "first"))  # fmt: skip
     s["net"] = s.F - s.R
     return s
+
+
+def _switch_lengths(s: pd.DataFrame) -> dict:
+    """Net switching residues per pair of the sequences whose bound chain is the ordered one."""
+    f = s.net[s.net > 0]
+    return {"fwd_le1": int((f <= 1).sum()), "fwd_median": float(f.median())}
 
 
 def _summary(s: pd.DataFrame, seed: int = DIR_SEED) -> dict:
@@ -1079,6 +1085,10 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
         s = _seq_table(pr, res, np.asarray(pids), dk2)
         out[lab] = {"n_pairs": len(pids), **_summary(s)}
         seqtab[lab] = s.assign(kind=kind)
+    out["primary"] |= _switch_lengths(seqtab["primary"])
+    # the same with the binary cut (G < 0.35) as the lower cut of a switch
+    s = _seq_table(pr, res, np.asarray(ctl_bf), dk2, G_BIN)
+    out["primary_bin"] = {"n_pairs": len(ctl_bf), **_summary(s)}
     # seed sensitivity of the null: the same pairs re-oriented with seeds 0-49. A pair whose
     # flip differs from the DIR_SEED draw swaps its forward and reverse switches.
     base = P.ff_flip.to_numpy()
