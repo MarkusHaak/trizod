@@ -63,3 +63,18 @@ def test_chezod_helpers_import():
     assert classify(0.95, 1.5) == "offset_shift"
     assert classify(0.5, 0.5) == "low_variance"
     assert classify(0.5, 2.0) == "genuine"
+
+
+def test_paper_fig4d_bound_imports():
+    """The Fig. 4d generator (scripts/figures/paper/fig4d_bound.py) imports without data."""
+    import importlib
+    import sys
+    from pathlib import Path
+
+    pytest.importorskip("matplotlib")
+    paper = Path(__file__).resolve().parents[1] / "scripts" / "figures" / "paper"
+    if str(paper) not in sys.path:
+        sys.path.insert(0, str(paper))
+    fb = importlib.import_module("fig4d_bound")
+    assert callable(fb.compute) and callable(fb.draw)
+    assert callable(fb.case_analysis) and callable(fb.direction_analysis)

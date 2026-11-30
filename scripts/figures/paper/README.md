@@ -4,6 +4,11 @@ These scripts make the artwork and the numbers of the TriZOD paper:
 
 - `scripts/manuscript/make_numbers.py` writes `numbers.tex` (one `\newcommand` per
   quoted number) and `numbers_index.md`.
+- `scripts/manuscript/bound_numbers.py` writes `numbers_bound.tex`, the numbers of the
+  bound-vs-unbound results (Fig. 4d, Supplementary Note 8 and the bound-chain clauses of
+  Notes 2 and 7), in the style of `numbers_threshold.tex`. It imports the analysis of
+  `fig4d_bound.py`. Macros it cannot recompute yet carry the inventory value, marked
+  PROVISIONAL with their source script, and are listed in a `% MISSING:` block.
 - The generators in this folder write the figure PDFs and their data tables.
 
 Artwork is drawn at the draft's text width and placed at 1:1: 160 mm for full width
@@ -36,6 +41,7 @@ RUN="uv run --extra figures --with pyarrow python"
 
 # 1. numbers first
 $RUN scripts/manuscript/make_numbers.py --out-dir "$DRAFT"
+$RUN scripts/manuscript/bound_numbers.py --out-dir "$DRAFT"
 
 # 2. then the figures (any order): main Figs. 1-5, then the Supplementary Figures
 for g in fig1b_record fig1c_scale fig2_composition fig2c_chezod fig2a_kpaired \
@@ -44,7 +50,8 @@ for g in fig1b_record fig1c_scale fig2_composition fig2c_chezod fig2a_kpaired \
          supp_s2_gscore_theory supp_s3_filter_losses supp_s4_conditions \
          supp_s5_composition supp_s6_rereferencing supp_s7_replicates \
          supp_s8_replicate_gallery supp_s12_failure_cases supp_s15_shift_companion \
-         supp_s16_mad_flag supp_s17_chezod_reproduction fig2b_panav; do
+         supp_s16_mad_flag supp_s17_chezod_reproduction fig2b_panav \
+         fig4d_bound; do
     $RUN scripts/figures/paper/$g.py --out-dir "$OUT"
 done
 
@@ -191,6 +198,8 @@ Retired on 12 Nov 2026: Suppl. Fig. S19 (Fig. 4d until 18 Nov 2026, now Suppl. F
 | `fig3c_split.py` | Fig. 5a (`fig5a_split.pdf`, held-out chains vs training) and Fig. 5b (`fig5b_disorder.pdf`, disorder content per set) | bundle test/train FASTAs, tiers, MMseqs2 | `fig5_data/fig5a_points.csv`, `fig5b_disorder_classes.csv`, `fig5ab_numbers.json` |
 | `supp_s10_baselines.py` | Fig. 5c (`fig5c_baselines.pdf`, `draw_main`) and Suppl. Fig. S10 (`S10.pdf`), baselines and headroom | Parquet, tiers | `suppfigs_b_data/S10_*` |
 | `fig2b_panav.py` | Suppl. Fig. S18 (`S18.pdf`), offsets vs PANAV, LACS shares | Parquet, `external/panav_offsets.json`, raw BMRB | `source_data/S18_*.csv` |
+| `fig4d_bound.py` | Fig. 4d (`fig4d_bound.pdf`; `fig4d.pdf` is the flags figure of `fig3b_conditions.py`), bound chains: free (solid) and bound (dashed) G profiles of four coupled-folding cases and the fuzzy ProTα:H1 control, and the direction of confident switches against unbound replicates (`--refresh`) | Parquet + shifts Parquet, raw BMRB entity records (`TRIZOD_RAW_BMRB`, default `data/raw/bmrb_entries_2026-11-11`), MMseqs2 (`TRIZOD_MMSEQS`); re-scores the case chains in a pyarrow-free subprocess; caches keyed on their inputs and the scoring code | `fig4_data/fig4d_*.csv`, `fig4d_numbers.json` |
+| `scripts/manuscript/bound_numbers.py` | `numbers_bound.tex` (in `--out-dir`) | as `fig4d_bound.py`, plus the release's `known_issues.tsv` (`TRIZOD_KNOWN_ISSUES`, default: the one next to a byte-identical Parquet) | full dump `numbers_bound.json` in `$TRIZOD_CACHE_DIR/bound_numbers/` |
 | `fig3d_placeholder.py` | unused since 11 Nov 2026 | none | none |
 | `supp_s2_gscore_theory.py` | Suppl. Fig. S2, G-score theory | Parquet, `trizod.scoring` functions | `suppfigs_b_data/S2_summary.json` |
 | `supp_s3_filter_losses.py` | Suppl. Fig. S3, filter losses per tier (cosolvent synonyms pooled) | the build log, the build's pickles (`TRIZOD_PKL_DIR`) | `suppfigs_a_data/S3_filter_losses.csv`, `S3_cosolvent_groups.csv` |
