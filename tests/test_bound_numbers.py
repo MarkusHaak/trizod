@@ -88,6 +88,25 @@ def test_fig4d_helpers():
     assert {"RCAN", "ACTR"} <= {c.macro for c in fb.CASES}
 
 
+def test_direction_switch_lengths_and_lower_cut():
+    """The switch lengths and the 0.35 cut of Supplementary Note 8."""
+    pytest.importorskip("matplotlib")
+    fb = _import("scripts/figures/paper", "fig4d_bound")
+    pd = fb.pd
+    # pair 0: one residue at 0.10 and one at 0.30; pair 1: the reverse of a 0.30 switch
+    r = pd.DataFrame(
+        {
+            "pid": [0, 0, 0, 1],
+            "gr": [0.80, 0.90, 0.80, 0.30],
+            "go": [0.10, 0.30, 0.75, 0.70],
+        }
+    )
+    assert fb._flips(r).to_numpy().tolist() == [[1, 0], [0, 0]]  # ordered below 0.15
+    assert fb._flips(r, fb.G_BIN).to_numpy().tolist() == [[2, 0], [0, 1]]
+    s = pd.DataFrame({"net": [0.5, 1.0, 2.0, 5.0, -1.0, 0.0]})
+    assert fb._switch_lengths(s) == {"fwd_le1": 2, "fwd_median": 1.5}
+
+
 def test_bound_trend_bootstrap_and_drawing():
     """Supplementary Fig. S23: deterministic cluster bootstrap; every bin is drawn."""
     pytest.importorskip("matplotlib")

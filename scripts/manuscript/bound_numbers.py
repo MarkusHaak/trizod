@@ -607,6 +607,27 @@ def build(fb, R: dict, extra: dict) -> Macros:
         I(pr["seq_rev"]),
         f"sequences whose net confident switches make the free chain the ordered one | {src}",
     )
+    M.add(
+        "nDirSeqShort",
+        I(pr["fwd_le1"]),
+        f"of nDirSeqFwd, sequences whose net switch averages at most one residue per pair | {src}",
+    )
+    M.add(
+        "medDirSeqSwitch",
+        F(pr["fwd_median"], 0),
+        f"median over nDirSeqFwd of the net switching residues per pair | {src}",
+    )
+    bi = D["primary_bin"]
+    M.add(
+        "nDirSeqBinFwd",
+        I(bi["seq_fwd"]),
+        f"as nDirSeqFwd, a switch from G >= 0.70 to G < 0.35 (binary cut) | {src}",
+    )
+    M.add(
+        "nDirSeqBinFlip",
+        I(bi["seq_flip"]),
+        f"as nDirSeqFlip, a switch from G >= 0.70 to G < 0.35 (binary cut) | {src}",
+    )
     lo, hi = pr["share_wilson"]
     for nm, v, lab in (("", pr["share"], "share"), ("Lo", lo, "Wilson 95% CI low"),
                        ("Hi", hi, "Wilson 95% CI high")):  # fmt: skip
