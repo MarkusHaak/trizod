@@ -12,7 +12,9 @@ Personal access tokens with the scopes deposit:write and deposit:actions, then s
 
 The files are the output folder of ``trizod dataset finalize``, uploaded as they
 are; the record metadata comes from the repository's ``.zenodo.json``
-(``--metadata`` to use another file).
+(``--metadata`` to use another file). The record page opens on README.md (the
+draft's default preview). Every path is checked before anything on Zenodo
+changes.
 
 Usage:
     # new version of the latest published record: metadata, then all files
@@ -127,6 +129,48 @@ def _md5(path: Path) -> str:
 
 #: The record metadata: the repository's GitHub-Zenodo file.
 METADATA = Path(__file__).resolve().parents[2] / ".zenodo.json"
+#: The file the record page opens with (the upload form's "default preview").
+DEFAULT_PREVIEW = "README.md"
+#: The records API (InvenioRDM) serialisation; the legacy deposit API has no
+#: default preview.
+RDM_JSON = "application/vnd.inveniordm.v1+json"
+
+
+def _require_files(paths: list[Path]) -> None:
+    """Stop before anything on Zenodo changes if a path is not a file."""
+    missing = [str(p) for p in paths if not p.is_file()]
+    if missing:
+        sys.exit(
+            f"not a file: {missing}. Nothing was changed on Zenodo. Pass each path "
+            "as its own argument (zsh does not split an unquoted $VAR)."
+        )
+
+
+def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
+    """Open the record page on ``name``.
+
+    The records API stores the default preview with the draft; its PUT replaces
+    the whole draft, so it sends back what it read, the licence by its id only
+    (the API refuses the ``icon`` it returns)."""
+    rdm = {"Accept": RDM_JSON, "Content-Type": "application/json"}
+    url = f"{API}/records/{draft_id}/draft"
+    d = _call(lambda: s.get(url, headers=rdm), "read draft (records API)")
+    if d.get("is_published"):
+        sys.exit("that record is published; its preview changes in a new version")
+    md = dict(d["metadata"])
+    md["rights"] = [
+        {"id": r["id"]} if "id" in r else {k: v for k, v in r.items() if k != "icon"}
+        for r in md.get("rights", [])
+    ]
+    body = {k: d[k] for k in ("access", "pids", "custom_fields") if k in d}
+    body["metadata"] = md
+    body["files"] = {"enabled": True, "default_preview": name}
+    got = _call(
+        lambda: s.put(url, headers=rdm, data=json.dumps(body)), "set default preview"
+    )
+    if got.get("errors"):
+        sys.exit(f"set default preview: Zenodo reports {got['errors']}")
+    print(f"  default preview: {name}")
 
 
 def load_metadata(meta_path: Path, tag_url: str | None) -> dict:
@@ -212,7 +256,14 @@ def fill(
     upload_files: bool,
     meta: Path = METADATA,
 ):
-    """Set the draft's metadata from ``meta``; with upload_files, replace all its files."""
+    """Set the draft's metadata from ``meta``; with upload_files, replace all its
+    files. Ends by opening the record page on README.md when the draft has one."""
+    paths = []
+    if upload_files:
+        paths = sorted(p for p in files_dir.iterdir() if p.is_file())
+        if not paths:
+            sys.exit(f"{files_dir} holds no files; nothing was changed on Zenodo")
+        _require_files(paths)
     md = load_metadata(meta, tag_url)
     draft = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
     if draft.get("submitted"):
@@ -225,10 +276,15 @@ def fill(
     if upload_files:
         for f in draft.get("files", []):
             _call(lambda f=f: s.delete(f["links"]["self"]), f"delete {f['filename']}")
-        upload(s, draft, sorted(p for p in files_dir.iterdir() if p.is_file()), False)
+        upload(s, draft, paths, False)
     reserve_doi(s, draft_id)
-    show(s, draft["id"])
+    if DEFAULT_PREVIEW in _filenames(show(s, draft["id"])):
+        set_default_preview(s, draft_id)
     print("Draft saved, NOT published. Review it on the edit page, then publish there.")
+
+
+def _filenames(deposition: dict) -> set[str]:
+    return {f["filename"] for f in deposition.get("files", [])}
 
 
 def reserve_doi(s, draft_id: int) -> str:
@@ -252,6 +308,7 @@ def reserve_doi(s, draft_id: int) -> str:
 
 
 def replace_files(s, draft_id: int, paths: list[Path], dry: bool):
+    _require_files(paths)
     d = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
     if d.get("submitted"):
         sys.exit("that deposition is published; files can only change in a new version")
@@ -265,7 +322,9 @@ def replace_files(s, draft_id: int, paths: list[Path], dry: bool):
                 )
     upload(s, d, paths, dry)
     if not dry:
-        show(s, draft_id)
+        on_draft = _filenames(show(s, draft_id))
+        if DEFAULT_PREVIEW in names and DEFAULT_PREVIEW in on_draft:
+            set_default_preview(s, draft_id)
 
 
 def main(argv=None):
