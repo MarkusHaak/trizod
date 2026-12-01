@@ -112,12 +112,12 @@ COLUMNS_DOC = "columns.md"
 #: VALIDATION.md beside VALIDATION.json.
 VALIDATION_DECISIONS = "VALIDATION_decisions.md"
 #: Counts of the previous published version (``release_info.PREVIOUS_VERSION``,
-#: v0.4.0, Zenodo, 2026-11-19), for the CHANGELOG: rows, columns, scored
-#: records and training representatives per tier, test chains. From its
-#: Parquet and MANIFEST.
+#: v0.4.1, Zenodo, 2026-11-30), for the CHANGELOG: rows, columns, scored
+#: records and training representatives per tier, test chains, and the
+#: far-outlier flags of its shift table. From its Parquets and MANIFEST.
 PREVIOUS = {
     "rows": 17403,
-    "columns": 85,
+    "columns": 81,
     "tier_records": {
         "unfiltered": 17403,
         "tolerant": 15270,
@@ -125,13 +125,15 @@ PREVIOUS = {
         "strict": 3929,
     },
     "train_reps": {
-        "unfiltered": 5207,
-        "tolerant": 4868,
-        "moderate": 3816,
-        "strict": 1599,
+        "unfiltered": 5308,
+        "tolerant": 4968,
+        "moderate": 3890,
+        "strict": 1630,
     },
     "test_trizod": 400,
     "test_chezod117": 115,
+    "far_outliers": 5895,
+    "far_outlier_chains": 1716,
 }
 #: Release Parquet columns finalize reads.
 _READ = (
@@ -331,6 +333,16 @@ def snapshot_files_table(files, out: Path) -> dict:
 def _count_lines(path: Path) -> int:
     with path.open("rb") as fh:
         return sum(1 for line in fh if line.strip())
+
+
+def far_outlier_counts(shifts: Path) -> dict:
+    """The far-outlier counts of a shift table, from its ``counts`` metadata."""
+    import pyarrow.parquet as pq
+
+    meta = pq.read_schema(shifts).metadata or {}
+    counts = json.loads(meta.get(b"counts", b"{}"))
+    _check("far_outlier" in counts, f"{shifts} states no far-outlier counts")
+    return counts["far_outlier"]
 
 
 def file_entry(path: Path) -> dict:
@@ -905,6 +917,10 @@ def doc_values(
         "n_test_previous": _fmt(PREVIOUS["test_trizod"]),
         "n_shifts": _fmt(shifts["n_rows"]),
         "n_shift_chains": _fmt(shifts["n_chains"]),
+        "n_far_outliers": _fmt(shifts["far_outlier"]["flagged"]),
+        "n_far_outlier_chains": _fmt(shifts["far_outlier"]["chains"]),
+        "n_far_outliers_previous": _fmt(PREVIOUS["far_outliers"]),
+        "n_far_outlier_chains_previous": _fmt(PREVIOUS["far_outlier_chains"]),
         "tier_table": _tier_table(bundle_manifest, summary["train_reps"]),
         "changelog_tier_table": _changelog_tier_table(
             bundle_manifest, summary["train_reps"]
@@ -1269,6 +1285,7 @@ def assemble(
     _copy(parquet, out / "trizod_dataset.parquet")
     _copy(shifts, out / "trizod_shifts.parquet")
     shifts_entry = file_entry(out / "trizod_shifts.parquet")
+    far_outlier = far_outlier_counts(out / "trizod_shifts.parquet")
 
     # 2. the build record (PROVENANCE_ARCHIVE). The test chains are rows of the
     # Parquet; of the bundle's test files only the pin record and the 117
@@ -1362,7 +1379,7 @@ def assemble(
         bundle_manifest,
         class_table,
         calibration,
-        shifts_entry,
+        {**shifts_entry, "far_outlier": far_outlier},
         snapshot,
         scoring=scoring,
         extra=changes,

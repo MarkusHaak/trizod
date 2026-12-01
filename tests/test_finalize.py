@@ -291,14 +291,11 @@ def test_rendered_docs_carry_this_builds_identity(release):
     datasheet = (out / "datasheet.md").read_text()
     assert "`provenance/class_balance.tsv`" in datasheet
     changelog = (out / "CHANGELOG.md").read_text()
-    # the previous published version's counts beside this build's
-    assert "| strict | 3,929 | 5 | 1,599 | 1 |" in changelog
     assert "not assessed" in changelog.lower()  # no --pkl-dir, --ionic-drivers
     flat = " ".join(changelog.split())
-    assert f"is the 400 test chains of v{ri.PREVIOUS_VERSION}" in flat
-    assert (
-        "Columns (85 → 81)" in flat and "`high_pressure` (`pressure_bar ≥ 400`)" in flat
-    )
+    # the previous published version's counts beside this build's
+    assert "5,895 shifts in 1,716 chains, now 3 in 2" in flat
+    assert "1.4826 × MAD" in flat and "need no retraining" in flat
 
 
 def test_the_documents_are_short():
@@ -318,8 +315,6 @@ def test_no_predictor_specific_view_ships(release):
     by `trizod dataset export-jsonl` / `trizod dataset deploy`, not shipped."""
     files = _files(release["out"])
     assert not [f for f in files if f.startswith("udonpred") or "disorder_trizod" in f]
-    changelog = (release["out"] / "CHANGELOG.md").read_text()
-    assert "export-jsonl" in changelog
 
 
 def test_the_crosswalk_names_the_release_relatively(release):

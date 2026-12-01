@@ -3,15 +3,15 @@
 Sandro Kuppel found deposition errors -- shifts hundreds of ppm off, spectra
 referenced to the wrong nucleus -- skewing the train/validation/test losses of
 a shift predictor, and removed them with a median-absolute-deviation filter per
-residue type x atom: k = 8 for C, CA and N, k = 12 for CB, no filter for
-protons, thresholds chosen from the histograms. The release ships that rule as
-two columns of ``trizod_shifts.parquet`` instead of applying it:
+residue type x atom: k = 8 scaled MADs (1.4826 x MAD) for C, CA and N, k = 12
+for CB, no filter for protons, thresholds chosen from the histograms. The release
+ships that rule as two columns of ``trizod_shifts.parquet`` instead of applying it:
 
 ``mad_z``
-    ``(val_ppm - median) / MAD`` of the shift's ``(comp_id, atom_id)`` group in
-    the frozen reference, rounded to 0.01 and stored as float32. The MAD is
-    **raw**, not scaled by 1.4826, so divide by 1.4826 for a z-score in units of
-    a normal sigma.
+    ``(val_ppm - median) / (1.4826 x MAD)`` of the shift's ``(comp_id, atom_id)``
+    group in the frozen reference, rounded to 0.01 and stored as float32. Scaled
+    by 1.4826, the MAD estimates the sigma of a normal distribution, so this is a
+    z-score. Dataset v0.4.1 and earlier divided by the raw MAD.
 ``is_far_outlier``
     ``|mad_z| > MAD_K[atom_id]``, evaluated on the rounded value, so the
     published column reproduces the flag exactly.
@@ -46,13 +46,13 @@ import pandas as pd
 from trizod.constants import AA3TO1
 from trizod.io.atomic import atomic_write
 
-#: Thresholds in raw-MAD units, per backbone heavy atom (Sandro Kuppel's).
+#: Thresholds in units of the scaled MAD, per backbone heavy atom (Sandro Kuppel's).
 MAD_K: dict[str, float] = {"C": 8.0, "CA": 8.0, "N": 8.0, "CB": 12.0}
 
-#: MAD -> sigma for a normal distribution; documented, never applied.
+#: MAD -> sigma for a normal distribution; ``mad_z`` is in units of this x MAD.
 MAD_TO_SIGMA = 1.4826
 
-#: ``mad_z`` is rounded to this many decimals. 0.01 MAD is ~0.016 ppm for CA,
+#: ``mad_z`` is rounded to this many decimals. 0.01 scaled MAD is ~0.02 ppm for CA,
 #: finer than shifts are deposited, and it shrinks the column from 31 to 7 MB.
 MAD_Z_DECIMALS = 2
 
@@ -124,7 +124,7 @@ def _assessable(df: pd.DataFrame) -> np.ndarray:
 
 
 def compute_mad_reference(df: pd.DataFrame) -> pd.DataFrame:
-    """Median and raw MAD of ``val_ppm`` per ``(comp_id, atom_id)``.
+    """Median and raw (unscaled) MAD of ``val_ppm`` per ``(comp_id, atom_id)``.
 
     Args:
         df: shift rows with ``seq_id``, ``comp_id``, ``atom_id`` and ``val_ppm``
@@ -167,7 +167,7 @@ def annotate_mad(df: pd.DataFrame, reference: MadReference) -> pd.DataFrame:
     assessed = _assessable(df) & (mad > 0)  # NaN (no reference) compares False
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        z = (df["val_ppm"].to_numpy(dtype=float) - median) / mad
+        z = (df["val_ppm"].to_numpy(dtype=float) - median) / (MAD_TO_SIGMA * mad)
     z = np.round(np.where(assessed, z, np.nan), MAD_Z_DECIMALS).astype(np.float32)
     limit = df["atom_id"].map(MAD_K).to_numpy(dtype=float)
     flag = pd.array(np.abs(z) > limit, dtype="boolean")

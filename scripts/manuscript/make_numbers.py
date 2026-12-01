@@ -4506,45 +4506,27 @@ def sec_shifts(C):
         )
     rule = meta.get("far_outlier_rule", "")
     m = re.search(
-        r"C: (\d+) \(about ([\d.]+) normal sigma\).*?CB: (\d+) \(about ([\d.]+) normal sigma\)",
+        r"1\.4826 x MAD.*?\bC: (\d+), CA: \1, N: \1, CB: (\d+)",
         rule,
     )
     if m:
         R.add(
             "madKBackbone",
             m.group(1),
-            "MAD far-outlier threshold |mad_z| for C, CA and N (raw MAD units)",
+            "MAD far-outlier threshold |mad_z| for C, CA and N (units of 1.4826 x MAD)",
             src + " metadata far_outlier_rule",
             STABLE,
             "par",
             "8",
         )
         R.add(
-            "madKBackboneSigma",
-            m.group(2),
-            "the same threshold in normal-sigma equivalents",
-            src + " metadata",
-            STABLE,
-            "par",
-            "5.4",
-        )
-        R.add(
             "madKCb",
-            m.group(3),
-            "MAD far-outlier threshold |mad_z| for CB (raw MAD units)",
+            m.group(2),
+            "MAD far-outlier threshold |mad_z| for CB (units of 1.4826 x MAD)",
             src + " metadata",
             STABLE,
             "par",
             "12",
-        )
-        R.add(
-            "madKCbSigma",
-            m.group(4),
-            "the CB threshold in normal-sigma equivalents",
-            src + " metadata",
-            STABLE,
-            "par",
-            "8.1",
         )
     del sh
 
@@ -8648,13 +8630,15 @@ def sec_review_supp_text(C):
     key = sh.comp_id.astype(str) + " " + sh.atom_id.astype(str)
     med = key.map({k: v["median_ppm"] for k, v in ref.items()})
     mad = key.map({k: v["mad_ppm"] for k, v in ref.items()})
+    from trizod.shifts.outliers import MAD_TO_SIGMA
+
     kthr = np.where(sh.atom_id == "CB", 12.0, 8.0)
-    zc = ((sh.val_corrected_ppm - med) / mad).round(2)
+    zc = ((sh.val_corrected_ppm - med) / (MAD_TO_SIGMA * mad)).round(2)
     far_c = sh.mad_z.notna() & sh.val_corrected_ppm.notna() & (zc.abs() > kthr)
     only_c = far_c & ~sh.is_far_outlier.fillna(False).astype(bool)
     ch = set(sh.id[only_c])
     split = df.set_index("id").split
-    src_o = "trizod_shifts.parquet: assessed C, CA, CB, N rows whose val_corrected_ppm exceeds the far-outlier threshold of the frozen mad_reference (8 MADs; 12 for CB) while val_ppm is not flagged"
+    src_o = "trizod_shifts.parquet: assessed C, CA, CB, N rows whose val_corrected_ppm exceeds the far-outlier threshold of the frozen mad_reference (8 scaled MADs, 1.4826 x MAD; 12 for CB) while val_ppm is not flagged"
     R.add("nShiftsFarOnlyCorrected", I(only_c.sum()), "shifts that are far outliers only after re-referencing (deposited value not flagged)", src_o, STABLE, "m11", "435")  # fmt: skip
     R.add("nChainsFarOnlyCorrected", I(len(ch)), "chains carrying such shifts", src_o, STABLE, "m11")  # fmt: skip
     R.add("nRepsFarOnlyCorrected", I(sum(1 for c in ch if split.get(c) == "train")), "of them training representatives (any tier)", src_o, PENDING, "m11")  # fmt: skip

@@ -407,7 +407,7 @@ def test_shift_parquet_schema_documents_every_unit(tmp_path):
     formula = table_meta.get(b"correction_formula", b"").decode()
     assert "val_corrected_ppm" in formula and "offset_applied_ppm" in formula
     assert b"offset_source_values" in table_meta
-    assert (schema.field("mad_z").metadata or {}).get(b"unit") == b"raw MAD"
+    assert (schema.field("mad_z").metadata or {}).get(b"unit") == b"scaled MAD"
     assert str(schema.field("mad_z").type) == "float"  # float32, rounded to 0.01
 
 
@@ -424,9 +424,10 @@ def test_shift_parquet_documents_the_far_outlier_rule_and_its_reference(tmp_path
     )
     meta = pq.read_schema(path).metadata
     rule = meta[b"far_outlier_rule"].decode()
-    for stated in ("C: 8 ", "CA: 8 ", "N: 8 ", "CB: 12 ", "about 5.4 normal sigma"):
+    for stated in ("C: 8", "CA: 8", "N: 8", "CB: 12", "1.4826 x MAD"):
         assert stated in rule
-    assert "N-terminal" in rule and "1.4826" in rule and "0.01" in rule
+    assert "N-terminal" in rule and "0.01" in rule
+    assert "NOT scaled" not in rule and "sigma)" not in rule
 
     embedded = json.loads(meta[b"mad_reference"])
     ref = MAD_REFERENCE.table

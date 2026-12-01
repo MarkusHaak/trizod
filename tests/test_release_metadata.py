@@ -61,7 +61,7 @@ def _json(meta, key):
 
 def test_version_and_licences_are_stated(release):
     meta = release["meta"]
-    assert meta["dataset_version"] == ri.DATASET_VERSION == "0.4.1"
+    assert meta["dataset_version"] == ri.DATASET_VERSION == "0.4.2"
     assert meta["data_license"] == "CC-BY-4.0"
     assert meta["code_license"] == "MIT"
     assert "CC BY 4.0" in meta["license"] and "MIT" in meta["license"]
