@@ -21,10 +21,10 @@ import subprocess
 from pathlib import Path
 
 #: Dataset release version (semantic versioning of the Zenodo deposit).
-DATASET_VERSION = "0.4.1"
+DATASET_VERSION = "0.4.2"
 #: The previous Zenodo version, the CHANGELOG's baseline.
-PREVIOUS_VERSION = "0.4.0"
-PREVIOUS_VERSION_DATE = "2026-11-19"
+PREVIOUS_VERSION = "0.4.1"
+PREVIOUS_VERSION_DATE = "2026-11-30"
 #: Concept DOI of the Zenodo record (all versions).
 CONCEPT_DOI = "10.5281/zenodo.21309963"
 REPOSITORY = "https://github.com/MarkusHaak/trizod"

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S16 -- the MAD far-outlier flag of the shift companion table.
 
-``is_far_outlier = |mad_z| > k`` with ``mad_z = (val_ppm - median) / MAD`` per
-(residue type, atom), rounded to 0.01; MAD is the raw median absolute deviation (NOT
-scaled by 1.4826), and the median/MAD reference table is frozen in the code repository
+``is_far_outlier = |mad_z| > k`` with ``mad_z = (val_ppm - median) / (1.4826 x MAD)`` per
+(residue type, atom), rounded to 0.01 (scaled MAD; releases up to v0.4.1 used the raw
+MAD), and the median/MAD reference table is frozen in the code repository
 (``trizod/shifts/mad_reference.csv``, embedded in the Parquet metadata). k = 8 for C, CA
-and N, 12 for CB. Only the raw ``val_ppm`` of C, CA, CB and N is assessed; the N of
+and N, 12 for CB. Only the deposited ``val_ppm`` of C, CA, CB and N is assessed; the N of
 residue 1 (the free N-terminal amine) is not. Nothing is filtered.
 
 Panels
-  a  |mad_z| per assessed atom (log-log histogram; axis "distance from median, MAD
-     units") with the cut-off ("cut-off 8 MAD", 12 for CB) and the flagged share.
+  a  |mad_z| per assessed atom (log-log histogram; axis "distance from median,
+     scaled MAD") with the cut-off ("cut-off 8", 12 for CB) and the flagged share.
   b  Flags per residue type (atoms pooled; per-atom counts in S16b_flags_by_residue.csv),
      with the flag rate (flags per 1,000 assessed shifts of that residue type).
   c  Flags per 1,000 assessed shifts per cumulative tier (the share of chains with at
@@ -176,13 +176,13 @@ def main():
         ax.text(
             0.98,
             0.97,
-            f"cut-off {K[a]:g} MAD\n{100 * ab['flagged'] / ab['assessed']:.2f}% flagged",
+            f"cut-off {K[a]:g}\n{100 * ab['flagged'] / ab['assessed']:.2f}% flagged",
             transform=ax.transAxes,
             ha="right",
             va="top",
             fontsize=sp.FS_SMALL,
         )
-        ax.set_xlabel("Distance from median\n(MAD units)", linespacing=1.1)
+        ax.set_xlabel("Distance from median\n(scaled MAD)", linespacing=1.1)
         if i == 0:
             ax.set_ylabel("Shifts")
         else:
@@ -197,7 +197,7 @@ def main():
         n = int(sum(byres.loc[r, a] for a in ATOMS))
         ax.barh(y, n, height=0.72, color=C_FLAG, lw=0)
         ax.text(
-            n + 15,
+            n + 0.012 * byres.total.max(),
             y,
             f"{fmt(n)} ({byres.loc[r, 'per_1000']:.1f})",
             va="center",
@@ -210,7 +210,7 @@ def main():
     ax.tick_params(axis="y", length=0)
     ax.set_ylim(-0.6, len(res) - 0.4)
     ax.set_xlim(0, byres.total.max() * 1.45)
-    ax.set_xticks([0, 500, 1000, 1500])
+    ax.set_xticks([0, 200, 400, 600])
     ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{int(x):,}"))
     ax.set_xlabel("Flagged shifts")
     sp.fig_label(fig, "b", 0, 46)
@@ -223,7 +223,7 @@ def main():
     ax.barh(y, v, height=0.62, color=[sp.TIER_COLORS[tr] for tr in TIERS], lw=0)
     for yi, tr in zip(y, TIERS):
         ax.text(
-            tier[tr]["per_1000"] + 0.03,
+            tier[tr]["per_1000"] + 0.025 * max(v),
             yi,
             f"{tier[tr]['per_1000']:.2f}",
             ha="left",
@@ -235,8 +235,8 @@ def main():
     ax.tick_params(axis="y", length=0)
     ax.set_ylim(len(TIERS) - 0.5, -0.5)
     ax.set_xlim(0, max(v) * 1.35)
-    ax.set_xticks([0, 0.5, 1.0])
-    ax.set_xticklabels(["0", "0.5", "1"])
+    ax.set_xticks([0, 0.5])
+    ax.set_xticklabels(["0", "0.5"])
     ax.set_xlabel("Flags per 1,000 shifts")
     sp.fig_label(fig, "c", 74, 46)
 

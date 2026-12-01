@@ -141,7 +141,7 @@ def write_bundle(root: Path) -> Path:
         + "".join(f"{c}\t{c}\tFalse\tstrict\t30\n" for c in TEST)
     )
     manifest = {
-        "version": "0.4.1",
+        "version": "0.4.2",
         "pipeline_version": "trizod-cccccc",
         "leakage": {"rule": "either", "gate": "passed", "min_bits": 27.0},
         "tiers": {
@@ -305,6 +305,8 @@ def write_shifts(path: Path) -> Path:
             "val_ppm": [55.0, 120.0] * len(CHAINS),
         }
     )
+    counts = {"far_outlier": {"assessed": 12, "flagged": 3, "chains": 2}}
+    table = table.replace_schema_metadata({b"counts": json.dumps(counts).encode()})
     pq.write_table(table, path)
     return path
 

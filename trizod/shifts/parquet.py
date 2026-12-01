@@ -147,11 +147,11 @@ _FIELDS = [
         "mad_z",
         lambda pa: pa.float32(),
         {
-            "unit": "raw MAD",
-            "description": "(val_ppm - median) / MAD of this comp_id+atom_id in "
-            "the frozen reference (table metadata mad_reference), rounded to "
-            f"{_MAD_Z_STEP}. MAD is NOT scaled: divide by {MAD_TO_SIGMA} for a "
-            "normal-sigma z. NULL where not assessed; see far_outlier_rule.",
+            "unit": "scaled MAD",
+            "description": f"(val_ppm - median) / ({MAD_TO_SIGMA} x MAD) of this "
+            "comp_id+atom_id in the frozen reference (table metadata "
+            f"mad_reference), rounded to {_MAD_Z_STEP}. Raw MAD units up to "
+            "v0.4.1. NULL where not assessed; see far_outlier_rule.",
         },
     ),
     (
@@ -207,19 +207,17 @@ _OFFSET_SOURCE_VALUES = (
 )
 
 _FAR_OUTLIER_RULE = (
-    "is_far_outlier = |mad_z| > k, mad_z = (val_ppm - median) / MAD rounded to "
-    f"{_MAD_Z_STEP} (the flag is evaluated on the rounded, published value), per "
-    "(comp_id, atom_id), with k by atom_id: "
-    + ", ".join(
-        f"{atom}: {k:g} (about {k / MAD_TO_SIGMA:.1f} normal sigma)"
-        for atom, k in MAD_K.items()
-    )
-    + " (Sandro Kuppel's thresholds, read off the corpus histograms). Only the raw "
-    f"val_ppm of {', '.join(MAD_K)} is assessed; every other atom (protons, side "
+    f"is_far_outlier = |mad_z| > k, mad_z = (val_ppm - median) / ({MAD_TO_SIGMA} x "
+    f"MAD) rounded to {_MAD_Z_STEP} (the flag is evaluated on the rounded, published "
+    "value), per (comp_id, atom_id), with k by atom_id: "
+    + ", ".join(f"{atom}: {k:g}" for atom, k in MAD_K.items())
+    + " (Sandro Kuppel's thresholds, read off the corpus histograms). Only the "
+    f"deposited val_ppm of {', '.join(MAD_K)} is assessed; every other atom (protons, side "
     "chains) is NOT assessed (NULL), and neither is the N of residue 1, the "
-    "N-terminal free amine near 35-40 ppm, which is real physics. MAD is the raw "
-    f"median absolute deviation, NOT scaled by {MAD_TO_SIGMA}. Median and MAD "
-    "come from a reference table frozen in the code repository "
+    "N-terminal free amine near 35-40 ppm, which is real physics. MAD is the "
+    f"median absolute deviation; {MAD_TO_SIGMA} x MAD estimates the sigma of a normal "
+    "distribution. Up to v0.4.1, mad_z was in units of the raw MAD, with the same k. "
+    "Median and MAD come from a reference table frozen in the code repository "
     "(trizod/shifts/mad_reference.csv), embedded here as mad_reference, so the "
     "flag does not drift with BMRB. Nothing is filtered: drop the flagged rows "
     "yourself if your use needs it."

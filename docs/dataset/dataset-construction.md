@@ -1,7 +1,7 @@
 # TriZOD dataset — construction note
 
 A single end-to-end reference for how the TriZOD disorder dataset is built:
-dataset release **v0.4.1** with the TriZOD test set, data licensed
+dataset release **v0.4.2** with the TriZOD test set, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
 figure
 `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`
@@ -388,8 +388,8 @@ canonical residue, backbone and side chain) are then built from that bundle by
 `scripts/build_parquet_dataset.py`, with `--calibration <threshold-framework
 output>` so the table metadata carries the calibration of the cuts. The main
 table is sorted by `(entry_id, id)` in 500-row groups; every C, CA, CB and N row
-of the shift table is flagged against the frozen median/MAD reference
-`trizod/shifts/mad_reference.csv`. The table metadata records the dataset
+of the shift table is flagged, in units of the scaled MAD (1.4826 × MAD), against
+the frozen median/MAD reference `trizod/shifts/mad_reference.csv`. The table metadata records the dataset
 version, the licences, the code commit, the BMRB snapshot (name, n_entries,
 entry_list_sha256), the test-set name and counts, the cuts with their rule and
 the k ≥ 10 note, and the calibration summary; `docs/dataset/columns.md` is the

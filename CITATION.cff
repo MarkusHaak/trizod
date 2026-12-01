@@ -69,7 +69,7 @@ identifiers:
     description: "TriZOD dataset v0.4.1"
 license: CC-BY-4.0
 date-released: "2026-11-23"
-version: "0.4.1"
+version: "0.4.2"
 keywords:
   - NMR
   - BMRB
