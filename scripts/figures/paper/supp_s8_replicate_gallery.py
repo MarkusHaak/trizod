@@ -265,10 +265,16 @@ def gallery(df: pd.DataFrame, shown: set[str] = frozenset()) -> tuple[list, int]
 # --------------------------------------------------------------------------------
 FIG_W, FIG_H = sp.W_DOUBLE, 162.0  # with its legend, the figure fits one A4 page
 LEFT = 14.0  # left edge of the first column of axes (room for the y labels)
-CASE_W, CASE_GAP, CASE_TOP, CASE_H = 45.0, 5.5, 12.5, 18.0
+CASE_W, CASE_GAP, CASE_TOP, CASE_H = 39.0, 5.5, 12.5, 18.0
+# right of panel a's G axes: the condition labels of the perturbed chains, outside the data
+# (dataviz review 2026-12: inside, their white boxes hid lines and two labels overlapped)
+# 23.5 mm ("membrane mimetic" is 18 mm at 6 pt)
+A_GUTTER = sp.W_DOUBLE - LEFT - 3 * CASE_W - CASE_GAP
 GAL_COLS, GAL_GAP, GAL_TOP, GAL_H, GAL_ROW = 4, 5.0, 69.0, 10.5, 31.0
 GAL_W = (FIG_W - LEFT - 1.0 - (GAL_COLS - 1) * GAL_GAP) / GAL_COLS
-GREY = "#D2D2D2"  # chains measured in another sample type (as Fig. 3c)
+# chains measured in another sample type (as Fig. 3c): 2.2:1 on white (was #D2D2D2, 1.5:1),
+# still lighter than the palest median-k class (#c89c26, 2.6:1), which is drawn on top
+GREY = "#ADADAD"
 
 
 def _ax(fig, left, top, w, h):
@@ -399,18 +405,29 @@ def plot(
     _style(az, ag, n, show_xlabel=True, ylab=True)
     az.set_title("Ubiquitin (Fig. 3a), all unbound chains", fontsize=sp.FS_BODY, pad=2,
                  loc="left")  # fmt: skip
-    # condition labels on the grey groups, at residue 38 (inside the folded core, where
-    # the native chains lie low), on a light box so the lines stay readable around them
-    for label, g_med, _ in condition_groups(U):
-        ag.text(38, g_med, label, fontsize=FS_SMALL, color=sp.INK_SOFT, ha="center",
-                va="center", zorder=4,
-                bbox={"boxstyle": "square,pad=0.15", "fc": "white", "ec": "none",
-                      "alpha": 0.85})  # fmt: skip
+    # condition labels of the grey groups right of the axes, each at its group's median G
+    # over the folded core (residues 2-71), moved apart where two would overlap, with a
+    # leader from the axis edge at the group's level
+    groups = sorted(condition_groups(U), key=lambda r: r[1])
+    sep = 2.4 / CASE_H * (G_LIM[1] - G_LIM[0])  # one 6-pt line, in G units
+    ys = []
+    for _, g_med, _ in groups:
+        ys.append(max(g_med, ys[-1] + sep) if ys else g_med)
+    over = ys[-1] - (G_LIM[1] - sep / 2) if ys else 0.0
+    if over > 0:  # the stack ran past the top: shift it down
+        ys = [y - over for y in ys]
+    x_edge = n + 0.7  # the axis' right edge (data units)
+    to_x = lambda mm: x_edge + mm / CASE_W * (x_edge - 0.3)  # noqa: E731
+    for (label, g_med, _), y in zip(groups, ys):
+        ag.plot([x_edge, to_x(0.8), to_x(1.8)], [g_med, g_med, y], color=sp.INK_SOFT,
+                lw=0.4, clip_on=False, zorder=4)  # fmt: skip
+        ag.text(to_x(2.3), y, label, fontsize=FS_SMALL, color=sp.INK, ha="left",
+                va="center", clip_on=False)  # fmt: skip
     sp.fig_label(fig, "a", 0.0, 7.5)
     # ---- b, c: case clusters --------------------------------------------------
     for j, (letter, (name, seed)) in enumerate(CASES.items(), start=1):
         n = len(df_idx.loc[seed, "sequence"])
-        left = LEFT + j * (CASE_W + CASE_GAP)
+        left = LEFT + CASE_W + A_GUTTER + (j - 1) * (CASE_W + CASE_GAP)
         az = _ax(fig, left, CASE_TOP, CASE_W, CASE_H)
         ag = _ax(fig, left, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
         _draw_group(az, ag, np.arange(1, n + 1), _case_rows(cases[seed]), lw=0.55)

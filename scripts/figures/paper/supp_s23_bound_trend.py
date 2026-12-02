@@ -8,7 +8,7 @@ least ten such residues. Delta G = G_free - G_bound per residue, so positive = m
 when bound. Every quantity is averaged over residues, then over the pairs of a sequence, then
 over sequences; 95 % intervals resample MMseqs2 50 % clusters (2,000 times, seed 20261130).
 
-a, share of residues by size and direction of the change; green, unbound replicates (two unbound
+a, share of residues by size and direction of the change; black ticks, unbound replicates (two unbound
    chains of one sequence, same rules): which chain stands for "free" is arbitrary, so both
    directions show the same value, the mean of the two.
 b, mean Delta G per sequence, sorted.
@@ -37,7 +37,15 @@ LARGE = 0.5  # a large change (text)
 CLEAR = 0.1  # a sequence whose mean moves clearly (panel b)
 MIN_RES = 10
 SEED, NBOOT = 20261130, 2000
-MORE, LESS, REP = "#4D4D4D", "#B8B8B8", "#009E73"
+# replicate ticks in ink with a white edge, so they read on both greys (dataviz review
+# 2026-12: they were bluish green, the training colour); "less" 2.2:1 on white (was 2.0:1)
+MORE, LESS, REP = "#4D4D4D", "#ADADAD", sp.INK
+
+
+def _rep_fx():
+    from matplotlib import patheffects as pe
+
+    return [pe.withStroke(linewidth=2.6, foreground="white")]
 
 
 def _boot_mean(v: np.ndarray, clu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -118,7 +126,8 @@ def draw(R: dict):
                                      transform=fig.transFigure, lw=0))  # fmt: skip
         else:
             fig.add_artist(Line2D([(x + 1.7) / W] * 2, [y - 1.6 / H, y + 1.6 / H], color=col,
-                                  lw=1.2, transform=fig.transFigure))  # fmt: skip
+                                  lw=1.2, transform=fig.transFigure,
+                                  path_effects=_rep_fx()))  # fmt: skip
         fig.text((x + 4.6) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
         x += step
 
@@ -132,7 +141,8 @@ def draw(R: dict):
             v, a, b = (100 * z for z in E[f"{side}{k}"])
             ax.barh(mid, sgn * v, height=hgt, color=col, lw=0, zorder=2)
             ax.plot([sgn * a, sgn * b], [mid, mid], color=sp.INK, lw=0.7, zorder=4)
-            ax.plot([sgn * rep] * 2, [mid - hgt / 2, mid + hgt / 2], color=REP, lw=1.2, zorder=3)  # fmt: skip
+            ax.plot([sgn * rep] * 2, [mid - hgt / 2, mid + hgt / 2], color=REP, lw=1.2, zorder=3,
+                    path_effects=_rep_fx())  # fmt: skip
             ax.text(sgn * (max(b, rep) + 0.2), mid, f"{v:.1f}%", va="center",
                     ha="left" if sgn > 0 else "right", fontsize=sp.FS_TICK)  # fmt: skip
     ax.axvline(0, color=sp.INK, lw=0.6, zorder=5)
@@ -156,7 +166,7 @@ def draw(R: dict):
     )
     ax.axhline(0, color=sp.INK, lw=0.6)
     for c in (CLEAR, -CLEAR):
-        ax.axhline(c, color=sp.CAT["light"], lw=0.6, ls=(0, (1.2, 1.2)), zorder=0)
+        ax.axhline(c, color=sp.CAT["cut"], lw=0.6, ls=(0, (1.2, 1.2)), zorder=0)
     ax.text(50, 0.13, f"{R['n_more']} sequences drop by at least {CLEAR:g}", va="bottom", fontsize=sp.FS_TICK)  # fmt: skip
     ax.text(len(m) - 22, -0.14, f"{R['n_less']} rise by at least {CLEAR:g}", va="top", ha="right", fontsize=sp.FS_TICK)  # fmt: skip
     ax.set_xlim(0, len(m) + 1)

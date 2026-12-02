@@ -385,7 +385,7 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
     top, h = TRACKS["g"]
     ax = _axes(fig, top, h)
     g = res.gscore.to_numpy()
-    ax.axhline(sp.G_DIS, color=sp.CAT["light"], lw=0.6, ls=(0, (2.5, 1.5)), zorder=1)
+    ax.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.6, ls=(0, (2.5, 1.5)), zorder=1)
     ax.plot(x, g, color=sp.INK, lw=1.0, zorder=3, solid_joinstyle="round")
     un = x[~res["mask"].to_numpy()]
     if len(un):
@@ -413,8 +413,24 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
     # 0.79 / 0.51 and 0.51 / 0.25 at G = 0.65)
     c = sp.G_DIS
     y_dis, y_ord = (c + 0.12, c - 0.12) if right < c else (c - 0.14, c - 0.40)
-    for y, word in ((y_dis, "disordered"), (y_ord, "ordered")):
-        ax.text(L - 1, y, word, ha="right", va="center", color=sp.INK_SOFT)
+    # right edge of both words: the last residue whose span to the left (the width of
+    # "disordered", ~13 mm) keeps the line clear of the words, so the G line never runs
+    # through a word (dataviz review 2026-12: it crossed "ordered" where the chain end rises)
+    half = 0.9 / TRACKS["g"][1] * (1 - UNSCORED_STRIP)  # half a word's height, G units
+    words = ((y_dis, "disordered", 13.0), (y_ord, "ordered", 9.5))  # (centre, word, mm)
+
+    def clear(x_end: int) -> bool:
+        for y, _, w_mm in words:
+            w = g[max(0, x_end - int(np.ceil(w_mm / (X1 - X0) * L))) : x_end + 1]
+            if np.any((w > y - half) & (w < y + half)):
+                return False
+        return True
+
+    x_end = L - 1
+    while x_end > L // 2 and not clear(x_end):
+        x_end -= 1
+    for y, word, _ in words:
+        ax.text(x_end, y, word, ha="right", va="center", color=sp.INK_SOFT)
 
 
 def draw_card(
@@ -440,7 +456,9 @@ def draw_card(
     kx = CARD_X0 + 2.0  # keys
     vx = CARD_X0 + 25.0  # values ("Membrane mimetic" is 21.3 mm at 7 pt)
     cid = str(row["id"])
-    yy = LETTER_BASELINE + 0.4
+    # first line 1.5 mm below the card's top edge (cap height 1.7 mm at 7 pt); it sat
+    # 0.6 mm below it (dataviz review 2026-12), and the card has room at the bottom
+    yy = top + 1.5 + 1.7
     _text(fig, kx, yy, "id", color=sp.INK_SOFT)
     _text(fig, kx + 3.6, yy, cid, fontweight="bold")
     for part in PLAIN_NAMES.get(cid, (str(row["entity_name"]),)):

@@ -114,7 +114,7 @@ MMSEQS = os.environ.get("TRIZOD_MMSEQS") or (
 INK, INK_SOFT = "#000000", "#4D4D4D"
 REGION = "#DADADA"  # the area between the free and the bound profile
 BAR = "#7F7F7F"  # one neutral fill: line style, not colour, tells free from bound
-REF = sp.CAT["light"]
+REF = sp.CAT["cut"]  # the cut-off line at G_BIN
 LINE = {"free": {"ls": "-", "lw": 0.9}, "bound": {"ls": (0, (2.6, 1.3)), "lw": 0.9}}
 W, H = sp.W_DOUBLE, 41.0  # mm
 

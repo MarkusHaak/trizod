@@ -524,7 +524,7 @@ COND_BLOCKS = [  # (block, header, [(cond, style, label)])
         ("different", sp.COND["different"], "Different pH\nor temperature"),
     ]),
     ("clean", "Without state differences", [
-        ("same", {**sp.COND["same"], "mfc": "white"}, "Same conditions"),
+        ("same", sp.COND["same"], "Same conditions"),
         ("different", sp.COND["different_state_clean"], "Different pH\nor temperature"),
     ]),
 ]  # fmt: skip
@@ -744,7 +744,8 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
         ax.set_xticks(xk, KP_LABELS)
         ax.set_title(f"{unit}-score", loc="left", fontsize=sp.FS_BODY, pad=3)
         ax.set_xlabel(r"Difference in shift count $\Delta\mathit{k}$")
-    axes["Z"].set_ylabel("Score difference\n(more − fewer shifts)", linespacing=1.1)
+    # shorter than the 22-mm axis (the second line "(more − fewer shifts)" was taller)
+    axes["Z"].set_ylabel("Score difference\n(more − fewer)", linespacing=1.1)
     axes["Z"].set_ylim(-1.0, 7.0)
     axes["Z"].set_yticks([0, 2, 4, 6])
     axes["G"].set_ylim(-0.12, 0.12)

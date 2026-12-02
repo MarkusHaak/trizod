@@ -373,20 +373,45 @@ def fmt(n):
     return f"{n:,}"
 
 
+# extra space above every section heading but the first, in rows: a heading had only its
+# own 2.2-mm row and ran into the rows and the rule around it (dataviz review 2026-12)
+SECTION_PAD = 0.6
+
+
+def row_positions(rows) -> tuple[np.ndarray, float]:
+    """y of each row (top row highest) and the grid's height in rows."""
+    y, out = 0.0, []
+    for i, row in enumerate(rows):
+        if row[0] == "section" and i > 0:
+            y += SECTION_PAD
+        out.append(y)
+        y += 1.0
+    return y - 1.0 - np.array(out), y
+
+
+def _text_w(fig, txt: str, size: float) -> float:
+    """Width of ``txt`` in mm at ``size`` pt."""
+    t = fig.text(0, 0, txt, fontsize=size)
+    w = t.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi / sp.MM
+    t.remove()
+    return w
+
+
 def draw_grid(
     fig, rows, blocks_vals, x0_mm, y_top_mm, row_h, col_w, label_w, xmax, header=True
 ):
     """Small multiples: one axes per tier, rows = criteria. ``blocks_vals[t][label]``
     is (filtered, unique) or None when the criterion is not applied at that tier."""
     W, H = fig.get_size_inches() / sp.MM
-    n = len(rows)
-    h = n * row_h
+    ys, units = row_positions(rows)
+    n = units
+    h = units * row_h
+    ax_w = col_w - 4  # mm
     axes = []
     for j, t in enumerate(TIERS):
         left = x0_mm + label_w + j * col_w
-        ax = fig.add_axes([left / W, (H - y_top_mm - h) / H, (col_w - 4) / W, h / H])
+        ax = fig.add_axes([left / W, (H - y_top_mm - h) / H, ax_w / W, h / H])
         axes.append(ax)
-        ys = np.arange(n)[::-1]
         for y, row in zip(ys, rows):
             kind, key = row[0], row[1]
             if kind == "section":
@@ -407,16 +432,27 @@ def draw_grid(
             ax.barh(y, filt, height=0.72, color=FILT_GREY, lw=0)
             ax.barh(y, uniq, height=0.72, color=sp.TIER_COLORS[t], lw=0)
             txt = f"{fmt(filt)} ({fmt(uniq)})" if filt else "0"
-            if filt > 0.6 * xmax:  # long bar: label inside, right-aligned
-                dark = uniq > 0.7 * filt and t != "unfiltered"
+            # labels are dark and sit right of the bar; a 6-pt label is taller than the
+            # 1.6-mm bar, so a white label inside a dark bar lost its edges on the white
+            # around it (dataviz review 2026-12). Only where the label would run past the
+            # axis does it go inside, right-aligned, and only over the light grey part.
+            w = _text_w(fig, txt, sp.FS_SMALL) / ax_w * xmax  # data units
+            pad = xmax * 0.015
+            # room right of the axis: the column gap, or the margin after the last column
+            room = 3.5 if j < len(TIERS) - 1 else W - left - ax_w - 0.5  # mm
+            outside_ok = filt + pad + w <= xmax * (1 + room / ax_w)
+            inside_ok = filt - pad - w > uniq + pad
+            if not outside_ok and not inside_ok:
+                raise SystemExit(f"S3: no room for the label {txt!r} ({t}); raise xmax")
+            if filt + pad + w > xmax * 1.02 and inside_ok:
                 ax.text(
-                    filt - xmax * 0.015,
+                    filt - pad,
                     y,
                     txt,
                     va="center",
                     ha="right",
                     fontsize=sp.FS_SMALL,
-                    color="white" if dark else "#222222",
+                    color="#222222",
                 )
             else:
                 ax.text(
@@ -430,20 +466,24 @@ def draw_grid(
                 )
         ax.set_xlim(0, xmax)
         ax.set_ylim(-0.6, n - 0.4)
+        drawn = [blocks_vals[t].get(r[1]) for r in rows if r[0] != "section"]
+        assert max(v[0] for v in drawn if v) <= xmax, (
+            f"a bar of {t} runs past the axis (xmax {xmax:,})"
+        )
         ax.set_yticks([])
         ax.spines["left"].set_visible(False)
-        ax.xaxis.set_major_locator(plt.MaxNLocator(3))
+        ax.xaxis.set_major_locator(plt.MaxNLocator(3, steps=[1, 2.5, 5, 10]))
         ax.tick_params(axis="x", labelsize=sp.FS_SMALL)
         ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{int(x):,}"))
-        # section separators
-        for y, row in zip(ys, rows):
+        # section separators, in the space above each heading
+        for i, (y, row) in enumerate(zip(ys, rows)):
             if row[0] == "section":
-                ax.axhline(y, color="#D0D0D0", lw=0.4, zorder=0)
+                dy = 0.5 + (SECTION_PAD / 2 if i else 0.0)
+                ax.axhline(y + dy, color="#D0D0D0", lw=0.4, zorder=0)
         if header:
             ax.set_title(t, fontsize=sp.FS_BODY, color="black", pad=2)
     # row labels on the left of the first column
     ax0 = axes[0]
-    ys = np.arange(n)[::-1]
     for y, row in zip(ys, rows):
         if row[0] == "section":
             ax0.text(
@@ -562,8 +602,8 @@ def main():
     label_w = 40.0
     col_w = (sp.W_DOUBLE - 4 - label_w) / 4
     h_a = 17.0
-    h_b = len(pre_rows) * row_h
-    h_c = len(post_rows) * row_h
+    h_b = row_positions(pre_rows)[1] * row_h
+    h_c = row_positions(post_rows)[1] * row_h
     # vertical budget (mm): a's key and bars, then for b and c a letter line that also
     # holds the bar key (b only), the tier headers, the rows, tick labels and a centred
     # axis title
@@ -644,7 +684,7 @@ def main():
             x_mid / W, 1 - y_mm / H, text, fontsize=sp.FS_BODY, ha="center", va="top"
         )
 
-    xmax_b = 7000
+    xmax_b = 7500  # the strict ionic-strength bar (7,099) ran past 7,000
     y_b = top_a + h_a + gap_b
     draw_grid(fig, pre_rows, vals, 2, y_b, row_h, col_w, label_w, xmax_b)
     sp.fig_label(fig, "b", 1, y_b - 9.5)
@@ -669,7 +709,7 @@ def main():
 
     # ---- c: post-scoring -------------------------------------------------------------
     y_c = y_b + h_b + gap_c
-    xmax_c = 1350
+    xmax_c = 2000  # room right of the 1,220 bar for its label
     draw_grid(fig, post_rows, vals, 2, y_c, row_h, col_w, label_w, xmax_c)
     sp.fig_label(fig, "c", 1, y_c - 6.5)
     axis_title(y_c + h_c + 5.0, "Chains affected after scoring (bars as in b)")

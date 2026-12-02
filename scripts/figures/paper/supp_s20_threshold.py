@@ -60,13 +60,14 @@ FW = pc.env_path(
 )
 
 W, H = sp.W_DOUBLE, 92.0  # mm
-# References: Okabe-Ito hues, validated as a set (dataviz validate_palette.js, all pairs:
-# CVD dE >= 11.4, normal-vision dE >= 18.7). Orange is below 3:1 on white, so every
-# reference also carries its letter as a direct label next to its curve.
+# References: one dark grey, told apart by line style and by the letter next to each curve.
+# Since 2 Dec 2026 (dataviz review) no hue: blue is the TriZOD test set and bluish green the
+# training set in every other figure. (letter: (line style, label))
+REF_COLOR = sp.INK_SOFT
 REF = {
-    "A": (sp.OKABE_ITO["blue"], "DisProt vs X-ray"),
-    "B": (sp.OKABE_ITO["orange"], "missing in X-ray"),
-    "C": (sp.OKABE_ITO["green"], "hetNOE < 0.5"),
+    "A": ("-", "DisProt vs X-ray"),
+    "B": ((0, (3.2, 1.6)), "missing in X-ray"),
+    "C": ((0, (1.0, 1.1)), "hetNOE < 0.5"),
 }
 CONS = sp.INK
 # 23 Nov 2026 (author review, "significantly improve"): lighter cut lines and zones, so the
@@ -168,8 +169,8 @@ def main() -> None:
     # ---- a: posterior at the stated prevalence; the rule's levels are the y ticks
     for lev in LEVELS:
         axa.axhline(float(lev), color=GRID, lw=0.5, zorder=1)
-    for r, (col, _) in REF.items():
-        axa.plot(x, fine[f"post_{r}"], color=col, lw=0.9, zorder=3)
+    for r, (ls, _) in REF.items():
+        axa.plot(x, fine[f"post_{r}"], color=REF_COLOR, ls=ls, lw=0.9, zorder=3)
     axa.fill_between(
         x, fine.post_lo, fine.post_hi, color=CONS, alpha=0.12, lw=0, zorder=2
     )
@@ -198,8 +199,8 @@ def main() -> None:
     band = Patch(facecolor=CONS, alpha=0.12, lw=0)
     handles = [(band, Line2D([], [], color=CONS, lw=1.6))]
     labels = ["consensus of A–C"]
-    for r, (col, lab) in REF.items():
-        handles.append(Line2D([], [], color=col, lw=0.9))
+    for r, (ls, lab) in REF.items():
+        handles.append(Line2D([], [], color=REF_COLOR, ls=ls, lw=0.9))
         labels.append(f"{r}\N{EN SPACE}{lab}")
     cut = Line2D([], [], ls="", marker="o", ms=4.2, mfc="white", mec=CONS, mew=1.0)
     handles.append(cut)

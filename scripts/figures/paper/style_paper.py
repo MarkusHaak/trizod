@@ -270,7 +270,11 @@ CAT = _Palette(
         "lacs": OKABE_ITO["skyblue"],  # LACS offset source (Supplementary Figs. 6, 15)
         # neutrals, not entities
         "neutral": INK_SOFT,  # secondary ink
-        "light": "#BDBDBD",  # reference lines and guides (G = G_DIS, medians)
+        "light": "#BDBDBD",  # recessive guides: zero lines, links, card borders
+        # cut-off lines (G = G_ORD / G_DIS / G_CONF, k = 8): 4.5:1 on white, so a thin
+        # dotted cut still reads (dataviz review 2026-12; #BDBDBD was 1.9:1). Not #8C8C8C,
+        # which is CheZOD1325.
+        "cut": "#767676",
         # legacy alias, kept so old call sites still run (warns): the CheZOD method /
         # CheZOD1325. New code names the set: chezod1325 or chezod117.
         "chezod": GREY_CHEZOD,
@@ -319,18 +323,20 @@ ENTITY = {
     },
 }
 
-# Replicate pairs by their conditions (Fig. 4a): same = black filled, different pH or
-# temperature = bluish green filled, different but state-clean = bluish green open.
+# Replicate pairs by their conditions (Fig. 4a, Supplementary Fig. S7g): same = black
+# filled, different pH or temperature = black open. Since 2 Dec 2026 (dataviz review) no
+# hue: bluish green is the training set; the state-clean subset is told apart by its block
+# header, not by its markers.
 COND = {
     "same": {"color": INK, "marker": "o", "mfc": INK, "label": "Same conditions"},
     "different": {
-        "color": OKABE_ITO["green"],
+        "color": INK,
         "marker": "o",
-        "mfc": OKABE_ITO["green"],
+        "mfc": "white",
         "label": "Different pH or temperature",
     },
     "different_state_clean": {
-        "color": OKABE_ITO["green"],
+        "color": INK,
         "marker": "o",
         "mfc": "white",
         "label": "Different, without state differences",
@@ -354,7 +360,7 @@ def marker_kw(key_or_style, ms: float | None = None, mew: float = 0.8) -> dict:
     """``ax.plot`` keyword arguments for an entity's marker (no line).
 
     ``ax.plot(x, y, **sp.marker_kw("chezod117"))`` draws vermillion triangles;
-    ``sp.marker_kw(sp.COND["different_state_clean"])`` an open bluish-green circle.
+    ``sp.marker_kw(sp.COND["different"])`` an open black circle.
     """
     st = _style(key_or_style)
     kw = {
@@ -410,7 +416,10 @@ TIER_MARKERS = {"unfiltered": "o", "tolerant": "s", "moderate": "D", "strict": "
 # "other sample" chains of Supplementary Fig. S8 and the density of Supplementary Fig. S2.
 # Brown - ochre - gold avoids purple, green, blue, grey and the vermillion of CheZOD117,
 # and its lightness rises monotonically (readable in grey scale and for colour-blind eyes).
-K_CMAP_COLORS = ["#4a2a0a", "#9c6a1e", "#d9a82e", "#f3d75e"]  # k = 1 ... 21
+# Darkened 2 Dec 2026 (dataviz review): the old gold end (#f3d75e) was 1.4:1 on white and the
+# 16-21 class 1.7:1, below the 2:1 floor for marks; the class colours are now #623c0f,
+# #a2721a and #c89c26 (lightest 2.55:1), still monotonic in lightness.
+K_CMAP_COLORS = ["#4a2a0a", "#8a5a16", "#b98a1e", "#d0a62a"]  # k = 1 ... 21
 K_CMAP = "trizod_k"
 
 
