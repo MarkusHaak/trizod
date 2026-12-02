@@ -13,10 +13,14 @@ verifier did, from the release Parquet and the dated cross-reference sources
 * a chain is assessed when its ``uniprot_source`` is ``sifts`` and one of its
   ``xrefs`` is a SIFTS UniProt link (``details`` "<pdb> chain <id>") to an
   accession in its ``uniprot_ids``;
-* its sequence is aligned to the SEQRES of every such PDB chain (semi-global
-  Needleman-Wunsch, match +2, mismatch -1, linear gap -2, free end gaps);
+* its sequence is aligned to the SEQRES of every such PDB chain
+  (``trizod.align.local_align``: local Smith-Waterman, BLOSUM62, affine gaps);
+  every pair of the alignment counts, identical or substituted, and its ends
+  are not trimmed: a residue next to a substitution near a chain end is still
+  the construct's residue at that SEQRES position;
 * a residue is inside when it is aligned to a SEQRES position within a SIFTS
-  segment (``RES_BEG``-``RES_END``) of the accession.
+  segment (``RES_BEG``-``RES_END``) of the accession; one outside the local
+  alignment (a tag or linker the SEQRES does not carry) is outside.
 
 :func:`outside_span` returns ``{chain ID: (labelled outside, labelled
 assessed)}``.
@@ -32,42 +36,19 @@ from pathlib import Path
 
 import numpy as np
 
+from trizod import align as al
+
 SEQRES = "pdb_seqres.txt.gz"
 SIFTS = "pdb_chain_uniprot.tsv.gz"
-MATCH, MISMATCH, GAP = 2, -1, 2
 _DETAILS = re.compile(r"(\w{4}) chain (\S+)")
 
 
 def align_map(a: str, b: str) -> np.ndarray:
     """For each position of ``a`` the aligned position of ``b`` (0-based) or -1:
-    semi-global Needleman-Wunsch with free end gaps on both sequences."""
-    n, m = len(a), len(b)
-    if n == 0 or m == 0:
-        return np.full(n, -1, dtype=np.int64)
-    A = np.frombuffer(a.encode(), dtype=np.uint8)
-    B = np.frombuffer(b.encode(), dtype=np.uint8)
-    H = np.zeros((n + 1, m + 1), dtype=np.int32)
-    jj = np.arange(m + 1, dtype=np.int32) * GAP
-    for i in range(1, n + 1):
-        s = np.where(A[i - 1] == B, MATCH, MISMATCH).astype(np.int32)
-        T = np.empty(m + 1, dtype=np.int32)
-        T[0] = 0
-        T[1:] = np.maximum(H[i - 1, :-1] + s, H[i - 1, 1:] - GAP)
-        H[i] = np.maximum.accumulate(T + jj) - jj
-    i_end, j_end = n, int(np.argmax(H[n]))
-    if H[:, m].max() > H[n, j_end]:
-        i_end, j_end = int(np.argmax(H[:, m])), m
-    out = np.full(n, -1, dtype=np.int64)
-    i, j = i_end, j_end
-    while i > 0 and j > 0:
-        s = MATCH if a[i - 1] == b[j - 1] else MISMATCH
-        if H[i, j] == H[i - 1, j - 1] + s:
-            out[i - 1] = j - 1
-            i, j = i - 1, j - 1
-        elif H[i, j] == H[i - 1, j] - GAP:
-            i -= 1
-        else:
-            j -= 1
+    the pairs of the local alignment (``trizod.align.local_align``)."""
+    out = np.full(len(a), -1, dtype=np.int64)
+    for i, j in al.local_align(a, b).pairs:
+        out[i] = j
     return out
 
 

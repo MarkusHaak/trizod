@@ -47,3 +47,22 @@ def test_stats_returns_the_aligned_residues():
     assert np.isclose(s["mae"], 1.0 / 7)
     # fewer than 5 compared residues: no statistics
     assert stats({"seq": "ACDE", "z": [1.0, 2.0, 3.0, 4.0]}, [rec]) is None
+
+
+def test_best_counts_identical_residues():
+    """best() takes the record with the most identical aligned residues (not the
+    longest unbroken stretch) and the offset most of them share."""
+    from trizod.figures.chezod import best, diagonal
+
+    cz = {"seq": "ACDEFGHIKLMNPQRSTVWY"}
+    stretch = {"seq": "ACDEFGHIKL"}  # 10 identical, unbroken
+    mutant = {"seq": "GSACDEFGHWKLMNPQWSTVWY"}  # 18 identical, two substitutions
+    rec, off = best(cz, [stretch, mutant])
+    assert rec is mutant and off == 2
+    assert best(cz, [stretch, dict(stretch)])[0] is stretch  # ties: the first record
+    # the offset most pairs share; a tie goes to the one of the longest run
+    pairs = [(0, 0), (1, 1), (2, 2), (4, 4), (5, 5), (6, 6)]
+    pairs += [(i, i + 2) for i in range(7, 13)]
+    assert diagonal(pairs) == 2
+    assert diagonal(pairs[:6] + pairs[7:]) == 0
+    assert diagonal([]) == 0

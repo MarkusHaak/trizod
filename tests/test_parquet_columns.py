@@ -117,8 +117,9 @@ RETYPED = {
 #: ``detect_bound()`` keys the classifier emits but the Parquet does not carry.
 COMPOSITION_NOT_CARRIED = frozenset({"n_entity_assembly_rows"})
 
-#: The release's column count after the revision (v0.4.0 shipped 85).
-RELEASE_COLUMN_COUNT = 81
+#: The release's column count (v0.4.0 shipped 85, v0.4.1 and v0.4.2 81; v0.4.3
+#: adds uniprot_identity, uniprot_coverage and uniprot_positions).
+RELEASE_COLUMN_COUNT = 84
 
 #: Read first, together, by a browser index (trizoddb range requests).
 BROWSER_INDEX_COLUMNS = [

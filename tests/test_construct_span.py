@@ -14,6 +14,21 @@ def test_align_map_places_a_tagged_construct_on_its_seqres():
     assert all(p < 3 for p in mp[:4])  # the tag aligns (or not) before the span
 
 
+def test_a_tag_the_seqres_does_not_carry_is_not_aligned():
+    # 15740_1_1_1: an expression tag (GAM) in place of the SEQRES's first
+    # residues; aligned as substitutions it would land inside the SIFTS span
+    core = "EDAVFYFVDDDKICSRDSIIDLIDEYITWRNHVIVFNKD"
+    mp = cs.align_map("GAM" + core, "MATKLDY" + core)
+    assert list(mp[:3]) == [-1, -1, -1]
+    assert list(mp[3:]) == list(range(7, 7 + len(core)))
+
+
+def test_a_substitution_near_an_end_does_not_unalign_the_residues_beyond_it():
+    # insulin B chain variants: the ends are not trimmed
+    mp = cs.align_map("GITEQCCTSICSLYQLENYCN", "GIVEQCCTSICSLYQLENYCN")
+    assert list(mp) == list(range(21))
+
+
 def _xref(pdb, chain, acc):
     return {"source": "sifts", "db": "UniProt", "accession": acc,
             "details": f"{pdb} chain {chain}"}  # fmt: skip

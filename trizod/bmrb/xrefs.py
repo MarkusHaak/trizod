@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import astuple, dataclass, field
 from pathlib import Path
 
@@ -334,9 +334,16 @@ class EntryXrefs:
         accession counts only when the entry has at most one polypeptide
         entity; in a complex it may name the partner (bmr6874: CBP and SRC-1
         share O00150 and P45481)."""
-        return uniprot_ids(
-            links, entry_level_author=len(self.polypeptide_entities) <= 1
-        )
+        return uniprot_ids(links, entry_level_author=self._entry_level_author)
+
+    def uniprot_tiers(self, links: Iterable[Xref]) -> list[tuple[str, list[str]]]:
+        """:func:`uniprot_tiers` of a chain of this entry, under the rule of
+        :meth:`uniprot_ids`."""
+        return uniprot_tiers(links, entry_level_author=self._entry_level_author)
+
+    @property
+    def _entry_level_author(self) -> bool:
+        return len(self.polypeptide_entities) <= 1
 
 
 def rank_links(links: Iterable[Xref]) -> list[Xref]:
@@ -424,10 +431,79 @@ def _best_matches(links: list[Xref]) -> list[Xref]:
     return [x for x in links if (x.coverage or 0, x.identity or 0) == best]
 
 
+def kept_source(
+    source: str | None,
+    kept: Iterable[str],
+    links: Iterable[Xref],
+    resolve: Callable[[str], Iterable[str]] | None = None,
+) -> str | None:
+    """``uniprot_source`` of the accessions a chain keeps from its tier
+    ``source``. Tier 1 is labelled ``author`` also when it lists the best SIFTS
+    accession beside the author's (:func:`uniprot_tiers`); when the sequence
+    check keeps only SIFTS accessions there, the source is ``sifts``.
+    ``resolve`` maps an accession to the active ones it stands for (a merged
+    author accession is kept as its successor, still author evidence)."""
+    if source != "author":
+        return source
+    links = list(links)
+
+    def accessions(kind: str) -> set[str]:
+        out = set()
+        for x in links:
+            if x.db == UNIPROT and x.source == kind and x.accession:
+                out.add(x.accession)
+                out.update(resolve(x.accession) if resolve else ())
+        return out
+
+    kept = set(kept)
+    if kept & accessions("author"):
+        return "author"
+    return "sifts" if kept and kept <= accessions("sifts") else source
+
+
+def uniprot_tiers(
+    links: Iterable[Xref], entry_level_author: bool = True
+) -> list[tuple[str, list[str]]]:
+    """The chain's candidate UniProt accessions, one ``(source, accessions)``
+    per evidence tier that is not empty, best evidence first -- the order of
+    :func:`uniprot_ids`, which takes the first. The release build aligns each
+    tier's accessions to the chain and keeps the first tier with one that
+    matches (``trizod.bmrb.uniprot_map.choose``). ``source`` is the tier's
+    (``author`` for tier 1, also when it holds SIFTS accessions)."""
+    ranked = sorted(
+        (x for x in links if x.db == UNIPROT and x.accession is not None),
+        key=_sort_key,
+    )
+    author = [x for x in ranked if x.source == "author"]  # UniProt is never "exact"
+    sifts = [x for x in ranked if x.source == "sifts"]
+    best_sifts = _best_matches(sifts)
+    own = [x for x in author if x.origin == ENTITY_ORIGIN]
+    if own and sifts:
+        named = {x.accession for x in sifts}
+        supported = [x for x in own if x.accession in named]
+        own = supported or own + best_sifts
+    tiers = (
+        own,
+        best_sifts,
+        [x for x in author if x.origin != ENTITY_ORIGIN] if entry_level_author else [],
+        [
+            x
+            for x in ranked
+            if x.source not in ("author", "sifts") and _is_full_match(x)
+        ],
+    )
+    return [
+        (tier[0].source, list(dict.fromkeys(x.accession for x in tier)))
+        for tier in tiers
+        if tier
+    ]
+
+
 def uniprot_ids(
     links: Iterable[Xref], entry_level_author: bool = True
 ) -> tuple[list[str], str | None]:
-    """The chain's own UniProt accessions at the best evidence level it has.
+    """The chain's own UniProt accessions at the best evidence level it has
+    (the first of :func:`uniprot_tiers`).
 
     In order, the first tier that is not empty:
 
@@ -455,31 +531,11 @@ def uniprot_ids(
     source (``author`` for tier 1, also when it holds SIFTS accessions), or
     ``([], None)``.
     """
-    ranked = sorted(
-        (x for x in links if x.db == UNIPROT and x.accession is not None),
-        key=_sort_key,
-    )
-    author = [x for x in ranked if x.source == "author"]  # UniProt is never "exact"
-    sifts = [x for x in ranked if x.source == "sifts"]
-    best_sifts = _best_matches(sifts)
-    own = [x for x in author if x.origin == ENTITY_ORIGIN]
-    if own and sifts:
-        named = {x.accession for x in sifts}
-        supported = [x for x in own if x.accession in named]
-        own = supported or own + best_sifts
-    tiers = (
-        own,
-        best_sifts,
-        [x for x in author if x.origin != ENTITY_ORIGIN] if entry_level_author else [],
-        [
-            x
-            for x in ranked
-            if x.source not in ("author", "sifts") and _is_full_match(x)
-        ],
-    )
-    tier = next((t for t in tiers if t), [])
-    accessions = list(dict.fromkeys(x.accession for x in tier))
-    return accessions, (tier[0].source if tier else None)
+    tiers = uniprot_tiers(links, entry_level_author)
+    if not tiers:
+        return [], None
+    source, accessions = tiers[0]
+    return accessions, source
 
 
 #: The sources whose PDB links go into ``pdb_ids`` and may lend a SIFTS

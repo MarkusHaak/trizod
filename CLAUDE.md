@@ -22,12 +22,16 @@ All three must pass.
 - `trizod/bmrb/bmrb.py` — BMRB NMR-STAR file parsing (Entity, Assembly, SampleConditions, ShiftTable, BmrbEntry)
 - `trizod/bmrb/membrane.py` — membrane-mimetic class table (regex → class, CMC, MW) and the per-sample rule behind `membrane_mimetic_sample`
 - `trizod/bmrb/xrefs.py` — per-chain UniProt/PDB cross-references with provenance (`exact`/`author`/`sifts`/`unspecified`/`blast`), read straight from the NMR-STAR files by `scripts/build_parquet_dataset.py --bmrb-dir`; kept out of `bmrb.py` so it does not change `bmrb_parser_version()` (cache key)
-- `trizod/bmrb/xref_sources.py` — dated external sources for the cross-references (BMRB–PDB match list, wwPDB SEQRES, SIFTS), SHA-256-verified against their `MANIFEST.json`; used via `build_parquet_dataset.py --xref-sources`
+- `trizod/bmrb/xref_sources.py` — dated external sources for the cross-references (BMRB–PDB match list, wwPDB SEQRES, SIFTS), SHA-256-verified against their `MANIFEST.json`; used via `build_parquet_dataset.py --xref-sources`. A chain lends a SIFTS accession from a PDB chain whose SEQRES matches it (`trizod.align`, ends not trimmed): matched = identical pairs + an X of the chain on its parent letter (while such X <= identical, an X at either end placed along the diagonal); coverage = matched / chain >= 90 %, identity = matched / longer first-to-last matched span >= 95 %
+- `trizod/bmrb/uniprot_source.py` — the dated UniProt sequence file (Swiss-Prot + every UniProtKB entry linked to a PDB or BMRB entry + the snapshot's own accessions; inactive accessions kept with their successors), SHA-256-verified against its `MANIFEST.json`
+- `trizod/align.py` — the one pairwise aligner of the code base: `local_align()` (local Smith-Waterman, BLOSUM62 with X = 0, gap open 11 / extend 1, in numpy; of equal alignments the one Biopython's `PairwiseAligner` lists first; exact-substring shortcut) returns the aligned residue pairs and the score; `trim_ends()` drops mismatch-dominated ends. Used by `uniprot_map` (trimmed), `xref_sources` and `dataset/construct_span` (untrimmed), the X-ray calibration labels (via `uniprot_map.align`) and `figures/chezod.best`; outside the hashed scoring sources
+- `trizod/bmrb/uniprot_map.py` — aligns a chain to each candidate accession (`trizod.align`, ends trimmed): keeps a linked accession at >= 80 % identity (over aligned pairs, ends trimmed) over >= 50 % of the chain or >= 30 residues, a search hit at >= 95 % over >= 50 %; `choose()` walks the evidence tiers, then the search, and returns the kept accessions plus each residue's 1-based UniProt position (null for tags/insertions)
+- `trizod/dataset/uniprot_search.py` — MMseqs2 search of the chains without a kept link against the UniProt file; proposes candidates for `uniprot_map.choose()` (`uniprot_source` = `sequence`)
 - `trizod/potenci/potenci.py` — POTENCI random coil shift predictions (public API: `get_pred_shifts()`)
 - `trizod/scoring/scoring.py` — Z-score and G-score computation, offset correction (AIC-based global + 9-residue rolling window)
 - `trizod/lacs/lacs.py` — LACS re-referencing: a port of BMRB's MATLAB program (`ord.m` for 13C/HA, `ordN.m` for N/HN); `docs/lacs.md` lists the remaining differences
 - `trizod/dataset/` — dataset-build chain (see "Dataset Build" below)
-- `trizod/figures/chezod.py` — CheZOD1325 loaders and per-entry comparison (no matplotlib), used by `scripts/figures/paper` and `scripts/validation`
+- `trizod/figures/chezod.py` — CheZOD1325 loaders and per-entry comparison (no matplotlib), used by `scripts/figures/paper` and `scripts/validation`; `best()` takes the record with the most identical residues in the local alignment (`trizod.align`) and the ungapped offset most of them share
 - `trizod/constants.py` — shared constants (BACKBONE_ATOMS, REFINED_WEIGHTS, AA mappings)
 
 ## Pipeline Flow
@@ -85,7 +89,9 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - Release identity: `release_info.py` — dataset version (0.4.3), test-set name ("TriZOD test set", no own version; `TEST_SET_SINCE` 0.4.3), licences (data CC BY 4.0, code MIT), the G cuts 0.15 / 0.35 / 0.70 (G >= t; metadata only, never label columns), the k >= 10 note, snapshot/calibration readers. `CITATION.cff`, `.zenodo.json` and `pyproject.toml` must agree with it (`tests/test_release_docs.py`)
 - `class_balance.py` — per-split zone shares, k < 10 share, length, pi and posterior at the cuts (F33)
 - Parquet metadata + column dictionary: `scripts/build_parquet_dataset.py` (`table_metadata()`, `COLUMN_DOCS`; `--calibration <framework dir>`; `--write-column-dictionary docs/dataset/columns.md`)
+- UniProt mapping: `build_parquet_dataset.py --uniprot-source data/external/uniprot/<date>` (`build_dataset.sh --uniprot-source`, default the 2026-12-02 folder) aligns every chain's candidate accessions (`xrefs.uniprot_tiers`, in `uniprot_ids` order), searches the chains left without one once (MMseqs2; `uniprot_source` = `sequence`) and fills `uniprot_identity`, `uniprot_coverage`, `uniprot_positions` (metadata `uniprot_sequences`, `uniprot_search`); accessions the file lacks go to `<out stem>.uniprot_missing.txt`
 - `designed.py` — hand-curated designed-protein list (`data/designed_entities.tsv`) → the Parquet's `design_class`
+- `construct_span.py` — `finalize --construct-caveats --xref-sources`: labelled residues outside the SIFTS UniProt span per chain (chain aligned to SEQRES with `trizod.align`, every pair counts, ends not trimmed; a residue outside the alignment is outside)
 - Shared helpers: `composition.py` (bound-complex classifier), `mmseqs.py` (mmseqs wrappers; the leakage criterion: >= 30 % id over >= 80 % of either chain, >= 27 bits, searched in both directions), `chezod_overlap.py` (per-chain CheZOD117/1325/1174 overlap flags of the Parquet), `paths.py` (path resolution), `trizod/io/fasta.py`
 - Leakage targets: the TriZOD test set and CheZOD117 (released chains + the 117 original SETH sequences in `data/external/chezod/seth_github/`), nothing else. `test-set` gates the pin (not strict, CheZOD117 overlap, within-test duplicate: an error, never a quiet removal); a test chain meeting the shared-construct criterion (`shared_constructs.py`) stops `finalize`
 - Membrane-mimetic rule: `trizod/bmrb/membrane.py`; reviewed entries in `trizod/dataset/data/membrane_overrides.tsv`
@@ -95,13 +101,14 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 ## Scripts
 - `scripts/build_dataset.sh` — build a release end to end from one commit (score the four tiers, dataset chain, both Parquets with calibration, finalize); refuses scores without a matching `SCORED_BY.json` stamp
 - `scripts/fetch_xref_sources.py` — download the dated cross-reference sources into `data/external/xref_sources/<date>/` with a SHA-256 manifest (once per release; the build never downloads)
+- `scripts/fetch_uniprot_sequences.py` — download the dated UniProt sequences into `data/external/uniprot/<date>/` (`--bmrb-dir` adds the snapshot's accessions, `--accessions` any the build reports missing); about 130 MB per release
 - `scripts/filter_impact_report.py` — per-filter impact analysis across all BMRB entries, outputs markdown
 - `scripts/compare_lacs_bmrb.py` — check the LACS port against BMRB's precomputed LACS reports (`scripts/download_lacs_reports.py` fetches them)
 - `scripts/fetch_panav_bmrb.py` — compute PANAV offsets locally via panav.jar (~10 min for 17k entries)
 - `scripts/benchmark_rereferencing.py` — synthetic benchmark comparing LACS vs TriZOD offset recovery
 - `scripts/figures/paper/` — manuscript and supplementary figure generators (README there); `scripts/manuscript/` — the paper's number files (`make_numbers.py` and helpers)
 - `scripts/validation/` — CheZOD reproduction / verification (`reproduce_chezod.py`, `verify_chezod_parsing.py`, `chezod_faithful_measure.py`, `build_chezod_test_subset.py`), `rereferencing_ablation.py`
-- `scripts/validation/threshold_calibration/` — G-threshold calibration: labels from `xray/01_map_and_label.py` and `hetnoe/01_extract.py` -> `02_join.py` -> `03_select.py`; `framework/compute.py` writes the calibration the Parquet's metadata reads; `disprot_tiers.py`
+- `scripts/validation/threshold_calibration/` — G-threshold calibration: labels from `xray/01_map_and_label.py` (residues mapped to UniProt with `uniprot_map.align`, identical residues only; sequences from the release's dated UniProt file, `--uniprot-source`, default `data/external/uniprot/2026-12-02`; accessions it lacks are listed and skipped; no Biopython, no downloads) and `hetnoe/01_extract.py` -> `02_join.py` -> `03_select.py`; `framework/compute.py` writes the calibration the Parquet's metadata reads; `disprot_tiers.py`
 - `scripts/rbmrb/` — TriZOD vs rBMRB comparison (settings and run order in `rbmrb_common.py`)
 
 ## Testing
@@ -117,7 +124,10 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - `tests/test_threshold_thrlib.py` / `tests/test_threshold_framework_inputs.py` / `tests/test_hetnoe_join.py` / `tests/test_sidechain_coverage_cache.py` — threshold-calibration framework, hetNOE join and side-chain coverage cache (synthetic inputs, no local data)
 - `tests/test_str_writer.py` — re-referenced NMR-STAR emission
 - `tests/test_xrefs.py` — UniProt/PDB cross-reference parsing, normalisation and which accessions reach `uniprot_ids`
+- `tests/test_align.py` — the shared aligner: BLOSUM62 table and alignments against Biopython (skip without it), ties, gaps, exact-substring shortcut, end trimming
 - `tests/test_xref_sources.py` — dated external sources: manifest check, sequence matching, per-chain SIFTS assignment
+- `tests/test_construct_span.py` — labelled residues outside the SIFTS UniProt span
+- `tests/test_uniprot_source.py` / `tests/test_uniprot_map.py` / `tests/test_uniprot_search.py` — the UniProt file (manifest, inactive accessions, fetch against a fake REST service), the chain-to-UniProt mapping and tier choice, the MMseqs2 search (skips without mmseqs); `tests/test_parquet_uniprot.py` — the mapping in the release Parquet (`--uniprot-source`)
 - `tests/test_release_metadata.py` / `tests/test_column_dictionary.py` / `tests/test_class_balance.py` / `tests/test_finalize.py` / `tests/test_release_docs.py` — release identity in the Parquet metadata, the generated column dictionary, the class-balance table, the deposit assembly (synthetic bundle in `tests/_release_fixtures.py`) and version/licence/wording consistency (run with `uv run --with pyarrow`)
 - `tests/test_membrane_mimetic.py` — membrane-mimetic class rule, entity-linked components, sample-level fallback, override table
 - `tests/test_leakage_coverage.py` — leakage criterion, both search directions, bit floor, release gate (every train/redundant row)

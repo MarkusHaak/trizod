@@ -64,7 +64,6 @@ fig4d_*.csv and fig4d_numbers.json. A PNG preview only with TRIZOD_FIG_PREVIEW_D
 
 from __future__ import annotations
 
-import difflib
 import glob
 import hashlib
 import json
@@ -138,8 +137,10 @@ class Case:
     panel: bool  # drawn in Fig. 4d
 
 
-# UniProt numbering: gapped placement of the chain on the UniProt sequence (difflib, checked
-# 2026-11-28 against the harden_C01/cache FASTAs). ``span`` runs from the first to the last
+# UniProt numbering: placement of the chain on the UniProt sequence by the local alignment
+# (``trizod.align.local_align``), checked 2026-12-02 against data/external/uniprot/2026-12-02;
+# RCAN1 against isoform P53805-2 of the harden_C01/cache FASTAs, as that file holds canonical
+# sequences only (the other five equal it). ``span`` runs from the first to the last
 # residue that matches UniProt in both chains, so expression tags (4E-BP1 41-42, RCAN1
 # 125-127, NTAIL 475-476 and 506, ProTalpha GP) fall outside it and are neither drawn nor
 # compared. ProTalpha lacks UniProt residue 40, hence two segments. Regions: the residues
@@ -458,14 +459,11 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
               "val_err_ppm", "ambiguity_code"),
     )  # fmt: skip
     sh["atom1"] = sh.atom_id.map(lambda a: ATOM1.get(a, a))
-    jobs, meta = {}, {}
+    jobs = {}
     for c in CASES:
         f, b = df.loc[c.free], df.loc[c.bound]
-        sm = difflib.SequenceMatcher(None, f.sequence, b.sequence, autojunk=False)
-        pairs = [
-            (m.a + i, m.b + i) for m in sm.get_matching_blocks() for i in range(m.size)
-        ]
         assert f.sequence == b.sequence, f"{c.key}: free and bound constructs differ"
+        pairs = [(i, i) for i in range(len(f.sequence))]  # one sequence: residue i on i
         pos_f, pos_b = {i + 1 for i, _ in pairs}, {j + 1 for _, j in pairs}
         af = set(zip(sh[sh.id == c.free].seq_id.astype(int), sh[sh.id == c.free].atom1))
         ab = set(
@@ -482,7 +480,6 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
         jobs[f"{c.key}|carbon|bound"] = _job(br, sh, kb, pos_b)
         jobs[f"{c.key}|all|free"] = _job(fr, sh, None, pos_f)
         jobs[f"{c.key}|all|bound"] = _job(br, sh, None, pos_b)
-        meta[c.key] = pairs
     res = _rescore(jobs, refresh)
     rows, prof = [], []
     for c in CASES:

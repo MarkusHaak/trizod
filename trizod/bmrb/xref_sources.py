@@ -21,8 +21,9 @@ high-confidence structure -- the entry's own (``exact`` or BMRB-matched) or one
 the depositor names (``author``), never a BLAST PDB hit -- whose sequence
 matches the TriZOD chain (``MIN_COVERAGE`` / ``MIN_IDENTITY``). That is what
 makes the link per chain: in a complex, each partner gets its own accession.
-A modified residue, X in the TriZOD chain and its parent letter in SEQRES,
-matches that letter (``sequence_match``).
+The match is read off the local alignment of the two sequences
+(``trizod.align.local_align``); a modified residue, X in the TriZOD chain and
+its parent letter in SEQRES, matches that letter (``sequence_match``).
 Within a matched PDB chain only the accessions whose SIFTS residue range holds
 the aligned residues count (``segment_accessions``), so one half of a fusion
 does not get the other half's accession.
@@ -36,7 +37,6 @@ release Parquet records the manifest in its metadata.
 from __future__ import annotations
 
 import csv
-import difflib
 import gzip
 import json
 import shutil
@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from trizod import align as al
 from trizod.bmrb import xrefs as xr
 from trizod.io.atomic import atomic_write
 from trizod.provenance import file_sha256
@@ -91,46 +92,44 @@ class SiftsSegment(NamedTuple):
     res_end: int | None
 
 
-def _matching_blocks(query: str, subject: str) -> list:
-    """difflib's matching blocks of ``query`` on ``subject``, empty ones dropped."""
-    if not query or not subject:
-        return []
-    sm = difflib.SequenceMatcher(None, query, subject, autojunk=False)
-    return [b for b in sm.get_matching_blocks() if b.size]
-
-
 def _alignment(query: str, subject: str) -> list[tuple[int, int]]:
     """``(query, subject)`` index pairs (0-based) of the matched residues.
 
-    The identical residues of difflib's matching blocks. A modified residue is
-    X in the TriZOD chain and its parent letter in the wwPDB SEQRES (1H9O
-    chain B: X for phosphotyrosine, SEQRES "YVPML"), so each query X is first
-    placed on the subject residue the nearest block puts it on (the block
-    before it, else the one after it), and the match is repeated. An X then
-    counts as matched where it lands in a block, but only while such X are no
-    more than the identical residues, so a chain of mostly X cannot match on
-    its X.
+    The pairs of the local alignment (``trizod.align.local_align``) that hold
+    the same letter, X on X included. A modified residue is X in the TriZOD
+    chain and its parent letter in the wwPDB SEQRES (1H9O chain B: X for
+    phosphotyrosine, SEQRES "YVPML"): X scores zero, so the alignment pairs
+    an X inside it with the residue across, and an X at either end, which adds
+    nothing to the score, is placed on the next SEQRES residue along the
+    alignment's diagonal. An X on a residue counts as matched, but only while
+    such X are no more than the identical residues, so a chain of mostly X
+    cannot match on its X. The ends are not trimmed: residues outside the
+    matched ones cost nothing (``sequence_match``), and an identical residue
+    beyond a substitution near an end is a match.
     """
-    blocks = _matching_blocks(query, subject)
-    pairs = [(b.a + i, b.b + i) for b in blocks for i in range(b.size)]
-    if not pairs or "X" not in query:
-        return pairs
-    placed = list(query)
-    for q, aa in enumerate(query):
-        if aa != "X":
-            continue
-        before = [b for b in blocks if b.a + b.size <= q]
-        block = before[-1] if before else blocks[0]
-        s_pos = q + block.b - block.a
-        if 0 <= s_pos < len(subject):
-            placed[q] = subject[s_pos]
-    blocks = _matching_blocks("".join(placed), subject)
-    with_x = [(b.a + i, b.b + i) for b in blocks for i in range(b.size)]
+    query, subject = query.upper(), subject.upper()
+    pairs = list(al.local_align(query, subject).pairs)
+    if not pairs:
+        return []
+    q, s = pairs[0]
+    head = []
+    while q > 0 and s > 0 and query[q - 1] == "X":
+        q, s = q - 1, s - 1
+        head.append((q, s))
+    q, s = pairs[-1]
+    while q + 1 < len(query) and s + 1 < len(subject) and query[q + 1] == "X":
+        q, s = q + 1, s + 1
+        pairs.append((q, s))
+    pairs = head[::-1] + pairs
+    identical = sum(query[q] == subject[s] for q, s in pairs)
     # X matched on a residue, not on an X of the subject
-    n_x = sum(query[q] == "X" and subject[s_pos] != "X" for q, s_pos in with_x)
-    if n_x > len(with_x) - n_x or len(with_x) <= len(pairs):
-        return pairs
-    return with_x
+    n_x = sum(query[q] == "X" and subject[s] != "X" for q, s in pairs)
+    with_x = n_x <= identical
+    return [
+        (q, s)
+        for q, s in pairs
+        if query[q] == subject[s] or (with_x and query[q] == "X")
+    ]
 
 
 def _match_scores(query: str, pairs: list) -> tuple[float, float]:
@@ -147,9 +146,9 @@ def sequence_match(query: str, subject: str) -> tuple[float, float]:
 
     Matched residues M from ``_alignment``: identical residues, and an X of
     the query on the parent letter of its modified residue. Coverage = M / len
-    (query); identity = M / the longer of the two aligned spans, so a tag
-    outside the aligned region costs nothing and a substitution or indel inside
-    it does.
+    (query); identity = M / the longer of the two spans from the first to the
+    last matched residue, so a tag outside the matched region costs nothing
+    and a substitution or indel inside it does.
     """
     return _match_scores(query, _alignment(query, subject))
 

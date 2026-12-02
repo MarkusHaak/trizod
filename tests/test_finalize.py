@@ -251,6 +251,9 @@ def test_manifest_records_the_release_identity(release, inputs):
         == m["files"]["provenance/bmrb_files.sha256"]["sha256"]
     )
     assert "xref_sources" in m
+    # built without a UniProt file: recorded as not used, never left out
+    assert "uniprot_sequences" in m and m["uniprot_sequences"] is None
+    assert "uniprot_search" in m
     assert m["leakage"]["rule"] == "either"
     assert m["parquet"]["split_counts"]["test_trizod"] == 2
     assert m["parquet"]["training_representatives"]["tolerant"] == 3

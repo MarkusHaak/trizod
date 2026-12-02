@@ -6,7 +6,8 @@ Z-score, per Nielsen 2016); LACS is a TriZOD-only improvement and must be
 EXCLUDED when reproducing CheZOD.
 
 These helpers load CheZOD's published Z-scores and a TriZOD ``scores.json``,
-align them per entry by the best sequence-match offset, and classify the
+align them per entry (the record with the most identical residues in the local
+alignment, at the offset most of them share: :func:`best`), and classify the
 agreement. The CLI that drives them into a summary report lives at
 ``scripts/validation/reproduce_chezod.py``.
 """
@@ -14,12 +15,13 @@ agreement. The CLI that drives them into a summary report lives at
 from __future__ import annotations
 
 import json
-from difflib import SequenceMatcher
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 from scipy.stats import pearsonr
 
+from trizod.align import local_align
 from trizod.offsets import max_abs_offset, off_sigma_col
 
 ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
@@ -92,18 +94,43 @@ def load_trizod(path, offsets: bool = True):
     return by
 
 
+def identical_pairs(a: str, b: str) -> list[tuple[int, int]]:
+    """The pairs ``(i, j)`` of the local alignment of ``a`` on ``b``
+    (:func:`trizod.align.local_align`) that hold the same letter."""
+    return [(i, j) for i, j in local_align(a, b).pairs if a[i] == b[j]]
+
+
+def diagonal(pairs: list[tuple[int, int]]) -> int:
+    """The ungapped offset ``j - i`` that most of ``pairs`` (increasing) share.
+
+    Ties go to the offset of the longest run of consecutive pairs (the first
+    such run); no pair: 0."""
+    if not pairs:
+        return 0
+    count = Counter(j - i for i, j in pairs)
+    top = max(count.values())
+    runs: list[list[int]] = []  # [offset, length] of each run, in order
+    for k, (i, j) in enumerate(pairs):
+        if k and pairs[k - 1] == (i - 1, j - 1):
+            runs[-1][1] += 1
+        else:
+            runs.append([j - i, 1])
+    return max((r for r in runs if count[r[0]] == top), key=lambda r: r[1])[0]
+
+
 def best(cz, recs):
-    """Return (record, offset) whose sequence best matches the CheZOD sequence."""
+    """Return (record, offset): the TriZOD record whose sequence best matches the
+    CheZOD sequence, and the ungapped offset that puts CheZOD residue ``k`` on
+    record residue ``k + offset``.
+
+    Each record is aligned to the CheZOD sequence (:func:`identical_pairs`); the
+    record with the most identical pairs wins (ties: the first). The offset is
+    the one most of them share (:func:`diagonal`)."""
     bn, bo, br = -1, 0, None
     for r in recs:
-        i, j, n = max(
-            SequenceMatcher(
-                None, cz["seq"], r["seq"], autojunk=False
-            ).get_matching_blocks(),
-            key=lambda b: b.size,
-        )
-        if n > bn:
-            bn, bo, br = n, j - i, r
+        pairs = identical_pairs(cz["seq"], r["seq"])
+        if len(pairs) > bn:
+            bn, bo, br = len(pairs), diagonal(pairs), r
     return br, bo
 
 

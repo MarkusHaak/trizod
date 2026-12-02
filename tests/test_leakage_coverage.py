@@ -845,8 +845,10 @@ def _run_build_script(
     xref.mkdir(exist_ok=True)
     (xref / "MANIFEST.json").write_text("{}\n")
     data = tmp_path / "data_root"
-    for d in ("chezod", "chezod117"):
+    for d in ("chezod", "chezod117", "uniprot/2026-12-02"):
         (data / "data" / "external" / d).mkdir(parents=True, exist_ok=True)
+    uniprot = data / "data" / "external" / "uniprot" / "2026-12-02"  # the default
+    (uniprot / "MANIFEST.json").write_text("{}\n")
     labels = tmp_path / "xray.parquet", tmp_path / "hetnoe.parquet"
     for f in (*labels, tmp_path / "chains_filtered.parquet"):
         f.write_text("")

@@ -6,7 +6,9 @@
 #               (python -m trizod.dataset.scored write)
 #   1. chain    trizod dataset build -> test-set -> redundancy -> representatives
 #               -> package (leakage rule 'either', MMseqs2 18-8cc5c)
-#   2. parquet  both Parquets without calibration (scripts/build_parquet_dataset.py)
+#   2. parquet  both Parquets without calibration (scripts/build_parquet_dataset.py;
+#               UniProt accessions checked against the dated UniProt sequences,
+#               unlinked chains searched with MMseqs2)
 #   3. calibrate the G cuts on that Parquet (threshold framework, on this
 #               build's work dir and snapshot; its caches go to root/tmp)
 #   4. parquet  trizod_dataset.parquet again, with the calibration
@@ -37,6 +39,10 @@
 #   --data-root DIR      checkout holding data/external/{chezod,chezod117},
 #                        data/release (earlier test sets) and the calibration
 #                        labels (default: $TRIZOD_DATA_ROOT, else this checkout)
+#   --uniprot-source DIR the dated UniProt sequences of
+#                        scripts/fetch_uniprot_sequences.py, passed to both
+#                        Parquet builds (default: <data root>/data/external/
+#                        uniprot/2026-12-02)
 #   --xray-labels FILE   X-ray calibration labels; chains_filtered.parquet must lie
 #                        next to it (default: <data root>/data/interim/
 #                        threshold-calibration-2026-12-02/out/residues.parquet)
@@ -66,6 +72,7 @@ need_val() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 
 BMRB="${TRIZOD_BMRB_DIR:-}"
 XREF=""
+UNIPROT=""
 OUT=""
 DATA="${TRIZOD_DATA_ROOT:-$CODE}"
 XRAY=""
@@ -81,6 +88,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --bmrb-dir) need_val "$@"; BMRB="$2"; shift ;;
     --xref-sources) need_val "$@"; XREF="$2"; shift ;;
+    --uniprot-source) need_val "$@"; UNIPROT="$2"; shift ;;
     --out) need_val "$@"; OUT="$2"; shift ;;
     --data-root) need_val "$@"; DATA="$2"; shift ;;
     --xray-labels) need_val "$@"; XRAY="$2"; shift ;;
@@ -107,12 +115,20 @@ absf() { case "$1" in ""|/*) echo "$1" ;; *) echo "$CALLER/$1" ;; esac; }
 BMRB="$(abs "$BMRB")" || die "no snapshot directory $BMRB"
 XREF="$(abs "$XREF")" || die "no xref-source directory $XREF"
 DATA="$(abs "$DATA")" || die "no data root $DATA"
+# the dated UniProt sequences of the chain-to-UniProt mapping (release 2026_04)
+UNIPROT_DEFAULT="$DATA/data/external/uniprot/2026-12-02"
+if [ -z "$UNIPROT" ]; then
+  [ -d "$UNIPROT_DEFAULT" ] || die "no UniProt sequences at $UNIPROT_DEFAULT: pass --uniprot-source DIR (a dated folder of scripts/fetch_uniprot_sequences.py)"
+  UNIPROT="$UNIPROT_DEFAULT"
+fi
+UNIPROT="$(abs "$UNIPROT")" || die "no UniProt source directory $UNIPROT"
 XRAY="$(absf "$XRAY")"; HETNOE="$(absf "$HETNOE")"
 CAVEATS="$(absf "$CAVEATS")"; IONIC="$(absf "$IONIC")"
 SEED_CACHE="$(absf "$SEED_CACHE")"; OUT="$(absf "$OUT")"
 cd "$CODE"
 [ -f "$BMRB/BMRB_SNAPSHOT.json" ] || die "$BMRB has no BMRB_SNAPSHOT.json: not a dated snapshot"
 [ -f "$XREF/MANIFEST.json" ] || die "$XREF has no MANIFEST.json"
+[ -f "$UNIPROT/MANIFEST.json" ] || die "$UNIPROT has no MANIFEST.json: not a dated UniProt source"
 # hetNOE and X-ray: the labels of the fixed label scripts (bug122, bug129; the
 # X-ray labels with the fixed UniProt rule), both made on 2 Dec 2026.
 XRAY="${XRAY:-$DATA/data/interim/threshold-calibration-2026-12-02/out/residues.parquet}"
@@ -164,6 +180,7 @@ fi
 
 echo "code:     $(git -C "$CODE" log --oneline -1 2>/dev/null || echo 'no commit')"
 echo "snapshot: $BMRB"
+echo "uniprot:  $UNIPROT"
 echo "mmseqs:   $(mmseqs version 2>/dev/null | head -1)"
 echo "out:      $OUT"
 T0=$(date +%s)
@@ -202,7 +219,8 @@ uv run trizod dataset package --version "$VERSION" --root "$R" --work-dir "$WD" 
 BUN="$WD/release_bundle/trizod-dataset-$VERSION"
 
 PARQUET_ARGS=(--in-bundle "$BUN" --composition-csv "$WD/final_dataset/_composition_cache.csv"
-  --pkl-dir "$R/tmp/bmrb_entries" --bmrb-dir "$BMRB" --xref-sources "$XREF" --root "$R")
+  --pkl-dir "$R/tmp/bmrb_entries" --bmrb-dir "$BMRB" --xref-sources "$XREF"
+  --uniprot-source "$UNIPROT" --root "$R")
 
 # ---- 2. both Parquets, uncalibrated ----
 echo "== 2. Parquets without calibration ($(elapsed))"

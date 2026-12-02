@@ -1451,6 +1451,8 @@ def assemble(
             **files_table,
         },
         "xref_sources": meta_json(meta, "xref_sources"),
+        "uniprot_sequences": meta_json(meta, "uniprot_sequences"),
+        "uniprot_search": meta_json(meta, "uniprot_search"),
         "leakage": bundle_manifest.get("leakage"),
         "residual_similarity": residual["manifest"],
         "parquet": {

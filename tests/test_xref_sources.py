@@ -104,6 +104,23 @@ def test_a_point_mutation_lowers_identity_not_coverage_much():
     assert 98 < coverage < 100 and 98 < identity < 100
 
 
+def test_a_chance_match_outside_the_alignment_does_not_count():
+    # a tag letter far upstream (G) matched across a long gap would stretch the
+    # span: the local alignment pays for the gap, so only ubiquitin is matched
+    coverage, identity = xs.sequence_match("GSHM" + UBQ, "G" + PARTNER * 2 + UBQ)
+    assert identity == 100.0
+    assert coverage == pytest.approx(100 * 76 / 80, abs=0.01)
+
+
+def test_a_substitution_near_an_end_keeps_the_residues_beyond_it():
+    # insulin B chain variants: the ends are not trimmed, G and I still match
+    coverage, identity = xs.sequence_match(
+        "GITEQCCTSICSLYQLENYCN", "GIVEQCCTSICSLYQLENYCN"
+    )
+    assert coverage == identity == pytest.approx(100 * 20 / 21, abs=0.01)
+    assert coverage >= xs.MIN_COVERAGE and identity >= xs.MIN_IDENTITY
+
+
 def test_an_unrelated_sequence_does_not_match():
     coverage, identity = xs.sequence_match(UBQ, PARTNER)
     assert coverage < xs.MIN_COVERAGE

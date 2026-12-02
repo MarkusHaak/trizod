@@ -36,6 +36,16 @@ and published as the ``label_source`` metadata key).
 ``tests/test_release_label_consistency.py`` checks a built Parquet against the
 bundle's per-tier files.
 
+With ``--uniprot-source`` (the dated folder of
+``scripts/fetch_uniprot_sequences.py``) every candidate UniProt accession of a
+chain's evidence tiers (``trizod.bmrb.xrefs.uniprot_tiers``) is aligned to the
+chain, the first tier with a matching one gives ``uniprot_ids``, and the
+chains left without one are searched against the same file, once
+(:class:`UniProtMapping`); ``uniprot_identity``, ``uniprot_coverage`` and
+``uniprot_positions`` describe the alignment to ``uniprot_ids[0]``. Accessions
+the file lacks are listed in ``<out stem>.uniprot_missing.txt`` beside the
+output.
+
 Per-residue labels are stored as equal-length list columns aligned 1:1 to the
 sequence; unscored positions are NaN in the score columns and False in the
 explicit boolean ``mask`` (no magic sentinel that could leak into a regression
@@ -87,6 +97,7 @@ Usage:
         --in-bundle     <path to the package bundle, trizod-dataset-<version>/> \
         --out           <path to trizod_dataset.parquet> \
         [--composition-csv <path to _composition_cache.csv>] \
+        [--uniprot-source <data/external/uniprot/<date>>] \
         [--shifts-out <path to trizod_shifts.parquet>] \
         [--calibration <threshold-framework output dir with results.json>] \
         [--scoring-commit <sha>]
@@ -104,16 +115,21 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import hashlib
 import json
 import logging
 import math
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from trizod import align as al
 from trizod import paths
+from trizod.bmrb import uniprot_map as um
+from trizod.bmrb import uniprot_source as us
 from trizod.bmrb import xref_sources as xs
 from trizod.bmrb import xrefs as xr
 from trizod.bmrb.bmrb import (
@@ -123,6 +139,7 @@ from trizod.bmrb.bmrb import (
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
+from trizod.dataset import uniprot_search as usr
 from trizod.dataset.designed import (
     DESIGN_SEMANTICS,
     DesignedEntity,
@@ -134,6 +151,7 @@ from trizod.dataset.mmseqs import (
     LEAKAGE_MIN_SEQ_ID,
     LEAKAGE_MIN_TEST_COV,
     describe_rule,
+    mmseqs_version,
     warn_mmseqs_version,
 )
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
@@ -455,6 +473,16 @@ def _xref_col(ctx: dict, fn: Callable):
     return None if links is None else fn(links)
 
 
+def _mapped(ctx: dict, attr: str, convert: Callable | None = None):
+    """``attr`` of the chain's alignment to ``uniprot_ids[0]``, or null when
+    there is none."""
+    mapping = ctx["uniprot_mapping"]
+    if mapping is None:
+        return None
+    value = getattr(mapping, attr)
+    return value if convert is None else convert(value)
+
+
 #: Table metadata explaining the cross-reference columns.
 XREFS_DOC = (
     "xrefs: list of UniProt/PDB links per chain, each a struct "
@@ -469,11 +497,16 @@ XREFS_DOC = (
     "'author' = depositor-supplied (_Entity_db_link / _Assembly_db_link "
     "Author_supplied=yes, other _Related_entries PDB rows); 'sifts' = UniProt "
     "accession of a chain of a high-confidence structure (exact, BMRB-matched "
-    "or author PDB entry) whose sequence matches this chain (a modified "
-    "residue, X in the chain, matches its parent letter in SEQRES) -- "
-    "identity / coverage are "
-    "that sequence match; only accessions whose SIFTS residue range holds at "
-    "least half of the aligned residues, or of which at least half is aligned; "
+    "or author PDB entry) whose SEQRES sequence matches this chain: local "
+    "Smith-Waterman as for uniprot_ids below (ends not trimmed); matched "
+    "residues are the identical pairs, and a modified residue, X in the chain, "
+    "matches its parent letter in SEQRES while such X are no more than the "
+    "identical residues; coverage = matched residues / chain length (>= "
+    f"{xs.MIN_COVERAGE:g} %), identity = matched residues / the longer span "
+    f"from the first to the last matched residue (>= {xs.MIN_IDENTITY:g} %) "
+    "-- the identity / coverage of the link; only accessions whose SIFTS "
+    "residue range holds at least half of the matched residues, or of which "
+    "at least half is matched; "
     "'unspecified' = db link with no Author_supplied value "
     "(legacy entries), or a BMRB Entry Tracking System row or BMRB match-file "
     "row for BMRB IDs <= 15000 (author- or annotator-supplied); 'blast' = "
@@ -488,22 +521,46 @@ XREFS_DOC = (
     "Swiss-Prot entry name like B2MG_HUMAN); an accession written inside a "
     "longer value (a TrEMBL entry name such as Q9U556_BOMMO, P9WKD3[43 - 307]) "
     "is read; raw_accession keeps the value. uniprot_ids: the chain's "
-    "own UniProt accessions at the best evidence level it has -- the "
-    "author-supplied ones of its own entity (_Entity_db_link) if any (only "
-    "those SIFTS also names, when it names any; when it names none of them, "
-    "they are listed with the best sifts ones, unranked, and the tier stays "
-    "'author'), else the "
-    "sifts ones with the best coverage and identity, else the entry-level "
-    "author-supplied ones (_Assembly_db_link, _Related_entries; only for an "
-    "entry with one polypeptide entity), else every remaining accession with "
-    "identity = 100 and coverage = 100 (one sequence in several species is "
-    "listed unranked); uniprot_source names that tier (author / sifts / "
-    "unspecified / blast). pdb_ids: distinct PDB IDs from 'exact' and 'author' "
+    "own UniProt accessions at the best evidence level whose accession matches "
+    "the chain's sequence. The candidate tiers, in order: the author-supplied "
+    "accessions of its own entity (_Entity_db_link; only those SIFTS also "
+    "names, when it names any; when it names none of them, they are listed "
+    "with the best sifts ones and the tier stays 'author'), the sifts ones "
+    "with the best coverage and identity, the entry-level author-supplied "
+    "ones (_Assembly_db_link, _Related_entries; only for an entry with one "
+    "polypeptide entity), and every remaining accession with identity = 100 "
+    "and coverage = 100. Each candidate is aligned to its canonical sequence "
+    "in the dated UniProt file (metadata uniprot_sequences; an inactive "
+    "accession stands for its active successors, a deleted one for none): "
+    "local Smith-Waterman, BLOSUM62, gap open "
+    f"{-al.GAP_OPEN:g} / extend {-al.GAP_EXTEND:g}, the mismatch-dominated "
+    "ends trimmed. A linked accession is kept at >= "
+    f"{um.MIN_IDENTITY:g} % identity (identical residues over aligned pairs; "
+    "X counts neither way, gaps cost none) over >= "
+    f"{um.MIN_COVERAGE:g} % of the chain or >= {um.MIN_ALIGNED} aligned "
+    "residues (the linked part of a fusion). The first tier with a kept "
+    "accession gives uniprot_ids: every kept one, most identical residues "
+    "first. A chain with none is searched against the same file (MMseqs2, "
+    "metadata uniprot_search) and keeps the hits at >= "
+    f"{um.SEARCH_MIN_IDENTITY:g} % identity over >= {um.MIN_COVERAGE:g} % of "
+    "the chain tied at the most identical residues (one sequence in several "
+    f"species), reviewed first, at most {um.MAX_SEARCH_IDS}. uniprot_source "
+    "names the tier (author / sifts / unspecified / blast; "
+    f"'{um.SEARCH_SOURCE}' = a search hit). uniprot_identity and "
+    "uniprot_coverage (%): the alignment of the chain to uniprot_ids[0] "
+    "(coverage = share of the chain's residues aligned); uniprot_positions: "
+    "for each residue of sequence, its 1-based position in the canonical "
+    "sequence of uniprot_ids[0], null for a tag, a linker or an insertion (a "
+    "substituted residue keeps its position). Built without a UniProt file "
+    "(uniprot_sequences 'none'), uniprot_ids is the first tier unchecked and "
+    "the three are null. pdb_ids: distinct PDB IDs from 'exact' and 'author' "
     "links and from BMRB Entry Tracking System rows of any BMRB ID (the "
     "entry's own structure first; other PDB links stay in xrefs); an author "
     "link may name "
-    "another construct, a complex or a homolog. All four columns are "
-    "null when the entry was not read and empty/null when it declares no link."
+    "another construct, a complex or a homolog. xrefs, uniprot_ids, "
+    "uniprot_source and pdb_ids are null when the entry was not read and "
+    "empty/null when it declares no link; uniprot_identity, uniprot_coverage "
+    "and uniprot_positions are null when uniprot_ids is empty or null."
 )
 
 
@@ -558,8 +615,9 @@ SEQUENCE_GROUP_DOC = (
     "position. The group spans train and test: check split before mixing them. "
     "Identity is exact, so other constructs of the same protein (a tag, a "
     "truncation, a point mutant) usually share uniprot_ids but not "
-    "sequence_group; overlaying them needs a residue alignment, which the "
-    "release does not provide. Never null"
+    "sequence_group; overlaying them needs a residue alignment: "
+    "uniprot_positions places each residue in the sequence of uniprot_ids[0]. "
+    "Never null"
 )
 
 
@@ -706,6 +764,18 @@ COLUMNS: list[Column] = [
     # (trizod.dataset.residual_similarity.test_components): the unit to resample
     # for confidence intervals, in the table rather than a side file.
     Column("test_component", "string", derive=lambda c: c["test_component"]),
+    # --- appended 2026-12-02: the chain-to-UniProt alignment (v0.4.3) ---------
+    # The alignment of the chain to uniprot_ids[0] (UniProtMapping, with
+    # --uniprot-source): identity and coverage in %, and each residue's 1-based
+    # UniProt position (null for a tag, linker or insertion). Null when
+    # uniprot_ids is empty or null, or the build had no UniProt file.
+    Column("uniprot_identity", "float32", derive=lambda c: _mapped(c, "identity")),
+    Column("uniprot_coverage", "float32", derive=lambda c: _mapped(c, "coverage")),
+    Column(
+        "uniprot_positions",
+        "list<int32>",
+        derive=lambda c: _mapped(c, "positions", list),
+    ),
 ]
 
 #: The column order of the release (v0.4.1): identity and the columns a browser
@@ -729,6 +799,7 @@ RELEASE_ORDER: tuple[str, ...] = (
     "chezod1325_overlap", "chezod1174_overlap", "sequence_group_size",
     "design_class", "length", "n_scored", "total_bbshifts",
     "bbshift_positions_post", "bbshift_types_post", "uniprot_source",
+    "uniprot_identity", "uniprot_coverage", "uniprot_positions",
     "pdb_ids", "citation_title", "citation_doi",
     *(off_sigma_col(a) for a in BACKBONE),
     *(lacs_off_ppm_col(a) for a in BACKBONE),
@@ -769,6 +840,7 @@ NEVER_NULL = "never"
 _POOL_NULL = "in no pool"
 _COMP_NULL = "unclassified"
 _NOT_READ = "entry not read; empty: none"
+_NO_ALIGNMENT = "`uniprot_ids` empty or null, or built without a UniProt file"
 _NO_FIELD = "record lacks it"
 _NOT_DEPOSITED = "not deposited nor imputed"
 #: Backbone atoms as the dictionary's header names them.
@@ -986,16 +1058,34 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "xrefs": _doc("UniProt / PDB links (metadata `xrefs_semantics`)", _NOT_READ),
     "uniprot_ids": _doc(
-        "The chain's own UniProt accessions at its best evidence level: "
-        "own-entity author (only those SIFTS names, when it names any; with "
-        "the best sifts match, when it names none), else "
-        "best sifts match, else entry-level author "
-        "(one-polypeptide entries), else 100 %/100 % hits",
+        "The chain's own UniProt accessions: the first evidence tier "
+        "(own-entity author, best sifts match, entry-level author in "
+        "one-polypeptide entries, 100 %/100 % hits) with one whose sequence "
+        f"matches (≥ {um.MIN_IDENTITY:g} % identity over ≥ "
+        f"{um.MIN_COVERAGE:g} % of the chain or ≥ {um.MIN_ALIGNED} residues), "
+        f"else sequence-search hits (≥ {um.SEARCH_MIN_IDENTITY:g} % over ≥ "
+        f"{um.MIN_COVERAGE:g} %); metadata `xrefs_semantics`",
         _NOT_READ,
     ),
     "uniprot_source": _doc(
-        "Evidence level of `uniprot_ids`: author / sifts / unspecified / blast",
+        "Evidence level of `uniprot_ids`: author / sifts / unspecified / "
+        f"blast / {um.SEARCH_SOURCE} (a search hit)",
         "`uniprot_ids` empty or not read",
+    ),
+    "uniprot_identity": _doc(
+        "Identity (%) of the chain to `uniprot_ids[0]`: identical residues "
+        "over aligned pairs",
+        _NO_ALIGNMENT,
+    ),
+    "uniprot_coverage": _doc(
+        "Share (%) of the chain's residues aligned to `uniprot_ids[0]`",
+        _NO_ALIGNMENT,
+    ),
+    "uniprot_positions": _doc(
+        "Per residue: 1-based position in the canonical sequence of "
+        "`uniprot_ids[0]` (metadata `uniprot_sequences`); null element: a tag, "
+        "linker or insertion",
+        _NO_ALIGNMENT,
     ),
     "pdb_ids": _doc(
         "PDB IDs of `exact`, `author` and BMRB tracking links (author: may be "
@@ -1017,8 +1107,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "sequence_group": _doc(
         f"`{SEQUENCE_GROUP_PREFIX}` + {SEQUENCE_GROUP_HEX} hex of SHA-256 of the "
         "upper-case `sequence`: identical sequences, any split; stable across "
-        "releases. Other constructs usually share `uniprot_ids`, need an "
-        "alignment (metadata `sequence_group_semantics`)"
+        "releases. Other constructs usually share `uniprot_ids`; their "
+        "alignment: `uniprot_positions` (metadata `sequence_group_semantics`)"
     ),
     "sequence_group_size": _doc(
         "Chains in the `sequence_group`, all splits (1 = unique)"
@@ -1089,7 +1179,8 @@ COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Cross-references, replicates and design",
-        ("xrefs", "uniprot_ids", "uniprot_source", "pdb_ids", "sequence_group",
+        ("xrefs", "uniprot_ids", "uniprot_source", "uniprot_identity",
+         "uniprot_coverage", "uniprot_positions", "pdb_ids", "sequence_group",
          "sequence_group_size", "design_class"),
     ),
 )  # fmt: skip
@@ -1266,6 +1357,141 @@ def arrow_schema(pa):
     return pa.schema([(c.name, ARROW_TYPES[c.arrow](pa)) for c in COLUMNS])
 
 
+#: Tiers of one chain: ``[(source, accessions), ...]``, best evidence first.
+Tiers = list[tuple[str, list[str]]]
+
+
+class UniProtMapping:
+    """The chain-to-UniProt mapping of one build (``--uniprot-source``).
+
+    :meth:`choose_all` aligns every candidate accession of a chain's evidence
+    tiers (``xrefs.uniprot_tiers``) to the chain and keeps the first tier with
+    one that matches (``uniprot_map.choose``); then searches the chains left
+    without one against the same UniProt file, ONCE for the whole build
+    (``uniprot_search.search``, the ``mmseqs`` on PATH; the release pins
+    MMseqs2 18-8cc5c), and aligns their hits. ``search`` stands in for that
+    search (tests). After a run: ``missing`` lists the candidate accessions
+    the file lacks (add them with ``scripts/fetch_uniprot_sequences.py
+    --accessions`` to a new fetch), ``searched`` / ``with_hits`` count the
+    distinct sequences searched / given a candidate, ``mmseqs_version`` names
+    the MMseqs2 that searched (None when nothing was searched).
+    """
+
+    def __init__(
+        self,
+        seqs: us.UniProtSequences,
+        search: Callable | None = None,
+        threads: int | None = None,
+    ):
+        self.seqs = seqs
+        self._search = search
+        self.threads = threads
+        self.missing: list[str] = []
+        self.searched = 0
+        self.with_hits = 0
+        self.mmseqs_version: str | None = None
+
+    @classmethod
+    def load(cls, directory: Path, **kwargs) -> UniProtMapping:
+        """The mapping against the dated folder ``directory`` (SHA-256 checked)."""
+        return cls(us.UniProtSequences.load(directory), **kwargs)
+
+    def choose_all(self, chains: dict[str, tuple[str, Tiers]]) -> dict[str, um.Choice]:
+        """``id -> Choice`` for ``chains`` (``id -> (sequence, tiers)``)."""
+        self.missing = sorted(
+            {
+                acc
+                for _, tiers in chains.values()
+                for _, accessions in tiers
+                for acc in accessions
+                if acc not in self.seqs.entries
+            }
+        )
+        cache: dict = {}  # alignments, shared by every chain and both passes
+        choices = {
+            rid: um.choose(seq, tiers, self.seqs, cache=cache)
+            for rid, (seq, tiers) in chains.items()
+        }
+        linked = sum(bool(c.accessions) for c in choices.values())
+        print(
+            f"UniProt mapping: {linked}/{len(chains)} chains keep a linked "
+            f"accession; {len(self.missing)} candidate accessions are not in the "
+            "UniProt file"
+        )
+        unmapped = sorted(
+            {
+                seq.upper()
+                for rid, (seq, _) in chains.items()
+                if not choices[rid].accessions
+            }
+        )
+        hits = self._run_search(unmapped)
+        for rid, (seq, _) in chains.items():
+            if not choices[rid].accessions:
+                choices[rid] = um.choose(
+                    seq, [], self.seqs, hits.get(seq.upper(), ()), cache=cache
+                )
+        found = sum(c.source == um.SEARCH_SOURCE for c in choices.values())
+        print(
+            f"  searched {self.searched} sequences ({self.with_hits} with a "
+            f"candidate): {found} more chains keep a search hit"
+        )
+        return choices
+
+    def _run_search(self, queries: list[str]) -> dict[str, list[str]]:
+        self.searched = len(queries)
+        if not queries:
+            return {}
+        self.mmseqs_version = mmseqs_version()
+        warn_mmseqs_version()
+        search = self._search or usr.search
+        with tempfile.TemporaryDirectory(prefix="trizod_uniprot_") as td:
+            hits = search(queries, self.seqs, Path(td), threads=self.threads)
+        self.with_hits = sum(bool(hits.get(q)) for q in queries)
+        return hits
+
+    def sequences_record(self) -> dict:
+        """The ``uniprot_sequences`` metadata: the file's provenance."""
+        return {
+            **self.seqs.provenance(),
+            "accessions": len(self.seqs.entries),
+            "missing_accessions": len(self.missing),
+        }
+
+    def search_record(self) -> dict:
+        """The ``uniprot_search`` metadata: the search and the acceptance rule."""
+        return {
+            "tool": "mmseqs easy-search (trizod.dataset.uniprot_search)",
+            "mmseqs_version": self.mmseqs_version,
+            "options": list(usr.SEARCH_OPTIONS),
+            "max_candidates": usr.MAX_CANDIDATES,
+            "sequences_searched": self.searched,
+            "sequences_with_candidates": self.with_hits,
+            "accept": {
+                "aligner": "local Smith-Waterman, BLOSUM62, gap open "
+                f"{-al.GAP_OPEN:g} / extend {-al.GAP_EXTEND:g}, ends trimmed",
+                "linked_min_identity": um.MIN_IDENTITY,
+                "min_coverage": um.MIN_COVERAGE,
+                "linked_min_aligned": um.MIN_ALIGNED,
+                "search_min_identity": um.SEARCH_MIN_IDENTITY,
+                "max_search_ids": um.MAX_SEARCH_IDS,
+            },
+        }
+
+    def write_missing(self, path: Path) -> None:
+        """One missing accession per line (the ``--accessions`` format of
+        ``scripts/fetch_uniprot_sequences.py``)."""
+        path.write_text("".join(f"{acc}\n" for acc in self.missing))
+        print(
+            f"  {len(self.missing)} candidate accessions not in the UniProt file: {path}"
+        )
+
+
+def missing_accessions_path(out_path: Path) -> Path:
+    """Where a build lists the accessions its UniProt file lacks."""
+    return out_path.with_name(out_path.stem + ".uniprot_missing.txt")
+
+
 def collect_columns(
     in_bundle: Path,
     composition_csv: Path | None = None,
@@ -1274,6 +1500,7 @@ def collect_columns(
     external: xs.ExternalSources | None = None,
     chezod_overlaps: dict[str, set[str]] | None = None,
     designed: dict[tuple[str, str], DesignedEntity] | None = None,
+    uniprot: UniProtMapping | None = None,
 ) -> dict:
     """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict.
 
@@ -1287,6 +1514,9 @@ def collect_columns(
     ``trizod.dataset.chezod_overlap.chezod_overlaps``) fills the
     ``<set>_overlap`` flags; None leaves them null. ``designed`` is the
     curated design list (default: the committed ``load_designed()``).
+    ``uniprot`` checks every chain's candidate accessions against their
+    sequences and searches the chains without one (:class:`UniProtMapping`);
+    None keeps the first tier unchecked and the alignment columns null.
     """
     if designed is None:
         designed = load_designed()
@@ -1326,6 +1556,41 @@ def collect_columns(
     # the TriZOD test set's homology components (one all-vs-all search)
     test_component = testset_components(labelled, test_trizod - test_chezod)
 
+    # every chain's links first: the UniProt mapping searches all chains at once
+    links_of: dict[str, tuple[xr.EntryXrefs | None, list[xr.Xref] | None]] = {}
+    for rid, (_, rec) in labelled.items():
+        entry_id = clean_str(rec.get("entryID"))
+        entry_xrefs = (xrefs or {}).get(entry_id)
+        chain_links = None
+        if entry_xrefs is not None:
+            chain_links = entry_xrefs.for_entity(clean_str(rec.get("entityID")))
+            if external is not None:
+                chain_links = xr.rank_links(
+                    chain_links + external.links(entry_id, rec["seq"], chain_links)
+                )
+        links_of[rid] = (entry_xrefs, chain_links)
+    choices: dict[str, um.Choice] = {}
+    if uniprot is not None:
+        choices = uniprot.choose_all(
+            {
+                rid: (labelled[rid][1]["seq"], entry_xrefs.uniprot_tiers(links))
+                for rid, (entry_xrefs, links) in links_of.items()
+                if links is not None
+            }
+        )
+        # tier 1 can list the best SIFTS accession beside the author's: name
+        # the source of the accessions the sequence check kept
+        # (a new Choice: choose() may hand the same object to several chains)
+        choices = {
+            rid: dataclasses.replace(
+                c,
+                source=xr.kept_source(
+                    c.source, c.accessions, links_of[rid][1], uniprot.seqs.resolve
+                ),
+            )
+            for rid, c in choices.items()
+        }
+
     cols: dict[str, list] = {c.name: [] for c in COLUMNS}
     n_comp_hits = 0
 
@@ -1350,14 +1615,14 @@ def collect_columns(
             split = "excluded"
 
         entry_id = clean_str(rec.get("entryID"))
-        entry_xrefs = (xrefs or {}).get(entry_id)
-        chain_links = None
-        if entry_xrefs is not None:
-            chain_links = entry_xrefs.for_entity(clean_str(rec.get("entityID")))
-            if external is not None:
-                chain_links = xr.rank_links(
-                    chain_links + external.links(entry_id, seq, chain_links)
-                )
+        entry_xrefs, chain_links = links_of[rid]
+        choice = choices.get(rid)
+        if chain_links is None:
+            uniprot_ids = None
+        elif choice is not None:
+            uniprot_ids = (choice.accessions, choice.source)
+        else:
+            uniprot_ids = entry_xrefs.uniprot_ids(chain_links)
         design = designed.get((entry_id, clean_str(rec.get("entityID"))))
         comp_row = composition.get(entry_id)
         n_comp_hits += comp_row is not None
@@ -1379,9 +1644,8 @@ def collect_columns(
             "cluster_repr": best_repr_map.get(rid),
             "label_tier_source": source_tier,
             "xrefs": chain_links,
-            "uniprot": (
-                None if chain_links is None else entry_xrefs.uniprot_ids(chain_links)
-            ),
+            "uniprot": uniprot_ids,
+            "uniprot_mapping": None if choice is None else choice.mapping,
             "sequence_group": groups[seq],
             "design_class": None if design is None else design.design_class,
             "test_component": test_component.get(rid),
@@ -1412,7 +1676,23 @@ def collect_columns(
     )
     if xrefs is not None:
         print_xref_coverage(cols)
+    if uniprot is not None:
+        print_uniprot_positions(cols)
     return cols
+
+
+def print_uniprot_positions(cols: dict) -> None:
+    """Residues with a UniProt position, over all chains and over the chains
+    with a UniProt accession."""
+    lists = [p for p in cols["uniprot_positions"] if p is not None]
+    mapped = sum(x is not None for p in lists for x in p)
+    in_mapped = sum(len(p) for p in lists)
+    total = sum(len(s) for s in cols["sequence"]) or 1
+    print(
+        f"  uniprot_positions: {mapped} residues mapped, {100 * mapped / total:.1f} % "
+        f"of all, {100 * mapped / (in_mapped or 1):.1f} % of the chains with an "
+        "accession"
+    )
 
 
 def testset_components(labelled: dict, test_ids: set[str]) -> dict[str, str]:
@@ -1552,6 +1832,7 @@ def table_metadata(
     commit: dict | None = None,
     scoring: dict | None = None,
     chain: dict | None = None,
+    uniprot: UniProtMapping | None = None,
 ) -> dict[bytes, bytes]:
     """The Parquet key-value metadata for the collected ``cols``.
 
@@ -1563,8 +1844,9 @@ def table_metadata(
     looked up), ``scoring`` :func:`~trizod.dataset.release_info.
     scoring_block` of the commit that scored the entries and ``chain``
     :func:`~trizod.dataset.release_info.chain_block` of the commit that ran the
-    dataset chain. A missing snapshot, calibration or commit is recorded as
-    such, never left out silently.
+    dataset chain; ``uniprot`` the mapping that ran (:class:`UniProtMapping`).
+    A missing snapshot, calibration or commit is recorded as such, never left
+    out silently.
     """
     test_set = ri.testset_block(cols["split"])
     metadata = {
@@ -1621,6 +1903,18 @@ def table_metadata(
             if external is not None
             else "none: NMR-STAR snapshot only"
         ).encode(),
+        b"uniprot_sequences": (
+            json.dumps(uniprot.sequences_record(), sort_keys=True)
+            if uniprot is not None
+            else "none: uniprot_ids is the first evidence tier, not checked "
+            "against a sequence; uniprot_identity, uniprot_coverage and "
+            "uniprot_positions are null"
+        ).encode(),
+        b"uniprot_search": (
+            json.dumps(uniprot.search_record(), sort_keys=True)
+            if uniprot is not None
+            else "none: no sequence search"
+        ).encode(),
     }
     release = {
         **release_keys(version, snapshot, commit, scoring, chain),
@@ -1656,9 +1950,11 @@ def build(
     commit: dict | None = None,
     scoring: dict | None = None,
     chain: dict | None = None,
+    uniprot: UniProtMapping | None = None,
 ) -> None:
     """Write the main table. ``scoring`` and ``chain`` default to the
-    bundle's scoring stamp and its ``pipeline_version``."""
+    bundle's scoring stamp and its ``pipeline_version``. With ``uniprot``,
+    the accessions its file lacks go to :func:`missing_accessions_path`."""
     if scoring is None:
         scoring = ri.scoring_block(ri.bundle_scoring_version(in_bundle))
     if chain is None:
@@ -1670,6 +1966,7 @@ def build(
         xrefs=xrefs,
         external=external,
         chezod_overlaps=chezod_overlaps,
+        uniprot=uniprot,
     )
     # finalize refuses such a table; stop before writing it
     split_classes = inconsistent_sequences(
@@ -1701,6 +1998,7 @@ def build(
         commit=commit,
         scoring=scoring,
         chain=chain,
+        uniprot=uniprot,
     )
     table = table.replace_schema_metadata(metadata)
 
@@ -1721,6 +2019,10 @@ def build(
         tmp_path.replace(out_path)
     finally:
         tmp_path.unlink(missing_ok=True)
+    if uniprot is not None:
+        uniprot.write_missing(missing_accessions_path(out_path))
+    else:  # an earlier build's list does not describe this file
+        missing_accessions_path(out_path).unlink(missing_ok=True)
 
     # summary
     split_counts = Counter(cols["split"])
@@ -2022,6 +2324,21 @@ def main(argv=None) -> None:
         ),
     )
     ap.add_argument(
+        "--uniprot-source",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "dated UniProt folder written by scripts/fetch_uniprot_sequences.py "
+            "(e.g. data/external/uniprot/2026-12-02): checks every candidate "
+            "accession against the chain's sequence, searches the chains without "
+            "one (MMseqs2 on PATH, the release's 18-8cc5c), and fills "
+            "uniprot_identity / uniprot_coverage / uniprot_positions. Without it "
+            "uniprot_ids is the first evidence tier, unchecked, and the three are "
+            "null"
+        ),
+    )
+    ap.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -2168,6 +2485,17 @@ def main(argv=None) -> None:
                 f"BMRB snapshot not found: {args.bmrb_dir}\n"
                 "pass --bmrb-dir, or --skip-xrefs to accept null cross-references"
             )
+        if args.uniprot_source is not None:
+            if args.skip_xrefs:
+                ap.error(
+                    "--uniprot-source maps the chains' cross-references: "
+                    "drop --skip-xrefs"
+                )
+            if not (args.uniprot_source / us.MANIFEST).is_file():
+                ap.error(
+                    f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
+                    "pass the dated folder of scripts/fetch_uniprot_sequences.py"
+                )
     if args.out:
         xrefs = xrefs_snapshot = None
         if not args.skip_xrefs:
@@ -2186,6 +2514,19 @@ def main(argv=None) -> None:
             print(f"reading dated cross-reference sources from {args.xref_sources}")
             external = xs.ExternalSources.load(
                 args.xref_sources, entry_ids, extra_pdb_ids=confident_pdb
+            )
+        uniprot = None
+        if args.uniprot_source is not None:
+            print(f"reading the UniProt sequences from {args.uniprot_source}")
+            uniprot = UniProtMapping.load(args.uniprot_source)
+            print(
+                f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
+                f"{len(uniprot.seqs.entries)} accessions"
+            )
+        else:
+            print(
+                "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
+                "against the sequences and the alignment columns are null"
             )
         leakage = ri.bundle_manifest(args.in_bundle).get("leakage", {})
         warn_mmseqs_version(leakage.get("mmseqs_version"))
@@ -2234,6 +2575,7 @@ def main(argv=None) -> None:
             calibration=calibration,
             scoring=scoring,
             chain=chain,
+            uniprot=uniprot,
         )
     if args.shifts_out and not args.restamp_shifts:
         build_shifts(

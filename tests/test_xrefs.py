@@ -507,6 +507,73 @@ def test_entry_level_accessions_need_a_single_polypeptide_entity(second, expecte
     assert parsed.uniprot_ids(links) == expected
 
 
+# --------------------------------------------------------------------------- #
+# uniprot_tiers: every candidate tier, in uniprot_ids' order
+# --------------------------------------------------------------------------- #
+
+
+def test_uniprot_tiers_list_every_non_empty_tier_in_order():
+    """The release aligns each tier's accessions to the chain and keeps the
+    first tier with one that matches (trizod.bmrb.uniprot_map.choose), so
+    every tier is a candidate, in the order uniprot_ids ranks them."""
+    own = _uni("P65118", "author", "Entity_db_link")
+    best = _uni("Q2FW28", "sifts", "sifts", 100.0, 100.0)
+    ortholog = _uni("Q9XYZ2", "sifts", "sifts", 96.0, 100.0)
+    shared = _uni("P00002", "author", "Assembly_db_link")
+    blast = _uni("P00767", "blast", "Entity_db_link", 100.0, 100.0)
+    unspec = _uni("P00768", "unspecified", "Entity_db_link", 100.0, 100.0)
+    homolog = _uni("P00769", "blast", "Entity_db_link", 60.0, 100.0)
+    links = [blast, homolog, shared, ortholog, unspec, best, own]
+    assert xr.uniprot_tiers(links) == [
+        # SIFTS names none of the author's: listed together, the tier 'author'
+        ("author", ["P65118", "Q2FW28"]),
+        ("sifts", ["Q2FW28"]),
+        ("author", ["P00002"]),
+        ("unspecified", ["P00768", "P00767"]),
+    ]
+    # an entry with several polypeptide entities: no entry-level tier
+    assert xr.uniprot_tiers(links, entry_level_author=False) == [
+        ("author", ["P65118", "Q2FW28"]),
+        ("sifts", ["Q2FW28"]),
+        ("unspecified", ["P00768", "P00767"]),
+    ]
+    # an author accession SIFTS names stays alone in its tier
+    named = _uni("Q2FW28", "author", "Entity_db_link")
+    assert xr.uniprot_tiers([own, named, best])[0] == ("author", ["Q2FW28"])
+    assert xr.uniprot_tiers([homolog]) == []
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [],
+        [_uni("P00766", "author", "Assembly_db_link")],
+        [_uni("P06746", "sifts", "sifts", 95.8, 100.0)],
+        [
+            _uni("Q9XYZ1", "author", "Entity_db_link"),
+            _uni("P00003", "sifts", "sifts", 100.0, 100.0),
+        ],
+        [
+            _uni("P00766", "author", "Related_entries"),
+            _uni("P00767", "blast", "Entity_db_link", 100.0, 100.0),
+        ],
+    ],
+)
+def test_uniprot_ids_are_the_first_tier(links):
+    for entry_level in (True, False):
+        tiers = xr.uniprot_tiers(links, entry_level_author=entry_level)
+        first = (tiers[0][1], tiers[0][0]) if tiers else ([], None)
+        assert xr.uniprot_ids(links, entry_level_author=entry_level) == first
+
+
+def test_the_entry_decides_whether_entry_level_accessions_are_a_tier():
+    link = _uni("O00150", "author", "Assembly_db_link")
+    single = xr.EntryXrefs(entry=[link], polypeptide_entities={"1"})
+    pair = xr.EntryXrefs(entry=[link], polypeptide_entities={"1", "2"})
+    assert single.uniprot_tiers([link]) == [("author", ["O00150"])]
+    assert pair.uniprot_tiers([link]) == []
+
+
 def test_confident_pdb_ids_are_exact_and_author_only(parsed):
     assert xr.confident_pdb_ids(parsed.for_entity("1")) == ["1ABC", "2XYZ", "3DEF"]
 
@@ -532,3 +599,26 @@ def test_load_xrefs_reads_each_entry_once_and_skips_missing_files(tmp_path):
     got = xr.load_xrefs(tmp_path, ["99999", "99999", "11111"])
     assert set(got) == {"99999"}
     assert got["99999"].for_entity("1")[0].db == xr.UNIPROT
+
+
+def test_the_kept_source_names_where_the_kept_accessions_come_from():
+    """Tier 1 lists the author's accession beside the best SIFTS one when SIFTS
+    names none of the author's. If only the SIFTS accession passes the sequence
+    check, the chain's accessions come from SIFTS, so uniprot_source says so."""
+    own = _uni("P65118", "author", "Entity_db_link")
+    best = _uni("Q2FW28", "sifts", "sifts", 100.0, 100.0)
+    links = [own, best]
+    assert xr.kept_source("author", ["Q2FW28"], links) == "sifts"
+    assert xr.kept_source("author", ["P65118"], links) == "author"
+    assert xr.kept_source("author", ["Q2FW28", "P65118"], links) == "author"
+    # other tiers and the search keep their label
+    assert xr.kept_source("sifts", ["Q2FW28"], links) == "sifts"
+    assert xr.kept_source("sequence", ["P12345"], links) == "sequence"
+    assert xr.kept_source(None, [], links) is None
+    # a merged author accession kept as its successor is still author evidence
+    merged = [_uni("P99OLD", "author", "Entity_db_link")]
+    assert xr.kept_source("author", ["P37840"], merged) == "author"  # not SIFTS
+    succ = {"P99OLD": ["P37840"]}.get
+    assert xr.kept_source("author", ["P37840"], merged, lambda a: succ(a, [])) == (
+        "author"
+    )

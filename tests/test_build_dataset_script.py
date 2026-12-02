@@ -7,6 +7,9 @@
   build's tmp/.
 * The default labels are the dated label folders under the data root; a
   missing label file stops the build before anything runs.
+* Both Parquet builds get the dated UniProt sequences (--uniprot-source,
+  default: the 2026-12-02 folder under the data root); without them the build
+  stops before anything runs.
 """
 
 import subprocess
@@ -19,6 +22,7 @@ XRAY_DEFAULT = "threshold-calibration-2026-12-02/out/residues.parquet"
 HETNOE_DEFAULT = (
     "threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet"
 )
+UNIPROT_DEFAULT = "data/external/uniprot/2026-12-02"
 
 
 def test_calibration_takes_every_input_from_this_build(tmp_path):
@@ -51,9 +55,13 @@ def test_calibration_takes_every_input_from_this_build(tmp_path):
         assert not any(line.startswith(f"{var}=") for line in seen), var
 
 
-def _bare_run(tmp_path, data):
+def _bare_run(tmp_path, data, *args, uniprot=True):
     """build_dataset.sh without label flags and without uv on PATH: it stops
-    at the label check or, past it, at the uv check."""
+    at the label check or, past it, at the uv check. ``uniprot``: the data
+    root holds the default UniProt folder."""
+    if uniprot:
+        (data / UNIPROT_DEFAULT).mkdir(parents=True, exist_ok=True)
+        (data / UNIPROT_DEFAULT / "MANIFEST.json").write_text("{}\n")
     snap = tmp_path / "snap"
     snap.mkdir(exist_ok=True)
     (snap / "BMRB_SNAPSHOT.json").write_text("{}\n")
@@ -74,6 +82,7 @@ def _bare_run(tmp_path, data):
             str(tmp_path / "out"),
             "--data-root",
             str(data),
+            *args,
         ],  # fmt: skip
         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
         capture_output=True,
@@ -111,3 +120,34 @@ def test_the_default_labels_are_the_dated_label_folders(tmp_path):
     # past the label check: the next check wants uv
     assert "missing calibration labels" not in run.stderr
     assert "uv not found" in run.stderr
+
+
+def test_both_parquet_builds_get_the_uniprot_sequences(tmp_path):
+    calls, _ = _run_build_script(tmp_path)
+    parquet = [c for c in calls if "build_parquet_dataset.py" in c]
+    assert len(parquet) == 2
+    default = tmp_path / "data_root" / UNIPROT_DEFAULT
+    for call in parquet:
+        assert f"--uniprot-source {default} " in call, call
+    # an explicit folder replaces the default
+    other = tmp_path / "uniprot_2030-01-01"
+    other.mkdir()
+    (other / "MANIFEST.json").write_text("{}\n")
+    calls, _ = _run_build_script(tmp_path, "--uniprot-source", str(other))
+    parquet = [c for c in calls if "build_parquet_dataset.py" in c]
+    assert all(f"--uniprot-source {other} " in c for c in parquet), parquet
+
+
+def test_a_missing_uniprot_folder_stops_the_build(tmp_path):
+    data = tmp_path / "data_root"
+    run = _bare_run(tmp_path, data, uniprot=False)
+    assert run.returncode != 0
+    assert "--uniprot-source" in run.stderr
+    assert UNIPROT_DEFAULT in run.stderr
+    assert "missing calibration labels" not in run.stderr  # stopped before
+    # a folder that is no dated UniProt source
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    run = _bare_run(tmp_path, data, "--uniprot-source", str(empty), uniprot=False)
+    assert run.returncode != 0
+    assert f"{empty} has no MANIFEST.json" in run.stderr
