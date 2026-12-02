@@ -18,33 +18,11 @@ import numpy as np
 import pytest
 
 import trizod.trizod as trizod_mod
+from tests._stubs import prefilter_tier
 from tests.conftest import BMRB_DIR, requires_bmrb_data
-from trizod.pipeline import load_bmrb_entries, prefilter_dataframe
+from trizod.pipeline import load_bmrb_entries
 
 TWO_IDS = ["4493", "6968"]
-
-
-def _prefilter_kwargs(tier="unfiltered"):
-    d = trizod_mod.filter_defaults.loc[tier]
-    plr = list(d["peptide-length-range"])
-    if len(plr) == 1:
-        plr = [plr[0], np.inf]
-    return {
-        "method_whitelist": d["exp-method-whitelist"],
-        "method_blacklist": d["exp-method-blacklist"],
-        "temperature_range": d["temperature-range"],
-        "ionic_strength_range": d["ionic-strength-range"],
-        "pH_range": d["pH-range"],
-        "peptide_length_range": plr,
-        "min_backbone_shift_types": d["min-backbone-shift-types"],
-        "min_backbone_shift_positions": d["min-backbone-shift-positions"],
-        "min_backbone_shift_fraction": d["min-backbone-shift-fraction"],
-        "max_noncanonical_fraction": d["max-noncanonical-fraction"],
-        "max_x_fraction": d["max-x-fraction"],
-        "keywords": d["keywords-blacklist"],
-        "perturbing_cosolvents": d["perturbing-cosolvents"],
-        "exclude_paramagnetic": d["exclude-paramagnetic"],
-    }
 
 
 @requires_bmrb_data
@@ -69,7 +47,7 @@ def test_entries_passed_explicitly_and_scored(tmp_path):
     assert len(pickle.loads(pickle.dumps(entries))) == len(entries)
 
     tier = trizod_mod.filter_defaults.loc["unfiltered"]
-    # create_peptide_dataframe -> fill_row_data reads `bmrb_entries` (the arg).
+    # create_peptide_dataframe hands each row its own entry (not a global).
     df = trizod_mod.create_peptide_dataframe(
         entries,
         perturbing_cosolvents=tier["perturbing-cosolvents"],
@@ -77,8 +55,15 @@ def test_entries_passed_explicitly_and_scored(tmp_path):
     )
     assert len(df) > 0
     assert df["seq"].notna().any(), "fill_row_data did not populate sequences"
+    # each worker got its rows' entries, and none travelled back
+    assert "entry" not in df.columns
 
-    df, *_ = prefilter_dataframe(df, **_prefilter_kwargs("unfiltered"))
+    df = prefilter_tier(
+        df,
+        "unfiltered",
+        keywords=tier["keywords-blacklist"],
+        perturbing_cosolvents=tier["perturbing-cosolvents"],
+    )
     assert df["pass_pre"].any(), "no peptide passed the unfiltered prefilter"
 
     cache_dir = tmp_path / "cache"
@@ -97,3 +82,15 @@ def test_entries_passed_explicitly_and_scored(tmp_path):
     scored = df[df["pass_pre"]]
     has_scores = scored["zscores"].apply(lambda x: isinstance(x, np.ndarray))
     assert has_scores.any(), "no scores computed via explicitly-passed entries"
+
+    # ... and the same from the entries the rows carry, as the CLI scores
+    rows = df.drop(columns=["zscores", "gscores"])
+    by_row = trizod_mod._with_entries(rows, entries, rows=rows["pass_pre"]).apply(
+        trizod_mod.compute_scores_row,
+        axis=1,
+        score_types=["zscores", "gscores"],
+        cache_dir=cache_dir,
+    )
+    assert "entry" not in by_row.columns
+    for got, want in zip(by_row["gscores"], df["gscores"], strict=True):
+        np.testing.assert_array_equal(got, want)

@@ -19,9 +19,12 @@ in the original TriZOD report (Senoner & Heinzinger, 2024):
        2a. stage-1 "remove all cluster members": cluster the unfiltered
            superset together with the test sequences at 30% id / 80%
            coverage of BOTH sequences (--cov-mode 0) and drop every
-           training sequence that shares a cluster with a test sequence
-           (catches transitive leakage A~B~test that a direct search
-           misses). mmseqs' greedy set cover breaks ties by input order, so
+           training sequence that shares a cluster with a test sequence.
+           The clustering can join chains through a third one (A~B~test),
+           which no direct search does, but it is no exhaustive closure: it
+           keeps mmseqs' clustering defaults, E <= 1e-3 and at most 20
+           prefilter hits per query. The release gate checks direct pairs
+           only. mmseqs' greedy set cover breaks ties by input order, so
            the input is canonical: the training chains in sequence-ID order,
            then every leakage target, the files merged and sorted by ID
            (``build_combined_testset``, ``write_stage1_input``). Which file
@@ -62,12 +65,17 @@ in the original TriZOD report (Senoner & Heinzinger, 2024):
            linkage bridging), which would drop chains unrelated to any test
            chain; the direct containment cases are covered by stage 2.
      Shared mmseqs options: --alignment-mode 3 -s 7.5 --comp-bias-corr 0
-     --mask 0, with --cov-mode 0 everywhere except the stage-2 search.
+     --mask 0, with --cov-mode 0 everywhere except the stage-2 search. In the
+     clusterings (stage 1, steps 3 and 4) mmseqs 18 sets --comp-bias-corr 1
+     itself for the cascade steps after the first, whatever is passed.
   3. Cluster the strict residual at 50% / 80% to seed the training
-     representatives.
+     representatives (mmseqs' clustering defaults: E <= 1e-3, at most 20
+     prefilter hits per query).
   4. clusterupdate to add moderate → tolerant → unfiltered, in this
      order, so the most-stringent member becomes the cluster
-     representative for every cluster.
+     representative for every cluster. It searches the new sequences
+     against the old representatives (E <= 1e-3, up to 300 prefilter hits)
+     and clusters the rest as in step 3.
 
 Outputs go to ``<work-dir>/mmseqs/``.
 
@@ -83,6 +91,7 @@ import argparse
 import shutil
 from pathlib import Path
 
+from trizod.dataset.ids import natural_key
 from trizod.dataset.mmseqs import (
     COMMON,
     DEFAULT_LEAKAGE_RULE,
@@ -95,12 +104,12 @@ from trizod.dataset.mmseqs import (
     find_leaks,
     reverse_hits_path,
     run,
+    warn_mmseqs_version,
     write_leakage_rule,
 )
 from trizod.dataset.paths import resolve_paths
+from trizod.dataset.tiers import STRICT_TO_LOOSE as TIERS
 from trizod.io.fasta import count_fasta, fasta_ids, read_fasta
-
-TIERS = ["strict", "moderate", "tolerant", "unfiltered"]
 
 #: Per-tier stage-2 search logs of the old layout (one search per tier). Stage 2
 #: now searches the unfiltered superset once, so these are only ever left over
@@ -117,15 +126,6 @@ def remove_stale_outputs(out: Path) -> None:
 # Header prefix used to tag test sequences when they are co-clustered with the
 # training superset in stage-1, so they never collide with a training header.
 TEST_PREFIX = "TESTSET__"
-
-
-def count_unique_first_column(tsv: Path) -> int:
-    seen: set[str] = set()
-    with open(tsv) as f:
-        for line in f:
-            if line.strip():
-                seen.add(line.split("\t", 1)[0])
-    return len(seen)
 
 
 def filter_fasta_by_ids(fa_in: Path, remove_ids: set[str], fa_out: Path) -> int:
@@ -170,18 +170,9 @@ def leakage_target_sources(
     return sources
 
 
-def canonical_id_key(rec_id: str) -> tuple:
-    """Natural sort key of a sequence ID (``9_1_1_1`` < ``100_1_1_1``; a name
-    such as the original CheZOD117 ``hmbdi`` sorts after the numbers of its
-    position), never comparing an int with a str."""
-    return tuple(
-        (0, int(p), "") if p.isdigit() else (1, 0, p) for p in rec_id.split("_")
-    )
-
-
 def build_combined_testset(sources: list[Path], out: Path) -> dict[str, str]:
     """Merge the leakage-target FASTAs into `out`, every record (header line
-    kept) in :func:`canonical_id_key` order, so the file depends on the
+    kept) in :func:`natural_key` order, so the file depends on the
     records alone, not on which source holds which or on the order of the
     sources; no two sources may share a sequence ID. Returns the
     {test_id: source_name} map of every target."""
@@ -202,7 +193,7 @@ def build_combined_testset(sources: list[Path], out: Path) -> dict[str, str]:
             elif lines is not None:
                 lines.append(line if line.endswith("\n") else line + "\n")
     with open(out, "w") as o:
-        for tok in sorted(records, key=canonical_id_key):
+        for tok in sorted(records, key=natural_key):
             o.writelines(records[tok])
     return seen
 
@@ -210,15 +201,15 @@ def build_combined_testset(sources: list[Path], out: Path) -> dict[str, str]:
 def write_stage1_input(super_fa: Path, combined_test: Path, out: Path) -> Path:
     """The stage-1 clustering input: every training chain of ``super_fa``, then
     every target of ``combined_test`` tagged with ``TEST_PREFIX``, each block
-    in :func:`canonical_id_key` order and one ``>ID`` line per record, so the
+    in :func:`natural_key` order and one ``>ID`` line per record, so the
     input -- and with it mmseqs' tie-breaking -- depends on the records alone,
     not on the order or grouping of the files they came from."""
     train = read_fasta(super_fa)
     test = read_fasta(combined_test)
     with open(out, "w") as o:
-        for rid in sorted(train, key=canonical_id_key):
+        for rid in sorted(train, key=natural_key):
             o.write(f">{rid}\n{train[rid]}\n")
-        for rid in sorted(test, key=canonical_id_key):
+        for rid in sorted(test, key=natural_key):
             o.write(f">{TEST_PREFIX}{rid}\n{test[rid]}\n")
     return out
 
@@ -306,6 +297,24 @@ def stage2_search_removal(
     }
 
 
+def export_clusters(
+    tier: str, db: Path, clu: Path, tmp: Path, out: Path, log: Path
+) -> None:
+    """Write ``train_<tier>_clu.tsv`` (the clusters ``clu`` of ``db``) and
+    ``train_<tier>.fasta`` (mmseqs' representatives) into ``out``."""
+    tsv, fasta = out / f"train_{tier}_clu.tsv", out / f"train_{tier}.fasta"
+    repseq = str(tmp / f"{tier}_repseq")
+    db, clu = str(db), str(clu)
+    for cmd in (
+        ["createtsv", db, db, clu, str(tsv)],
+        ["result2repseq", db, clu, repseq],
+        ["result2flat", db, db, repseq, str(fasta), "--use-fasta-header"],
+    ):
+        run(["mmseqs", *cmd], log, append=True)
+    print(f"  clusters: {len(cluster_tsv_groups(tsv))}")
+    print(f"  reps:     {count_fasta(fasta)}\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -353,6 +362,7 @@ def main(argv=None):
 
     if not shutil.which("mmseqs"):
         raise SystemExit("mmseqs binary not found in PATH")
+    warn_mmseqs_version()
 
     print(f"Leakage rule: {rule} ({describe_rule(rule)})")
     print("Inputs:")
@@ -467,49 +477,12 @@ def main(argv=None):
         log,
         append=True,
     )
-    run(
-        [
-            "mmseqs",
-            "createtsv",
-            str(strict_db),
-            str(strict_db),
-            str(strict_clu),
-            str(out / "train_strict_clu.tsv"),
-        ],
-        log,
-        append=True,
-    )
-    run(
-        [
-            "mmseqs",
-            "result2repseq",
-            str(strict_db),
-            str(strict_clu),
-            str(tmp / "strict_repseq"),
-        ],
-        log,
-        append=True,
-    )
-    run(
-        [
-            "mmseqs",
-            "result2flat",
-            str(strict_db),
-            str(strict_db),
-            str(tmp / "strict_repseq"),
-            str(out / "train_strict.fasta"),
-            "--use-fasta-header",
-        ],
-        log,
-        append=True,
-    )
-    print(f"  clusters: {count_unique_first_column(out / 'train_strict_clu.tsv')}")
-    print(f"  reps:     {count_fasta(out / 'train_strict.fasta')}\n")
+    export_clusters("strict", strict_db, strict_clu, tmp, out, log)
 
     # ---------------- Step C: clusterupdate ----------------
     prev_db = strict_db
     prev_clu = strict_clu
-    for tier in ("moderate", "tolerant", "unfiltered"):
+    for tier in TIERS[1:]:
         print(f"=== Step C ({tier}): mmseqs clusterupdate @ 50% / 80% ===")
         fa = out / f"{tier}_no_testset.fasta"
         new_db = tmp / f"{tier}_db"
@@ -538,44 +511,7 @@ def main(argv=None):
             log,
             append=True,
         )
-        run(
-            [
-                "mmseqs",
-                "createtsv",
-                str(merged_db),
-                str(merged_db),
-                str(new_clu),
-                str(out / f"train_{tier}_clu.tsv"),
-            ],
-            log,
-            append=True,
-        )
-        run(
-            [
-                "mmseqs",
-                "result2repseq",
-                str(merged_db),
-                str(new_clu),
-                str(tmp / f"{tier}_repseq"),
-            ],
-            log,
-            append=True,
-        )
-        run(
-            [
-                "mmseqs",
-                "result2flat",
-                str(merged_db),
-                str(merged_db),
-                str(tmp / f"{tier}_repseq"),
-                str(out / f"train_{tier}.fasta"),
-                "--use-fasta-header",
-            ],
-            log,
-            append=True,
-        )
-        print(f"  clusters: {count_unique_first_column(out / f'train_{tier}_clu.tsv')}")
-        print(f"  reps:     {count_fasta(out / f'train_{tier}.fasta')}\n")
+        export_clusters(tier, merged_db, new_clu, tmp, out, log)
         prev_db = merged_db
         prev_clu = new_clu
 
@@ -591,7 +527,7 @@ def main(argv=None):
             f"{tier:<12}"
             f"{count_fasta(in_fa):>8}"
             f"{count_fasta(nt):>12}"
-            f"{count_unique_first_column(ct):>10}"
+            f"{len(cluster_tsv_groups(ct)):>10}"
             f"{count_fasta(rt):>8}"
         )
     record = write_leakage_rule(out, rule)

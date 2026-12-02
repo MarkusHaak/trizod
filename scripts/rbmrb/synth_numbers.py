@@ -2,9 +2,9 @@
 """TriZOD vs rBMRB: one consolidated, re-computed number set for REPORT.md / PROPOSAL.md.
 
 Reads the per-analysis outputs under data/interim/rbmrb-compare-2026-11-27/ (match,
-coverage, deposited, lacs, panav, corrected and the verify_* folders), re-computes the
-headline numbers from the row-level tables where that is cheap, and applies the
-corrections the verifiers asked for:
+coverage, deposited, lacs, panav, corrected; paths and release: rbmrb_common.py),
+re-computes the headline numbers from the row-level tables where that is cheap, and
+applies the corrections the one-off verifiers of 27 Nov 2026 asked for:
 
 * coverage: overlap residues as a share of all scored residues (49.4 %, not 51 %), and
   disorder shares with post-dump chains removed (filter effect only);
@@ -13,6 +13,9 @@ corrections the verifiers asked for:
 * lacs-5: rBMRB-vs-PANAV N gap also on lists where rBMRB's N offset is nonzero;
 * deposited: the representative-chain view next to the list-mean view.
 
+LACS offsets: a list where TriZOD's LACS was not fitted (released 0.0, no re-run
+value) is left out, as rBMRB's unfitted lists are (rbmrb_common.tz_lacs_fitted).
+
 Run (code worktree root):
     uv run --with pyarrow --with scipy python scripts/rbmrb/synth_numbers.py
 Output: data/interim/rbmrb-compare-2026-11-27/synth/numbers.json (also printed).
@@ -20,17 +23,13 @@ Output: data/interim/rbmrb-compare-2026-11-27/synth/numbers.json (also printed).
 
 from __future__ import annotations
 
-import os
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from rbmrb_common import BASE as B
+from rbmrb_common import tz_lacs_fitted
 
-B = (
-    Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-    / "data/interim/rbmrb-compare-2026-11-27"
-)
 OUT = B / "synth"
 WIN = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0, "H": 1.0}
 
@@ -121,9 +120,9 @@ def main() -> None:
             float(C.loc[C.in_rbmrb, "n_sc"].sum() / tot), 4
         ),
         "first_reason_rbmrb_order": cov["trizod_chains"]["waterfall_first_reason"],
-        "first_reason_filters_first(verify_coverage_2)": J(
-            "verify_coverage_2/results.json"
-        )["chain_first_reason_filters_first"],
+        "first_reason_filters_first": cov["trizod_chains"][
+            "waterfall_first_reason_filters_first"
+        ],
         "reproduction_pre_dump": cov["reproduction"]["confusion_pre_dump_lists"],
         "dump_bound": cov["dump_date"],
     }
@@ -150,12 +149,13 @@ def main() -> None:
 
     # ---------------------------------------------------------------- deposited
     D = J("deposited/results.json")
-    VD = J("verify_deposited_2/results.json")
     R["deposited"] = {
         "listmean_5atoms": D["totals_5atoms"],
         "listmean_same_version_5atoms": D["same_version"]["5atoms"],
-        "rep_chain_5atoms(verify_deposited_2)": VD["view_rep"]["5atoms"],
-        "rep_chain_differ_lists": VD["rep_differ_n_lists"],
+        "rep_chain_5atoms": D["totals_5atoms_chain_view"],
+        "rep_chain_differ_lists": D["totals_5atoms_chain_view"][
+            "lists_with_a_differing_cell"
+        ],
         "HA": D["HA"],
         "proline": D["proline"],
         "5sd_rule": D["5sd_rule_on_trizod_values"],
@@ -166,9 +166,17 @@ def main() -> None:
 
     # ---------------------------------------------------------------- LACS
     P = pd.read_parquet(B / "lacs/pairs.parquet")
+    unfitted = {}
+    for a in ["CA", "CB", "C", "N", "H"]:
+        tz = tz_lacs_fitted(P, a)
+        unfitted[a] = int((tz.isna() & P[f"tz_{a}"].notna()).sum())
+        P[f"tz_{a}"] = tz
     v2 = P[(P.match_status == "matched") & P.in_lacs_v2]
     v1 = P[(P.match_status == "matched") & P.in_lacs_v1]
-    lacs = {"n_lists_v2_matched": int(len(v2))}
+    lacs = {
+        "n_lists_v2_matched": int(len(v2)),
+        "tz_unfitted_lists_left_out(all pairs)": unfitted,
+    }
     for a in ["CA", "CB", "C", "N", "H"]:
         lacs[a] = stats_d(v2[f"tz_{a}"], v2[f"rb_{a}"], a)
         nz = v2[(v2[f"rb_{a}"] != 0) & (v2[f"tz_{a}"] != 0)]

@@ -22,9 +22,11 @@ criterion is an error: finalize refuses the release
 the criterion is disclosed as a known issue (``shared_construct_kept``).
 
 "Training chain" is every training row of the release (``split`` train or
-redundant). The run is the longest common substring of the two stripped
-sequences; its residues are mapped back to the deposited test sequence, and the
-coverage is the share of the test chain's scored residues (``mask``) inside it.
+redundant). Every maximal identical run of >= ``RUN_MIN`` residues of the two
+stripped sequences is tested, not only the longest: its residues are mapped
+back to the deposited test sequence, the coverage is the share of the test
+chain's scored residues (``mask``) inside it, and the run with the highest
+coverage is reported (the longest common run when none reaches ``RUN_MIN``).
 
 :func:`review` applies the criterion to every test x training pair that shares
 an identical run of >= ``RUN_MIN`` residues after stripping (found through a
@@ -49,6 +51,8 @@ import csv
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from trizod.dataset.ids import natural_key
 
 #: Identical-run length and scored-residue coverage of the criterion.
 RUN_MIN = 30
@@ -178,6 +182,25 @@ def longest_identical_run(a: str, b: str) -> tuple[int, int, int]:
     return best
 
 
+def identical_runs(a: str, b: str, min_len: int) -> list[tuple[int, int, int]]:
+    """``(length, start in a, start in b)`` of every maximal common run of
+    ``a`` and ``b`` (it cannot be extended at either end) of at least
+    ``min_len`` residues, ordered by their start in ``a``, then in ``b``."""
+    runs = []
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        ai = a[i - 1]
+        for j in range(1, len(b) + 1):
+            if ai == b[j - 1]:
+                v = cur[j] = prev[j - 1] + 1
+                ends = i == len(a) or j == len(b) or a[i] != b[j]
+                if v >= min_len and ends:
+                    runs.append((v, i - v, j - v))
+        prev = cur
+    return sorted(runs, key=lambda r: (r[1], r[2]))
+
+
 @dataclass(frozen=True)
 class PairReview:
     """One reviewed test x training pair (the columns of the review TSV)."""
@@ -225,10 +248,20 @@ def review_pair(
     """Apply the criterion to one pair (sequences as deposited, ``test_mask``
     the test chain's scored residues)."""
     ts, rs = strip_expression_tags(test_seq), strip_expression_tags(training_seq)
-    run, start, _ = longest_identical_run(ts.seq, rs.seq)
     mask = [bool(m) for m in test_mask]
     scored = sum(mask)
-    in_run = sum(1 for p in ts.positions[start : start + run] if mask[p])
+
+    def scored_in(run_start: tuple[int, int]) -> int:
+        run, start = run_start
+        return sum(1 for p in ts.positions[start : start + run] if mask[p])
+
+    # every identical run long enough counts, not only the longest: a shorter
+    # run can hold more scored residues; below RUN_MIN the longest is reported
+    candidates = [(n, i) for n, i, _ in identical_runs(ts.seq, rs.seq, RUN_MIN)]
+    if not candidates:
+        candidates = [longest_identical_run(ts.seq, rs.seq)[:2]]
+    run, start = max(candidates, key=lambda c: (scored_in(c), c[0], -c[1]))
+    in_run = scored_in((run, start))
     coverage = in_run / scored if scored else 0.0
     return PairReview(
         test_id=test_id,
@@ -264,10 +297,6 @@ def run_pairs(test: dict[str, str], training: dict[str, str]) -> set[tuple[str, 
     return pairs
 
 
-def _key(cid: str):
-    return tuple(int(p) if p.isdigit() else p for p in str(cid).split("_"))
-
-
 def review(
     test: dict[str, tuple[str, list]],
     training: dict[str, str],
@@ -286,7 +315,7 @@ def review(
             pairs.setdefault((t, r), "tag_stripped_homology")
     out = []
     for (t, r), source in sorted(
-        pairs.items(), key=lambda kv: (_key(kv[0][0]), _key(kv[0][1]))
+        pairs.items(), key=lambda kv: (natural_key(kv[0][0]), natural_key(kv[0][1]))
     ):
         seq, mask = test[t]
         out.append(review_pair(t, seq, mask, r, training[r], source))
@@ -368,7 +397,7 @@ def summary(rows: list[dict[str, str]]) -> dict:
         sub = [r for r in rows if r["source"] == src]
         out[src] = {"pairs": len(sub), "test_chains": len({r["test_id"] for r in sub})}
     out["failing"] = sorted(
-        {r["test_id"] for r in rows if r["outcome"] == FAIL}, key=_key
+        {r["test_id"] for r in rows if r["outcome"] == FAIL}, key=natural_key
     )
     return out
 
@@ -430,7 +459,9 @@ def main(argv=None) -> None:
     extra = [p for f in args.pairs for p in _read_pairs(f)]
     reviews = review(test, training, extra)
     write_review(reviews, args.out)
-    failing = sorted({rv.test_id for rv in reviews if rv.outcome == FAIL}, key=_key)
+    failing = sorted(
+        {rv.test_id for rv in reviews if rv.outcome == FAIL}, key=natural_key
+    )
     print(
         f"{len(reviews)} pairs on {len({rv.test_id for rv in reviews})} test chains; "
         f"meeting the criterion: {failing or 'none'} -> {args.out}"

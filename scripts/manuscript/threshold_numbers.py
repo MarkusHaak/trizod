@@ -1,9 +1,10 @@
 """Write numbers_threshold.tex: the macros of the G-score threshold framework.
 
-Reads results.json of scripts/validation/threshold_calibration/framework/compute.py:
-  --framework-dir / $TRIZOD_THRESHOLD_FRAMEWORK_DIR
-      default <data root>/data/interim/threshold-framework-port-2026-11-17
-and writes one \\newcommand per number, so the text never types a calibration value.
+Reads results.json of scripts/validation/threshold_calibration/framework/compute.py
+(--framework-dir or $TRIZOD_THRESHOLD_FRAMEWORK_DIR; there is no default run) and writes one
+\\newcommand per number, so the text never types a calibration value. The run must be the
+release's calibration: its input Parquet digest must equal the one in the calibration metadata
+of the release (--release or $TRIZOD_RELEASE_DIR).
 
 The framework replaces the single-cut MCC calibration at 0.40 of 16 Nov 2026: three cuts from one
 rule (posterior 0.10 / 0.50 / 0.90 at the stated reference-consensus prevalence of the strict-tier
@@ -15,9 +16,8 @@ scripts/figures/paper/paper_config.py (G_ORD / G_DIS / G_CONF); the script stops
 was run with other paper values. \\thr<Edge>InCI says whether the paper value lies inside the 95 %
 interval of its estimate (the frozen reporting rule). Convention: disordered at G >= t.
 
-Macros of the former calibration that no longer exist are listed in DROPPED (printed on every run).
-
-Run: uv run python scripts/manuscript/threshold_numbers.py --out <draft>/numbers_threshold.tex
+Run: uv run --with pyarrow python scripts/manuscript/threshold_numbers.py \\
+         --framework-dir <framework run> --release <release dir> --out <draft>/numbers/numbers_threshold.tex
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from trizod import paths
 sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
 import paper_config as cfg  # noqa: E402  (the G-score cuts: G_ORD, G_DIS, G_CONF)
 
-DEFAULT_DIR = "threshold-framework-port-2026-11-17"
 CUTS = (cfg.G_ORD, cfg.G_DIS, cfg.G_CONF)
 G_ORD_TXT, G_DIS_TXT, G_CONF_TXT = (f"{g:.2f}" for g in CUTS)
 EDGES = (  # (tag, result key, posterior level, published value)
@@ -50,35 +49,37 @@ TIER_TAGS = (
     ("Train", "train"),
     ("Test", "test_trizod"),
 )
-# macros of the MCC-at-0.40 calibration (threshold-calibration-2026-11-16) that this file no longer
-# writes; nThrNoeChains, nThrNoeResidues and rhoThrNoe keep their names and meaning (all same-entry
-# hetNOE residues, now re-joined to the build).
-DROPPED = (
-    "nThrFilteredChains", "nThrMappedChains",
-    "nThrSetAChains", "nThrSetAResidues", "thrSetATstar", "thrSetATstarLo", "thrSetATstarHi", "aucThrSetA",
-    "mccThrSetATrainNew", "mccThrSetATrainOld", "mccThrSetATestNew", "mccThrSetATestOld",
-    "nThrSetBChains", "nThrSetBResidues", "thrSetBTstar", "thrSetBTstarLo", "thrSetBTstarHi", "aucThrSetB",
-    "mccThrSetBTrainNew", "mccThrSetBTrainOld", "mccThrSetBTestNew", "mccThrSetBTestOld",
-    "thrValley", "thrMixture",
-    "thrKappaAllTstar", "thrKappaAllTstarLo", "thrKappaAllTstarHi", "nThrKappaAllPairs",
-    "thrKappaSameTstar", "thrKappaSameTstarLo", "thrKappaSameTstarHi", "nThrKappaSamePairs",
-    "kappaThrSameNew", "kappaThrSameOld", "pctThrDisorderedTrainNew",
-    "thrNoeTstar", "thrNoeTstarLo", "thrNoeTstarHi", "aucThrNoe", "mccThrNoeNew", "mccThrNoeOld",
-)  # fmt: skip
-
-
-def _root() -> Path:
-    for p in [paths.ROOT, *paths.ROOT.parents]:
-        if (p / "data" / "interim").is_dir():
-            return p
-    return paths.ROOT
 
 
 def _dir(flag: Path | None) -> Path:
-    if flag:
-        return flag.expanduser()
-    v = os.environ.get("TRIZOD_THRESHOLD_FRAMEWORK_DIR")
-    return Path(v).expanduser() if v else _root() / "data" / "interim" / DEFAULT_DIR
+    v = flag or os.environ.get("TRIZOD_THRESHOLD_FRAMEWORK_DIR")
+    if not v:
+        raise SystemExit(
+            "set --framework-dir or $TRIZOD_THRESHOLD_FRAMEWORK_DIR: there is no default framework run"
+        )
+    return Path(v).expanduser()
+
+
+def check_release(R: dict, release: Path | None) -> None:
+    """Stop unless the framework run calibrated the release: the digest of its input Parquet
+    equals ``input_parquet_sha256`` of the release Parquet's calibration metadata."""
+    import pyarrow.parquet as pq
+
+    if release is None:
+        raise SystemExit(
+            "set --release or $TRIZOD_RELEASE_DIR (the release whose calibration this is)"
+        )
+    pqf = Path(release).expanduser() / "trizod_dataset.parquet"
+    meta = pq.read_schema(pqf).metadata or {}
+    if b"calibration" not in meta:
+        raise SystemExit(f"{pqf} carries no calibration metadata")
+    want = json.loads(meta[b"calibration"])["input_parquet_sha256"]
+    got = R["input_sha256"]["release"]
+    if got != want:
+        raise SystemExit(
+            f"the framework run read a Parquet with SHA-256 {got[:12]}..., the release was "
+            f"calibrated on {want[:12]}...: not the release's calibration run"
+        )
 
 
 def num(x, d: int = 2) -> str:
@@ -121,9 +122,16 @@ def main() -> None:
     ap.add_argument(
         "--framework-dir", type=Path, help="output dir of framework/compute.py"
     )
+    ap.add_argument(
+        "--release",
+        type=Path,
+        default=os.environ.get("TRIZOD_RELEASE_DIR"),
+        help="release dir (trizod_dataset.parquet with the calibration metadata)",
+    )
     args = ap.parse_args()
     fdir = _dir(args.framework_dir)
     R = json.loads((fdir / "results.json").read_text())
+    check_release(R, args.release)
     fw_paper = [f"{float(v):.2f}" for v in R["settings"]["paper_values"]]
     if fw_paper != [e[3] for e in EDGES]:
         raise SystemExit(
@@ -581,7 +589,6 @@ def main() -> None:
     print(
         "paper values inside their 95 % CI:", "all" if not flags else "; ".join(flags)
     )
-    print(f"dropped since the 0.40 calibration ({len(DROPPED)}): {', '.join(DROPPED)}")
 
 
 if __name__ == "__main__":

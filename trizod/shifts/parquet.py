@@ -8,8 +8,8 @@ Every numeric field declares its unit in **field-level** metadata and the table
 declares the correction formula in words, because the one mistake this file
 exists to prevent is a unit mistake: ``lacs_off_<atom>_ppm`` is ppm,
 ``off_<atom>_sigma`` is a multiple of the per-atom POTENCI RMSD, and adding
-them is worth up to 21.2 ppm of error. A consumer reading the schema is told
-which is which without leaving the file.
+them is an error of tens of ppm (a release build states the largest). A
+consumer reading the schema is told which is which without leaving the file.
 
 pyarrow is deliberately **not** a project dependency (the scoring pipeline and
 the dataset chain do not need it); it is imported lazily here, exactly like
@@ -28,6 +28,7 @@ from trizod.shifts.correct import (
     OFFSET_SOURCES,
     SIDECHAIN_CARBON_LACS_ATOM,
     SIDECHAIN_MAX_ABS_LACS_PPM,
+    unit_error_text,
 )
 from trizod.shifts.outliers import MAD_K, MAD_TO_SIGMA, MAD_Z_DECIMALS, MadReference
 
@@ -106,9 +107,11 @@ _FIELDS = [
         "ambiguity_code",
         lambda pa: pa.int8(),
         {
-            "unit": "BMRB Ambiguity_code (1-9, dimensionless)",
-            "description": "as deposited; null when absent or outside 1-9. "
-            "2 = stereo-unassigned pair, 3 = aromatic ring degenerate.",
+            "unit": "BMRB Ambiguity_code (0-9, dimensionless)",
+            "description": "as deposited; null when absent or outside 0-9 "
+            "(an invalid code such as 11 is null here). 2 = stereo-unassigned "
+            "pair, 3 = aromatic ring degenerate; 0 is no BMRB code but is "
+            "deposited. The scorer reads codes 1 and 2 and absent ones only.",
         },
     ),
     (
@@ -117,7 +120,8 @@ _FIELDS = [
         {
             "unit": "ppm",
             "description": "val_ppm - offset_applied_ppm; NULL wherever no "
-            "trustworthy offset exists for this row. Never a copy of val_ppm.",
+            "offset is known or none transfers to this row (offset_source). "
+            "Equal to val_ppm only where the offset applied is 0.0.",
         },
     ),
     (
@@ -165,18 +169,24 @@ _FIELDS = [
     ),
 ]
 
-_CORRECTION_FORMULA = (
-    "val_corrected_ppm = val_ppm - offset_applied_ppm, and NULL where "
-    "offset_applied_ppm is null. offset_applied_ppm is ALREADY IN PPM. For a "
-    "backbone row it is the total offset TriZOD subtracted for that atom, "
-    "total_off_<atom>_ppm = lacs_off_<atom>_ppm + off_<atom>_sigma * "
-    "REFINED_WEIGHTS[<atom>], where off_<atom>_sigma in trizod_dataset.parquet "
-    "is in units of the per-atom POTENCI RMSD and NOT in ppm -- adding the two "
-    "raw columns together is a unit error worth up to 21.2 ppm. Degenerate "
-    "partners (HB2/HB3, ALA HB1, GLY HA2/HA3) carry the offset of the slot the "
-    "scoring path averages them into (HB, HA). For a side-chain row it is "
-    "lacs_off_CA_ppm, or null."
-)
+
+def correction_formula(unit_error=None) -> str:
+    """The ``correction_formula`` key; ``unit_error`` is
+    :func:`trizod.shifts.correct.largest_unit_error` of the release."""
+    return (
+        "val_corrected_ppm = val_ppm - offset_applied_ppm, and NULL where "
+        "offset_applied_ppm is null. offset_applied_ppm is ALREADY IN PPM. For a "
+        "backbone row it is the total offset TriZOD subtracted for that atom, "
+        "total_off_<atom>_ppm = lacs_off_<atom>_ppm + off_<atom>_sigma * "
+        "REFINED_WEIGHTS[<atom>], where off_<atom>_sigma in trizod_dataset.parquet "
+        "is in units of the per-atom POTENCI RMSD and NOT in ppm -- adding the two "
+        f"raw columns together is {unit_error_text(unit_error)}. Degenerate "
+        "partners (HB2/HB3, ALA HB1, GLY HA2/HA3) carry the offset of the slot the "
+        "scoring path averages them into (HB, HA). For a side-chain carbon it is "
+        f"lacs_off_{SIDECHAIN_CARBON_LACS_ATOM}_ppm, or null; see "
+        "offset_source_values."
+    )
+
 
 _SIDECHAIN_POLICY = (
     "Which offset transfers to a side-chain nucleus was measured on the 2026-08 "
@@ -196,14 +206,20 @@ _SIDECHAIN_POLICY = (
 _OFFSET_SOURCE_VALUES = (
     "lacs+potenci | lacs_only | potenci_only = a non-zero offset was subtracted, "
     "labelled by the estimators that contributed a non-zero amount. "
-    "none = nothing was subtracted; offset_applied_ppm is 0.0 when the "
-    "estimators ran and returned zero (val_corrected_ppm == val_ppm, a measured "
-    "no-op: LACS never fires below 20 backbone CA observations) and null when no "
-    "offset could be determined (val_corrected_ppm null). "
+    "none = nothing was subtracted. offset_applied_ppm is 0.0 (val_corrected_ppm "
+    "== val_ppm) where the scorer read this atom type of the chain uncorrected: "
+    "the estimators gave zero, an N or H LACS offset was too small to apply, or "
+    "they had too few values for an estimate (LACS needs enough residues with "
+    "both CA and CB, the POTENCI offset at least 4 values of the atom type). "
+    "It is null (val_corrected_ppm null) where no "
+    "offset is known: a backbone atom type of which the scorer kept no value of "
+    "the chain, an atom type the record's tier masked by --max-offset, or a "
+    "side-chain carbon of a chain on which LACS fitted no carbon offset. "
     "not_transferable = the chain has an offset but it does not demonstrably "
     "transfer to this row, so no corrected value is published (both value "
-    "columns null): every side-chain 1H and 15N, plus side-chain 13C on the 13 "
-    f"chains with |lacs_off_CA_ppm| > {SIDECHAIN_MAX_ABS_LACS_PPM:g} ppm."
+    "columns null): every side-chain 1H and 15N, plus side-chain 13C on the "
+    f"chains with |lacs_off_CA_ppm| > {SIDECHAIN_MAX_ABS_LACS_PPM:g} ppm "
+    "(how many: counts.sidechain_carbon)."
 )
 
 _FAR_OUTLIER_RULE = (
@@ -239,14 +255,16 @@ PARQUET_METADATA = {
         b"is, on which Comp_IDs and how many chains: the not_covered block of "
         b"the counts key, computed by the build."
     ),
-    b"correction_formula": _CORRECTION_FORMULA.encode(),
+    b"correction_formula": correction_formula().encode(),
     b"offset_source_values": _OFFSET_SOURCE_VALUES.encode(),
     b"offset_source_domain": ",".join(OFFSET_SOURCES).encode(),
     b"sidechain_transfer_policy": _SIDECHAIN_POLICY.encode(),
     b"units": (
         b"val_ppm, val_err_ppm, val_corrected_ppm and offset_applied_ppm are all "
-        b"ppm. seq_id is a 1-based residue index. ambiguity_code is a BMRB "
-        b"dictionary code. Every field repeats its unit in field-level metadata."
+        b"ppm. seq_id is a 1-based residue index. ambiguity_code is the "
+        b"deposited code when it is a single digit (0-9; the dictionary defines "
+        b"1-6 and 9), null when none was deposited or it is not a single digit. "
+        b"Every field repeats its unit in field-level metadata."
     ),
     b"sort_order": b"id,seq_id,atom_id",
     b"seq_id_semantics": (
@@ -255,10 +273,13 @@ PARQUET_METADATA = {
     ),
     b"raw_values_are_unfiltered": (
         b"The scoring path additionally drops values with Val_err > 1.3 ppm or "
-        b"an ambiguity code outside {1,2,null} and averages degenerate partners; "
-        b"none of that is applied here. Rows the scorer never used still carry a "
-        b"corrected value, because the offset is a per-chain referencing "
-        b"constant, not a property of the individual measurement."
+        b"an ambiguity code other than 1, 2 or none deposited (0 included; two "
+        b"rows deposited as '11', 27967_1_1_1 C and 34041_1_1_1 H, are null here "
+        b"and dropped too) and averages degenerate partners; none of that is "
+        b"applied here. A row the scorer "
+        b"dropped still carries a corrected value when the scorer kept another "
+        b"value of its atom type in the chain, because the offset is a per-chain "
+        b"referencing constant, not a property of the individual measurement."
     ),
     b"far_outlier_rule": _FAR_OUTLIER_RULE.encode(),
     b"key_uniqueness": (
@@ -272,8 +293,16 @@ PARQUET_METADATA = {
 }
 
 #: Table-metadata keys a release build adds on top of :data:`PARQUET_METADATA`
-#: (:func:`restamp_shift_parquet`): the release identity and the counts.
-RELEASE_KEYS = ("dataset_version", "license", "code_commit", "bmrb_snapshot")
+#: (:func:`restamp_shift_parquet`): the release identity, the same keys as the
+#: main table's (``scripts/build_parquet_dataset.py`` ``release_keys``).
+RELEASE_KEYS = (
+    "dataset_version",
+    "license",
+    "code_commit",
+    "scoring_commit",
+    "dataset_chain_commit",
+    "bmrb_snapshot",
+)
 
 
 def import_pyarrow():
@@ -429,6 +458,7 @@ class ShiftTableStats:
         self.backbone_rows = 0
         self.corrected_rows = 0
         self.offset_source = Counter()
+        self.sc_carbon = Counter()  # side-chain 13C: rows, corrected, chains
         self.far_assessed = 0
         self.far_flagged = 0
         self.far_chains = 0
@@ -462,6 +492,15 @@ class ShiftTableStats:
         self.backbone_rows += int(df["is_backbone"].sum())
         self.corrected_rows += int(df["val_corrected_ppm"].notna().sum())
         self.offset_source.update(df["offset_source"].astype(str).tolist())
+        sc = df[~df["is_backbone"].astype(bool) & (df["atom_type"] == "C")]
+        if not sc.empty:
+            withheld = sc["val_corrected_ppm"].isna()
+            gated = sc["offset_source"] == "not_transferable"
+            self.sc_carbon["rows"] += len(sc)
+            self.sc_carbon["corrected"] += int((~withheld).sum())
+            self.sc_carbon["chains"] += 1
+            self.sc_carbon["gate_chains"] += bool(gated.any())
+            self.sc_carbon["no_lacs_chains"] += bool((withheld & ~gated).any())
         flags = df["is_far_outlier"]
         assessed = flags.notna()
         self.far_assessed += int(assessed.sum())
@@ -486,6 +525,18 @@ class ShiftTableStats:
             "sidechain_rows": self.rows - self.backbone_rows,
             "corrected_rows": self.corrected_rows,
             "offset_source": dict(sorted(self.offset_source.items())),
+            # side-chain carbons: chains withheld by the |lacs_off_CA_ppm| gate,
+            # and chains on which LACS fitted no carbon offset
+            "sidechain_carbon": {
+                key: self.sc_carbon[key]
+                for key in (
+                    "rows",
+                    "corrected",
+                    "chains",
+                    "gate_chains",
+                    "no_lacs_chains",
+                )
+            },
             "far_outlier": {
                 "assessed": self.far_assessed,
                 "flagged": self.far_flagged,
@@ -589,6 +640,25 @@ def data_fingerprint_streamed(path) -> str:
         for batch in table.to_batches():
             h.update(batch.serialize().to_pybytes())
     return h.hexdigest()
+
+
+def field_metadata_mismatches(path) -> list[str]:
+    """Fields of the shift Parquet ``path`` whose name, type or field metadata
+    is not :func:`shift_schema`'s: a file written under other column
+    definitions, which the current table text would not describe."""
+    from trizod.shifts.outliers import load_mad_reference
+
+    _, pq = import_pyarrow()
+    have = pq.read_schema(path)
+    want = shift_schema(load_mad_reference())
+    if have.names != want.names:
+        return [f"columns {have.names} != {want.names}"]
+    return [
+        name
+        for name in want.names
+        if have.field(name).type != want.field(name).type
+        or (have.field(name).metadata or {}) != (want.field(name).metadata or {})
+    ]
 
 
 def restamp_shift_parquet(

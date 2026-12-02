@@ -22,7 +22,6 @@ UdonPred README).
 from __future__ import annotations
 
 import csv
-import json
 import math
 from pathlib import Path
 
@@ -35,7 +34,12 @@ from trizod.dataset.release_info import (
     cut_label,
     posterior,
 )
-from trizod.dataset.tiers import TIER_ORDER
+from trizod.dataset.tiers import TIER_ORDER, training_representatives
+
+#: Decimals G is scored with (``trizod score --precision 4``). A float32 copy
+#: (the Parquets up to v0.4.2) differs from that value by up to about 3e-8, so
+#: G is rounded back on read: G = 0.35 and 0.70 then stay on their cut.
+G_DECIMALS = 4
 
 #: Parquet columns the table is computed from.
 READ_COLUMNS = ("split", "train_tier", "gscores", "mask", "k", "length")
@@ -50,14 +54,7 @@ def split_names() -> list[str]:
 
 def _members(rows, name: str) -> list[dict]:
     if name.startswith("train_"):
-        lo = TIER_ORDER.index(name.removeprefix("train_"))
-        return [
-            r
-            for r in rows
-            if r["split"] == "train"
-            and r.get("train_tier") in TIER_ORDER
-            and TIER_ORDER.index(r["train_tier"]) >= lo
-        ]
+        return training_representatives(rows, name.removeprefix("train_"))
     return [r for r in rows if r["split"] == name]
 
 
@@ -65,7 +62,7 @@ def _scored(rows) -> tuple[np.ndarray, np.ndarray]:
     """Finite G and their k over ``rows``' scored residues (mask true)."""
     gs, ks = [], []
     for r in rows:
-        g = np.asarray(r["gscores"], dtype=float)
+        g = np.round(np.asarray(r["gscores"], dtype=float), G_DECIMALS)
         m = np.asarray(r["mask"], dtype=bool) & np.isfinite(g)
         gs.append(g[m])
         ks.append(np.asarray(r["k"], dtype=float)[m])
@@ -93,9 +90,9 @@ def em_prevalence(g: np.ndarray, log_lr, bin_width: float = 0.01) -> float:
     threshold framework's prior-shift EM on its per-bin likelihood ratios:
     iterate pi <- mean over residues of P(disordered | G, pi)."""
     lr = np.exp(np.asarray(log_lr, dtype=float))
-    bins = np.clip(
-        np.floor(np.asarray(g) / bin_width + 1e-9).astype(int), 0, len(lr) - 1
-    )
+    g = np.round(np.asarray(g, dtype=float), G_DECIMALS)
+    # the guard keeps a multiple of the bin width in the bin it names
+    bins = np.clip(np.floor(g / bin_width + 1e-6).astype(int), 0, len(lr) - 1)
     h = np.bincount(bins, minlength=len(lr)) / len(bins)
     p = 0.2
     for _ in range(20000):
@@ -281,25 +278,3 @@ def _cell(v):
     if isinstance(v, float):
         return "" if math.isnan(v) else repr(round(v, 6))
     return v
-
-
-def from_parquet(path) -> tuple[list[dict], dict | None]:
-    """The table for a release Parquet, with the calibration read from its
-    ``calibration`` metadata key (None when the build recorded none)."""
-    from trizod.dataset.export_jsonl import read_release
-
-    rows, meta = read_release(path, columns=READ_COLUMNS)
-    calibration = parse_calibration(meta.get("calibration"))
-    return compute(rows, calibration), calibration
-
-
-def parse_calibration(raw: str | None) -> dict | None:
-    """The ``calibration`` metadata value as a dict, or None when absent or
-    not recorded."""
-    if not raw:
-        return None
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None

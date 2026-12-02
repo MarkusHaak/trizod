@@ -158,7 +158,7 @@ def ubq_most_entries_ordered(
     nb = df[~df["is_bound"].fillna(False).astype(bool)].copy()
 
     def chain_mean(g):
-        g = np.asarray(g, float)
+        g = sp.arr(g)
         return float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
 
     nb["meanG"] = [chain_mean(g) for g in nb["gscores"]]

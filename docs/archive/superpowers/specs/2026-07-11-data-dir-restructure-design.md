@@ -1,5 +1,7 @@
 # Data directory restructure (Phase 1) — design
 
+> Superseded: the restructure landed in July 2026 (`f8c349d`); `trizod/paths.py` and `CLAUDE.md` describe the current layout, and several scripts named below were removed in Dec 2026.
+
 - **Date:** 2026-07-11
 - **Status:** proposed (awaiting review)
 - **Scope:** Consolidate all dataset data under a Cookiecutter-Data-Science–style

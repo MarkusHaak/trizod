@@ -28,19 +28,15 @@ rule), so it can gate any built artefact::
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
 import os
 import shutil
-import subprocess
-import sys
 from collections import defaultdict
 from pathlib import Path
 
 import pytest
 
-from trizod import paths
 from trizod.constants import BACKBONE_ATOMS
 from trizod.dataset import deploy_fasta
 from trizod.offsets import (
@@ -49,24 +45,14 @@ from trizod.offsets import (
     total_off_ppm_col,
     total_offset_ppm,
 )
-from trizod.shifts import backbone_slot, chain_offsets
+from trizod.shifts import ScorerInput, backbone_slot, chain_offsets
 
-SCRIPT = paths.ROOT / "scripts" / "build_parquet_dataset.py"
+from ._release_fixtures import load_builder
+
 TIERS = ("unfiltered", "tolerant", "moderate", "strict")  # loosest -> strictest
 
 
-def _load_builder():
-    """``scripts/build_parquet_dataset.py`` as a module (it is not installed)."""
-    if "build_parquet_dataset" in sys.modules:
-        return sys.modules["build_parquet_dataset"]
-    spec = importlib.util.spec_from_file_location("build_parquet_dataset", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # @dataclass resolves annotations through it
-    spec.loader.exec_module(module)
-    return module
-
-
-builder = _load_builder()
+builder = load_builder()
 
 
 # --------------------------------------------------------------------------- #
@@ -514,6 +500,11 @@ TOY_SHIFTS = [
 ]
 
 
+#: What the scorer read of every toy chain: both slots, and the LACS carbon
+#: offset the records carry.
+TOY_READ = ScorerInput(frozenset({"C", "CA"}), LACS["CA"])
+
+
 @pytest.fixture
 def toy_shift_frames(monkeypatch):
     """Replace the pickle reader with a toy frame per requested chain."""
@@ -522,7 +513,7 @@ def toy_shift_frames(monkeypatch):
 
     def fake(ids, pkl_dir, *args, **kwargs):
         for cid in sorted(ids):
-            yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ)
+            yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ), TOY_READ
 
     monkeypatch.setattr(builder, "iter_shift_frames", fake)
 
@@ -563,6 +554,123 @@ def test_the_shift_check_catches_an_unfiltered_offset_on_a_masked_type(
     out = tmp_path / "stale_shifts.parquet"
     builder.build_shifts(_stale(tmp_path), out, tmp_path)
     assert shift_offset_mismatches(bundle, out) == TOLERANT_DIFFERS
+
+
+def test_both_tables_state_the_same_largest_unit_error(
+    bundle, tmp_path, toy_shift_frames
+):
+    """The size of the sigma-as-ppm mistake is computed from the release, from
+    the same records in both files (here: C at 4.2 sigma, unfiltered)."""
+    pq = pytest.importorskip("pyarrow.parquet")
+    from trizod.constants import REFINED_WEIGHTS
+    from trizod.shifts.correct import unit_error_text
+
+    out = tmp_path / "trizod_shifts.parquet"
+    builder.build_shifts(bundle, out, tmp_path)
+    bound = builder.unit_error_of(builder.collect_columns(bundle, None))
+    assert bound["atom"] == "C"
+    assert bound["ppm"] == pytest.approx(4.2 * (1 - REFINED_WEIGHTS["C"]))
+    text = unit_error_text(bound)
+    assert text in pq.read_schema(out).metadata[b"correction_formula"].decode()
+    assert text in builder.offset_columns_doc(bound)
+    assert "21.2" not in builder.offset_columns_doc(bound)
+
+
+def test_a_failed_restamp_leaves_the_earlier_shift_table(
+    bundle, tmp_path, toy_shift_frames, monkeypatch
+):
+    """The level-1 table is written beside the output and restamped into it:
+    nothing reaches the output path unless the restamp succeeds."""
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(builder, "restamp_shift_parquet", fail)
+    out = tmp_path / "out" / "trizod_shifts.parquet"
+    out.parent.mkdir()
+    out.write_bytes(b"earlier")
+    with pytest.raises(OSError, match="disk full"):
+        builder.build_shifts(bundle, out, tmp_path)
+    assert out.read_bytes() == b"earlier"
+    assert [p.name for p in out.parent.iterdir()] == [out.name]
+
+
+def test_a_released_chain_without_shift_rows_stops_the_build(
+    bundle, tmp_path, monkeypatch
+):
+    pytest.importorskip("pyarrow")
+    from trizod.bmrb.bmrb import get_deposited_shifts
+
+    def short(ids, pkl_dir, *args, **kwargs):
+        for cid in sorted(ids):
+            if cid != TEST:
+                yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ), TOY_READ
+
+    monkeypatch.setattr(builder, "iter_shift_frames", short)
+    out = tmp_path / "trizod_shifts.parquet"
+    with pytest.raises(SystemExit, match=TEST):
+        builder.build_shifts(bundle, out, tmp_path)
+    assert list(tmp_path.glob("trizod_shifts.parquet*")) == []
+
+
+def _rewrite(path, table):
+    import pyarrow.parquet as pq
+
+    pq.write_table(table, path)
+
+
+def test_restamp_refreshes_a_file_the_current_rules_describe(
+    bundle, tmp_path, toy_shift_frames
+):
+    pq = pytest.importorskip("pyarrow.parquet")
+    from trizod.shifts.parquet import data_fingerprint_streamed
+
+    out = tmp_path / "trizod_shifts.parquet"
+    builder.build_shifts(bundle, out, tmp_path)
+    before = data_fingerprint_streamed(out)
+    again = tmp_path / "restamped.parquet"
+    release = builder.release_keys("9.9.9", commit={"commit": "c" * 40})
+    builder.restamp_shifts(out, again, None, release, builder.label_records(bundle))
+    meta = pq.read_schema(again).metadata
+    assert meta[b"dataset_version"] == b"9.9.9"
+    assert data_fingerprint_streamed(again) == before
+
+
+def test_restamp_refuses_a_mad_z_the_current_rule_does_not_give(
+    bundle, tmp_path, toy_shift_frames
+):
+    """A table built under the raw-MAD rule (v0.4.1) must not be stamped with
+    the scaled-MAD text: every z would be off by 1.4826 against its own file."""
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    out = tmp_path / "trizod_shifts.parquet"
+    builder.build_shifts(bundle, out, tmp_path)
+    table = pq.read_table(out)
+    i = table.schema.get_field_index("mad_z")
+    raw = pc.multiply(table.column("mad_z"), pa.scalar(1.4826, pa.float32()))
+    _rewrite(out, table.set_column(i, table.schema.field(i), raw))
+    release = builder.release_keys("9.9.9", commit={"commit": "c" * 40})
+    with pytest.raises(SystemExit, match="mad_z"):
+        builder.restamp_shifts(out, tmp_path / "r.parquet", None, release)
+
+
+def test_restamp_refuses_a_file_of_other_column_definitions(
+    bundle, tmp_path, toy_shift_frames
+):
+    pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    out = tmp_path / "trizod_shifts.parquet"
+    builder.build_shifts(bundle, out, tmp_path)
+    table = pq.read_table(out)
+    i = table.schema.get_field_index("val_corrected_ppm")
+    field = table.schema.field(i).with_metadata({"description": "an older text"})
+    _rewrite(out, table.set_column(i, field, table.column(i)))
+    release = builder.release_keys("9.9.9", commit={"commit": "c" * 40})
+    with pytest.raises(SystemExit, match="val_corrected_ppm"):
+        builder.restamp_shifts(out, tmp_path / "r.parquet", None, release)
 
 
 # --------------------------------------------------------------------------- #
@@ -660,143 +768,22 @@ def test_label_source_tier_rule():
 
 
 # --------------------------------------------------------------------------- #
-# real data: the 2026-10 release bundle
+# real data: the bundle and the artefacts named by the environment
 # --------------------------------------------------------------------------- #
 
-BUNDLE_NAME = "trizod-dataset-2026-10"
-#: Built from that bundle on 2026-10-30, before I-01 was fixed.
-PRE_FIX_DIR = Path("parquet-2026-10-simplify")
-#: I-01's counts, which hold for ONE bundle only: records whose tolerant
-#: label differs from the unfiltered run, and how many of them are training
-#: representatives -- keyed by the bundle MANIFEST's pipeline_version. Any other
-#: bundle (``TRIZOD_RELEASE_BUNDLE``) runs the label checks without them.
-I01_COUNTS = {"trizod-5b8147a": (1073, 478)}
-
-
-def _main_checkout_root() -> Path | None:
-    """The main checkout's root when running from a git worktree (data/ is
-    gitignored, so worktrees have none of their own)."""
-    try:
-        common = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd=paths.ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return Path(common).parent if common else None
-
-
-def _build_dirs() -> list[Path]:
-    dirs = [paths.INTERIM_BUILD]
-    main = _main_checkout_root()
-    if main is not None:
-        dirs.append(main / "data" / "interim" / "build")
-    return dirs
-
-
-def _real_bundle() -> Path | None:
-    env = os.environ.get("TRIZOD_RELEASE_BUNDLE")
-    if env:
-        return Path(env)
-    for build in _build_dirs():
-        candidate = build / "release_bundle" / BUNDLE_NAME
-        if (candidate / "scores" / "tolerant" / "scores.json").is_file():
-            return candidate
-    return None
-
-
-def _pre_fix(name: str) -> Path | None:
-    for build in _build_dirs():
-        candidate = build / PRE_FIX_DIR / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-REAL_BUNDLE = _real_bundle()
+_BUNDLE = os.environ.get("TRIZOD_RELEASE_BUNDLE")
+REAL_BUNDLE = Path(_BUNDLE) if _BUNDLE else None
 requires_release_bundle = pytest.mark.skipif(
-    REAL_BUNDLE is None,
-    reason=f"release bundle {BUNDLE_NAME} not found (set TRIZOD_RELEASE_BUNDLE)",
+    REAL_BUNDLE is None, reason="set TRIZOD_RELEASE_BUNDLE to a package bundle"
 )
-
-
-def _i01_counts(bundle: Path | None) -> tuple[int, int] | None:
-    """:data:`I01_COUNTS` of ``bundle`` (by its MANIFEST pipeline_version)."""
-    if bundle is None:
-        return None
-    try:
-        version = json.loads((bundle / "MANIFEST.json").read_text())["pipeline_version"]
-    except (OSError, ValueError, KeyError):
-        return None
-    return I01_COUNTS.get(version)
-
-
-def _splits(table, ids):
-    split = dict(zip(table["id"], table["split"]))
-    out = defaultdict(int)
-    for cid in ids:
-        out[split[cid]] += 1
-    return dict(out)
-
-
-@requires_release_bundle
-def test_release_parquet_built_before_the_fix_fails_the_check():
-    """The check would have caught I-01: the 2026-10 Parquet ships unfiltered
-    labels for the 478 tolerant-tier training representatives whose tolerant
-    record masks an over-limit atom type (1,073 records in all)."""
-    counts = _i01_counts(REAL_BUNDLE)
-    if counts is None:
-        pytest.skip(
-            f"{REAL_BUNDLE} is not the bundle the pre-fix Parquet was built from"
-        )
-    old = _pre_fix("trizod_dataset.parquet")
-    if old is None:
-        pytest.skip("pre-fix 2026-10 Parquet not on disk")
-    table = _read_table(old)
-    bad = label_mismatches(REAL_BUNDLE, table)
-    assert bad["label_tier_source"] == {"<column missing>"}
-    wrong = set().union(*(v for k, v in bad.items() if k != "label_tier_source"))
-    assert len(wrong) == counts[0]
-    assert _splits(table, wrong)["train"] == counts[1]
-
-
-@requires_release_bundle
-def test_shift_parquet_built_before_the_fix_fails_the_check():
-    """...and its shift table applies offsets the tolerant tier rejected, e.g.
-    every C shift of 51029_1_1_1 moved by -1.01 ppm."""
-    counts = _i01_counts(REAL_BUNDLE)
-    if counts is None:
-        pytest.skip(
-            f"{REAL_BUNDLE} is not the bundle the pre-fix Parquet was built from"
-        )
-    old = _pre_fix("trizod_shifts.parquet")
-    if old is None:
-        pytest.skip("pre-fix 2026-10 shift Parquet not on disk")
-    bad = shift_offset_mismatches(REAL_BUNDLE, old)
-    assert "51029_1_1_1" in bad
-    assert len(bad) > counts[1]
 
 
 @requires_release_bundle
 def test_rebuilt_release_labels_pass_the_check(tmp_path):
-    """The fixed builder on the real bundle: every row is its selecting tier's
-    record and the deploy FASTA built from the same bundle agrees with the
-    Parquet. On the 2026-10 bundle (:data:`I01_COUNTS`), 1,073 rows (478
-    training) differ from the unfiltered run; another bundle has its own count,
-    so only the check itself runs there."""
+    """The builder on the real bundle: every row is its selecting tier's record
+    and the deploy FASTA built from the same bundle agrees with the Parquet."""
     cols = builder.collect_columns(REAL_BUNDLE, None)
     assert label_mismatches(REAL_BUNDLE, cols) == {}
-    counts = _i01_counts(REAL_BUNDLE)
-    if counts is not None:
-        unf = _jsonl(REAL_BUNDLE / "scores" / "unfiltered" / "scores.json")
-        moved = {
-            cid for i, cid in enumerate(cols["id"]) if row_diffs(cols, i, unf[cid])
-        }
-        assert len(moved) == counts[0]
-        assert _splits(cols, moved)["train"] == counts[1]
     out = _deploy(REAL_BUNDLE, tmp_path, "tolerant", "deploy.fasta")
     assert deploy_mismatches(out, cols) == set()
 

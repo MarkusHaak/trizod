@@ -16,30 +16,35 @@ as ``make_numbers.py`` does. The rest ports the verified analyses of
   the ``construct_deut_uniform_2H`` rows of the release's ``known_issues.tsv``);
 * backbone shifts of bound vs unbound chains of one sequence (critic/a2_quality.py);
 * paramagnetic vs diamagnetic metal chains (critic/a4_para.py);
-* pool entries whose partner is named only as a sample component (critic/a3c, a3e, a3f).
+* chains whose partner is named only as a sample component (the release's known_issues.tsv).
 
 Macros that the inventory's drafts use but this script does not recompute are emitted with
 the inventory's value, marked PROVISIONAL in their comment with the source script, so the
 drafts compile; a ``% MISSING:`` block at the end of the file lists them with the reason.
 
-Run (code checkout; the release pair selected with ``TRIZOD_RELEASE_DIR``):
-    TRIZOD_RELEASE_DIR=<release> uv run --extra figures --with pyarrow python \
+Run (code checkout; another build than the build of record:
+scripts/figures/paper/README.md, "Selecting the build"):
+    uv run --extra figures --with pyarrow python \
         scripts/manuscript/bound_numbers.py --out-dir <draft>
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
+import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from trizod.dataset import mmseqs
 from trizod.offsets import lacs_off_ppm_col, off_sigma_col
 
 REPO = Path(__file__).resolve().parents[2]
@@ -147,7 +152,7 @@ def census(fb, df: pd.DataFrame, clu_all: dict) -> dict:
         & ~(d.pressure_bar >= fb.sp.HIGH_PRESSURE_BAR)
         & (d.sample_state_evidence != "solid")
     )
-    G = [fb.garr(g) for g in d.gscores]
+    G = [fb.sp.arr(g) for g in d.gscores]
     d["nsc"] = [int(np.isfinite(g).sum()) for g in G]
     d["fdis"] = [
         (g[np.isfinite(g)] >= 0.35).mean() if np.isfinite(g).any() else np.nan
@@ -210,48 +215,25 @@ def _keyed_dir(fb, name: str, *parts) -> Path:
     return fb.CACHE / f"{name}_{fb.text_key(*parts)}"
 
 
-def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
-    """The build's leakage rule (>= 30 % identity, >= 80 % coverage of either chain,
-    E <= 1e-3) between bound chains and the test sets, searched both ways."""
-    from trizod.dataset import mmseqs
-
-    b = df[(df.is_bound == True) & (df.n_scored >= 10)]  # noqa: E712
-    test = df[df.split.isin(["test_trizod", "test_chezod117"])]
-
-    def fa(x):
-        return _fasta(
-            x.drop_duplicates("sequence_group")[["sequence_group", "sequence"]].values
-        )
-
-    fb_, ft = fa(b), fa(test)
-    opts = mmseqs.leakage_search_options()
-    w = _keyed_dir(fb, "leak", fb_, ft, " ".join(opts), fb.mmseqs_label())
-    if refresh:
-        shutil.rmtree(w, ignore_errors=True)
-    w.mkdir(parents=True, exist_ok=True)
-    (w / "bound.fa").write_text(fb_)
-    (w / "test.fa").write_text(ft)
-    hits = []
-    for q, t, tag in (("bound.fa", "test.fa", "bt"), ("test.fa", "bound.fa", "tb")):
-        o = w / f"{tag}.tsv"
-        if not o.exists():
-            fb.run_mmseqs(
-                ["easy-search", str(w / q), str(w / t), str(o), str(w / f"tmp_{tag}"),
-                 *opts], w / "mm.log",
-            )  # fmt: skip
-        for h in mmseqs.parse_leakage_hits(o):
-            if mmseqs.is_leak(h, "either"):
-                hits.append(
-                    (h.train_id, h.test_id, tag)
-                    if tag == "bt"
-                    else (h.test_id, h.train_id, tag)
-                )
-    leak = pd.DataFrame(hits, columns=["bsg", "tsg", "dir"])
+def leak_counts(hits, b: pd.DataFrame, test: pd.DataFrame) -> dict:
+    """Bound chains ``b`` whose sequence group meets the leakage criterion (rule 'either') with
+    a test sequence of ``test``, per test set, in either search direction and in the build's
+    orientation alone (bound chains as queries, ``mmseqs.FORWARD``). ``hits`` are keyed
+    (bound sequence group, test sequence group), as :func:`mmseqs.search_both_directions`
+    returns them."""
+    leak = pd.DataFrame(
+        [
+            (h.train_id, h.test_id, h.direction)
+            for h in hits
+            if mmseqs.is_leak(h, "either")
+        ],
+        columns=["bsg", "tsg", "dir"],
+    )
     leak["tsplit"] = leak.tsg.map(test.groupby("sequence_group").split.first())
-    out = {"n_bound_scored10": len(b)}
+    out = {}
     for s in ("test_trizod", "test_chezod117"):
         L = leak[leak.tsplit == s]
-        Lb = L[L.dir == "bt"]  # the build's orientation: bound chains as queries
+        Lb = L[L.dir == mmseqs.FORWARD]
         out[s] = {"bound_chains": int(b.sequence_group.isin(set(L.bsg)).sum()),
                   "test_seqs_hit": L.tsg.nunique(),
                   "bound_chains_build_dir": int(b.sequence_group.isin(set(Lb.bsg)).sum()),
@@ -261,13 +243,88 @@ def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
     return out
 
 
+@contextlib.contextmanager
+def _build_mmseqs_on_path(exe: str, version: str):
+    """Put ``exe`` first on PATH, as ``mmseqs``: ``trizod.dataset.mmseqs`` runs the
+    ``mmseqs`` it finds on PATH. Stops unless that one prints ``version``."""
+    found = shutil.which(exe)
+    if found is None:
+        raise SystemExit(f"MMseqs2 {exe} not found (set TRIZOD_MMSEQS)")
+    old = os.environ.get("PATH", "")
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "mmseqs").symlink_to(Path(found).resolve())
+        os.environ["PATH"] = f"{d}{os.pathsep}{old}"
+        try:
+            ran = mmseqs.mmseqs_version()
+            if ran != version:
+                raise SystemExit(
+                    f"mmseqs on PATH is {ran}, not {version} of {exe}: the leakage "
+                    "search would run another MMseqs2"
+                )
+            yield
+        finally:
+            os.environ["PATH"] = old
+
+
+def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
+    """Bound chains (>= 10 scored residues) meeting the build's leakage criterion against the
+    test sets (``mmseqs.describe_rule('either')``), searched in both directions by
+    ``mmseqs.search_both_directions``, which also checks that the search's E-value cap hides no
+    alignment above the bit floor. The search runs the build's MMseqs2 (``fb.MMSEQS``, checked
+    against the MANIFEST by ``fb.mmseqs_version``); its cache is keyed by that version."""
+    b = df[(df.is_bound == True) & (df.n_scored >= 10)]  # noqa: E712
+    test = df[df.split.isin(["test_trizod", "test_chezod117"])]
+
+    def fa(x):
+        return _fasta(
+            x.drop_duplicates("sequence_group")[["sequence_group", "sequence"]].values
+        )
+
+    fb_, ft = fa(b), fa(test)
+    version = fb.mmseqs_version()  # stops unless it is the build's MMseqs2
+    opts = mmseqs.leakage_search_options()
+    w = _keyed_dir(fb, "leak", fb_, ft, " ".join(opts), version)
+    if refresh:
+        shutil.rmtree(w, ignore_errors=True)
+    w.mkdir(parents=True, exist_ok=True)
+    bound_fa, test_fa = w / "bound.fa", w / "test.fa"
+    bound_fa.write_text(fb_)
+    test_fa.write_text(ft)
+    out_tsv = w / "bt.tsv"
+    rev_tsv = mmseqs.reverse_hits_path(out_tsv)
+    if (
+        out_tsv.exists() and rev_tsv.exists()
+    ):  # the keyed folder: same inputs and options
+        mmseqs.check_evalue_headroom(out_tsv, bound_fa)
+        mmseqs.check_evalue_headroom(rev_tsv, test_fa)
+        hits = mmseqs.parse_leakage_hits(out_tsv) + mmseqs.parse_leakage_hits(
+            rev_tsv, reverse=True
+        )
+    else:
+        with _build_mmseqs_on_path(fb.MMSEQS, version):
+            hits = mmseqs.search_both_directions(
+                bound_fa, test_fa, out_tsv, w / "tmp", w / "mm.log"
+            )
+    return {"n_bound_scored10": len(b), **leak_counts(hits, b, test)}
+
+
 # ----------------------------------------------------------------------------------
 # cytochrome c homologues (harden_C09/step1_search.py, step4_unlisted_heme.py)
 # ----------------------------------------------------------------------------------
+CYTC_SEARCH = [
+    "-s",
+    "7.5",
+    "--max-seqs",
+    "20000",
+    "-e",
+    "1e-3",
+]  # part of the cache key
+
+
 def cytc(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
     qf = _fasta([("CytC", df.set_index("id").sequence["25640_1_1_1"])])
     tf = _fasta(zip(df.id, df.sequence))
-    w = _keyed_dir(fb, "cytc", qf, tf, fb.mmseqs_label())
+    w = _keyed_dir(fb, "cytc", qf, tf, " ".join(CYTC_SEARCH), fb.mmseqs_version())
     if refresh:
         shutil.rmtree(w, ignore_errors=True)
     w.mkdir(parents=True, exist_ok=True)
@@ -277,7 +334,7 @@ def cytc(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
         (w / "t.fasta").write_text(tf)
         fb.run_mmseqs(
             ["easy-search", str(w / "q.fasta"), str(w / "t.fasta"), str(o), str(w / "tmp"),
-             "-s", "7.5", "--max-seqs", "20000", "-e", "1e-3", "--format-output",
+             *CYTC_SEARCH, "--format-output",
              "query,target,fident,qcov,tcov,evalue,alnlen,qlen,tlen", "--threads", "8"],
             w / "mmseqs.log",
         )  # fmt: skip
@@ -315,7 +372,7 @@ def deuteration(fb, df: pd.DataFrame) -> dict:
     # verify_C14_rev/v2.py: deuterated chains with chain-mean G > 0.7 and a LACS offset
     mg = [
         float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
-        for g in map(fb.garr, d.gscores)
+        for g in map(fb.sp.arr, d.gscores)
     ]
     x = d[d.deut & (np.asarray(mg) > 0.7)]
     out["deut_dis_lacs"] = float((x.lacs_off_CA_ppm != 0).mean())
@@ -331,7 +388,7 @@ def deuteration(fb, df: pd.DataFrame) -> dict:
     d["native"] = ~d.physical_state.fillna("").str.lower().str.contains(
         "denat|unfold|molten|fibril|partial|disorder|micelle"
     ) & ~d.cosolvent_evidence.fillna(False).astype(bool)
-    d["G"] = [fb.garr(g) for g in d.gscores]
+    d["G"] = [fb.sp.arr(g) for g in d.gscores]
     d["nsc"] = [int(np.isfinite(g).sum()) for g in d.G]
     sc = d[(d.nsc >= 10) & d.native]
     grp = sc.groupby("sequence_group").filter(
@@ -441,7 +498,7 @@ def paramagnetic(fb, df: pd.DataFrame, clu_all: dict) -> dict:
     d = df[df.n_scored >= 10].copy()
     d["mcat"] = d.metal_comp_ids.map(lambda m: cat(list(m)) if m is not None else None)
     d["clu"] = d.sequence_group.map(clu_all).fillna(d.sequence_group)
-    G = {i: fb.garr(g) for i, g in zip(d.id, d.gscores)}
+    G = {i: fb.sp.arr(g) for i, g in zip(d.id, d.gscores)}
     cand = []
     for sg, g in d.groupby("sequence_group"):
         Pa, Di = g[g.mcat == "para"], g[g.mcat == "dia"]
@@ -470,53 +527,20 @@ def paramagnetic(fb, df: pd.DataFrame, clu_all: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------------
-# partners named only as sample components (critic/a3c, a3e, a3f)
+# partners named only as sample components (known_issues.tsv)
 # ----------------------------------------------------------------------------------
-BUF = re.compile(r"h2o|d2o|d20|h20|water|buffer|phosphate|\bpi\b|napi|kpi|pbs|tris|hepes|\bmes\b|mops|nacl|kcl|sodium|potassium|azide|nan3|dss|tsp|edta|egta|dtt|ddt|mercapto|bme|tcep|glycerol|acetate|chloride|imidazole|protease|inhibitor cocktail|complete|pmsf|citrate|bis-tris|pipes|sulfate|sulphate|benzamidine|deuter|ammonium|formate|succinate|leupeptin|pefabloc|aprotinin|pepstatin|bicarbonate|borate|na2hpo4|nah2po4|k2hpo4|kh2po4|tsp|trimethylsilyl|arg\b|glu\b|arginine|glutam|l-arg|ches|caps|bicine|tricine|cacodylate|maleate|ab?sence|antibiotic|dioxane|nitrate|perchlorate|guan|urea|thiol|reduc|na\b|k\b|cl\b|trizma|hcl|naoh|tfa|dmso|glycine$|cocktail|sucrose|trehalose|peg|dextran|spermin|thioglycerol|thiosulf|tetramethyl|methanol|ethanol|acetonitrile|tfe|hfip", re.I)  # fmt: skip
-# critic/a3e_curated.py: names read one by one as protein / nucleic partners and ligands
-PROT_NAMES = {"ubiquitin", "zka190 fab", "ligand binding domain of peroxisome proliferator-activated receptor gamma", "toxin bds-i", "streptomyces subtilisin inhibitor", "erer peptide", "tm1-tm2 peptide", "sly1 sam", "cxcl12/sdf1-alpha", "enzyme i", "hpr", "iiachb", "ftsa", "gp120/cd4mimic", "h2b-nucleosome", "h3-nucleosome", "h4-nucleosome", "hh2a-nucleosome", "hh2b-nucleosome", "hh3-nucleosome", "histone h4", "human histone h2a", "human histone h2b", "kringle 2", "kringle2", "microtubules", "porcine-alpha-tubulin", "porcine-beta-tubulin", "tubulin", "pf4 tetramer", "pka", "poly(a)-binding protein", "rrm2 of pabpc1", "troponin c", "troponin i", "troponin t2", "vaccinia related-kinase 1", "xcpj soluble domain", "xcpj-e180c-mtsl", "xcpj-r46c-mtsl", "xcpj-r53c-mtsl", "xcpj-t178c-mtsl", "phosphoprotein(127-163)", "phosphomimetic of p protein c-terminal domain", "gst-tagged b3 integrin tail", "beta-lactoglobulin a34c polypeptide", "h-ns n-terminal 1-57", "ns1(1-73) dimer", "cyanobacterial metallothionein gene repressor", "egfr tm-jm", "hiv-1 gp41 tmd-ct (llp2)", "pyrococcus horikoshii dim1", "ama1", "ctd", "mir172ls", "dreb2a", "ubv", "l94p-mkl1", "fima", "emre", "mper-con089"}  # fmt: skip
-LIG_NAMES = {"atp", "adp", "mgatp", "gmppnp", "sam", "s-adenosyl methionine", "nadh", "d-biotin", "desthiobiotin", "myristic acid", "jh iii", "actinonin", "zm241385", "pf-06993964", "gsk716", "7, 8 dimethoxy perphenazine", "naphthalenediimide", "phycocyanobilin", "4-phenyl-phenylacetyl-kkr aldehyde", "6-aha", "amcha", "cellopentaose", "6'-sialyllactose", "inhibitor", "pi4p", "bms4"}  # fmt: skip
-# critic/a3f_final.py: entries whose named component is the chain itself (SELF) or a
-# kinase / enzyme acting on it rather than a bound partner (KIN)
-SELF_ENTRIES = {15633, 19513, 25334, 26316, 481, 11565, 15087, 16715, 18339, 18888, 27432, 27774,
-                4128, 4331, 6549, 4136, 10010}  # fmt: skip
-KIN_ENTRIES = {26786, 27320, 27337, 27336, 25514, 51494, 51505, 51827, 34737, 19308}
-
-
-def _loops(t: str, cat: str):
-    for m in re.finditer(r"loop_\s+((?:_" + cat + r"\.\S+\s+)+)(.*?)stop_", t, re.S):
-        tags = [x.split(".")[1] for x in m.group(1).split()]
-        toks = re.findall(r"'[^']*'|\"[^\"]*\"|\n;.*?\n;|\S+", m.group(2), re.S)
-        n = len(tags)
-        for j in range(0, len(toks) - n + 1, n):
-            yield dict(zip(tags, [x.strip("'\"; \n") for x in toks[j : j + n]]))
-
-
-def missed_partners(fb, df: pd.DataFrame) -> dict:
-    pool = df[df.split.isin(POOL) & (df.is_bound != True)]  # noqa: E712
-    rows = []
-    for e in sorted(set(pool.entry_id)):
-        f = fb.raw_entry_file(e)
-        if f is None:
-            continue
-        t = f.read_text(errors="ignore")
-        for c in _loops(t, "Sample_component"):
-            nm = c.get("Mol_common_name", "")
-            if c.get("Entity_ID", ".") not in (".", "?", ""):
-                continue
-            if not nm or nm in ".?" or BUF.search(nm):
-                continue
-            rows.append({"entry_id": e, "name": nm})
-    X = pd.DataFrame(rows).drop_duplicates(["entry_id", "name"])
-    X["n"] = X.name.str.lower().str.strip()
-    Y = X[X.n.isin(PROT_NAMES) | X.n.isin(LIG_NAMES)]
-    C = pool[pool.entry_id.isin(set(Y.entry_id))].copy()
-    C["e"] = C.entry_id.astype(int)
-    Fm = C[~C.e.isin(SELF_ENTRIES | KIN_ENTRIES)]
-    return {"chains": len(Fm), "entries": Fm.e.nunique(),
-            "train_chains": int((Fm.split == "train").sum()),
-            "test_chains": int(Fm.split.str.startswith("test").sum()),
-            "split": Fm.split.value_counts().to_dict(), "ids": sorted(Fm.id)}  # fmt: skip
+def missed_partners(ki: pd.DataFrame, df: pd.DataFrame) -> dict:
+    """Chains whose partner the entry names only as a sample component: the
+    ``is_bound_partner_not_listed`` rows of the release's known_issues.tsv, the file
+    Supplementary Note 7 cites (a curated list: the chain itself, buffer and purification
+    agents and partners of other samples are not in it)."""
+    ids = set(ki.chain_id[ki.issue == "is_bound_partner_not_listed"])
+    F = df[df.id.isin(ids)]
+    assert len(F) == len(ids), sorted(ids - set(F.id))
+    return {"chains": len(F), "entries": F.entry_id.nunique(),
+            "train_chains": int((F.split == "train").sum()),
+            "test_chains": int(F.split.str.startswith("test").sum()),
+            "split": F.split.value_counts().to_dict(), "ids": sorted(F.id)}  # fmt: skip
 
 
 # ----------------------------------------------------------------------------------
@@ -766,7 +790,7 @@ def build(fb, R: dict, extra: dict) -> Macros:
     M.add(
         "nBoundLeakTriZODTest",
         I(n),
-        f"bound chains (>= 10 scored) meeting the build's leakage rule (>= 30% identity, >= 80% coverage of either chain, E <= 1e-3) against TriZOD-test, union of both search directions ({lk['test_trizod']['bound_chains_build_dir']} chains / {lk['test_trizod']['test_seqs_hit_build_dir']} test sequences in the build orientation alone); {lk['test_trizod']['test_seqs_hit']} of {lk['test_trizod']['test_seqs']} test sequences hit; {lk['any_test']} against either test set | {src}",
+        f"bound chains (>= 10 scored) meeting the build's leakage rule ({mmseqs.describe_rule('either')}) against TriZOD-test, union of both search directions ({lk['test_trizod']['bound_chains_build_dir']} chains / {lk['test_trizod']['test_seqs_hit_build_dir']} test sequences in the build orientation alone); {lk['test_trizod']['test_seqs_hit']} of {lk['test_trizod']['test_seqs']} test sequences hit; {lk['any_test']} against either test set | {src}",
     )
     M.add(
         "pctBoundLeakTriZODTest",
@@ -879,15 +903,15 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"mean G change paramagnetic minus diamagnetic at co-scored residues (CI {pa['dG'][1]:.3f} to {pa['dG'][2]:.3f}) | {src}",
     )
     mp = extra["missed"]
-    src = "src: bound_numbers.missed_partners (critic/a3c, a3e, a3f)"
+    src = "src: known_issues.tsv is_bound_partner_not_listed (bound_numbers.missed_partners)"
     M.add(
         "nMissedPartnerEntries",
-        I(mp["entries"]),
-        f"unbound entries whose partner is only an unlinked sample component ({mp['chains']} chains: "
+        I(mp["chains"]),
+        f"chains not flagged bound whose partner the entry names only as a sample component ({mp['entries']} entries; "
         + ", ".join(
             f"{k} {v}" for k, v in sorted(mp["split"].items(), key=lambda kv: -kv[1])
         )
-        + "; test_trizod chains are in no pool) | "
+        + ") | "
         + src,
     )
     M.add(
@@ -952,17 +976,32 @@ def build(fb, R: dict, extra: dict) -> Macros:
     return M
 
 
+def check_build(sp) -> None:
+    """The build checks of the figures and make_numbers: one build (not a data root mixed
+    with the record's release and log), and its Parquet the dataset version the code
+    describes. The numbers never describe another release under the current version."""
+    sp.pc.require_one_build(sp.B)
+    ver = sp.release_version()
+    sp.pc.require_current(sp.B, ver)
+    if ver != sp.pc.current_version():
+        raise SystemExit(
+            f"the build's Parquet is dataset version {ver}, the code's release is "
+            f"{sp.pc.current_version()}: the numbers would describe another release"
+        )
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument(
         "--out-dir",
         type=Path,
         required=True,
-        help="directory for numbers_bound.tex (the draft)",
+        help="directory for numbers_bound.tex (<manuscript>/numbers)",
     )
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = ap.parse_args(argv)
     fb = paper("fig4d_bound")
+    check_build(fb.sp)
     R = fb.compute(args.refresh)
     cols = ["id", "entry_id", "entity_id", "entity_name", "sequence", "sequence_group", "is_bound",
             "gscores", "n_scored", "physical_state", "cosolvent_evidence", "membrane_mimetic_sample",
@@ -983,7 +1022,7 @@ def main(argv=None) -> None:
         "deut": deuteration(fb, df),
         "shifts": shift_counts(fb, df, clu_all, redep),
         "para": paramagnetic(fb, df, clu_all),
-        "missed": missed_partners(fb, df),
+        "missed": missed_partners(pd.read_csv(fb.known_issues_path(), sep="\t"), df),
         "trend": paper("supp_s23_bound_trend").analysis(args.refresh),
     }
     M = build(fb, R, extra)

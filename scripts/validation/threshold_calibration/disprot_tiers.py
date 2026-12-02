@@ -18,7 +18,9 @@ the strict row then reproduces the framework, the test sets stay untouched by ev
 not the held-out check, and each nested tier adds only the non-test chains of the looser tiers (the
 TriZOD test set is drawn from the strict pool, so its chains would enter every tier alike).
 Sensitivity rows: all chains (fit + test) and test chains only; on this build they move the AUC by
-at most 0.002.
+at most 0.002. The fit rows keep the non-test chains the release kept out of training as similar to a
+test chain (as the framework fit), so the test-only rows are not independent of them; the framework's
+held-out check (compute.heldout) leaves those chains out.
 The labels (xray/01_map_and_label.py) never cover membrane-mimetic chains (its chain filter).
 
 Z: the released per-residue zscores (higher = more ordered, so -Z is the disorder score). G and Z AUCs
@@ -256,7 +258,7 @@ def parse_args(argv=None):
         a.hetnoe_labels,
         "TRIZOD_HETNOE_LABELS",
         lab
-        / "threshold-calibration-hetnoe-2026-11-16"
+        / "threshold-calibration-hetnoe-2026-12-02"
         / "out"
         / "noe_residues_primary.parquet",
     )

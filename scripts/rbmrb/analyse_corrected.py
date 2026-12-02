@@ -33,11 +33,6 @@ B. **G-score sensitivity.** Every matched chain with an rBMRB LACS or PANAV reco
      POTENCI/AIC residual stage on top of rBMRB's re-referencing (i.e. rBMRB replaces
      TriZOD's LACS stage).
    * ``<m>_only_<A>``  : O = TriZOD total, except atom A from rBMRB (attribution).
-   * ``lacs_hyb_noconst``: as ``lacs_hyb`` but the rBMRB LACS N / H offsets shifted by
-     +0.465 / -0.049 ppm (TriZOD sign), i.e. with BMRB ordN.m's post-fit constant taken
-     out, which TriZOD's LACS removed (docs/lacs.md, issue #20). Sensitivity only: it
-     assumes makeshift keeps that constant (supported by the per-list medians, not by
-     reading makeshift's code).
    * ``raw_none``      : O = 0, mode ``none`` (no re-referencing at all; context scale).
    * ``tz_potonly``    : O = 0, mode ``potenci-only`` (TriZOD without LACS; context).
 
@@ -53,7 +48,9 @@ Run (code worktree root)::
 
 Stages: ``prepare`` (pyarrow) -> ``score`` (subprocess ``uv run python``, no pyarrow,
 imports trizod) -> ``analyse`` (pyarrow). ``all`` (default) runs the three; ``score``
-is skipped when its output exists unless ``--rescore``.
+is skipped when scores.npz was made from the same job files with the same scoring code
+(key in scores.npz.key.json), unless ``--rescore``. ``analyse`` stops on a stale
+scores.npz. Paths and release: ``rbmrb_common.py``.
 
 Outputs: ``data/interim/rbmrb-compare-2026-11-27/corrected/``: results.json (every
 number), results.md, residual_hist.png, gscore_delta.png, job_*.npz/json and
@@ -72,17 +69,12 @@ import time
 from pathlib import Path
 
 import numpy as np
+from rbmrb_common import BASE, MATCH, REL, cache_key, cached, code_digest, log, stamp
 
 from trizod.offsets import off_sigma_col, total_off_ppm_col
+from trizod.provenance import file_sha256
 
-ROOT = Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-REL = ROOT / "data/release/trizod-dataset-v0.4.1"
-MATCH = ROOT / "data/interim/rbmrb-compare-2026-11-27/match"
-OUT = Path(
-    os.environ.get(
-        "RBMRB_CORRECTED_OUT", ROOT / "data/interim/rbmrb-compare-2026-11-27/corrected"
-    )
-)  # env: testing only
+OUT = Path(os.environ.get("RBMRB_CORRECTED_OUT") or BASE / "corrected")  # env: testing
 WT = Path(__file__).resolve().parents[2]
 
 ATOMS7 = [
@@ -106,15 +98,7 @@ THR = {"H": (0.02, 0.05), "HA": (0.02, 0.05)}
 THR_DEFAULT = (0.1, 0.3)
 RAW_TOL = 5e-4
 METHODS = ["lacs", "panav"]
-# BMRB ordN.m post-fit constants that TriZOD's LACS removes (docs/lacs.md, issue #20),
-# in TriZOD sign (scored = deposited - offset). Used only in the sensitivity scenario
-# lacs_hyb_noconst, which assumes the rBMRB (makeshift) LACS N/HN offsets keep them.
-ORDN_CONST = {"N": 0.465, "H": -0.049}
 ORDER_CUT, DIS_CUT = 0.15, 0.35
-
-
-def log(msg: str) -> None:
-    print(msg, flush=True)
 
 
 # =====================================================================================
@@ -273,12 +257,6 @@ def scenarios(c: dict) -> list[tuple[str, dict, str]]:
             (f"{m}_pure", pure, "none"),
             (f"{m}_pot", pure, "potenci-only"),
         ]
-        if m == "lacs":
-            nc = dict(hyb)
-            for a, k in ORDN_CONST.items():
-                if rb[a] is not None:
-                    nc[a] = rb[a] + k
-            out.append(("lacs_hyb_noconst", nc, "none"))
         for a in RB_FIT:
             if rb[a] is not None:
                 one = dict(tz)
@@ -414,6 +392,21 @@ def stage_score() -> None:
         out[f"HAVE_{nm}"] = have
     np.savez_compressed(OUT / "scores.npz", **out)
     (OUT / "score_status.json").write_text(json.dumps(status, indent=1))
+    if not limit:
+        stamp(OUT / "scores.npz", score_key())
+
+
+def score_key() -> dict:
+    """What scores.npz depends on: the job files of ``prepare``, the scoring code
+    (trizod.provenance.scoring_cache_version) and the scenarios."""
+    from trizod.provenance import scoring_cache_version
+
+    return cache_key(
+        job_chains=file_sha256(OUT / "job_chains.json"),
+        job_shifts=file_sha256(OUT / "job_shifts.npz"),
+        scoring=scoring_cache_version(),
+        code=code_digest(scenarios, stage_score),
+    )
 
 
 # =====================================================================================
@@ -656,6 +649,11 @@ def part_b(L, results: dict) -> None:
     import pandas as pd
     import pyarrow.parquet as pq
 
+    if not cached(OUT / "scores.npz", score_key()):
+        raise SystemExit(
+            f"{OUT / 'scores.npz'} was not made from the current job files and scoring "
+            "code: run the 'score' stage (or 'all')"
+        )
     with np.load(OUT / "scores.npz") as zf:  # decompress every array once
         z = {k: zf[k] for k in zf.files}
     ids, lens, starts = z["ids"], z["lens"], z["starts"]
@@ -749,7 +747,7 @@ def part_b(L, results: dict) -> None:
             if sn != "all" and not (
                 nm.endswith("_hyb")
                 or nm.endswith("_pot")
-                or nm in ("raw_none", "tz_potonly", "lacs_hyb_noconst")
+                or nm in ("raw_none", "tz_potonly")
             ):
                 continue
             comps[nm][sn] = cmp_g(ref, z[f"G_{nm}"], starts, lens, sel)
@@ -763,7 +761,6 @@ def part_b(L, results: dict) -> None:
         for nm in (
             "lacs_hyb",
             "panav_hyb",
-            "lacs_hyb_noconst",
             "lacs_pot",
             "panav_pot",
             "raw_none",
@@ -820,7 +817,6 @@ def part_b(L, results: dict) -> None:
             "panav_pot",
             "lacs_pure",
             "panav_pure",
-            "lacs_hyb_noconst",
         ):
             if nm not in names or not have[nm][j]:
                 continue
@@ -1028,7 +1024,6 @@ def write_md(results: dict) -> None:
     for nm in (
         "lacs_hyb",
         "panav_hyb",
-        "lacs_hyb_noconst",
         "lacs_pure",
         "panav_pure",
         "lacs_pot",
@@ -1115,7 +1110,7 @@ def main() -> int:
         stage_analyse()
     else:
         stage_prepare()
-        if a.rescore or not (OUT / "scores.npz").exists():
+        if a.rescore or not cached(OUT / "scores.npz", score_key()):
             subprocess.run(
                 ["uv", "run", "python", str(Path(__file__).resolve()), "score"],
                 check=True,

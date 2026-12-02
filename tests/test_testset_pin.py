@@ -1,16 +1,19 @@
+import hashlib
 import json
-import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
-from trizod.dataset import testset
+from tests._mmseqs_helpers import requires_mmseqs, write_chezod117
+from trizod import paths as tpaths
+from trizod.dataset import release_info as ri
+from trizod.dataset import testset, testset_crosswalk
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.testset import resolve_pinned_testset
 from trizod.io.fasta import count_fasta, read_fasta, write_fasta
 
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
+from .test_full_dataset_regression import BUILD_ROOT
 
 
 def test_pinned_testset_path_and_file_present():
@@ -21,7 +24,7 @@ def test_pinned_testset_path_and_file_present():
     # Count must match the committed provenance (FASTA + provenance are written
     # together by _write_pin), so an intentional redraw can't leave this stale.
     prov = json.loads(paths.pinned_testset.with_suffix(".provenance.json").read_text())
-    assert count_fasta(paths.pinned_testset) == prov["count"] == 400
+    assert count_fasta(paths.pinned_testset) == prov["count"] == 399
 
 
 def test_pinned_exact_match():
@@ -70,6 +73,24 @@ def test_pinned_id_preferred_over_lower_numbered_duplicate():
     assert info["substitutions"] == []
 
 
+def _pin(root):
+    """The synthetic pin of a test root, passed with --pin: --root never
+    replaces the committed pin."""
+    return root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
+
+
+def test_root_does_not_replace_the_committed_pin(tmp_path):
+    """bug50: --root pointed the chain at the pin under that root, so an
+    older pin there was resolved and gated without notice."""
+    from trizod.dataset import paths as dpaths
+
+    assert resolve_paths(root=tmp_path).pinned_testset == dpaths.PINNED_TESTSET
+    assert (
+        dpaths.PINNED_TESTSET.parent
+        == Path(dpaths.__file__).resolve().parent / "pinned"
+    )
+
+
 def _setup_root_and_wd(tmp_path, pin_records, tier_records):
     """Lay out a fake repo root (pin) + work dir (per-tier pools).
 
@@ -89,16 +110,10 @@ def _setup_root_and_wd(tmp_path, pin_records, tier_records):
                 fh.write(f">{rid} tier={tier}\n{seq}\n")
     # CheZOD117, released and original: the test chains are checked against
     # them (release audit E23); unrelated to every test chain here
-    ext = root / "data" / "external"
-    (ext / "chezod117").mkdir(parents=True)
-    write_fasta(
+    write_chezod117(
+        root,
         {"9_1_1_1": "MKTAYIAKQRQISFVKSHFSRQ"},
-        ext / "chezod117" / "CheZOD117_test_set.fasta",
-    )
-    (ext / "chezod" / "seth_github").mkdir(parents=True)
-    write_fasta(
         {"hmbdi": "KHDHHQGHTHSGKGHACHHEHN"},
-        ext / "chezod" / "seth_github" / "CheZOD117_test_set_sequences.fasta",
     )
     return root, wd
 
@@ -111,7 +126,7 @@ def test_main_pinned_mode_emits_pinned_set(tmp_path):
         pin_records={"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"},
         tier_records={"strict": pool, "moderate": pool, "tolerant": pool},
     )
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
+    testset.main(["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))])
     out = read_fasta(wd / "testset" / "TriZOD_test_set.fasta")
     assert out == {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
 
@@ -122,7 +137,9 @@ def test_main_missing_pin_errors(tmp_path):
     (wd / "final_dataset" / "strict").mkdir(parents=True)
     (wd / "final_dataset" / "strict" / "strict.fasta").write_text(">1_1_1_1\nAA\n")
     with pytest.raises(SystemExit):
-        testset.main(["--work-dir", str(wd), "--root", str(root)])
+        testset.main(
+            ["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))]
+        )
 
 
 def test_duplicate_sequence_pin_raises():
@@ -233,7 +250,9 @@ def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
     # instead of setting them aside.
     root, wd = _three_tier_pin(tmp_path)
     with pytest.raises(SystemExit) as err:
-        testset.main(["--work-dir", str(wd), "--root", str(root)])
+        testset.main(
+            ["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))]
+        )
     msg = str(err.value)
     assert "200_1_1_1" in msg and "300_1_1_1" in msg
     assert "100_1_1_1" not in msg
@@ -244,7 +263,16 @@ def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
 def test_main_with_a_looser_resolve_tier_writes_labels(tmp_path):
     root, wd = _three_tier_pin(tmp_path)
     testset.main(
-        ["--work-dir", str(wd), "--root", str(root), "--resolve-tier", "tolerant"]
+        [
+            "--work-dir",
+            str(wd),
+            "--root",
+            str(root),
+            "--pin",
+            str(_pin(root)),
+            "--resolve-tier",
+            "tolerant",
+        ]
     )
 
     out_dir = wd / "testset"
@@ -291,7 +319,7 @@ def test_main_records_id_substitution_in_label_map(tmp_path):
         pin_records={"999_1_1_1": "AAAA"},
         tier_records={"strict": strict},
     )
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
+    testset.main(["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))])
     rows = [
         ln.rstrip("\n").split("\t")
         for ln in (wd / "testset" / "TriZOD_test_set_labels.tsv").open()
@@ -308,7 +336,17 @@ def test_redraw_requires_explicit_confirmation(tmp_path, monkeypatch):
     called = []
     monkeypatch.setattr(testset, "_redraw", lambda *a, **k: called.append(1) or {})
     with pytest.raises(SystemExit, match="comparability"):
-        testset.main(["--work-dir", str(wd), "--root", str(root), "--redraw"])
+        testset.main(
+            [
+                "--work-dir",
+                str(wd),
+                "--root",
+                str(root),
+                "--pin",
+                str(_pin(root)),
+                "--redraw",
+            ]
+        )
     assert called == [], "redraw must not run without confirmation"
     # the committed pin is untouched
     assert read_fasta(root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta")
@@ -327,7 +365,16 @@ def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
     stale.mkdir(parents=True)
     (stale / "TriZOD_test_set_labels.tsv").write_text("test_id\n100_1_1_1\n")
     testset.main(
-        ["--work-dir", str(wd), "--root", str(root), "--redraw", "--confirm-redraw"]
+        [
+            "--work-dir",
+            str(wd),
+            "--root",
+            str(root),
+            "--pin",
+            str(_pin(root)),
+            "--redraw",
+            "--confirm-redraw",
+        ]
     )
     pin = root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
     assert read_fasta(pin) == {"7_1_1_1": "TTTT"}
@@ -335,18 +382,16 @@ def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
 
 
 def test_every_pinned_sequence_resolves_against_strict():
-    """Guard the pin on whatever pools are actually on disk.
-
-    The ``data/interim/build`` artefacts can be stale relative to
-    ``data/interim/scored`` (they are rebuilt only by ``trizod dataset
-    build``); this reads what is there and skips if the build has never run.
-    """
+    """Guard the pin on the pools on disk: those of the build named by
+    ``TRIZOD_REGRESSION_BUILD`` (the build of record), else the
+    ``data/interim/build`` of the data root, which can be an older build."""
     paths = resolve_paths()
-    strict = paths.final_dataset / "strict" / "strict.fasta"
+    build = resolve_paths(root=BUILD_ROOT or tpaths.data_root())
+    strict = build.final_dataset / "strict" / "strict.fasta"
     if not strict.exists():
         pytest.skip(f"no built strict pool at {strict}")
     pinned = read_fasta(paths.pinned_testset)
-    tier_pools = testset.load_tier_pools(paths.final_dataset)
+    tier_pools = testset.load_tier_pools(build.final_dataset)
     recs, info = resolve_pinned_testset(
         pinned, tier_pools["strict"], tier_pools=tier_pools
     )
@@ -366,12 +411,15 @@ def test_write_pin_writes_fasta_and_provenance(tmp_path):
     assert prov["seed"] == testset.SEED
 
 
-def test_the_pin_is_exactly_the_v040_test_set():
-    """The TriZOD test set is exactly the 400 chains that form ``test_trizod`` in
-    the published v0.4.0 Parquet (dataset release 0.4.1), matched by
-    sequence; skipped where the v0.4.0 deposit is not on disk."""
-    from trizod import paths as tpaths
+#: The chain the v0.4.3 pin dropped from the v0.4.0-v0.4.2 test set.
+DROPPED_V043 = "16887_1_1_1"
 
+
+def test_the_pin_is_the_v040_test_set_without_the_dropped_chain():
+    """The TriZOD test set is the 400 chains that form ``test_trizod`` in the
+    published v0.4.0 Parquet (unchanged in v0.4.1 and v0.4.2), matched by
+    sequence, minus 16887_1_1_1 (dataset release 0.4.3); skipped where the
+    v0.4.0 deposit is not on disk."""
     parquet = (
         tpaths.layout(tpaths.data_root()).release
         / "trizod-dataset-v0.4.0"
@@ -380,8 +428,47 @@ def test_the_pin_is_exactly_the_v040_test_set():
     if not parquet.exists():
         pytest.skip(f"no v0.4.0 deposit at {parquet}")
     pq = pytest.importorskip("pyarrow.parquet")
-    rows = pq.read_table(parquet, columns=["split", "sequence"]).to_pylist()
-    v040_test = {r["sequence"] for r in rows if r["split"] == "test_trizod"}
+    rows = pq.read_table(parquet, columns=["id", "split", "sequence"]).to_pylist()
+    v040 = {r["id"]: r["sequence"] for r in rows if r["split"] == "test_trizod"}
     pinned = read_fasta(resolve_paths().pinned_testset)
-    assert len(v040_test) == 400
-    assert set(pinned.values()) == v040_test
+    assert len(set(v040.values())) == 400
+    assert set(pinned.values()) == set(v040.values()) - {v040[DROPPED_V043]}
+    assert len(pinned) == 399
+
+
+def _git_blob(blob: str) -> str | None:
+    """The text of git object ``blob`` of this repository, or None."""
+    repo = Path(testset.__file__).resolve().parents[2]
+    res = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-p", blob],
+        capture_output=True,
+        text=True,
+    )
+    return res.stdout if res.returncode == 0 else None
+
+
+def test_the_v043_pin_change_is_recorded():
+    """A change to the list is deliberate: the provenance names the dropped
+    chain, why, and the pin it was trimmed from (count, SHA-256, git blob);
+    TEST_SET_SINCE is the version that made the change."""
+    pin = resolve_paths().pinned_testset
+    prov = json.loads(pin.with_suffix(".provenance.json").read_text())
+    assert prov["written"] == "2026-12-02"
+    assert prov["mode"] == "trim"
+    assert prov["dropped"] == [DROPPED_V043]
+    assert prov["dropped_reason"] == {"not_strict": [DROPPED_V043]}
+    assert DROPPED_V043 in prov["reason"] and "LACS" in prov["reason"]
+    assert prov["test_set_since"] == ri.TEST_SET_SINCE == "0.4.3"
+    before = prov["trimmed_from"]
+    assert before["count"] == 400 and before["test_set_since"] == "0.4.0"
+    assert before["dropped"] and before["written"] == "2026-11-23"  # its own record
+    pinned = read_fasta(pin)
+    assert DROPPED_V043 not in pinned
+
+    text = _git_blob(before["git_blob"])
+    if text is None:
+        pytest.skip("previous pin not in this git checkout")
+    assert hashlib.sha256(text.encode()).hexdigest() == before["sha256"]
+    previous = testset_crosswalk.parse_fasta_text(text)
+    assert len(previous) == 400
+    assert {k: v for k, v in previous.items() if k not in prov["dropped"]} == pinned

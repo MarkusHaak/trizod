@@ -1,4 +1,4 @@
-r"""Word counts per main-text section of the TriZOD draft, with numbers.tex macros expanded.
+r"""Word counts per main-text section of the TriZOD draft, with the number macros expanded.
 
 Usage: python scripts/manuscript/wordcount.py <manuscript-draft dir> <scratch output dir>
 Prints JSON per section; writes the expanded section files and counts.json to the output dir.
@@ -11,7 +11,8 @@ ends with a ``Totals`` entry: the NCS main text (Introduction + Results + Discus
 without headings (texcount and whitespace split), and the summed legend words.
 
 texcount sees \nChainsScored{} as a macro and skips it; the rendered text has a number there.
-So each section is pre-processed: macros -> their values, draft markers resolved
+So each section is pre-processed: macros -> their values (from every numbers*.tex file that
+``Article.tex`` inputs), draft markers resolved
 (\pending/\provisional/\ownerdraft -> their text; \authornote/\needsnumber/\placeholder -> removed
 and counted separately), then texcount runs on the result.
 """
@@ -27,15 +28,25 @@ OUT = pathlib.Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
 
 macros = {}
-for line in (D / "numbers.tex").read_text().splitlines():
-    m = re.match(r"\\newcommand\{\\([A-Za-z]+)\}\{(.*)\}\s*(%.*)?$", line)
-    if m:
-        v = m.group(2)
-        v = v.replace("{,}", ",").replace("\\ensuremath{-}", "-")
-        v = re.sub(r"\\[A-Za-z]+\s*", "", v).replace("{", "").replace("}", "")
-        if "%" in v and "\\%" not in v:
-            v = v.replace("%", "\\%")
-        macros[m.group(1)] = v
+# every number file Article.tex inputs (numbers/numbers.tex, numbers/numbers_threshold.tex,
+# ...); publication/tools/docstats.py copies them flat next to Article.tex
+_article = (D / "Article.tex").read_text()
+number_files = []
+for f in re.findall(r"^[^%\n]*\\input\{([^}]*numbers[^}]*)\}", _article, re.M):
+    f = f if f.endswith(".tex") else f + ".tex"
+    number_files.append(D / f if (D / f).exists() else D / pathlib.Path(f).name)
+if not number_files:
+    raise SystemExit(f"{D / 'Article.tex'} inputs no numbers*.tex file")
+for numbers in number_files:
+    for line in numbers.read_text().splitlines():
+        m = re.match(r"\\newcommand\{\\([A-Za-z]+)\}\{(.*)\}\s*(%.*)?$", line)
+        if m:
+            v = m.group(2)
+            v = v.replace("{,}", ",").replace("\\ensuremath{-}", "-")
+            v = re.sub(r"\\[A-Za-z]+\s*", "", v).replace("{", "").replace("}", "")
+            if "%" in v and "\\%" not in v:
+                v = v.replace("%", "\\%")
+            macros[m.group(1)] = v
 
 
 def strip_comments(t):

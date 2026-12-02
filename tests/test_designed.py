@@ -43,3 +43,50 @@ def test_committed_list_loads_and_is_entity_level():
     assert got, "the committed list is empty"
     assert all(k == (v.entry_id, v.entity_id) for k, v in got.items())
     assert {v.design_class for v in got.values()} <= set(dz.DESIGN_CLASSES)
+
+
+def _rows(*items):
+    return [{"id": i, "sequence": s, "design_class": c} for i, s, c in items]
+
+
+def test_a_sequence_with_two_classes_is_reported():
+    rows = _rows(
+        ("16332_1_1_1", "KKALL", "de_novo"),
+        ("16333_1_1_1", "KKALL", None),
+        ("1_1_1_1", "MKV", None),
+        ("2_1_1_1", "MKV", None),
+    )
+    assert dz.inconsistent_sequences(rows, exceptions={}) == {
+        "KKALL": {"de_novo": ["16332_1_1_1"], None: ["16333_1_1_1"]}
+    }
+    assert dz.inconsistent_sequences(rows, exceptions={"16333_1_1_1": "why"}) == {}
+
+
+def test_the_committed_list_classes_the_redeposited_designed_peptides():
+    """Five designed peptides deposited again were missed by the screen in
+    v0.4.2 (LAH4, VG16KRKP, Trpzip2, Ex-4-Tc5bQR, VR18)."""
+    got = dz.load_designed()
+    for key in [("6886", "1"), ("16333", "1"), ("36044", "1"), ("36265", "1"),
+                ("36266", "1"), ("52993", "1"), ("52579", "1"), ("36724", "1")]:  # fmt: skip
+        assert key in got, key
+    assert set(dz.DESIGN_CLASS_EXCEPTIONS) == {"16877_1_2_2", "18506_1_1_1"}
+
+
+def test_the_v042_release_has_no_other_inconsistent_sequence():
+    """Every class split of v0.4.2 is fixed by the list or an exception."""
+    from trizod import paths as tpaths
+
+    parquet = (
+        tpaths.data_root() / "data/release/trizod-dataset-v0.4.2/trizod_dataset.parquet"
+    )
+    if not parquet.is_file():
+        pytest.skip(f"no v0.4.2 release at {parquet}")
+    pq = pytest.importorskip("pyarrow.parquet")
+    designed = dz.load_designed()
+    rows = []
+    for r in pq.read_table(
+        parquet, columns=["id", "entry_id", "entity_id", "sequence"]
+    ).to_pylist():
+        d = designed.get((str(r["entry_id"]), str(r["entity_id"])))
+        rows.append({**r, "design_class": d.design_class if d else None})
+    assert dz.inconsistent_sequences(rows) == {}

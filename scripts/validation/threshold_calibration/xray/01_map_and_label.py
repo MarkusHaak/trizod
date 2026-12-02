@@ -1,38 +1,35 @@
 """Step 1-4 of the G-threshold calibration: chain filter, UniProt per chain
 (release xref logic), UniProt sequences, residue mapping, reference labels.
 
-Writes out/residues.parquet (one row per scored, mapped, labelled residue),
-out/chains_filtered.parquet and out/counts_mapping.json (counts at every step).
+Writes <base>/out/residues.parquet (one row per scored, mapped, labelled residue),
+out/chains_filtered.parquet and out/counts_mapping.json (counts at every step, the
+inputs and their SHA-256). The downloads (DisProt, SIFTS, wwPDB entry types, UniProt
+sequences) are read from <base>/downloads; only missing UniProt sequences are fetched,
+and --offline stops instead, naming them.
 
-Run from the festive-jang-577c3d worktree:
-  uv run --with pyarrow --with pandas --with scikit-learn --with scipy \
-      --with biopython python <this file>
+Run (code checkout root; TRIZOD_ROOT = the checkout that holds data/):
+  uv run --with pyarrow --with biopython python <this file> --base <new dated label folder>
+      [--release <label-build Parquet>] [--bmrb-dir <snapshot>] [--xref-sources <dir>]
+      [--offline]
+Each run gets its own dated folder (data/interim/threshold-calibration-<date>); there is no
+default, so a run never overwrites the labels of an earlier one. Copy downloads/ of the
+previous run into it (cp -Rp keeps the retrieval times) to reuse its files.
 """
 
 from __future__ import annotations
 
-import os as _os
-from pathlib import Path as _Path
-
-# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
-ROOT = _Path(
-    _os.environ.get("TRIZOD_ROOT")
-    or next(
-        p
-        for p in _Path(__file__).resolve().parents
-        if (p / "data" / "interim").is_dir()
-    )
-)
-
+import argparse
+import contextlib
 import gzip
 import hashlib
 import json
+import os
 import re
 import sys
 import time
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -41,16 +38,26 @@ import pandas as pd
 
 from trizod.bmrb import xref_sources as xs
 from trizod.bmrb import xrefs as xr
+from trizod.provenance import file_sha256
 
-BASE = Path(f"{ROOT}/data/interim/threshold-calibration-2026-11-16")
-DL = BASE / "downloads"
-OUT = BASE / "out"
-PARQUET = Path(
-    _os.environ.get("TRIZOD_RELEASE_PARQUET")
-    or f"{ROOT}/data/interim/rebuild-2026-11-11/release/trizod_dataset.parquet"
+# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
+ROOT = Path(
+    os.environ.get("TRIZOD_ROOT")
+    or next(
+        p for p in Path(__file__).resolve().parents if (p / "data" / "interim").is_dir()
+    )
 )
-BMRB_DIR = Path(f"{ROOT}/data/raw/bmrb_entries_2026-11-11")
-SOURCES_DIR = Path(f"{ROOT}/data/external/xref_sources/2026-11-13")
+PARQUET = Path(
+    os.environ.get("TRIZOD_RELEASE_PARQUET")
+    or ROOT
+    / "data"
+    / "interim"
+    / "rebuild-2026-11-11"
+    / "release"
+    / "trizod_dataset.parquet"
+)
+BMRB_DIR = ROOT / "data" / "raw" / "bmrb_entries_2026-11-11"
+SOURCES_DIR = ROOT / "data" / "external" / "xref_sources" / "2026-11-13"
 
 MIN_IDENTITY = 0.95  # over aligned positions
 MIN_COVERAGE = 0.50  # of the chain's scored residues
@@ -96,29 +103,30 @@ def chain_filter(d: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 # ------------------------------------------------------------------ xrefs (mp)
-def _read(entry_id):
+def _read(task):
+    bmrb_dir, entry_id = task
     try:
-        return entry_id, xr.read_entry_xrefs(BMRB_DIR, entry_id)
+        return entry_id, xr.read_entry_xrefs(bmrb_dir, entry_id)
     except (OSError, ValueError):
         return entry_id, None
 
 
-def load_xrefs_mp(entry_ids):
+def load_xrefs_mp(bmrb_dir, entry_ids):
     with Pool(12) as p:
-        res = p.map(_read, sorted(entry_ids), chunksize=20)
+        res = p.map(_read, [(bmrb_dir, e) for e in sorted(entry_ids)], chunksize=20)
     return {e: x for e, x in res if x is not None}
 
 
 # ---------------------------------------------------------------- downloads
-def record_download(name, url, path, manifest, note=None):
+def record_download(dl, name, url, path, manifest, note=None):
     path = Path(path)
     manifest[name] = {
         "url": url,
-        "path": str(path.relative_to(DL)),
+        "path": str(path.relative_to(dl)),
         # file mtime = time the download (or last append) finished
-        "retrieved": datetime.fromtimestamp(
-            path.stat().st_mtime, timezone.utc
-        ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "retrieved": datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
         "bytes": path.stat().st_size,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
@@ -149,19 +157,27 @@ def _get(url, timeout=120):
                 return r.read().decode()
         except Exception as exc:  # noqa: BLE001
             log("  retry", attempt, url[:100], exc)
+            error = exc
             time.sleep(5)
-    return ""
+    raise RuntimeError(f"request failed: {url[:100]}") from error
 
 
-def fetch_uniprot(accs):
+def fetch_uniprot(dl, accs, offline=False):
     """Canonical sequences via UniProt REST (batched); secondary accessions
-    resolved with a sec_acc search. Cached in downloads/uniprot/."""
-    fa = DL / "uniprot" / "uniprot_canonical.fasta"
-    amap = DL / "uniprot" / "secondary_to_primary.json"
+    resolved with a sec_acc search. Cached in downloads/uniprot/. ``offline``:
+    stop, naming the accessions the cache lacks, instead of fetching them."""
+    fa = dl / "uniprot" / "uniprot_canonical.fasta"
+    amap = dl / "uniprot" / "secondary_to_primary.json"
     seqs = parse_fasta_text(fa.read_text()) if fa.exists() else {}
     alias = json.loads(amap.read_text()) if amap.exists() else {}
     todo = [a for a in accs if a not in seqs and a not in alias]
     log(f"UniProt: {len(seqs)} cached, {len(todo)} to fetch")
+    if todo and offline:
+        raise SystemExit(
+            f"--offline: {len(todo)} UniProt accessions are not in {dl / 'uniprot'}: "
+            + " ".join(todo)
+        )
+    fa.parent.mkdir(parents=True, exist_ok=True)
     for i in range(0, len(todo), 400):
         txt = _get(
             "https://rest.uniprot.org/uniprotkb/accessions?format=fasta&accessions="
@@ -222,8 +238,9 @@ def align_map(task):
     residues by identical aligned residues, {chain_idx: uniprot_pos 1-based})."""
     cid, acc, cseq, useq, scored = task
     c, u = AA.sub("X", cseq), AA.sub("X", useq)
+    aligner = _aligner()  # a missing Biopython must stop the run, not score 0
     try:
-        aln = _aligner().align(c, u)[0]
+        aln = aligner.align(c, u)[0]
     except Exception:  # noqa: BLE001
         return cid, acc, 0.0, 0.0, {}
     n_al = n_id = 0
@@ -242,8 +259,8 @@ def align_map(task):
 
 
 # ------------------------------------------------------------- references
-def load_disprot():
-    d = json.load(open(DL / "disprot" / "disprot_current.json"))
+def load_disprot(dl):
+    d = json.load(open(dl / "disprot" / "disprot_current.json"))
     regions = defaultdict(list)
     seq = {}
     n_reg = Counter()
@@ -259,9 +276,9 @@ def load_disprot():
     return seq, regions, dict(n_reg), max(rel)
 
 
-def load_xray_ids():
+def load_xray_ids(dl):
     xray = set()
-    with open(DL / "wwpdb_entry_type" / "pdb_entry_type.txt") as fh:
+    with open(dl / "wwpdb_entry_type" / "pdb_entry_type.txt") as fh:
         for line in fh:
             p = line.rstrip("\n").split("\t")
             if len(p) >= 3 and p[2] == "diffraction" and "prot" in p[1]:
@@ -277,10 +294,8 @@ def _read_sifts(path, accs, xray):
                 continue
             p = line.rstrip("\n").split("\t")
             if p[2] in accs and p[0].lower() in xray:
-                try:
+                with contextlib.suppress(ValueError):  # no UniProt range
                     out[p[2]][(p[0], p[1])].append((int(p[7]), int(p[8])))
-                except ValueError:
-                    pass
     return out
 
 
@@ -293,11 +308,54 @@ def mark(ranges, n):
     return a
 
 
-def main():
-    OUT.mkdir(exist_ok=True)
-    counts = {}
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--base",
+        type=Path,
+        required=True,
+        help="the label folder: downloads/ is read (and completed), out/ is written",
+    )
+    ap.add_argument(
+        "--release",
+        type=Path,
+        default=PARQUET,
+        help=f"label-build Parquet (default $TRIZOD_RELEASE_PARQUET, else {PARQUET})",
+    )
+    ap.add_argument(
+        "--bmrb-dir", type=Path, default=BMRB_DIR, help=f"snapshot (default {BMRB_DIR})"
+    )
+    ap.add_argument(
+        "--xref-sources",
+        type=Path,
+        default=SOURCES_DIR,
+        help=f"dated cross-reference sources (default {SOURCES_DIR})",
+    )
+    ap.add_argument(
+        "--offline",
+        action="store_true",
+        help="never download: stop and name the UniProt accessions the cache lacks",
+    )
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    dl, out = a.base / "downloads", a.base / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    counts = {
+        "inputs": {
+            "release": {"path": str(a.release), "sha256": file_sha256(a.release)},
+            "bmrb_dir": str(a.bmrb_dir),
+            "bmrb_snapshot_sha256": file_sha256(a.bmrb_dir / "BMRB_SNAPSHOT.json"),
+            "xref_sources": str(a.xref_sources),
+            "xref_sources_manifest_sha256": file_sha256(
+                a.xref_sources / "MANIFEST.json"
+            ),
+        }
+    }
     d = pd.read_parquet(
-        PARQUET,
+        a.release,
         columns=[
             "id",
             "entry_id",
@@ -331,7 +389,7 @@ def main():
     # ---- 1. UniProt per chain (release logic of build_parquet_dataset.collect_columns)
     entry_ids = set(f.entry_id.astype(str))
     t0 = time.time()
-    xrefs = load_xrefs_mp(entry_ids)
+    xrefs = load_xrefs_mp(a.bmrb_dir, entry_ids)
     log(
         f"xrefs read for {len(xrefs)}/{len(entry_ids)} entries in {time.time() - t0:.0f}s"
     )
@@ -342,7 +400,7 @@ def main():
         for p in xr.confident_pdb_ids(links)
     }
     external = xs.ExternalSources.load(
-        SOURCES_DIR, entry_ids, extra_pdb_ids=confident_pdb
+        a.xref_sources, entry_ids, extra_pdb_ids=confident_pdb
     )
     acc_col, src_col = [], []
     for eid, ent, seq in zip(
@@ -355,7 +413,8 @@ def main():
             continue
         links = ex.for_entity(ent)
         links = xr.rank_links(links + external.links(eid, seq, links))
-        accs, src = xr.uniprot_ids(links)
+        # the release rule: entry-level author accessions only for one entity
+        accs, src = ex.uniprot_ids(links)
         acc_col.append(accs)
         src_col.append(src)
     f["uniprot_ids"] = acc_col
@@ -376,7 +435,7 @@ def main():
 
     # ---- 2. UniProt sequences + residue mapping
     all_accs = sorted({a for L in f.uniprot_ids for a in L})
-    useqs, alias = fetch_uniprot(all_accs)
+    useqs, alias = fetch_uniprot(dl, all_accs, a.offline)
     prim = {a: (alias.get(a) or a) for a in all_accs}
     counts["uniprot_sequences"] = {
         "accessions_requested": len(all_accs),
@@ -425,14 +484,14 @@ def main():
     log(json.dumps(counts["mapping"], indent=1))
 
     # ---- 3. references
-    dp_seq, dp_regions, dp_nreg, dp_release = load_disprot()
-    xray = load_xray_ids()
+    dp_seq, dp_regions, dp_nreg, dp_release = load_disprot(dl)
+    xray = load_xray_ids(dl)
     accs_used = {x[2] for L in passing.values() for x in L}
     construct = _read_sifts(
-        DL / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz", accs_used, xray
+        dl / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz", accs_used, xray
     )
     observed = _read_sifts(
-        DL / "sifts_observed" / "uniprot_segments_observed.tsv.gz", accs_used, xray
+        dl / "sifts_observed" / "uniprot_segments_observed.tsv.gz", accs_used, xray
     )
     useq_prim = {prim[a]: s for a, s in useqs.items()}
     dp_ok = {a: dp_seq[a] == useq_prim.get(a) for a in accs_used & set(dp_seq)}
@@ -508,7 +567,7 @@ def main():
         ]
     ]
     res_df = res_df.join(meta, on="id")
-    res_df.to_parquet(OUT / "residues.parquet", index=False)
+    res_df.to_parquet(out / "residues.parquet", index=False)
     summ = {}
     for (s, sp), g in res_df.groupby(["set", "split"]):
         summ[f"set {s} | {sp}"] = {
@@ -533,51 +592,51 @@ def main():
             "uniprot_source",
             "n_scored_masked",
         ]
-    ].to_parquet(OUT / "chains_filtered.parquet", index=False)
-    (OUT / "counts_mapping.json").write_text(json.dumps(counts, indent=1, default=str))
+    ].to_parquet(out / "chains_filtered.parquet", index=False)
+    (out / "counts_mapping.json").write_text(json.dumps(counts, indent=1, default=str))
     log(json.dumps(summ, indent=1))
 
-    mpath = DL / "MANIFEST.json"
+    mpath = dl / "MANIFEST.json"
     man = json.loads(mpath.read_text()) if mpath.exists() else {}
     for name, url, path, note in [
         (
             "disprot",
             "https://disprot.org/api/search?release=current&show_ambiguous=false&show_obsolete=false&format=json&namespace=all&get_consensus=false",
-            DL / "disprot" / "disprot_current.json",
+            dl / "disprot" / "disprot_current.json",
             f"DisProt 'current' release; latest region release tag in file: {dp_release}",
         ),
         (
             "sifts_uniprot_segments_observed",
             "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/uniprot_segments_observed.tsv.gz",
-            DL / "sifts_observed" / "uniprot_segments_observed.tsv.gz",
+            dl / "sifts_observed" / "uniprot_segments_observed.tsv.gz",
             "file header: 2026/11/08",
         ),
         (
             "sifts_pdb_chain_uniprot",
             "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz",
-            DL / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz",
+            dl / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz",
             None,
         ),
         (
             "wwpdb_pdb_entry_type",
             "https://files.wwpdb.org/pub/pdb/derived_data/pdb_entry_type.txt",
-            DL / "wwpdb_entry_type" / "pdb_entry_type.txt",
+            dl / "wwpdb_entry_type" / "pdb_entry_type.txt",
             "Last-Modified Fri, 06 Nov 2026 21:30:34 GMT",
         ),
         (
             "uniprot_canonical_fasta",
             "https://rest.uniprot.org/uniprotkb/accessions?format=fasta&accessions=<400 per request>; secondary accessions via https://rest.uniprot.org/uniprotkb/search?format=fasta&query=sec_acc:<acc>",
-            DL / "uniprot" / "uniprot_canonical.fasta",
+            dl / "uniprot" / "uniprot_canonical.fasta",
             f"{len(useqs)} accessions resolved",
         ),
         (
             "uniprot_secondary_to_primary",
             "derived from the sec_acc searches above",
-            DL / "uniprot" / "secondary_to_primary.json",
+            dl / "uniprot" / "secondary_to_primary.json",
             None,
         ),
     ]:
-        record_download(name, url, path, man, note)
+        record_download(dl, name, url, path, man, note)
     mpath.write_text(json.dumps(man, indent=1))
 
 

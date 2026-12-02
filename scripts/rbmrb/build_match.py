@@ -2,7 +2,8 @@
 """Match the rBMRB dataset (Zhao et al. 2026) to TriZOD v0.4.1 lists, chains and residues.
 
 Foundation tables for every downstream TriZOD-vs-rBMRB analysis. Read-only on all
-inputs; writes only under ``data/interim/rbmrb-compare-2026-11-27/match/``.
+inputs; writes only under ``data/interim/rbmrb-compare-2026-11-27/match/`` (paths and
+release: ``rbmrb_common.py``).
 
 Run (code worktree root)::
 
@@ -119,12 +120,10 @@ flag), ``summary.json`` (every count printed).
 
 from __future__ import annotations
 
-import os
 import json
 import sys
 import warnings
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -132,14 +131,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pynmrstar
+from rbmrb_common import MATCH as OUT
+from rbmrb_common import RB_DIR, REL, SNAP, log
 
 from trizod.offsets import lacs_off_ppm_col, off_sigma_col, total_off_ppm_col
-
-ROOT = Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-RB_DIR = ROOT / "data/external/rbmrb-zenodo-24023681/processed/data/rBMRB"
-REL = ROOT / "data/release/trizod-dataset-v0.4.1"
-SNAP = ROOT / "data/raw/bmrb_entries_2026-11-11"
-OUT = ROOT / "data/interim/rbmrb-compare-2026-11-27/match"
 
 VARIANTS = ["noref_v1", "lacs_v1", "lacs_v2", "panav_v1", "panav_v2"]
 ATOMS = ["H", "N", "CA", "CB", "C", "HA"]
@@ -149,10 +144,6 @@ RB_OFF_ATOMS = ["C", "CA", "CB", "H", "N"]
 EXACT_TOL = 1e-4
 
 SUMMARY: dict = {}
-
-
-def log(msg: str) -> None:
-    print(msg, flush=True)
 
 
 # --------------------------------------------------------------------------------

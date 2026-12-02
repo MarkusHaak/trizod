@@ -5,7 +5,10 @@ not in rBMRB, and why.
 Run (code worktree root; serial, about 10 min the first time, then cached)::
 
     uv run --with pyarrow --with scipy --with matplotlib python scripts/rbmrb/analyse_coverage.py
-    # --refresh re-parses the snapshot instead of reading the cached feature tables
+    # --refresh re-parses the snapshot instead of reading the cached feature tables;
+    # they are re-parsed anyway when the snapshot or the parsing code changed
+
+Paths and release: ``rbmrb_common.py``.
 
 Inputs (read-only)
 ------------------
@@ -60,7 +63,8 @@ What it does
    key) or gets the first failing reason in the order above, after ``after_dump``. Also the
    non-exclusive flag combinations (UpSet-style), the breakdown by split / tier, and the
    disorder content (share of scored residues with G >= 0.35, cuts from the release
-   metadata) on the overlap vs the rest.
+   metadata) on the overlap vs the rest, with 95 % intervals from a bootstrap over
+   sequence groups (``sequence_group``: chains of one sequence move together).
 
 Writes ``data/interim/rbmrb-compare-2026-11-27/coverage/``: results.json (every number),
 results.md, chain_coverage.parquet, snapshot_entry_features.parquet,
@@ -69,23 +73,29 @@ snapshot_list_features.parquet, rbmrb_unmatched_lists.tsv and PNG diagnostics.
 
 from __future__ import annotations
 
-import os
 import argparse
 import json
 import sys
 import time
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from rbmrb_common import (
+    BASE,
+    MATCH,
+    REL,
+    SNAP,
+    cache_key,
+    cached,
+    code_digest,
+    log,
+    snapshot_digest,
+    stamp,
+)
 
-ROOT = Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-SNAP = ROOT / "data/raw/bmrb_entries_2026-11-11"
-REL = ROOT / "data/release/trizod-dataset-v0.4.1"
-MATCH = ROOT / "data/interim/rbmrb-compare-2026-11-27/match"
-OUT = ROOT / "data/interim/rbmrb-compare-2026-11-27/coverage"
+OUT = BASE / "coverage"
 
 STD3 = {
     "ALA",
@@ -193,10 +203,6 @@ README_COUNTS = {
 }
 TIERS = ["unfiltered", "tolerant", "moderate", "strict"]  # nested, strict is strictest
 G_DIS, G_ORD, G_CONF = 0.35, 0.15, 0.70
-
-
-def log(msg: str) -> None:
-    print(msg, flush=True)
 
 
 # --------------------------------------------------------------------------------------
@@ -444,7 +450,14 @@ def build_features(refresh: bool):
         OUT / "snapshot_entry_features.parquet",
         OUT / "snapshot_list_features.parquet",
     )
-    if ef.exists() and lf.exists() and not refresh:
+    key = cache_key(
+        snapshot=str(SNAP),
+        snapshot_digest=snapshot_digest(SNAP),
+        code=code_digest(
+            entry_features, _first, _isnull, _num, _parse_ph, _parse_temp, _loop, _rows
+        ),
+    )
+    if not refresh and cached(ef, key) and cached(lf, key):
         log(f"reading cached {ef.name}, {lf.name}")
         return pd.read_parquet(ef), pd.read_parquet(lf)
     ids = sorted(
@@ -463,6 +476,8 @@ def build_features(refresh: bool):
     L = pd.DataFrame(lrecs)
     E.to_parquet(ef, index=False)
     L.to_parquet(lf, index=False)
+    stamp(ef, key)
+    stamp(lf, key)
     return E, L
 
 
@@ -516,7 +531,8 @@ def vc(s: pd.Series) -> dict:
 def disorder_stats(
     df: pd.DataFrame, rng: np.random.Generator, n_boot: int = 1000
 ) -> dict:
-    """Residue-level shares over scored residues, with a chain-bootstrap 95 % CI."""
+    """Residue-level shares over scored residues, with a 95 % CI from a bootstrap over
+    sequence groups (chains of one sequence are not independent)."""
     if len(df) == 0:
         return {"n_chains": 0}
     nd = df.n_dis.to_numpy(float)
@@ -536,9 +552,12 @@ def disorder_stats(
     fr = nd[m] / nsc[m]
     res["chain_median_frac_dis"] = float(np.median(fr)) if m.any() else None
     res["chains_frac_ge50pct_dis"] = float((fr >= 0.5).mean()) if m.any() else None
-    if tot and len(df) > 1:
-        idx = rng.integers(0, len(df), size=(n_boot, len(df)))
-        b = nd[idx].sum(1) / np.maximum(nsc[idx].sum(1), 1)
+    grp = df.groupby("sequence_group")[["n_dis", "n_sc"]].sum()
+    if tot and len(grp) > 1:
+        gd, gs = grp.n_dis.to_numpy(float), grp.n_sc.to_numpy(float)
+        idx = rng.integers(0, len(grp), size=(n_boot, len(grp)))
+        b = gd[idx].sum(1) / np.maximum(gs[idx].sum(1), 1)
+        res["n_sequence_groups"] = int(len(grp))
         res["frac_dis_ge035_ci95"] = [
             float(np.quantile(b, 0.025)),
             float(np.quantile(b, 0.975)),
@@ -671,6 +690,7 @@ def main() -> int:
         "entity_id",
         "entity_assem_id",
         "sequence",
+        "sequence_group",
         "length",
         "split",
         "train_tier",
@@ -788,6 +808,19 @@ def main() -> int:
     }
     wf = R["trizod_chains"]["waterfall_first_reason"]
     assert sum(wf.values()) == len(T)
+    # the same with the filters before the dump date: of the chains outside rBMRB, which
+    # would a filter exclude anyway, and which only the dump date
+    ff = T.coverage.where(
+        T.in_rbmrb | ~T.after_dump,
+        T.first_fail.where(T.first_fail != "pass", "after_dump"),
+    )
+    cff = ff.value_counts()
+    R["trizod_chains"]["waterfall_first_reason_filters_first"] = {
+        k: int(cff.get(k, 0)) for k in order
+    }
+    R["trizod_chains"]["after_dump_chains_pass_all_filters"] = int(
+        (T.after_dump & ~T.in_rbmrb & (T.first_fail == "pass")).sum()
+    )
     # the same at list level
     TL = T.drop_duplicates(["entry_id", "st_id"])
     cl = TL.coverage.value_counts()
@@ -1349,7 +1382,7 @@ def write_md(R):
         "",
         "## Disorder content (share of scored residues)",
         "",
-        "| group | chains | scored residues | G >= 0.35 [95 % chain-bootstrap CI] | G < 0.15 | chains >= 50 % disordered |",
+        "| group | chains | scored residues | G >= 0.35 [95 % CI, bootstrap of sequence groups] | G < 0.15 | chains >= 50 % disordered |",
         "|---|--:|--:|--:|--:|--:|",
     ]
     for k, v in R["disorder"].items():

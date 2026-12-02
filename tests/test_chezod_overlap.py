@@ -11,23 +11,13 @@ predictor's own training set.
 from __future__ import annotations
 
 import random
-import shutil
 from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import rand_seq, requires_mmseqs, write_chezod117
 from trizod.dataset import chezod_overlap as co
 from trizod.io.fasta import write_fasta
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-
-AA = "ACDEFGHIKLMNPQRSTVWY"
-
-
-def _rand(rng, n):
-    return "".join(rng.choice(AA) for _ in range(n))
 
 
 def test_the_three_sets_and_their_columns():
@@ -36,18 +26,10 @@ def test_the_three_sets_and_their_columns():
 
 
 def _write_sets(root: Path, chezod117, original, c1325, c1174):
-    ext = root / "data" / "external"
-    (ext / "chezod117").mkdir(parents=True)
-    write_fasta(chezod117, ext / "chezod117" / "CheZOD117_test_set.fasta")
-    seth = ext / "chezod" / "seth_github"
-    seth.mkdir(parents=True)
-    write_fasta(original, seth / "CheZOD117_test_set_sequences.fasta")
-    write_fasta(c1174, seth / "CheZOD1174_training_set_sequences.fasta")
-    nmr = ext / "chezod" / "protein_nmr_1325"
-    nmr.mkdir(parents=True)
-    (nmr / "allseqs1325.txt").write_text(
-        "".join(f"{k} {v}\n" for k, v in c1325.items())
-    )
+    paths = write_chezod117(root, chezod117, original)
+    write_fasta(c1174, paths.chezod1174)
+    paths.chezod1325_txt.parent.mkdir(parents=True)
+    paths.chezod1325_txt.write_text("".join(f"{k} {v}\n" for k, v in c1325.items()))
 
 
 def test_the_sets_are_read_from_the_external_files(tmp_path):
@@ -73,11 +55,11 @@ def test_a_missing_set_is_an_error(tmp_path):
 @requires_mmseqs
 def test_overlapping_chains_are_flagged_identical_sequences_alike(tmp_path):
     rng = random.Random(1325)
-    chezod = _rand(rng, 90)
+    chezod = rand_seq(rng, 90)
     chains = {
-        "1_1_1_1": _rand(rng, 25) + chezod + _rand(rng, 30),  # contains it
+        "1_1_1_1": rand_seq(rng, 25) + chezod + rand_seq(rng, 30),  # contains it
         "2_1_1_1": chezod[5:70],  # a fragment of it
-        "3_1_1_1": _rand(rng, 120),  # unrelated
+        "3_1_1_1": rand_seq(rng, 120),  # unrelated
     }
     chains["4_1_1_1"] = chains["2_1_1_1"]  # same sequence, another chain
     got = co.overlapping_chains(chains, {"c1": chezod}, tmp_path / "work")
@@ -87,8 +69,8 @@ def test_overlapping_chains_are_flagged_identical_sequences_alike(tmp_path):
 @requires_mmseqs
 def test_overlaps_of_every_set(tmp_path):
     rng = random.Random(117)
-    a, b = _rand(rng, 80), _rand(rng, 80)
-    chains = {"1_1_1_1": a, "2_1_1_1": b, "3_1_1_1": _rand(rng, 80)}
+    a, b = rand_seq(rng, 80), rand_seq(rng, 80)
+    chains = {"1_1_1_1": a, "2_1_1_1": b, "3_1_1_1": rand_seq(rng, 80)}
     sets = {"chezod117": {"x": a}, "chezod1325": {"y": a, "z": b}, "chezod1174": {}}
     got = co.chezod_overlaps(chains, sets, tmp_path / "work")
     assert got == {

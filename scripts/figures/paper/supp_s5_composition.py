@@ -9,13 +9,14 @@ Panels
   a  Chain length (residues), empirical cumulative distribution on a log axis; the
      dotted line marks the median (values in S5_summary.json).
   b  Deposition year of the chain's BMRB entry, from the raw ``_Entry.Submission_date``
-     (``paper_raw_scan.py``), in the six bins the text uses. Early BMRB entries carry the
-     placeholder date 1995-07-31; they fall in the first bin. Chains whose entry has no
-     date ('.') are left out of the shares (one in this build; the caption says so);
-     the row labels give each set's full size.
-  c  Source organism, a heuristic exact-string parse of the raw
-     ``_Entity_natural_src.Organism_name_scientific`` of the chain's entity (approximate:
-     strain names and synonyms are not merged). Share of each set's chains; the ten most
+     (``paper_raw_scan.py``), in six bins, the last one open (2021 and later). Early BMRB
+     entries carry the placeholder date 1995-07-31; they fall in the first bin. Chains
+     whose entry has no date ('.') are left out of the shares (one in this build; the
+     caption says so); the row labels give each set's full size. Every dated chain is in
+     a bin (checked).
+  c  Source organism: the raw ``_Entity_natural_src.Organism_name_scientific`` of the
+     chain's entity, parsed with pynmrstar (``paper_raw_scan``; "baker's yeast" is one
+     value), compared as exact strings (strain names and synonyms are not merged). Share of each set's chains; the ten most
      frequent named organisms of the unfiltered tier, then synthetic constructs, all
      other named organisms, and chains with no organism recorded ('.' or no row).
 
@@ -47,7 +48,7 @@ YEAR_BINS = [
     (2006, 2010, "2006–10"),
     (2011, 2015, "2011–15"),
     (2016, 2020, "2016–20"),
-    (2021, 2025, "2021–25"),
+    (2021, None, "≥2021"),  # open: every later deposition is in it
 ]
 YEAR_COLORS = ["#F0F0F0", "#D4D4D4", "#ABABAB", "#828282", "#585858", "#2E2E2E"]
 SET_COLORS = {
@@ -82,7 +83,7 @@ def load():
 
 def year_bin(y):
     for lo, hi, lab in YEAR_BINS:
-        if (lo is None or y >= lo) and y <= hi:
+        if (lo is None or y >= lo) and (hi is None or y <= hi):
             return lab
     return None
 
@@ -114,6 +115,7 @@ def main():
     for k, v in sets.items():
         lab = v.year.dropna().map(year_bin)
         yb[k] = {b[2]: int((lab == b[2]).sum()) for b in YEAR_BINS}
+        assert sum(yb[k].values()) + int(v.year.isna().sum()) == len(v), k
     summ["year_bins"] = yb
     summ["year_missing"] = {k: int(v.year.isna().sum()) for k, v in sets.items()}
     summ["year_range"] = {
@@ -180,14 +182,11 @@ def main():
     W, H = sp.W_DOUBLE, 104.0  # c transposed (organisms as rows) since 12 Nov 2026
     fig = sp.figure(W, H)
 
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / W, 1 - (y_top + h) / H, w / W, h / H])
-
     # 160 mm grid: a (ECDF) and b (year bars, legend above in two rows) on top, the
     # organism heat map c below: organisms as rows and the six sets as columns, so every
     # label is horizontal (figure review item 16: no rotated tick labels)
     # a length ECDF
-    ax = ax_mm(11, 9, 50, 34)
+    ax = sp.axes_mm(fig, 11, 9, 50, 34)
     handles = []
     for k, v in sets.items():
         x = np.sort(v.length.to_numpy())
@@ -232,7 +231,7 @@ def main():
     sp.fig_label(fig, "a", 0.5, 3)
 
     # b year bins
-    ax = ax_mm(97, 9, 59, 34)
+    ax = sp.axes_mm(fig, 97, 9, 59, 34)
     ys = np.arange(len(names))[::-1]
     for y, k in zip(ys, names):
         tot = sum(yb[k].values())
@@ -290,7 +289,7 @@ def main():
     top_c = 52
     n_org = len(cols)
     row_h, col_w = 3.0, 17.0
-    ax = ax_mm(36, top_c + 9.5, col_w * len(names), row_h * n_org)
+    ax = sp.axes_mm(fig, 36, top_c + 9.5, col_w * len(names), row_h * n_org)
     share = org_tab.div(org_tab.sum(axis=0), axis=1).loc[cols, names]  # cols x sets
     ax.imshow(share.to_numpy() * 100, aspect="auto", cmap="Greys", vmin=0, vmax=60)
     for i in range(share.shape[0]):

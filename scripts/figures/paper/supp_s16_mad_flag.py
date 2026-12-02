@@ -147,19 +147,22 @@ def main():
     W, H = sp.W_DOUBLE, 104.0
     fig = sp.figure(W, H)
 
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / W, 1 - (y_top + h) / H, w / W, h / H])
-
-    # a: four histograms (shared y axis: tick labels on the first panel only)
-    bins = np.logspace(-1, np.log10(2000), 52)
+    # a: four histograms (shared y axis: tick labels on the first panel only). The
+    # cut-off is a bin edge, and flagged and kept shifts are counted apart, so a bar is
+    # dark exactly when its shifts are flagged (none straddles the dashed line).
     aw, agap = 32.0, 5.5
+    bins = np.unique(np.r_[np.logspace(-1, np.log10(2000), 52), list(K.values())])
+    hist = {}
     for i, a in enumerate(ATOMS):
-        ax = ax_mm(13 + i * (aw + agap), 7, aw, 26)
-        z = np.clip(t.loc[t.atom_id == a, "absz"].to_numpy(), bins[0], bins[-1] * 0.999)
-        h, _ = np.histogram(z, bins=bins)
-        keep = bins[:-1] < K[a]
-        ax.stairs(np.where(keep, h, 0), bins, fill=True, color=C_KEPT, lw=0)
-        ax.stairs(np.where(~keep, h, 0), bins, fill=True, color=C_FLAG, lw=0)
+        ax = sp.axes_mm(fig, 13 + i * (aw + agap), 7, aw, 26)
+        s = t[t.atom_id == a]
+        z = np.clip(s["absz"].to_numpy(), bins[0], bins[-1] * 0.999)
+        f = s["flag"].to_numpy()
+        h_keep, _ = np.histogram(z[~f], bins=bins)
+        h_flag, _ = np.histogram(z[f], bins=bins)
+        hist[f"{a}_kept"], hist[f"{a}_flagged"] = h_keep.tolist(), h_flag.tolist()
+        ax.stairs(h_keep, bins, fill=True, color=C_KEPT, lw=0)
+        ax.stairs(h_flag, bins, fill=True, color=C_FLAG, lw=0)
         ax.axvline(K[a], color="#222222", lw=0.6, ls=(0, (2, 1.5)))
         ax.set_xscale("log")
         ax.set_yscale("log")
@@ -190,7 +193,7 @@ def main():
     sp.fig_label(fig, "a", 0, 3)
 
     # b: per residue type (all four atoms pooled)
-    ax = ax_mm(16, 50, 52, 45)
+    ax = sp.axes_mm(fig, 16, 50, 52, 45)
     res = list(byres.index)
     ys = np.arange(len(res))[::-1]
     for y, r in zip(ys, res):
@@ -217,7 +220,7 @@ def main():
 
     # c: per tier, as horizontal bars so the tier names stay horizontal (figure review
     # item 16: no rotated tick labels)
-    ax = ax_mm(92, 50, 26, 38)
+    ax = sp.axes_mm(fig, 92, 50, 26, 38)
     y = np.arange(len(TIERS))
     v = [tier[tr]["per_1000"] for tr in TIERS]
     ax.barh(y, v, height=0.62, color=[sp.TIER_COLORS[tr] for tr in TIERS], lw=0)
@@ -241,7 +244,7 @@ def main():
     sp.fig_label(fig, "c", 74, 46)
 
     # d: metal vs other
-    ax = ax_mm(131, 50, 27, 38)
+    ax = sp.axes_mm(fig, 131, 50, 27, 38)
     xx = np.arange(len(ATOMS))
     w = 0.38
     ax.bar(xx - w / 2, [met["per_1000_metal"][a] for a in ATOMS], width=w, color=C_FLAG,
@@ -270,15 +273,6 @@ def main():
     print("wrote", out)
     DATA_OUT.mkdir(parents=True, exist_ok=True)
     byres.to_csv(DATA_OUT / "S16b_flags_by_residue.csv")
-    hist = {
-        a: np.histogram(
-            np.clip(
-                t.loc[t.atom_id == a, "absz"].to_numpy(), bins[0], bins[-1] * 0.999
-            ),
-            bins=bins,
-        )[0].tolist()
-        for a in ATOMS
-    }
     pd.DataFrame({"bin_lo": bins[:-1], "bin_hi": bins[1:], **hist}).to_csv(
         DATA_OUT / "S16a_absz_hist.csv", index=False
     )

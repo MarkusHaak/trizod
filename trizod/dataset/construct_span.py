@@ -124,16 +124,16 @@ def _read_segments(path: Path, wanted: dict) -> dict:
     return segs
 
 
-def outside_span(
-    rows: list[dict], xref_dir, splits=("train", "test_trizod")
-) -> dict[str, tuple[int, int]]:
+def outside_span(rows: list[dict], xref_dir, splits=None) -> dict[str, tuple[int, int]]:
     """``{chain ID: (labelled residues outside the SIFTS UniProt span,
-    labelled residues assessed)}`` for every assessed chain of ``splits``."""
+    labelled residues assessed)}`` for every assessed chain of ``splits``
+    (default: every split, so every chain a known-issue row may name is
+    measured)."""
     xref_dir = Path(xref_dir)
     links = {}
     need: dict[tuple[str, str], set] = defaultdict(set)
     for r in rows:
-        if r["split"] not in splits:
+        if splits is not None and r["split"] not in splits:
             continue
         lk = sifts_links(r)
         if lk:

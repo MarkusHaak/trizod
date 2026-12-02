@@ -3,8 +3,12 @@
 Promotes the dataset-construction scripts (formerly under docs/260520/scripts/
 and docs/260623/scripts/) into importable, work-dir-parameterized modules:
 
-    composition   -- bound-complex detection + quality/dedup helpers
-    build         -- build_final_dataset (bound removal, dedup, ranking)
+    scored        -- the SCORED_BY.json stamp of the scored tiers (which code
+                     and snapshot scored them)
+    composition   -- bound-complex detection, copy counts, declared partners
+    curated       -- the hand-curated tables, incl. the exclusion table
+    build         -- build_final_dataset (bound removal, exclusion table,
+                     dedup, ranking)
     testset       -- resolve the pinned TriZOD test set
     redundancy    -- run_mmseqs_pipeline (two-stage leakage removal + clustering)
     mmseqs        -- shared mmseqs option block + run() wrapper

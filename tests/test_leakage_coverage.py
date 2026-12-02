@@ -46,15 +46,19 @@ from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import (
+    AA,
+    fake_run,
+    leakage_row,
+    rand_seq,
+    requires_mmseqs,
+    substitute,
+    write_chezod117,
+)
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import package_release, redundancy
+from trizod.dataset.paths import resolve_paths
 from trizod.io.fasta import read_fasta, write_fasta
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-
-AA = "ACDEFGHIKLMNPQRSTVWY"
 
 CONTAIN_TEST = "100_1_1_1"
 CONTAIN_TRAIN = "900_1_1_1"
@@ -68,27 +72,15 @@ DELETION_TRAIN = "904_1_1_1"
 MUTFRAG_TRAIN = "906_1_1_1"
 
 
-def _rand(rng: random.Random, n: int) -> str:
-    return "".join(rng.choice(AA) for _ in range(n))
-
-
-def _substitute(seq: str, positions: list[int]) -> str:
-    """Replace each listed position with a different residue."""
-    s = list(seq)
-    for p in positions:
-        s[p] = AA[(AA.index(s[p]) + 7) % len(AA)]
-    return "".join(s)
-
-
 def _shares_kmer(a: str, b: str, k: int) -> bool:
     return any(a[i : i + k] in b for i in range(len(a) - k + 1))
 
 
 def _fixture_seqs() -> tuple[dict[str, str], dict[str, str]]:
     rng = random.Random(20261030)
-    contain_test = _rand(rng, 120)
-    ratio_test = _rand(rng, 99)
-    frag_test = _rand(rng, 100)
+    contain_test = rand_seq(rng, 120)
+    ratio_test = rand_seq(rng, 99)
+    frag_test = rand_seq(rng, 100)
     test = {
         CONTAIN_TEST: contain_test,
         RATIO_TEST: ratio_test,
@@ -96,19 +88,19 @@ def _fixture_seqs() -> tuple[dict[str, str], dict[str, str]]:
     }
     # 20 of 99 positions mutated, spread over the chain so the local alignment
     # spans the whole test chain: 79/99 = 79.8 % identity.
-    ratio_train = _substitute(ratio_test, list(range(2, 99, 5))[:20]) + _rand(rng, 25)
+    ratio_train = substitute(ratio_test, list(range(2, 99, 5))[:20]) + rand_seq(rng, 25)
     train = {
-        CONTAIN_TRAIN: _rand(rng, 150) + contain_test + _rand(rng, 150),
+        CONTAIN_TRAIN: rand_seq(rng, 150) + contain_test + rand_seq(rng, 150),
         RATIO_TRAIN: ratio_train,
         FRAG_TRAIN: frag_test[:50],
-        UNRELATED_TRAIN: _rand(rng, 200),
+        UNRELATED_TRAIN: rand_seq(rng, 200),
     }
     # drawn last so the sequences above stay as they were
-    deletion_test = _rand(rng, 124)
+    deletion_test = rand_seq(rng, 124)
     test[DELETION_TEST] = deletion_test
     train[DELETION_TRAIN] = deletion_test[:50] + deletion_test[75:]
     # no further random draws: derived from frag_test so the above stay fixed
-    train[MUTFRAG_TRAIN] = _substitute(frag_test[50:], list(range(3, 50, 8)))
+    train[MUTFRAG_TRAIN] = substitute(frag_test[50:], list(range(3, 50, 8)))
     assert not _shares_kmer(train[MUTFRAG_TRAIN], frag_test, 20)
     assert train[FRAG_TRAIN] in frag_test
     assert len(train[RATIO_TRAIN]) == 124 and len(test[RATIO_TEST]) == 99
@@ -174,12 +166,8 @@ def test_leakage_search_cmd_requires_test_chain_coverage(tmp_path):
     assert {"tstart", "tend", "tlen"} <= set(fmt)
 
 
-def _tsv_row(**fields) -> str:
-    return "\t".join(str(fields[c]) for c in mm.LEAKAGE_FORMAT.split(",")) + "\n"
-
-
 def _row(train_id, test_id, tstart, tend, tlen, pident=50.0) -> str:
-    return _tsv_row(
+    return leakage_row(
         query=train_id,
         target=test_id,
         pident=pident,
@@ -286,8 +274,8 @@ def test_target_coverage_threshold_skips_shorter_training_chain(fastas, tmp_path
 def test_leak_search_reports_test_chain_coverage(fastas, tmp_path):
     train_fa, test_fa = fastas
     raw = tmp_path / "hits.tsv"
-    hits = mm.find_test_coverage_leaks(
-        train_fa, test_fa, raw, tmp_path / "tmp", tmp_path / "log"
+    hits = mm.find_leaks(
+        train_fa, test_fa, raw, tmp_path / "tmp", tmp_path / "log", rule="test"
     )
     pairs = {(h.train_id, h.test_id): h for h in hits}
     assert set(pairs) == {
@@ -463,14 +451,14 @@ def test_unknown_rule_is_rejected():
 
 
 def test_leakage_rule_record_roundtrip(tmp_path):
-    assert mm.read_leakage_rule(tmp_path) is None
+    assert mm.read_leakage_record(tmp_path) is None
     path = mm.write_leakage_rule(tmp_path, "either")
     assert path == tmp_path / mm.LEAKAGE_RULE_FILE
     rec = json.loads(path.read_text())
     assert rec["rule"] == "either"
     assert rec["min_seq_id"] == 0.3 and rec["min_coverage"] == 0.8
     assert "training chain" in rec["coverage_of"]
-    assert mm.read_leakage_rule(tmp_path) == "either"
+    assert mm.read_leakage_record(tmp_path) == rec
     with pytest.raises(ValueError, match="leakage rule"):
         mm.write_leakage_rule(tmp_path, "both")
 
@@ -586,19 +574,9 @@ ORIGINAL_CHEZOD = "hmbdi"
 
 
 def _write_chezod117_original(root: Path, records: dict | None = None) -> Path:
-    path = (
-        root
-        / "data"
-        / "external"
-        / "chezod"
-        / "seth_github"
-        / "CheZOD117_test_set_sequences.fasta"
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
     if records is None:
-        records = {ORIGINAL_CHEZOD: _rand(random.Random(117), 82)}
-    write_fasta(records, path)
-    return path
+        records = {ORIGINAL_CHEZOD: rand_seq(random.Random(117), 82)}
+    return write_chezod117(root, None, records).chezod117_original
 
 
 def _make_release_inputs(
@@ -608,10 +586,8 @@ def _make_release_inputs(
     work = root / "work"
     (root / "docs" / "dataset").mkdir(parents=True)
     (root / "docs" / "dataset" / "bundle-README.md").write_text("# bundle\n")
-    chezod_dir = root / "data" / "external" / "chezod117"
-    chezod_dir.mkdir(parents=True)
     items = list(test.items())
-    write_fasta(dict(items[:1]), chezod_dir / "CheZOD117_test_set.fasta")
+    write_chezod117(root, dict(items[:1]), None)
     _write_chezod117_original(root)
     (work / "testset").mkdir(parents=True)
     write_fasta(dict(items[1:]), work / "testset" / "TriZOD_test_set.fasta")
@@ -698,40 +674,48 @@ def _make_redundancy_inputs(root: Path) -> Path:
     train, test = _fixture_seqs()
     rng = random.Random(7)
     pool = dict(train)
-    pool.update({f"95{i}_1_1_1": _rand(rng, 80 + 7 * i) for i in range(6)})
+    pool.update({f"95{i}_1_1_1": rand_seq(rng, 80 + 7 * i) for i in range(6)})
     work = root / "work"
     for tier in redundancy.TIERS:  # every tier holds the whole pool (nested)
         d = work / "final_dataset" / tier
         d.mkdir(parents=True)
         write_fasta(pool, d / f"{tier}.fasta")
-    chezod_dir = root / "data" / "external" / "chezod117"
-    chezod_dir.mkdir(parents=True)
     items = list(test.items())
-    write_fasta(dict(items[:1]), chezod_dir / "CheZOD117_test_set.fasta")
+    write_chezod117(root, dict(items[:1]), None)
     _write_chezod117_original(root)
     (work / "testset").mkdir(parents=True)
     write_fasta(dict(items[1:]), work / "testset" / "TriZOD_test_set.fasta")
     return work
 
 
+#: Homologue of an original CheZOD117 sequence, in every pool of the run below.
+HMBDI_HOMOLOG = "34812_1_1_1"
+
+
+@pytest.fixture(scope="module")
+def default_run(tmp_path_factory):
+    """One ``redundancy.main`` under the default rule, shared by the read-only
+    tests of its ``mmseqs/`` dir. Every pool also holds a former test chain
+    with a homologue (named in a stale retired-chain file) and a homologue of
+    an original CheZOD117 sequence."""
+    root = tmp_path_factory.mktemp("redundancy")
+    work = _make_redundancy_inputs(root)
+    former = _add_former_test_chain(work)
+    write_fasta({FORMER: former}, work / "testset" / STALE_FILE)
+    hmbdi = read_fasta(resolve_paths(root=root).chezod117_original)[ORIGINAL_CHEZOD]
+    for tier in redundancy.TIERS:
+        fa = work / "final_dataset" / tier / f"{tier}.fasta"
+        write_fasta({**read_fasta(fa), HMBDI_HOMOLOG: "G" + hmbdi}, fa)
+    redundancy.main(["--work-dir", str(work), "--root", str(root)])
+    return work / "mmseqs"
+
+
 @requires_mmseqs
-@pytest.mark.parametrize("rule", ["test", "either"])
-def test_redundancy_applies_and_records_the_rule(tmp_path, rule):
-    work = _make_redundancy_inputs(tmp_path)
-    argv = ["--work-dir", str(work), "--root", str(tmp_path)]
-    if rule != mm.DEFAULT_LEAKAGE_RULE:
-        argv += ["--leakage-rule", rule]
-    redundancy.main(argv)
-    out = work / "mmseqs"
-    assert mm.read_leakage_rule(out) == rule
-    kept = set(read_fasta(out / "unfiltered_no_testset.fasta"))
-    for leak in (CONTAIN_TRAIN, RATIO_TRAIN, DELETION_TRAIN):
-        assert leak not in kept
-    inside_test = {FRAG_TRAIN, MUTFRAG_TRAIN}
-    if rule == "either":
-        assert not inside_test & kept
-    else:
-        assert inside_test <= kept
+def test_redundancy_applies_and_records_the_default_rule(default_run):
+    assert mm.read_leakage_record(default_run)["rule"] == mm.DEFAULT_LEAKAGE_RULE
+    kept = set(read_fasta(default_run / "unfiltered_no_testset.fasta"))
+    leaks = {CONTAIN_TRAIN, RATIO_TRAIN, DELETION_TRAIN, FRAG_TRAIN, MUTFRAG_TRAIN}
+    assert not leaks & kept
     assert UNRELATED_TRAIN in kept
 
 
@@ -776,10 +760,13 @@ def test_redundancy_stage2_searches_once_and_matches_per_tier_searches(
     assert searches == ["unfiltered.fasta"]
 
     out = work / "mmseqs"
+    assert mm.read_leakage_record(out)["rule"] == rule
     combined = out / "combined_testset.fasta"
-    unfiltered_removed = set(pool) - set(
-        read_fasta(out / "unfiltered_no_testset.fasta")
-    )
+    unfiltered_kept = set(read_fasta(out / "unfiltered_no_testset.fasta"))
+    assert not {CONTAIN_TRAIN, RATIO_TRAIN, DELETION_TRAIN} & unfiltered_kept
+    # rule "test" keeps a training chain inside a test chain
+    assert {FRAG_TRAIN, MUTFRAG_TRAIN, UNRELATED_TRAIN} <= unfiltered_kept
+    unfiltered_removed = set(pool) - unfiltered_kept
     for tier in redundancy.TIERS:
         fa = final / tier / f"{tier}.fasta"
         tier_ids = set(read_fasta(fa))
@@ -835,46 +822,150 @@ def test_cli_forwards_leakage_rule(monkeypatch):
     assert r.exit_code != 0
 
 
-def _run_build_script(tmp_path: Path, *args: str) -> list[str]:
+def _run_build_script(
+    tmp_path: Path,
+    *args: str,
+    refuse_scores: bool = False,
+    check: bool = True,
+    env_extra: dict | None = None,
+) -> tuple[list[str], subprocess.CompletedProcess]:
     """Run a copy of scripts/build_dataset.sh with stub uv/mmseqs that log
-    their arguments; returns the logged ``uv`` calls."""
+    their arguments, on a stub snapshot, xref-source folder and data root;
+    returns the logged ``uv`` calls and the run. ``refuse_scores`` makes the
+    stamp check fail. ``env_extra``: the caller's environment; the stub writes
+    the TRIZOD_* variables the calibration step sees to compute.env."""
     repo = Path(__file__).resolve().parents[1]
-    root = tmp_path / "repo"
-    (root / "scripts").mkdir(parents=True)
-    shutil.copy(repo / "scripts" / "build_dataset.sh", root / "scripts")
-    for tier in ("unfiltered", "tolerant", "moderate", "strict"):
-        d = root / "data" / "interim" / "scored" / tier
-        d.mkdir(parents=True)
-        (d / "scores.json").write_text("{}\n")
+    code = tmp_path / "repo"
+    (code / "scripts").mkdir(parents=True, exist_ok=True)
+    shutil.copy(repo / "scripts" / "build_dataset.sh", code / "scripts")
+    snap = tmp_path / "bmrb_entries_2030-01-01"
+    snap.mkdir(exist_ok=True)
+    (snap / "BMRB_SNAPSHOT.json").write_text("{}\n")
+    xref = tmp_path / "xref"
+    xref.mkdir(exist_ok=True)
+    (xref / "MANIFEST.json").write_text("{}\n")
+    data = tmp_path / "data_root"
+    for d in ("chezod", "chezod117"):
+        (data / "data" / "external" / d).mkdir(parents=True, exist_ok=True)
+    labels = tmp_path / "xray.parquet", tmp_path / "hetnoe.parquet"
+    for f in (*labels, tmp_path / "chains_filtered.parquet"):
+        f.write_text("")
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     log = tmp_path / "uv.log"
-    (bindir / "uv").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n')
+    log.unlink(missing_ok=True)
+    fail = 'case "$*" in *"scored check"*) exit 1;; esac\n' if refuse_scores else ""
+    envlog = tmp_path / "compute.env"
+    (bindir / "uv").write_text(
+        f'#!/bin/sh\necho "$*" >> "{log}"\n{fail}'
+        f'case "$*" in *compute.py*) env | grep "^TRIZOD_" | sort > "{envlog}";; esac\n'
+    )
     (bindir / "mmseqs").write_text("#!/bin/sh\necho 18-test\n")
     for f in bindir.iterdir():
         f.chmod(0o755)
-    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-    subprocess.run(
-        ["bash", str(root / "scripts" / "build_dataset.sh"), *args],
-        check=True,
+    env = {
+        "PATH": f"{bindir}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        **(env_extra or {}),
+    }
+    run = subprocess.run(
+        [
+            "bash",
+            str(code / "scripts" / "build_dataset.sh"),
+            "--bmrb-dir",
+            str(snap),
+            "--xref-sources",
+            str(xref),
+            "--out",
+            str(tmp_path / "out"),
+            "--data-root",
+            str(data),
+            "--xray-labels",
+            str(labels[0]),
+            "--hetnoe-labels",
+            str(labels[1]),
+            "--allow-dirty",
+            "--version",
+            "9.9",
+            *args,
+        ],  # fmt: skip
+        check=check,
         env=env,
         capture_output=True,
+        text=True,
     )
-    return log.read_text().splitlines()
+    calls = log.read_text().splitlines() if log.exists() else []
+    return calls, run
 
 
-def test_build_script_passes_leakage_rule_to_redundancy_and_package(tmp_path):
-    calls = _run_build_script(tmp_path, "9.9", "--leakage-rule", "either")
-    red = [c for c in calls if "dataset redundancy" in c]
-    pkg = [c for c in calls if "dataset package" in c]
-    assert red == ["run trizod dataset redundancy --leakage-rule either"]
-    assert pkg == ["run trizod dataset package --version 9.9 --leakage-rule either"]
+def test_build_script_runs_the_release_from_one_checkout(tmp_path):
+    calls, _ = _run_build_script(tmp_path)
+    out = tmp_path / "out"
+    scoring = [c for c in calls if c.startswith("run trizod --input-dir")]
+    assert len(scoring) == 4 and all("--rereference-mode both" in c for c in scoring)
+    assert any("trizod.dataset.scored write" in c for c in calls)
+    chain = [c.split(" --root")[0] for c in calls if " trizod dataset " in c]
+    assert chain == [
+        "run trizod dataset build",
+        "run trizod dataset test-set",
+        "run trizod dataset redundancy",
+        "run trizod dataset representatives",
+        "run trizod dataset package --version 9.9",
+        "run --with pyarrow trizod dataset finalize --parquet "
+        f"{out}/parquet/trizod_dataset.parquet --shifts "
+        f"{out}/parquet-uncalibrated/trizod_shifts.parquet --bundle "
+        f"{out}/build/release_bundle/trizod-dataset-9.9 --bmrb-dir "
+        f"{tmp_path}/bmrb_entries_2030-01-01 --out {out}/release --force "
+        f"--crosswalk-root {tmp_path}/data_root --pkl-dir "
+        f"{out}/root/tmp/bmrb_entries --calibration-input "
+        f"{out}/parquet-uncalibrated/trizod_dataset.parquet --xref-sources "
+        f"{tmp_path}/xref",
+    ]
+    red = next(c for c in calls if "dataset redundancy" in c)
+    pkg = next(c for c in calls if "dataset package" in c)
+    assert red.endswith("--leakage-rule either") and pkg.endswith(
+        "--leakage-rule either"
+    )
+    parquet = [c for c in calls if "build_parquet_dataset.py" in c]
+    assert len(parquet) == 2
+    assert "--calibration" not in parquet[0] and "--shifts-out" in parquet[0]
+    assert f"--calibration {out}/calibration" in parquet[1]
+    # the calibration runs on this build's work dir and snapshot
+    cal = next(c for c in calls if "framework/compute.py" in c)
+    assert f"--build-dir {out}/build " in cal
+    assert f"--bmrb-dir {tmp_path}/bmrb_entries_2030-01-01 " in cal
+    fin = next(c for c in calls if "dataset finalize" in c)
+    assert (
+        f"--calibration-input {out}/parquet-uncalibrated/trizod_dataset.parquet" in fin
+    )
+    assert "--scoring-commit" not in fin  # the bundle's stamp names it
+    # no step runs on another snapshot than the one given
+    assert (out / "root" / "data" / "raw" / "bmrb_entries").resolve() == (
+        tmp_path / "bmrb_entries_2030-01-01"
+    )
 
 
-def test_build_script_default_rule_is_either(tmp_path):
-    calls = _run_build_script(tmp_path)
-    red = [c for c in calls if "dataset redundancy" in c]
-    assert red == ["run trizod dataset redundancy --leakage-rule either"]
+def test_build_script_refuses_scores_of_other_code(tmp_path):
+    scored = tmp_path / "out" / "root" / "data" / "interim" / "scored" / "strict"
+    scored.mkdir(parents=True)
+    (scored / "scores.json").write_text("{}\n")
+    calls, run = _run_build_script(tmp_path, refuse_scores=True, check=False)
+    assert run.returncode != 0 and "--rescore" in run.stderr
+    assert not any("dataset build" in c for c in calls)
+    calls, run = _run_build_script(tmp_path, "--rescore", refuse_scores=True)
+    assert sum(c.startswith("run trizod --input-dir") for c in calls) == 4
+
+
+def test_build_script_needs_the_dated_snapshot(tmp_path):
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TRIZOD_BMRB_DIR": ""}
+    repo = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        ["bash", str(repo / "scripts" / "build_dataset.sh"), "--out", str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode != 0 and "--bmrb-dir" in run.stderr
 
 
 def test_redundancy_removes_search_logs_of_the_old_per_tier_layout(tmp_path):
@@ -908,8 +999,8 @@ STALE_FILE = "TriZOD_test_retired.fasta"
 def _add_former_test_chain(work: Path) -> str:
     """A former test chain and a ~90 %-identity homologue, in every pool."""
     rng = random.Random(1980)
-    former = _rand(rng, 110)
-    homolog = _substitute(former, list(range(4, 110, 9)))
+    former = rand_seq(rng, 110)
+    homolog = substitute(former, list(range(4, 110, 9)))
     for tier in redundancy.TIERS:
         fa = work / "final_dataset" / tier / f"{tier}.fasta"
         pool = read_fasta(fa)
@@ -919,15 +1010,10 @@ def _add_former_test_chain(work: Path) -> str:
 
 
 @requires_mmseqs
-def test_a_former_test_chain_is_no_leakage_target(tmp_path):
-    work = _make_redundancy_inputs(tmp_path)
-    former = _add_former_test_chain(work)
-    write_fasta({FORMER: former}, work / "testset" / STALE_FILE)
-    redundancy.main(["--work-dir", str(work), "--root", str(tmp_path)])
-    out = work / "mmseqs"
-    assert FORMER not in read_fasta(out / "combined_testset.fasta")
+def test_a_former_test_chain_is_no_leakage_target(default_run):
+    assert FORMER not in read_fasta(default_run / "combined_testset.fasta")
     for tier in redundancy.TIERS:
-        kept = set(read_fasta(out / f"{tier}_no_testset.fasta"))
+        kept = set(read_fasta(default_run / f"{tier}_no_testset.fasta"))
         assert {FORMER, FORMER_HOMOLOG} <= kept, tier
 
 
@@ -1034,7 +1120,7 @@ def test_a_reverse_hit_is_keyed_training_then_test(tmp_path):
     # test chain T (query, 50 aa) aligned over residues 1-50 of training chain
     # R (target, 200 aa)
     tsv.write_text(
-        _tsv_row(
+        leakage_row(
             query="T",
             target="R",
             pident=55.0,
@@ -1054,22 +1140,11 @@ def test_a_reverse_hit_is_keyed_training_then_test(tmp_path):
     assert (hit.train_len, hit.test_len) == (200, 50)
 
 
-def _fake_run(forward_rows: str, reverse_rows: str):
-    """Stand-in for ``mm.run``: writes the canned hits of the search its
-    command runs (forward when the query is the training FASTA)."""
-
-    def run(cmd, log, append=False):
-        out = Path(cmd[4])
-        out.write_text(forward_rows if "train" in Path(cmd[2]).name else reverse_rows)
-
-    return run
-
-
 def test_find_leaks_takes_the_union_of_both_directions(tmp_path, monkeypatch):
     # a synthetic pair only the reverse search reports above the thresholds
     # (the forward one spans 76 % of the training chain), and one only the
     # forward search does
-    fwd = _tsv_row(
+    fwd = leakage_row(
         query="R1",
         target="T1",
         pident=62.0,
@@ -1081,7 +1156,7 @@ def test_find_leaks_takes_the_union_of_both_directions(tmp_path, monkeypatch):
         tstart=299,
         tend=398,
         tlen=467,
-    ) + _tsv_row(
+    ) + leakage_row(
         query="R2",
         target="T2",
         pident=40.0,
@@ -1094,7 +1169,7 @@ def test_find_leaks_takes_the_union_of_both_directions(tmp_path, monkeypatch):
         tend=90,
         tlen=95,
     )
-    rev = _tsv_row(
+    rev = leakage_row(
         query="T1",
         target="R1",
         pident=57.1,
@@ -1107,7 +1182,7 @@ def test_find_leaks_takes_the_union_of_both_directions(tmp_path, monkeypatch):
         tend=110,
         tlen=130,
     )
-    monkeypatch.setattr(mm, "run", _fake_run(fwd, rev))
+    monkeypatch.setattr(mm, "run", fake_run(fwd, rev))
     (tmp_path / "train.fa").write_text(">R1\n" + "A" * 130 + "\n")
     (tmp_path / "test.fa").write_text(">T1\n" + "A" * 467 + "\n")
     hits = mm.find_leaks(
@@ -1134,7 +1209,7 @@ def test_a_search_whose_evalue_cap_could_hide_a_pair_fails(tmp_path):
     # k = E * 2**bits / qlen = 1e3: a 27-bit alignment of the 2000-aa query
     # would get E = 1e3 * 2000 * 2**-27 = 0.015 -- fine under a cap of 100 ...
     tsv.write_text(
-        _tsv_row(
+        leakage_row(
             query="q",
             target="t",
             pident=50,
@@ -1155,7 +1230,7 @@ def test_a_search_whose_evalue_cap_could_hide_a_pair_fails(tmp_path):
     # a long identical pair: E underflows to 0 and 2**bits would overflow
     with tsv.open("a") as fh:
         fh.write(
-            _tsv_row(
+            leakage_row(
                 query="q",
                 target="u",
                 pident=100,
@@ -1265,14 +1340,7 @@ def test_the_package_step_stages_the_original_chezod117_sequences(tmp_path):
     )
     # an exact copy of an original CheZOD117 sequence in training fails the
     # gate, though it is no release chain
-    original = read_fasta(
-        tmp_path
-        / "data"
-        / "external"
-        / "chezod"
-        / "seth_github"
-        / "CheZOD117_test_set_sequences.fasta"
-    )
+    original = read_fasta(resolve_paths(root=tmp_path).chezod117_original)
     copy = {"908_1_1_1": original[ORIGINAL_CHEZOD]}
     mm_dir = work / "mmseqs"
     for tier in package_release.TIERS:
@@ -1288,41 +1356,19 @@ def test_the_package_step_stages_the_original_chezod117_sequences(tmp_path):
 
 
 @requires_mmseqs
-def test_redundancy_removes_a_homologue_of_an_original_chezod117_sequence(tmp_path):
+def test_redundancy_removes_a_homologue_of_an_original_chezod117_sequence(default_run):
     # "hmbdi" is an original CheZOD117 sequence that is no release chain
     # (release audit E23: 34812_1_1_1, hmbdi plus one N-terminal Gly, was in
     # the moderate training set)
-    work = _make_redundancy_inputs(tmp_path)
-    hmbdi = read_fasta(
-        tmp_path
-        / "data"
-        / "external"
-        / "chezod"
-        / "seth_github"
-        / "CheZOD117_test_set_sequences.fasta"
-    )[ORIGINAL_CHEZOD]
+    assert ORIGINAL_CHEZOD in read_fasta(default_run / "combined_testset.fasta")
     for tier in redundancy.TIERS:
-        fa = work / "final_dataset" / tier / f"{tier}.fasta"
-        pool = read_fasta(fa)
-        pool["34812_1_1_1"] = "G" + hmbdi
-        write_fasta(pool, fa)
-    redundancy.main(["--work-dir", str(work), "--root", str(tmp_path)])
-    out = work / "mmseqs"
-    assert ORIGINAL_CHEZOD in read_fasta(out / "combined_testset.fasta")
-    for tier in redundancy.TIERS:
-        assert "34812_1_1_1" not in read_fasta(out / f"{tier}_no_testset.fasta")
+        kept = read_fasta(default_run / f"{tier}_no_testset.fasta")
+        assert HMBDI_HOMOLOG not in kept, tier
 
 
 def test_redundancy_requires_the_original_chezod117_sequences(tmp_path):
     work = _make_redundancy_inputs(tmp_path)
-    (
-        tmp_path
-        / "data"
-        / "external"
-        / "chezod"
-        / "seth_github"
-        / "CheZOD117_test_set_sequences.fasta"
-    ).unlink()
+    (resolve_paths(root=tmp_path).chezod117_original).unlink()
     with pytest.raises(SystemExit, match="original CheZOD117"):
         redundancy.main(["--work-dir", str(work), "--root", str(tmp_path)])
 

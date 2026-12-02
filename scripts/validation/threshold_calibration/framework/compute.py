@@ -4,7 +4,8 @@ edge (the final recommended scheme of the 2026-11-16 soundness check), computed 
 Scheme
   References  A  DisProt disorder vs residues observed in X-ray structures
               B  residues missing from every covering X-ray structure vs observed ones
-              C  same-entry 15N{1H} hetNOE < 0.5 at every field (sensitivity: < 0.6 above 600 MHz)
+              C  same-entry 15N{1H} hetNOE < 0.5 at every field (sensitivity: < 0.6 above 610 MHz,
+                 so nominal 600 MHz instruments count as 600 MHz)
   LR          per reference: isotonic P(pos | G) on 0.01 bins -> block odds / reference prior odds
               (Haldane 0.5), running maximum; PRIMARY = log LR interpolated linearly between block
               midpoints ("interp", thresholds on a 0.001 grid); the step function ("step") is the
@@ -20,7 +21,13 @@ Scheme
               jointly across A, B, C and the prior chains; every step repeated)
   Set         chains whose score tier is --tier or stricter (default: the strict tier), unbound native
               solution chains only (is_bound False, not denatured/unfolded, no cosolvent evidence,
-              solution, n_scored > 0); test splits held out of the fit
+              solution, n_scored > 0); test splits held out of the fit. The fit keeps the non-test
+              chains that the release kept out of training as similar to a test chain (near-test
+              chains: the sequence of a test chain or of a chain the build's leakage step removed,
+              --build-dir); they are counted in results.json and left out of the fit side of the
+              held-out check, so that the two sides of that comparison are disjoint. A fit chain
+              without cluster_repr is its own bootstrap cluster unless a train/redundant chain has
+              its sequence
   Reporting   the paper values (0.15 / 0.35 / 0.70) are kept where each lies inside the 95 % interval
               of its estimate (primary estimator); otherwise flagged, with the nearest multiple of
               0.05 inside the interval as the rule value. Posteriors are quoted only at the stated
@@ -30,11 +37,17 @@ Inputs (CLI flag > environment variable > default under the data root, $TRIZOD_R
 ancestor of this file holding data/interim):
   --scored-dir     $TRIZOD_SCORED_DIR       <root>/data/interim/scored  (<tier>/scores.json)
   --release        $TRIZOD_RELEASE_PARQUET  <root>/data/processed/trizod_dataset.parquet
-  --xray-labels    $TRIZOD_XRAY_LABELS      <root>/data/interim/threshold-calibration-2026-11-16/out/residues.parquet
+  --xray-labels    $TRIZOD_XRAY_LABELS      <root>/data/interim/threshold-calibration-2026-12-02/out/residues.parquet
   --xray-chains    $TRIZOD_XRAY_CHAINS      chains_filtered.parquet next to --xray-labels (label-time sequences)
-  --hetnoe-labels  $TRIZOD_HETNOE_LABELS    <root>/data/interim/threshold-calibration-hetnoe-2026-11-16/out/noe_residues_primary.parquet
+  --hetnoe-labels  $TRIZOD_HETNOE_LABELS    <root>/data/interim/threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet
   --shifts         $TRIZOD_SHIFTS_PARQUET   trizod_shifts.parquet next to --release (identical-data
                                             re-depositions of the replicate validation)
+  --build-dir      $TRIZOD_THRESHOLD_BUILD_DIR  build work dir of the same build (final_dataset/,
+                                            mmseqs/); default <scored-dir>/../build
+                                            (scripts/build_dataset.sh passes <out>/build)
+  --bmrb-dir       $TRIZOD_THRESHOLD_BMRB_DIR   BMRB snapshot of the same build (deposited pH and
+                                            temperature of the replicate validation); default
+                                            <scored-dir>/../../raw/bmrb_entries
   --out            $TRIZOD_THRESHOLD_FRAMEWORK_DIR (required)
 The label files come from scripts/validation/threshold_calibration/{xray,hetnoe}/; their residues are
 re-joined to the build by chain id and sequence (counts in results.json["join"]).
@@ -44,23 +57,27 @@ zone_shares.csv, transport.csv, replicates.csv, replicate_kappa_curve.csv, kchec
 kcheck_replicates.csv, boot_thresholds.csv, g_histogram.csv, set_accounting.csv.
 
 Replicates (validation only; they never enter the fit): same-condition pairs of distinct entries of
-one sequence, without identical-data re-depositions (scripts/figures/paper/fig3_replicates.py
-redeposition_pairs, the paper's one rule; author decision N24, 19 Nov 2026), <= 20 per sequence.
+one sequence, both depositing pH and temperature (scripts/figures/paper/paper_raw_scan.py
+chain_deposited; the release imputes 7.0 / 298 K otherwise), without identical-data re-depositions
+(scripts/figures/paper/fig3_replicates.py redeposition_pairs, the paper's one rule; author decision
+N24, 19 Nov 2026), <= 20 per sequence. The deposited conditions are read from the snapshot of
+--bmrb-dir (results.json records it and the digest of its BMRB_SNAPSHOT.json).
 --replicates-from <run dir> re-runs only this validation (replicate agreement and the k >= 10 check
 that shares its replicate groups) against the calibration of an earlier run: the run's other
 outputs are copied to --out unchanged, and the estimated cuts and prevalence are read from its
-results.json.
+results.json. Its inputs are the earlier run's, except --shifts and --bmrb-dir when given.
 
 Run:
   uv run --extra figures --with pyarrow python \
       scripts/validation/threshold_calibration/framework/compute.py \
-      --scored-dir <build>/data/interim/scored --release <build>/release/trizod_dataset.parquet --out <dir>
+      --scored-dir <build>/root/data/interim/scored --build-dir <build>/build \
+      --bmrb-dir <snapshot> --release <build>/parquet-uncalibrated/trizod_dataset.parquet --out <dir>
+(the folders of scripts/build_dataset.sh --out <build>, which runs this as its step 3)
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -74,6 +91,9 @@ from scipy.stats import spearmanr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inputs as inp  # noqa: E402
 import thrlib as tl  # noqa: E402
+
+from trizod.dataset.paths import resolve_paths  # noqa: E402
+from trizod.provenance import file_sha256  # noqa: E402
 
 PAPER = (
     0.15,
@@ -363,10 +383,12 @@ def calib_summary(res) -> dict:
 
 
 # ----------------------------------------------------------------------------- validation
-def replicate_groups(b, chains, with_k=False, redep=frozenset()):
-    """Same-condition replicate pairs: distinct entries of one sequence, |dpH| <= 0.2, |dT| <= 2 K,
-    not an identical-data re-deposition (``redep``: unordered id pairs, :func:`redeposits`; dropped
-    before the cap), at most 20 pairs per sequence (as in the 2026-11-16 framework)."""
+def replicate_groups(b, chains, deposited, with_k=False, redep=frozenset()):
+    """Same-condition replicate pairs: distinct entries of one sequence, both in ``deposited``
+    (chains whose own condition list deposits pH and temperature, :func:`deposited_ph_t`),
+    |dpH| <= 0.2, |dT| <= 2 K, not an identical-data re-deposition (``redep``: unordered id pairs,
+    :func:`redeposits`; dropped before the cap), at most 20 pairs per sequence (as in the
+    2026-11-16 framework)."""
     ch = b.rel[b.rel.id.isin(chains)]
     sub = np.random.default_rng(0)
     groups, n_pairs = [], 0
@@ -376,7 +398,12 @@ def replicate_groups(b, chains, with_k=False, redep=frozenset()):
         )
         if len(rows) < 2:
             continue
-        ok = [np.isfinite(r["ph"]) and np.isfinite(r["temperature"]) for r in rows]
+        ok = [
+            r["id"] in deposited
+            and np.isfinite(r["ph"])
+            and np.isfinite(r["temperature"])
+            for r in rows
+        ]
         pairs = [
             (i, j)
             for i in range(len(rows))
@@ -425,6 +452,29 @@ def redeposits(b, shifts: Path) -> frozenset:
     return _fig3_replicates().redeposition_pairs(b.rel, shifts)
 
 
+def deposited_ph_t(b, bmrb_dir: Path) -> frozenset:
+    """Chains whose own sample-condition list deposits both pH and temperature
+    (``paper_raw_scan.chain_deposited``, the paper's definition, as in
+    ``fig3_replicates.condition_pairs``). The release fills a missing value with 7.0 / 298 K, so
+    its ph and temperature columns alone cannot tell a deposited value from a default.
+
+    ``bmrb_dir``: the snapshot of the build. The scan reads ``style_paper.RAW_BMRB``, the paper
+    configuration's snapshot; it is set to ``bmrb_dir`` for this call and restored after."""
+    bmrb_dir = Path(bmrb_dir)
+    if not bmrb_dir.is_dir():
+        raise SystemExit(
+            f"no BMRB snapshot at {bmrb_dir}: pass --bmrb-dir, the snapshot of the build"
+        )
+    rs = _fig3_replicates().rs
+    before = rs.sp.RAW_BMRB
+    rs.sp.RAW_BMRB = bmrb_dir
+    try:
+        dep = rs.chain_deposited(b.rel.entry_id, b.rel.st_id)
+    finally:
+        rs.sp.RAW_BMRB = before
+    return frozenset(c for c, d in zip(b.rel.id, dep) if d["ph"] and d["temperature"])
+
+
 def redep_rule() -> dict:
     """The re-deposition rule's parameters, for results.json."""
     fr = _fig3_replicates()
@@ -439,10 +489,17 @@ def redep_rule() -> dict:
 def heldout(b, chains, xray, noe, cuts, pi, nboot, rng) -> dict:
     """Per reference on fit and on held-out test chains: zone LR (Haldane 0.5, unlike the 2026-11-16
     framework, so that empty zones in a replicate stay finite), zone posterior at pi, MCC at the binary
-    cut, AUC (independent cluster bootstrap per reference)."""
-    out = {"cuts": list(cuts), "pi": pi}
+    cut, AUC (independent cluster bootstrap per reference). The fit side leaves out the near-test
+    chains (Build.set_near_test), so that no fit chain meets the leakage criterion against a test
+    chain."""
+    out = {
+        "cuts": list(cuts),
+        "pi": pi,
+        "fit_side": "fit chains without the near-test chains",
+        "near_test_chains_left_out": sum(1 for c in chains if c in b.near_test),
+    }
     for which in ("fit", "test"):
-        comps, _ = inp.components(b, chains, xray, noe, which)
+        comps, _ = inp.components(b, chains, xray, noe, which, exclude_near_test=True)
         out[which] = {}
         for nm in ("A", "B", "C"):
             uk, pos, neg = comps[nm]
@@ -630,21 +687,27 @@ def flat(prefix, v) -> dict:
     return {prefix: v}
 
 
-def replicate_validation(a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redep):
+def replicate_validation(
+    a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redep, deposited
+):
     """Replicate agreement between same-condition entries (analysis set; all unbound chains) at the
     paper values and the estimated cuts, its kappa curve, and the k >= 10 usage check that shares the
     replicate groups; writes replicates.csv, replicate_kappa_curve.csv, kcheck_zone.csv and
-    kcheck_replicates.csv. ``redep``: identical-data re-depositions, never a replicate pair.
+    kcheck_replicates.csv. ``redep``: identical-data re-depositions, never a replicate pair;
+    ``deposited``: chains that deposit pH and temperature (only these pair).
     Returns (results["replicates"], results["k_check"])."""
     # replicate agreement (same conditions): strict set and all unbound chains
     reps = {
+        "rule_conditions": "both chains deposit pH and temperature "
+        "(scripts/figures/paper/paper_raw_scan.py chain_deposited); |dpH| <= 0.2, |dT| <= 2 K",
+        "n_chains_depositing_ph_and_t_release": len(deposited),
         "rule_redepositions": redep_rule(),
         "n_redeposition_pairs_release": len(redep),
     }
     rep_rows, kc_rows = [], []
     grid = np.round(np.arange(1, 100) / 100, 2)
     for setname, ids_ in (("analysis_set", S), ("all_unbound_chains", base_all)):
-        groups, n_pairs = replicate_groups(b, ids_, redep=redep)
+        groups, n_pairs = replicate_groups(b, ids_, deposited, redep=redep)
         reps[setname] = {"n_pairs": n_pairs}
         for lab, cuts in (("paper_values", PAPER), ("estimated_cuts", cuts_est)):
             if any(c is None for c in cuts):
@@ -689,7 +752,7 @@ def replicate_validation(a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redep
     K, kacc = inp.define_set(
         b, kt, a.exclude_membrane_mimetic, ids, apply_base=not a.no_base_filter
     )
-    gk, _ = replicate_groups(b, K, with_k=True, redep=redep)
+    gk, _ = replicate_groups(b, K, deposited, with_k=True, redep=redep)
     ks, kz, kr = kcheck(b, K, xray, noe, pi0, a.nboot, a.seed + 3, gk)
     allk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in b.G])
     setk = np.concatenate([b.K[c][np.isfinite(b.G[c])] for c in S])
@@ -724,13 +787,18 @@ def replicate_validation(a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redep
 
 # ----------------------------------------------------------------------------- main
 def sha256(path: Path) -> str | None:
-    if not Path(path).is_file():
-        return None
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return file_sha256(path) if Path(path).is_file() else None
+
+
+def leakage_files(build_dir: Path | None) -> dict:
+    """The two FASTA files of the build that define the near-test chains (Build.set_near_test)."""
+    if build_dir is None:
+        return {}
+    p = resolve_paths(work_dir=build_dir)
+    return {
+        "leakage_pool_fasta": p.final_dataset / "unfiltered" / "unfiltered.fasta",
+        "leakage_kept_fasta": p.mmseqs / "unfiltered_no_testset.fasta",
+    }
 
 
 def input_digests(a) -> dict:
@@ -742,6 +810,9 @@ def input_digests(a) -> dict:
     d.update(
         {f"scores_{t}": sha256(a.scored_dir / t / "scores.json") for t in inp.TIERS}
     )
+    d.update({k: sha256(v) for k, v in leakage_files(a.build_dir).items()})
+    if getattr(a, "bmrb_dir", None) is not None:
+        d["bmrb_snapshot"] = sha256(Path(a.bmrb_dir) / "BMRB_SNAPSHOT.json")
     return d
 
 
@@ -764,11 +835,23 @@ def parse_args(argv=None):
     )
     ap.add_argument(
         "--hetnoe-labels",
-        help="noe_residues_primary.parquet of hetnoe/03_analysis.py (reference C)",
+        help="noe_residues_primary.parquet of hetnoe/03_select.py (reference C)",
     )
     ap.add_argument(
         "--shifts",
         help="trizod_shifts.parquet of the same release (re-depositions; default: next to --release)",
+    )
+    ap.add_argument(
+        "--build-dir",
+        help="build work dir of the same build (final_dataset/, mmseqs/): its leakage step defines "
+        "the near-test chains, left out of the fit side of the held-out check "
+        "(default: $TRIZOD_THRESHOLD_BUILD_DIR, else <scored-dir>/../build)",
+    )
+    ap.add_argument(
+        "--bmrb-dir",
+        help="BMRB snapshot of the same build: the replicate validation reads the deposited pH "
+        "and temperature there (default: $TRIZOD_THRESHOLD_BMRB_DIR, else "
+        "<scored-dir>/../../raw/bmrb_entries)",
     )
     ap.add_argument("--out", help="output directory")
     ap.add_argument(
@@ -834,7 +917,7 @@ def parse_args(argv=None):
     a.xray_labels = _path(
         a.xray_labels,
         "TRIZOD_XRAY_LABELS",
-        lab / "threshold-calibration-2026-11-16" / "out" / "residues.parquet",
+        lab / "threshold-calibration-2026-12-02" / "out" / "residues.parquet",
     )
     a.xray_chains = _path(
         a.xray_chains,
@@ -845,9 +928,20 @@ def parse_args(argv=None):
         a.hetnoe_labels,
         "TRIZOD_HETNOE_LABELS",
         lab
-        / "threshold-calibration-hetnoe-2026-11-16"
+        / "threshold-calibration-hetnoe-2026-12-02"
         / "out"
         / "noe_residues_primary.parquet",
+    )
+    # not TRIZOD_BUILD_DIR: that one belongs to the paper configuration, whose four build
+    # variables go together (scripts/figures/paper/paper_config.py)
+    a.build_dir = _path(
+        a.build_dir, "TRIZOD_THRESHOLD_BUILD_DIR", a.scored_dir.parent / "build"
+    )
+    a.bmrb_dir_given = bool(a.bmrb_dir or os.environ.get("TRIZOD_THRESHOLD_BMRB_DIR"))
+    a.bmrb_dir = _path(
+        a.bmrb_dir,
+        "TRIZOD_THRESHOLD_BMRB_DIR",
+        a.scored_dir.parent.parent / "raw" / "bmrb_entries",
     )
     a.shifts_given = bool(a.shifts or os.environ.get("TRIZOD_SHIFTS_PARQUET"))
     a.shifts = _path(
@@ -870,11 +964,29 @@ def replicates_only(a) -> None:
     t0 = time.time()
     src = Path(a.replicates_from).expanduser().resolve()
     R = json.loads((src / "results.json").read_text())
+    if "k_check" not in R:
+        raise SystemExit(
+            f"{src} is a --core-only run: it has no replicate validation to re-run"
+        )
     st, inn = R["settings"], R["inputs"]
     for k in ("scored_dir", "release", "xray_labels", "xray_chains", "hetnoe_labels"):
         setattr(a, k, Path(inn[k]))
+    # only for the input digests (the near-test chains enter no replicate statistic)
+    a.build_dir = Path(inn["build_dir"]) if inn.get("build_dir") else None
+    # the run's snapshot, unless --bmrb-dir names one (a run without a record read the paper
+    # configuration's snapshot: then the default under the run's scored dir)
+    if not a.bmrb_dir_given:
+        a.bmrb_dir = (
+            Path(inn["bmrb_dir"])
+            if inn.get("bmrb_dir")
+            else a.scored_dir.parent.parent / "raw" / "bmrb_entries"
+        )
     if not a.shifts_given:
-        a.shifts = a.release.with_name("trizod_shifts.parquet")
+        a.shifts = (
+            Path(inn["shifts"])
+            if inn.get("shifts")
+            else a.release.with_name("trizod_shifts.parquet")
+        )
     a.tier, a.nboot, a.seed = st["tier"], st["nboot"], st["seed"]
     a.exclude_membrane_mimetic, a.chain_ids = (
         st["exclude_membrane_mimetic"],
@@ -883,7 +995,11 @@ def replicates_only(a) -> None:
     a.no_base_filter = not st["base_filter"]
     a.kcheck_tier = R["k_check"]["tier"]
     dig = input_digests(a)
-    changed = [k for k, v in R["input_sha256"].items() if dig.get(k) != v]
+    # a --shifts file or --bmrb-dir given here replaces the run's: only the replicates read them
+    given = {"shifts": a.shifts_given, "bmrb_snapshot": a.bmrb_dir_given}
+    changed = [
+        k for k, v in R["input_sha256"].items() if dig.get(k) != v and not given.get(k)
+    ]
     if changed:
         raise SystemExit(f"inputs changed since the run in {src}: {changed}")
     a.out.mkdir(parents=True, exist_ok=True)
@@ -914,9 +1030,12 @@ def replicates_only(a) -> None:
         cuts_est,
         cons["pi"][0],
         redeposits(b, a.shifts),
+        deposited_ph_t(b, a.bmrb_dir),
     )
     R["inputs"]["shifts"] = str(a.shifts)
     R["input_sha256"]["shifts"] = dig["shifts"]
+    R["inputs"]["bmrb_dir"] = str(a.bmrb_dir)
+    R["input_sha256"]["bmrb_snapshot"] = dig["bmrb_snapshot"]
     R["replicates_rerun"] = {
         "from": str(src),
         "what": "replicates, replicate_kappa_curve, k_check (kcheck_zone, kcheck_replicates); "
@@ -952,9 +1071,12 @@ def main(argv=None) -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     log(
         f"inputs: scored {a.scored_dir} | release {a.release} | xray {a.xray_labels} | hetnoe {a.hetnoe_labels}"
+        f" | build {a.build_dir} | snapshot {a.bmrb_dir}"
     )
     b = inp.Build(a.release, a.scored_dir)
     log("tiers:", json.dumps(b.tier_check))
+    near = b.set_near_test(a.build_dir)
+    log("near-test chains (fit, not in the held-out comparison):", json.dumps(near))
     xray, jx = inp.join_xray(b, a.xray_labels, a.xray_chains)
     noe, jn = inp.join_hetnoe(b, a.hetnoe_labels)
     ids = inp.read_ids(a.chain_ids) if a.chain_ids else None
@@ -975,7 +1097,10 @@ def main(argv=None) -> None:
             "nboot": a.nboot,
             "seed": a.seed,
             "hetnoe_cut": 0.5,
-            "hetnoe_field_aware": "< 0.5 up to 600 MHz, < 0.6 above",
+            "hetnoe_field_aware": f"< 0.5 up to {inp.FIELD_SPLIT_MHZ:g} MHz, < 0.6 above "
+            "(nominal 600 MHz instruments count as 600 MHz)",
+            "fit_chains": "analysis-set chains not in a test split",
+            "heldout_fit_side": "fit chains without the near-test chains (Build.set_near_test)",
             "evidence_odds": EVIDENCE,
             "tier": a.tier,
             "analysis_tiers": tiers,
@@ -985,7 +1110,7 @@ def main(argv=None) -> None:
             "rule": "disordered iff G >= t",
         },
         "inputs": {
-            k: str(getattr(a, k))
+            k: None if getattr(a, k) is None else str(getattr(a, k))
             for k in (
                 "scored_dir",
                 "release",
@@ -993,9 +1118,12 @@ def main(argv=None) -> None:
                 "xray_chains",
                 "hetnoe_labels",
                 "shifts",
+                "build_dir",
+                "bmrb_dir",
             )
         },
         "input_sha256": input_digests(a),
+        "near_test": near,
         "tiers": b.tier_check,
         "join": {"xray": jx, "hetnoe": jn},
         "analysis_set": {
@@ -1003,6 +1131,7 @@ def main(argv=None) -> None:
             "chains": len(S),
             "fit_chains": sum(1 for c in S if not b.is_test(c)),
             "test_chains": sum(1 for c in S if b.is_test(c)),
+            "fit_chains_near_test": sum(1 for c in S if c in b.near_test),
         },
     }
     pd.DataFrame(acc).to_csv(a.out / "set_accounting.csv", index=False)
@@ -1065,7 +1194,17 @@ def main(argv=None) -> None:
         )
         # replicate agreement (same conditions) and the k >= 10 usage check
         R["replicates"], R["k_check"] = replicate_validation(
-            a, b, S, base_all, xray, noe, ids, cuts_est, pi0, redeposits(b, a.shifts)
+            a,
+            b,
+            S,
+            base_all,
+            xray,
+            noe,
+            ids,
+            cuts_est,
+            pi0,
+            redeposits(b, a.shifts),
+            deposited_ph_t(b, a.bmrb_dir),
         )
         # sets for transport and zone shares
         split_ids = {

@@ -30,7 +30,9 @@ prevalence the posterior is a monotone transform of the LR (odds = pi / (1 - pi)
 repeated panel a on another scale; its curves stay in the source data (S20a_*.csv).
 
 Input: the output directory of scripts/validation/threshold_calibration/framework/compute.py
-  $TRIZOD_THRESHOLD_FRAMEWORK_DIR  default <data root>/data/interim/threshold-framework-port-2026-11-17
+  $TRIZOD_THRESHOLD_FRAMEWORK_DIR  default the build of record's run (paper_config.framework_dir:
+  data/interim/threshold-framework-2026-11-24); a build selected by the TRIZOD_* variables
+  must name its own run, or the script stops
 The framework's paper values (results.json settings.paper_values) must equal the cuts of
 paper_config (G_ORD, G_DIS, G_CONF); the script stops otherwise, so the figure never shows
 other cuts than the text.
@@ -53,11 +55,6 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc  # noqa: E402
 import style_paper as sp  # noqa: E402
-
-FW = pc.env_path(
-    "TRIZOD_THRESHOLD_FRAMEWORK_DIR",
-    pc.CHECKOUT / "data" / "interim" / "threshold-framework-port-2026-11-17",
-)
 
 W, H = sp.W_DOUBLE, 92.0  # mm
 # References: Okabe-Ito hues, validated as a set (dataviz validate_palette.js, all pairs:
@@ -86,11 +83,6 @@ LEVELS = ("0.10", "0.50", "0.90")
 EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
 
 
-def ax_mm(fig, x: float, top: float, w: float, h: float):
-    """Axes at ``x`` mm from the left, ``top`` mm from the top, ``w`` x ``h`` mm."""
-    return fig.add_axes([x / W, 1 - (top + h) / H, w / W, h / H])
-
-
 def zone_edges(cuts) -> list:
     return [0.0, *cuts, 1.0]
 
@@ -115,6 +107,7 @@ def fmt2(v: float) -> str:
 
 def main() -> None:
     sp.parse_args(sp.cli(__doc__))
+    FW = pc.framework_dir()  # the build's threshold framework run
     R = json.loads((FW / "results.json").read_text())
     fine = pd.read_csv(FW / "curves_fine.csv")
     boot = pd.read_csv(FW / "boot_thresholds.csv")
@@ -140,10 +133,10 @@ def main() -> None:
     LX, LW = 13.0, 82.0
     RX, RW = 112.0, 46.5
     TOP = 9.5
-    axa = ax_mm(fig, LX, TOP, LW, 50.0)
-    axb = ax_mm(fig, LX, TOP + 52.5, LW, 21.0)
-    axc = ax_mm(fig, RX, TOP, RW, 29.5)
-    axd = ax_mm(fig, RX, TOP + 44.0, RW, 29.5)
+    axa = sp.axes_mm(fig, LX, TOP, LW, 50.0)
+    axb = sp.axes_mm(fig, LX, TOP + 52.5, LW, 21.0)
+    axc = sp.axes_mm(fig, RX, TOP, RW, 29.5)
+    axd = sp.axes_mm(fig, RX, TOP + 44.0, RW, 29.5)
     # b: the cut lines stop at the interval row, so they meet the intervals but not
     # the estimate printed above each
     B_YMAX, WHISK_Y = 21.0, 15.5  # % of replicates

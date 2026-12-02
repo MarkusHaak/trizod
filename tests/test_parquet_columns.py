@@ -13,15 +13,11 @@ assert the builder carries it. A new annotation upstream now fails here instead
 of silently never shipping.
 """
 
-import importlib.util
 import json
 import re
-import sys
 
-import pandas as pd
 import pytest
 
-from trizod import paths
 from trizod.bmrb.bmrb import HIGH_PRESSURE_BAR, EntityAssemblyRow
 from trizod.dataset import composition as comp
 from trizod.dataset.designed import DesignedEntity
@@ -31,25 +27,11 @@ from trizod.offsets import (
     total_off_ppm_col,
     total_offset_ppm,
 )
-from trizod.trizod import output_dataset
 
-SCRIPT = paths.ROOT / "scripts" / "build_parquet_dataset.py"
+from ._release_fixtures import load_builder
+from ._stubs import emit_scores_json, scored_frame, stub_entry
 
-
-def _load_builder():
-    """Import ``scripts/build_parquet_dataset.py`` (not an installed package).
-
-    Registered in ``sys.modules`` before execution because ``@dataclass``
-    resolves its string annotations through the module's own namespace.
-    """
-    spec = importlib.util.spec_from_file_location("build_parquet_dataset", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-builder = _load_builder()
+builder = load_builder()
 
 SCORE_TYPES = ["zscores", "gscores"]
 
@@ -93,8 +75,8 @@ PUBLISHED_V030_HEAD = [
 #: ``off_<a>`` / ``lacs_off_<a>`` were renamed for unit safety, because the two
 #: are NOT in the same unit and nothing in the old names said so. ``off_<a>`` is
 #: a multiple of the per-atom POTENCI RMSD, ``lacs_off_<a>`` is ppm, and adding
-#: them together is an error worth up to 21.2 ppm. The mapping is pinned here so
-#: the break is explicit and a consumer can migrate mechanically.
+#: them together is an error of tens of ppm. The mapping is pinned here so the
+#: break is explicit and a consumer can migrate mechanically.
 OFFSET_RENAMED_2026_08 = {
     **{f"off_{a}": f"off_{a}_sigma" for a in builder.BACKBONE},
     **{f"lacs_off_{a}": f"lacs_off_{a}_ppm" for a in builder.BACKBONE},
@@ -125,6 +107,13 @@ REMOVED_IN_V041 = {
     "is_designed": "= design_class IS NOT NULL",
 }
 
+#: Columns whose Arrow type changed on purpose, with the version and the reason.
+RETYPED = {
+    # v0.4.3: G is scored to 4 decimals; as float32, 0.35 and 0.70 read below
+    # the cut in any float64 comparison (review bug38)
+    "gscores": ("list<float64>", "0.4.3"),
+}
+
 #: ``detect_bound()`` keys the classifier emits but the Parquet does not carry.
 COMPOSITION_NOT_CARRIED = frozenset({"n_entity_assembly_rows"})
 
@@ -151,72 +140,16 @@ PER_RESIDUE_TAIL = ["sequence", "gscores", "zscores", "k", "mask", "xrefs"]
 # --------------------------------------------------------------------------- #
 
 
-def _scored_frame():
-    """One passing row carrying every column ``output_dataset`` reads.
-
-    Deliberately hand-written rather than derived from the builder: if
-    ``output_dataset`` starts reading a column this frame lacks, the selection
-    raises and the test says so, which is the same failure the Parquet builder
-    would otherwise absorb in silence.
-    """
-    seq = "AGAGA"
-    n = len(seq)
-    row = {
-        "entryID": ["12345"],
-        "stID": ["1"],
-        "entity_assemID": ["1"],
-        "entityID": ["1"],
-        "entity_name": ["test peptide"],
-        "exp_method": ["NMR"],
-        "exp_method_subtype": ["solution"],
-        "sample_state_evidence": ["solution"],
-        "physical_state": ["native"],
-        "cosolvent_evidence": [False],
-        "membrane_mimetic": ["SDS;micelle"],
-        "membrane_mimetic_sample": [True],
-        "citation_DOI": ["10.1000/xyz"],
-        "citation_title": ["A title"],
-        "ionic_strength": [0.15],
-        "pH": [7.0],
-        "temperature": [298.0],
-        "temperature_placeholder": [False],
-        "pressure_bar": [1.01325],
-        "bbshift_positions_post": [n],
-        "bbshift_types_post": [3],
-        "total_bbshifts": [3 * n],
-        "seq": [seq],
-        "k": [[3] * n],
-        "zscores": [[0.5] * n],
-        "gscores": [[0.25] * n],
-        "pass_post": [True],
-    }
-    for atom in builder.BACKBONE:
-        row[off_sigma_col(atom)] = [0.1]
-        row[lacs_off_ppm_col(atom)] = [0.2]
-        row[total_off_ppm_col(atom)] = [total_offset_ppm(atom, 0.2, 0.1)]
-    return pd.DataFrame(row)
-
-
 def _emit_scores_json(tmp_path):
     try:
-        output_dataset(
-            _scored_frame(),
-            tmp_path / "scores",
-            "json",
-            SCORE_TYPES,
-            4,
-            include_shifts=False,
-            no_shift_averaging=False,
-        )
+        return emit_scores_json(scored_frame(), tmp_path, SCORE_TYPES)
     except KeyError as exc:
         pytest.fail(
             f"output_dataset() reads a column this test does not stub: {exc}. "
-            "Add it to _scored_frame() here AND to COLUMNS in "
+            "Add it to SCORED_ROW in tests/_stubs.py AND to COLUMNS in "
             "scripts/build_parquet_dataset.py — an emitted column that the "
             "Parquet builder does not carry never reaches the deposit."
         )
-    text = (tmp_path / "scores.json").read_text()
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
 def test_parquet_carries_every_scores_json_column(tmp_path):
@@ -377,41 +310,21 @@ def test_tier_rule_semantics_are_declared_in_the_file(sorted_parquet):
 # --------------------------------------------------------------------------- #
 
 
-class _StubEntity:
-    id = "1"
-    name = "stub"
-    type = "polymer"
-    polymer_type = "polypeptide(L)"
-    nonpolymer_comp_id = ""
-    nonpolymer_comp_label = ""
-
-
-class _StubAssembly:
-    entity_assembly_rows = [
-        EntityAssemblyRow(
-            id="1",
-            name="stub",
-            entity_id="1",
-            entity_label="$stub",
-            physical_state="native",
-            conformational_isomer="no",
-            magnetic_equivalence_group="",
-            details="",
-        )
-    ]
-
-
-class _StubEntry:
-    entities = {"1": _StubEntity()}
-    assemblies = {"1": _StubAssembly()}
-    chem_comps = {}
-
-
 def test_parquet_carries_every_composition_column():
     """Every ``detect_bound()`` label must map to a Parquet column or be
     deliberately not carried, and no Parquet column may claim a composition key
     the classifier never emits."""
-    emitted = set(comp.detect_bound(_StubEntry()))
+    row = EntityAssemblyRow(
+        id="1",
+        name="stub",
+        entity_id="1",
+        entity_label="$stub",
+        physical_state="native",
+        conformational_isomer="no",
+        magnetic_equivalence_group="",
+        details="",
+    )
+    emitted = set(comp.detect_bound(stub_entry(assembly_rows=[row])))
     assert emitted - COMPOSITION_NOT_CARRIED == builder.COMPOSITION_SOURCES
     # the not-carried key is still emitted (the cache is unchanged) and removed
     # on purpose, not lost
@@ -476,10 +389,11 @@ def test_the_removed_columns_are_gone_and_their_information_is_not(sorted_parque
 
 def test_published_v030_columns_survive_except_the_documented_removals():
     """Every v0.3.0 column still ships under its v0.3.0 name and Arrow type,
-    except the offsets (renamed 2026-08) and the columns removed in v0.4.1."""
+    except the offsets (renamed 2026-08), the columns removed in v0.4.1 and the
+    documented type changes."""
     declared = {c.name: c.arrow for c in builder.COLUMNS}
     expected = {
-        OFFSET_RENAMED_2026_08.get(name, name): arrow
+        OFFSET_RENAMED_2026_08.get(name, name): RETYPED.get(name, (arrow,))[0]
         for name, arrow in PUBLISHED_V030
         if name not in REMOVED_IN_V041
     }
@@ -1037,7 +951,8 @@ def test_xrefs_join_on_entry_and_entity(xref_bundle):
     assert [(x["db"], x["accession"], x["source"]) for x in links] == [
         ("UniProt", "P04156", "author"),
         ("UniProt", "P01308", "blast"),
-        ("PDB", "1ABC", "exact"),
+        # BMRB IDs <= 15000: the tracking row is "unspecified" (source check X2)
+        ("PDB", "1ABC", "unspecified"),
     ]
     assert links[1]["identity"] == 100.0 and links[1]["coverage"] == 100.0
     assert _one(cols, "uniprot_ids", 0) == ["P04156"]
@@ -1048,6 +963,24 @@ def test_xrefs_join_on_entry_and_entity(xref_bundle):
     assert _one(cols, "uniprot_ids", 1) == []
     assert _one(cols, "uniprot_source", 1) is None
     assert _one(cols, "pdb_ids", 1) == ["1ABC"]
+
+
+def test_an_entry_level_author_accession_of_a_complex_is_no_chain_accession(tmp_path):
+    """An _Assembly_db_link accession of an entry with two polypeptide entities
+    may name the partner: the chain lists it in xrefs, not in uniprot_ids."""
+    from trizod.bmrb import xrefs as xr
+
+    link = xr.Xref(
+        "UniProt", "O00150", "author", None, None, "Assembly_db_link", "UNP", "O00150"
+    )
+    bundle = _write_bundle(
+        tmp_path / "bundle", records=[_record("12345", "12345_1_1_1")]
+    )
+    for entities, want in (({"1", "2"}, []), ({"1"}, ["O00150"])):
+        entry = xr.EntryXrefs(entry=[link], polypeptide_entities=set(entities))
+        cols = builder.collect_columns(bundle, None, xrefs={"12345": entry})
+        assert [x["accession"] for x in _one(cols, "xrefs")] == ["O00150"]
+        assert _one(cols, "uniprot_ids") == want, entities
 
 
 def test_xrefs_are_null_not_empty_when_the_entry_was_not_read(xref_bundle):
@@ -1068,7 +1001,7 @@ def test_xrefs_round_trip_through_parquet(xref_bundle, tmp_path):
     table = pq.read_table(out)
     (row,) = [r for r in table.to_pylist() if r["id"] == "12345_1_1_1"]
     assert row["uniprot_ids"] == ["P04156"]
-    assert [x["source"] for x in row["xrefs"]] == ["author", "blast", "exact"]
+    assert [x["source"] for x in row["xrefs"]] == ["author", "blast", "unspecified"]
     meta = table.schema.metadata
     assert b"blast" in meta[b"xrefs_semantics"]
     assert meta[b"xrefs_snapshot"] == b"2026-11-11"
@@ -1104,7 +1037,7 @@ def external(xref_bundle, tmp_path):
 
     sources = _write_xref_sources(
         tmp_path / "xref_sources",
-        # 1ABC is already the snapshot's exact entry; 7XYZ only BMRB knows
+        # 1ABC is already the snapshot's tracking row; 7XYZ only BMRB knows
         match="12345,1ABC\n12345,7XYZ\n",
         seqres=">1abc_A mol:protein length:4  X\nAAAA\n"
         ">1abc_B mol:protein length:6  Y\nWWWWWW\n",
@@ -1126,11 +1059,14 @@ def test_external_sources_add_sifts_uniprot_and_matched_pdb_entries(
     assert _one(cols, "uniprot_ids", 1) == ["P0CG48"]
     assert _one(cols, "uniprot_source", 1) == "sifts"
     # BMRB IDs <= 15000: a match-file-only PDB entry is 'unspecified', and is
-    # not added a second time where the snapshot already says 'exact'
+    # not added a second time where the snapshot already lists it
     pdb = [(x["accession"], x["source"]) for x in links if x["db"] == "PDB"]
-    assert pdb == [("1ABC", "exact"), ("7XYZ", "unspecified")]
-    # the author accession still wins on entity 1
-    assert _one(cols, "uniprot_ids", 0) == ["P04156"]
+    assert pdb == [("1ABC", "unspecified"), ("7XYZ", "unspecified")]
+    # SIFTS does not name entity 1's author accession: both are listed, in one
+    # tier, unranked (review 2026-12-02, X3); without external sources the
+    # author accession alone is used
+    assert _one(cols, "uniprot_ids", 0) == ["P04156", "P0CG48"]
+    assert _one(cols, "uniprot_source", 0) == "author"
     # an entry that was not read stays null even with external sources
     assert _one(cols, "xrefs", 2) is None
 
@@ -1267,6 +1203,21 @@ def test_design_class_joins_on_entry_and_entity(tmp_path):
     assert "is_designed" not in cols
 
 
+def test_the_build_refuses_one_sequence_with_two_design_classes(tmp_path, monkeypatch):
+    """finalize refuses such a Parquet; the build stops before writing it."""
+    pytest.importorskip("pyarrow")
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[_record("30312", "30312_1_1_1"), _record("12345", "12345_1_1_1")],
+    )
+    designed = {("30312", "1"): DesignedEntity("30312", "1", "de_novo", "text", "mini")}
+    monkeypatch.setattr(builder, "load_designed", lambda: designed)
+    out = tmp_path / "x.parquet"
+    with pytest.raises(SystemExit, match="design_class"):
+        builder.build(bundle, out, None)
+    assert not out.exists()
+
+
 def test_design_semantics_are_declared_in_the_file(sorted_parquet):
     pq = pytest.importorskip("pyarrow.parquet")
     doc = pq.read_schema(sorted_parquet).metadata[b"design_semantics"].decode()
@@ -1377,3 +1328,63 @@ def test_the_sequence_group_semantics_are_declared_in_the_file(sorted_parquet):
         "groupby",
     ):
         assert word in text, word
+
+
+# --------------------------------------------------------------------------- #
+# review 2026-12: G at a cut, the composition list, atomic write
+# --------------------------------------------------------------------------- #
+
+
+def test_g_at_a_cut_reads_at_or_above_it_in_any_precision(tmp_path):
+    """G is scored to 4 decimals, so 0.35 and 0.70 occur. Stored as float64
+    they stay >= the cut in a pyarrow (float64) comparison too."""
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[_record("1", "1_1_1_1", gscores=[0.35, 0.7, None, 0.1499])],
+    )
+    out = tmp_path / "trizod_dataset.parquet"
+    builder.build(bundle, out, None)
+    g = pq.read_table(out, columns=["gscores"]).column("gscores").combine_chunks()
+    assert g.type == pa.list_(pa.float64())
+    values = pc.list_flatten(g)
+    # the masked residue is NaN, which compares False
+    assert pc.greater_equal(values, 0.35).to_pylist() == [True, True, False, False]
+    assert pc.greater_equal(values, 0.70).to_pylist() == [False, True, False, False]
+
+
+def test_composition_join_names_every_composition_column(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    text = pq.read_schema(sorted_parquet).metadata[b"composition_join"].decode()
+    for col in builder.COLUMNS:
+        if col.origin == "composition":
+            assert col.name in text, col.name
+    assert ".." not in text
+
+
+def test_an_interrupted_write_keeps_the_earlier_table(tmp_path, monkeypatch):
+    """The main table goes to a temporary file first: a failed write leaves an
+    earlier file in place and no partial file beside it."""
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as real_pq
+
+    class FailingParquet:
+        SortingColumn = real_pq.SortingColumn
+
+        @staticmethod
+        def write_table(table, where, **kwargs):
+            open(where, "wb").write(b"half")
+            raise OSError("disk full")
+
+    monkeypatch.setattr(builder, "import_pyarrow", lambda: (pa, FailingParquet))
+    bundle = _write_bundle(tmp_path / "bundle", records=[_record("1", "1_1_1_1")])
+    out = tmp_path / "out" / "trizod_dataset.parquet"
+    out.parent.mkdir()
+    out.write_bytes(b"earlier")
+    with pytest.raises(OSError, match="disk full"):
+        builder.build(bundle, out, None)
+    assert out.read_bytes() == b"earlier"
+    assert [p.name for p in out.parent.iterdir()] == [out.name]

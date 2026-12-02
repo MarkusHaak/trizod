@@ -113,6 +113,9 @@ _LEGACY_COSOLVENT_TOKENS = (
 #: Added by the release validation 2026-11-17c (isopropanol abbreviations),
 #: after "isopropyl alcohol"; whole words like the other plain solvents.
 _ADDED_2026_11_17C = ("isoPrOH", "iPrOH", "i-PrOH", "IPA")
+#: Added 2026-12-02 (finding bug182): the filter's long DMSO spellings, after
+#: "dmso", so cosolvent_evidence sees every spelling the filter does.
+_ADDED_2026_12_02 = ("dimethyl sulfoxide", "dimethylsulfoxide")
 _LEGACY_WORD_BOUNDARY_COSOLVENTS = frozenset(
     {
         "urea", "hfip", "methanol", "ethanol", "cd3oh", "cd3od", "meoh", "etoh",
@@ -241,7 +244,11 @@ def test_cosolvent_evidence_matches_as_before_without_the_trifluoroethanol_word(
     words = tuple(t for t in _LEGACY_EVIDENCE_WORD_TOKENS if t != "trifluoroethanol")
     added = tuple(t.lower() for t in _ADDED_2026_11_17C)
     at = words.index("isopropyl alcohol") + 1
-    assert words[:at] + added + words[at:] == sample_state._COSOLVENT_WORD_TOKENS
+    words = words[:at] + added + words[at:]
+    dmso = words.index("dmso") + 1
+    words = words[:dmso] + _ADDED_2026_12_02 + words[dmso:]
+    assert words == sample_state._COSOLVENT_WORD_TOKENS
+    added += _ADDED_2026_12_02
     for text in _MATCH_CORPUS + [t.upper() for t in _MATCH_CORPUS]:
         if any(
             re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", text.lower())
@@ -250,6 +257,15 @@ def test_cosolvent_evidence_matches_as_before_without_the_trifluoroethanol_word(
             continue  # a 2026-11-17c spelling: newly evidence, on purpose
         expected = legacy.search(text) is not None
         assert sample_state.has_cosolvent_evidence([text]) is expected, text
+
+
+@pytest.mark.parametrize("token", COSOLVENT_TOKENS)
+def test_every_filter_spelling_is_cosolvent_evidence(token):
+    # bmr5627 deposits "dimethyl sulfoxide" 5 %: the tolerant filter caught it,
+    # cosolvent_evidence did not. Dioxane counts only as >= 1 % of the solvent.
+    assert sample_state.has_cosolvent_evidence([f"30 % {token}"]) is True
+    if token != "dioxane":
+        assert sample_state.has_cosolvent_evidence([token]) is True
 
 
 def test_patterned_solvents_share_one_definition_with_cosolvent_evidence():

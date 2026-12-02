@@ -36,6 +36,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from trizod.dataset.curated import load_curated
+
 DESIGNED_TSV = Path(__file__).parent / "data" / "designed_entities.tsv"
 COLUMNS = ("entry_id", "entity_id", "design_class", "signals", "note")
 DESIGN_CLASSES = ("de_novo", "redesigned")
@@ -71,33 +73,41 @@ def load_designed(path: Path | None = None) -> dict[tuple[str, str], DesignedEnt
     Raises ``ValueError`` on a malformed header, an unknown class or a
     duplicated entity, rather than silently flagging the wrong chains.
     """
-    path = DESIGNED_TSV if path is None else Path(path)
-    out: dict[tuple[str, str], DesignedEntity] = {}
-    header = None
-    for lineno, raw in enumerate(path.read_text().splitlines(), start=1):
-        if not raw.strip() or raw.startswith("#"):
+    return load_curated(
+        DESIGNED_TSV if path is None else Path(path),
+        DesignedEntity,
+        COLUMNS,
+        key=lambda e: (e.entry_id, e.entity_id),
+        noun="entity",
+        field="design_class",
+        allowed=DESIGN_CLASSES,
+    )
+
+
+#: Chains left without a class although another chain of their sequence has
+#: one, on purpose (reviewed 2026-12-02); any other sequence whose chains carry
+#: different classes is an error (:func:`inconsistent_sequences`).
+DESIGN_CLASS_EXCEPTIONS = {
+    "16877_1_2_2": "cyclic peptide mimic of HIV-1 Tat with the sequence of 7367 "
+    "(redesigned, on a designed template); its class is not yet decided",
+    "18506_1_1_1": "deposited as Toxoplasma MIC5 but holds the kalata B1 graft "
+    "sequence of 18536 (redesigned); its class is not yet decided",
+}
+
+
+def inconsistent_sequences(
+    rows, exceptions=DESIGN_CLASS_EXCEPTIONS
+) -> dict[str, dict[str | None, list[str]]]:
+    """``{sequence: {design_class: chain IDs}}`` of every sequence whose chains
+    (``rows`` with ``id``, ``sequence`` and ``design_class``) carry more than
+    one class, null included; chains in ``exceptions`` are not counted. The
+    list is curated per entity, so the same designed peptide deposited again
+    can be missed; this finds it."""
+    by_seq: dict[str, dict[str | None, list[str]]] = {}
+    for r in rows:
+        if r["id"] in exceptions:
             continue
-        fields = raw.split("\t")
-        if header is None:
-            header = tuple(fields)
-            if header != COLUMNS:
-                raise ValueError(f"{path}:{lineno}: header {header} != {COLUMNS}")
-            continue
-        if len(fields) != len(COLUMNS):
-            raise ValueError(
-                f"{path}:{lineno}: expected {len(COLUMNS)} tab-separated "
-                f"fields, got {len(fields)}"
-            )
-        row = DesignedEntity(*(f.strip() for f in fields))
-        if row.design_class not in DESIGN_CLASSES:
-            raise ValueError(
-                f"{path}:{lineno}: design_class {row.design_class!r} "
-                f"not in {DESIGN_CLASSES}"
-            )
-        key = (row.entry_id, row.entity_id)
-        if key in out:
-            raise ValueError(f"{path}:{lineno}: duplicate entity {key}")
-        out[key] = row
-    if header is None:
-        raise ValueError(f"{path}: no header row")
-    return out
+        by_seq.setdefault(r["sequence"], {}).setdefault(
+            r.get("design_class"), []
+        ).append(r["id"])
+    return {seq: classes for seq, classes in by_seq.items() if len(classes) > 1}

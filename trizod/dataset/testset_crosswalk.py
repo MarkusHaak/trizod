@@ -33,7 +33,8 @@ The earlier sets (:func:`default_set_specs`):
   (10.6084/m9.figshare.25792035), "Trizod348" in the UdonPred preprint; local
   copy ``data/external/chezod117/TriZOD_test_set.fasta``;
 * ``v0.2.0_344`` / ``v0.3.0_365`` / ``v0.4.0_400`` -- the Zenodo releases'
-  ``test_trizod`` rows (v0.4.0's are the TriZOD test set).
+  ``test_trizod`` rows (v0.4.0's are the TriZOD test set of v0.4.0 to v0.4.2,
+  which v0.4.3 trimmed by one chain).
 
 A sequence of an earlier set that is no test chain now is reported with
 whatever split it has in the final release.
@@ -58,7 +59,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trizod import paths
-from trizod.dataset.export_jsonl import natural_key, read_release
+from trizod.dataset.export_jsonl import read_release
+from trizod.dataset.ids import natural_key
+from trizod.dataset.release_info import sha256_file
 from trizod.dataset.tiers import TIER_ORDER
 
 #: Release ``split`` -> crosswalk status.
@@ -145,10 +148,7 @@ def describe_source(spec: str, repo: Path | None = None) -> dict:
             "path": path,
         }
     p = Path(loc)
-    return {
-        "path": str(p.resolve()),
-        "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-    }
+    return {"path": str(p.resolve()), "sha256": sha256_file(p)}
 
 
 def default_set_specs(root) -> list[tuple[str, str, str]]:
@@ -178,7 +178,8 @@ def default_set_specs(root) -> list[tuple[str, str, str]]:
         (
             "v0.4.0_400",
             f"parquet:{rel / 'trizod-dataset-v0.4.0' / 'trizod_dataset.parquet'}",
-            "Zenodo v0.4.0 (2026-11), test_trizod rows: the TriZOD test set",
+            "Zenodo v0.4.0 (2026-11), test_trizod rows: the TriZOD test set "
+            "of v0.4.0 to v0.4.2",
         ),
     ]
 
@@ -360,7 +361,7 @@ def run_on_parquet(sets, parquet, out, release_path: str | None = None) -> dict:
     release_rows, meta = read_release(parquet, columns=_RELEASE_COLUMNS)
     release_source = {
         "path": release_path or str(parquet.resolve()),
-        "sha256": hashlib.sha256(parquet.read_bytes()).hexdigest(),
+        "sha256": sha256_file(parquet),
         "split_values": meta.get("split_values"),
     }
     return run(sets, release_rows, out, release_source)

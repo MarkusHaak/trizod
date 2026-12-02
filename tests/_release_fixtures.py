@@ -141,8 +141,10 @@ def write_bundle(root: Path) -> Path:
         + "".join(f"{c}\t{c}\tFalse\tstrict\t30\n" for c in TEST)
     )
     manifest = {
-        "version": "0.4.2",
+        "version": "0.4.3",
         "pipeline_version": "trizod-cccccc",
+        # the scored tiers' SCORED_BY.json stamp: scored by the same commit
+        "scoring": {"pipeline_version": "trizod-cccccc", "tiers": {}},
         "leakage": {"rule": "either", "gate": "passed", "min_bits": 27.0},
         "tiers": {
             t: {"scored_records": counts[t], "training_reps": len(REPS[t])}
@@ -200,7 +202,12 @@ def results_json(cuts=(0.15, 0.35, 0.7), release=None) -> dict:
         },
         "inputs": {"release": str(release) if release else None},
         "input_sha256": {"release": "e" * 64},
-        "analysis_set": {"chains": 30, "fit_chains": 25, "test_chains": 5},
+        "analysis_set": {
+            "chains": 30,
+            "fit_chains": 25,
+            "test_chains": 5,
+            "fit_chains_near_test": 2,
+        },
         "calibration": {
             "estimators": {
                 "interp": {

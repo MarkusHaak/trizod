@@ -18,8 +18,11 @@ from the drawn candidate order before a per-sequence cap counts it.
 Labels are tier-specific: a chain counted at tier t carries the G-scores of
 ``scores/<tier>/scores.json`` for that tier (they differ from the unfiltered labels only
 at tolerant, where offset rejection is per atom; checked and reported by
-:func:`label_differences`). Tiers are CUMULATIVE: a chain belongs to tier t when it is
-scored at t, so it also belongs to every more permissive tier.
+:func:`label_differences`). The "unfiltered labels" (``Data.G_unf``, ``Data.K_unf``) are
+those of ``scores/unfiltered/scores.json``, NOT the release Parquet's ``gscores``: the
+Parquet holds the labels of each chain's ``label_tier_source``, the tolerant labels for a
+chain whose strictest tier is tolerant. Tiers are CUMULATIVE: a chain belongs to tier t
+when it is scored at t, so it also belongs to every more permissive tier.
 
 * :func:`loo_table` -- leave-one-entry-out deviation. For chain i at tier t, the
   per-residue consensus is the median of the unfiltered labels of its replicates from
@@ -36,7 +39,8 @@ scored at t, so it also belongs to every more permissive tier.
   pairs per sequence; a pair needs >= 10 co-scored residues.
 * :func:`condition_pairs` -- the same pairs at the unfiltered tier, split into
   same-condition (|dpH| <= 0.2 and |dT| <= 2 K) and different-condition
-  (|dpH| >= 1 or |dT| >= 10 K) pairs, each capped per sequence, with the pair's mean
+  (|dpH| >= 1 or |dT| >= 10 K) pairs (differences of the stored values, rounded:
+  ``style_paper.abs_diff``, so 6.8 vs 6.6 is 0.2 apart), each capped per sequence, with the pair's mean
   |dk| over co-scored residues for shift-count matching. Only chains whose own condition
   list DEPOSITS both pH and temperature take part (:func:`deposited_conditions`): the
   release fills a missing value with a default and does not flag it, so an imputed value
@@ -60,7 +64,6 @@ one-factor pair table to ``<out-dir>/fig3_data/one_factor_pairs.csv``.
 
 from __future__ import annotations
 
-import argparse
 import random
 import re
 import sys
@@ -120,22 +123,29 @@ COLUMNS = ["id", "entry_id", "st_id", "entity_name", "sequence", "is_bound", "gs
 
 
 class Data:
-    """Parquet (non-bound subset kept separately) + per-tier labels and memberships."""
+    """Parquet (non-bound subset kept separately) + per-tier labels and memberships.
+
+    ``G_unf`` / ``K_unf``: the unfiltered-tier labels of the non-bound chains, from the
+    bundle's ``scores/unfiltered/scores.json`` (every release chain is scored there)."""
 
     def __init__(self):
         df = sp.load_main(COLUMNS)
         self.df_all = df
-        self.tier_ids = sp.load_tier_ids()
-        self.strictest = sp.strictest_tier(self.tier_ids)
-        df["tier"] = df["id"].map(self.strictest)
-        df["trank"] = df["tier"].map(sp.RANK)
         self.labels = {
             t: sp.load_tier_scores(t, fields=("gscores", "k")) for t in sp.TIERS
         }
+        self.tier_ids = {t: set(self.labels[t]) for t in sp.TIERS}
+        self.strictest = sp.strictest_tier(self.tier_ids)
+        df["tier"] = df["id"].map(self.strictest)
+        df["trank"] = df["tier"].map(sp.RANK)
         nb = df[~df["is_bound"].astype(bool)].reset_index(drop=True)
         self.nb = nb
-        self.G_unf = {i: np.asarray(g, float) for i, g in zip(nb["id"], nb["gscores"])}
-        self.K_unf = {i: np.asarray(k, float) for i, k in zip(nb["id"], nb["k"])}
+        unf = self.labels["unfiltered"]
+        missing = [i for i in nb["id"] if i not in unf]
+        if missing:
+            raise SystemExit(f"{len(missing)} release chains not in scores/unfiltered: {missing[:3]}")  # fmt: skip
+        self.G_unf = {i: unf[i]["gscores"] for i in nb["id"]}
+        self.K_unf = {i: unf[i]["k"] for i in nb["id"]}
 
     def g(self, tier: str, cid: str) -> np.ndarray:
         return self.labels[tier][cid]["gscores"]
@@ -215,7 +225,7 @@ def n_redeposition_pairs(D: Data) -> int:
 
 
 def label_differences(D: Data) -> dict:
-    """Chains whose tier label differs from the unfiltered (Parquet) label, per tier."""
+    """Chains whose tier label differs from the unfiltered label, per tier."""
     out = {}
     for t in sp.TIERS:
         n_diff = 0
@@ -368,6 +378,58 @@ def _seq_pairs(g: pd.DataFrame, rng: random.Random, redep=frozenset()) -> list:
     return [p for p in cand if frozenset(p) not in redep]
 
 
+def condition_class(dph: float, dT: float) -> str | None:
+    """'same' (|dpH| <= 0.2 and |dT| <= 2 K), 'different' (|dpH| >= 1 or |dT| >= 10 K) or
+    None, for differences of stored values (``style_paper.abs_diff``: rounded, so 6.8 vs
+    6.6 is 0.2 apart). NaN differences give None."""
+    if not (np.isfinite(dph) and np.isfinite(dT)):
+        return None
+    if dph <= SAME["dph"] and dT <= SAME["dT"]:
+        return "same"
+    if dph >= DIFF["dph"] or dT >= DIFF["dT"]:
+        return "different"
+    return None
+
+
+def iter_kpairs(
+    nb: pd.DataFrame, redep=frozenset(), max_pairs: int = 30, seed: int = SEED
+):
+    """The replicate-pair sample of the paired shift-count test (Fig. 3b; Supplementary
+    Fig. S7 h, i): per sequence of ``nb`` (non-bound chains with ``entry_id``, ``id``,
+    ``gscores``, ``zscores``, ``k``; sequences in sorted order) with chains from >= 2
+    entries, up to ``max_pairs`` of its chain pairs in one seeded draw (``random.Random
+    (seed)``, shared over sequences); same-entry pairs and re-depositions (``redep``) are
+    dropped after the draw, and pairs without a residue scored in both (G and Z).
+
+    Yields ``(G, Z, K, cons, a, b, ix, hi, lo)``: the sequence's label matrices (rows =
+    chains), the median G over its chains, the two row indices, the co-scored positions and,
+    per position, the row with the higher and the lower shift count k (ties: ``a``)."""
+    import itertools
+
+    rng = random.Random(seed)
+    for _seq, g in nb.groupby("sequence"):
+        if g.entry_id.nunique() < 2:
+            continue
+        G = np.vstack([sp.arr(x) for x in g.gscores])
+        Z = np.vstack([sp.arr(x) for x in g.zscores])
+        K = np.vstack([sp.arr(x) for x in g.k])
+        with np.errstate(all="ignore"):
+            cons = np.nanmedian(G, axis=0)
+        pairs = list(itertools.combinations(range(len(g)), 2))
+        if len(pairs) > max_pairs:
+            pairs = rng.sample(pairs, max_pairs)
+        ent, cid = g.entry_id.values, g["id"].values
+        for a, b in pairs:
+            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
+                continue
+            m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
+            if m.sum() == 0:
+                continue
+            hi = np.where(K[a] >= K[b], a, b)
+            lo = np.where(K[a] >= K[b], b, a)
+            yield G, Z, K, cons, a, b, np.where(m)[0], hi, lo
+
+
 def _pair_stats(x: np.ndarray, y: np.ndarray) -> dict:
     return {
         "n": x.size,
@@ -518,14 +580,9 @@ def condition_pairs(
         for a, b in _seq_pairs(g, rng, redep):
             if deposited_only and not (ok[a] and ok[b]):
                 continue
-            dph, dT = abs(ph[a] - ph[b]), abs(T[a] - T[b])
-            if not (np.isfinite(dph) and np.isfinite(dT)):
-                continue
-            if dph <= SAME["dph"] and dT <= SAME["dT"]:
-                cond = "same"
-            elif dph >= DIFF["dph"] or dT >= DIFF["dT"]:
-                cond = "different"
-            else:
+            dph, dT = float(sp.abs_diff(ph[a], ph[b])), float(sp.abs_diff(T[a], T[b]))
+            cond = condition_class(dph, dT)
+            if cond is None:
                 continue
             if taken[cond] >= cap:
                 continue
@@ -706,14 +763,19 @@ def boot_study_conditions(
     selects the shift-count reference that every cell is re-weighted to (recomputed in each
     bootstrap replicate): "same" -- all same-condition pairs (the reference of the main
     condition comparison, ``boot_conditions(matched=True)``); "same_within" -- the
-    same-condition pairs within one study; "class" -- each study class separately, its
-    different-condition pairs to its own same-condition pairs, and the across-study
-    same-condition pairs to the within-study ones (the main analysis's matching repeated
-    per class); None -- no re-weighting. Ratios: ``cond_within`` = different / same within
-    studies, ``cond_across`` = the same across studies, ``study_same`` = across / within at
-    the same conditions, ``study_diff`` = across / within at different conditions,
-    ``interaction`` = cond_across / cond_within, ``cond_pooled`` = different / same over
-    both classes (cells re-weighted, pooled with their pair counts)."""
+    same-condition pairs within one study; "class" -- every ratio on its own reference,
+    the rule of the main comparison (the first group re-weighted to the |dk| profile of
+    the second, which keeps weight 1): ``cond_within`` and ``cond_across`` match each
+    class's different-condition pairs to its own same-condition pairs, ``study_same`` the
+    across-study same-condition pairs to the within-study ones and ``study_diff`` the
+    across-study different-condition pairs to the within-study same-condition profile, the
+    profile of the re-weighted within-study different-condition pairs (the cell medians
+    are those of ``cond_within`` and ``study_same``); None -- no re-weighting. Ratios:
+    ``cond_within`` = different / same within studies, ``cond_across`` = the same across
+    studies, ``study_same`` = across / within at the same conditions, ``study_diff`` =
+    across / within at different conditions, ``interaction`` = cond_across / cond_within,
+    ``cond_pooled`` = different / same over both classes (cells re-weighted, pooled with
+    their pair counts)."""
     n_all = len(C)
     C = C[C["study"].notna()].reset_index(drop=True)
     seqs = C["sequence"].to_numpy()
@@ -743,10 +805,13 @@ def boot_study_conditions(
         else:
             raise ValueError(matched)
         x = sub["pair_mean_absdg"].to_numpy()
-        med = {
-            cs: weighted_median(x[m], w[m]) if m.any() and w[m].sum() > 0 else np.nan
-            for cs, m in cells.items()
-        }
+
+        def wmed(m, ww):
+            return (
+                weighted_median(x[m], ww[m]) if m.any() and ww[m].sum() > 0 else np.nan
+            )
+
+        med = {cs: wmed(m, w) for cs, m in cells.items()}
         pooled_ = {}
         for c in ("same", "different"):
             m = cond == c
@@ -762,6 +827,17 @@ def boot_study_conditions(
             "study_diff": q(med[("different", "across")], med[("different", "within")]),
             "cond_pooled": q(pooled_["different"], pooled_["same"]),
         }
+        if matched == "class":
+            # the denominator of cond_across is the reference of its numerator: the
+            # across-study same-condition pairs with weight 1, not re-weighted to within
+            sa, da = cells[("same", "across")], cells[("different", "across")]
+            r["cond_across"] = q(
+                med[("different", "across")], wmed(sa, np.ones(len(sub)))
+            )
+            # study_diff: the across-study different-condition pairs on the profile of the
+            # re-weighted within-study ones (= the within-study same-condition profile)
+            w_d = _ref_weights(sub, {"d": da}, cells[("same", "within")])
+            r["study_diff"] = q(wmed(da, w_d), med[("different", "within")])
         r["interaction"] = q(r["cond_across"], r["cond_within"])
         return med, r
 
@@ -854,12 +930,12 @@ def one_factor_pairs(
        (:func:`redeposition_pairs`), the same ``physical_state``, equal ionic
        strength (within IONIC_ATOL M), and exactly one factor changed:
        temperature pairs |dT| >= 10 K with |dpH| <= 0.2; pH pairs |dpH| >= 1 with |dT| <= 2 K.
-       At least ONE_FACTOR_MIN_RES co-scored residues (unfiltered labels of the Parquet).
+       At least ONE_FACTOR_MIN_RES co-scored residues (unfiltered labels, ``Data.G_unf``).
        Every pair within a sequence and study counts (no cap); chain ``a`` has the lower
        value of the changed factor.
     3. Ranking: by the longest crossing run (:func:`crossing_run`: confidently disordered,
-       G >= CROSS_HI = G_CONF, in one chain and ordered, G < CROSS_LO = G_ORD, in the other;
-       G > 0.65 vs G < 0.35 until 17 Nov 2026). A pair ranks only if it
+       G >= CROSS_HI = G_CONF, in one chain and not disordered, G < CROSS_LO = G_DIS, in the
+       other; G > 0.65 vs G < 0.35 until 17 Nov 2026). A pair ranks only if it
        has a crossing run, the rest of the chain agrees (median |dG| over the co-scored
        residues that do not cross < RANK_REST_MAX) and the chains' median shift
        counts k (over co-scored residues) differ by at most RANK_DK_MAX. Ties: lower
@@ -897,8 +973,8 @@ def one_factor_pairs(
                     continue
                 if not np.isclose(r1["ionic_strength"], r2["ionic_strength"], rtol=0, atol=IONIC_ATOL):  # fmt: skip
                     continue
-                dph = abs(r1["ph"] - r2["ph"])
-                dT = abs(r1["temperature"] - r2["temperature"])
+                dph = float(sp.abs_diff(r1["ph"], r2["ph"]))
+                dT = float(sp.abs_diff(r1["temperature"], r2["temperature"]))
                 tf, pf = ONE_FACTOR["temperature"], ONE_FACTOR["pH"]
                 if dT >= tf["dT_min"] and dph <= tf["dph_max"]:
                     factor, key = "temperature", "temperature"
@@ -924,9 +1000,9 @@ def one_factor_pairs(
                     "factor": factor, "a": ra["id"], "b": rb["id"],
                     "entry_a": ra["entry_id"], "entry_b": rb["entry_id"],
                     "entity_name": _blank(ra["entity_name"]), "length": len(ra["sequence"]),
-                    "temperature_a": float(ra["temperature"]), "temperature_b": float(rb["temperature"]),
-                    "ph_a": float(ra["ph"]), "ph_b": float(rb["ph"]),
-                    "ionic_strength_a": float(ra["ionic_strength"]), "ionic_strength_b": float(rb["ionic_strength"]),
+                    "temperature_a": float(sp.widen(ra["temperature"])), "temperature_b": float(sp.widen(rb["temperature"])),
+                    "ph_a": float(sp.widen(ra["ph"])), "ph_b": float(sp.widen(rb["ph"])),
+                    "ionic_strength_a": float(sp.widen(ra["ionic_strength"])), "ionic_strength_b": float(sp.widen(rb["ionic_strength"])),
                     "physical_state": _blank(ra["physical_state"]),
                     "n_coscored": int(m.sum()),
                     "mean_absdg": float(ad[m].mean()), "median_absdg": float(np.median(ad[m])),
@@ -976,13 +1052,8 @@ def top_one_factor_pair(P: pd.DataFrame):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description="Write the single-study one-factor pair table."
-    )
-    ap.add_argument(
-        "--out-dir", type=Path, required=True, help="the draft's Figures/paper"
-    )
-    a = ap.parse_args(argv)
+    # sp.parse_args checks the build, as for every generator
+    a = sp.parse_args(sp.cli("Write the single-study one-factor pair table."), argv)
     P = one_factor_pairs(Data(), out_csv=a.out_dir / "fig3_data" / ONE_FACTOR_CSV)
     top = top_one_factor_pair(P)
     print(f"{len(P)} one-factor pairs ({(P.factor == 'temperature').sum()} temperature, "

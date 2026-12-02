@@ -1,0 +1,195 @@
+"""The provenance stamp of a set of scored tiers (``<scored>/SCORED_BY.json``).
+
+``trizod score`` writes ``<scored>/<tier>/scores.json`` with no record of the
+code or the BMRB snapshot that made it. ``scripts/build_dataset.sh`` writes
+this stamp right after scoring; ``trizod dataset package`` copies it into the
+bundle MANIFEST (``scoring``), and the release names its scoring commit from it
+(:func:`trizod.dataset.release_info.bundle_scoring_version`).
+
+:func:`problems` refuses scores of other code: a stamp whose scoring code
+(:func:`scoring_code_sha256`, code and data files such as the POTENCI tables;
+or ``scoring_cache_version``) or parser differs from this checkout's, whose
+snapshot is not the one given, or whose ``scores.json`` files changed after it.
+Scores made by an earlier commit with byte-identical scoring code pass, and the
+stamp still names that commit.
+
+Usage::
+
+    uv run python -m trizod.dataset.scored write --scored-dir <dir> --bmrb-dir <snapshot>
+    uv run python -m trizod.dataset.scored check --scored-dir <dir> --bmrb-dir <snapshot>
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import trizod
+from trizod.dataset import release_info as ri
+from trizod.dataset.tiers import TIER_ORDER
+from trizod.provenance import (
+    bmrb_parser_version,
+    file_sha256,
+    pipeline_version,
+    scoring_cache_version,
+)
+
+STAMP = "SCORED_BY.json"
+_PKG = Path(trizod.__file__).resolve().parent
+#: Package folders that do not score: the dataset chain, the figures and the
+#: shift-table writer (run when the Parquet is built).
+NOT_SCORING = ("dataset", "figures", "shifts")
+#: Files of those folders that scoring reads: the withdrawn-entry list (which
+#: entries are scored) and the membrane-mimetic overrides (tier membership),
+#: with the reader they share.
+SCORING_DATASET_FILES = (
+    "dataset/curated.py",
+    "dataset/withdrawn.py",
+    "dataset/data/withdrawn_entries.tsv",
+    "dataset/data/membrane_overrides.tsv",
+)
+
+
+def _decides(path: Path) -> bool:
+    """Code or data: not bytecode, not documentation, not a hidden file."""
+    return (
+        path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix not in (".pyc", ".md")
+        and not path.name.startswith(".")
+    )
+
+
+def scoring_code_files() -> list[Path]:
+    """Every file of this package that decides a score or a tier: the code and
+    the data files next to it (the POTENCI coefficient tables)."""
+    files = [
+        p
+        for p in _PKG.rglob("*")
+        if p.relative_to(_PKG).parts[0] not in NOT_SCORING and _decides(p)
+    ]
+    files += [_PKG / f for f in SCORING_DATASET_FILES]
+    return sorted(files)
+
+
+def scoring_code_sha256() -> str:
+    """SHA-256 over the paths and bytes of :func:`scoring_code_files`."""
+    h = hashlib.sha256()
+    for p in scoring_code_files():
+        h.update(p.relative_to(_PKG).as_posix().encode() + b"\0")
+        h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def _snapshot(bmrb_dir) -> dict:
+    bmrb_dir = Path(bmrb_dir)
+    return ri.snapshot_block(bmrb_dir) or {"name": bmrb_dir.resolve().name}
+
+
+def _records(path: Path) -> int:
+    with path.open("rb") as fh:
+        return sum(1 for line in fh if line.strip())
+
+
+def make_stamp(scored_dir, bmrb_dir) -> dict:
+    """The stamp of ``scored_dir`` (``<tier>/scores.json`` of every tier),
+    scored from the snapshot ``bmrb_dir`` by this checkout."""
+    scored_dir = Path(scored_dir)
+    tiers = {}
+    for tier in TIER_ORDER:
+        path = scored_dir / tier / "scores.json"
+        if not path.is_file():
+            raise SystemExit(f"no scores for tier {tier}: {path}")
+        tiers[tier] = {"records": _records(path), "sha256": file_sha256(path)}
+    return {
+        "pipeline_version": pipeline_version(),
+        "commit": ri.code_commit(),
+        "scoring_code_sha256": scoring_code_sha256(),
+        "scoring_cache_version": scoring_cache_version(),
+        "bmrb_parser_version": bmrb_parser_version(),
+        "bmrb_snapshot": _snapshot(bmrb_dir),
+        "tiers": tiers,
+        "scope": ri.SCORING_SCOPE,
+    }
+
+
+def write_stamp(scored_dir, bmrb_dir) -> Path:
+    path = Path(scored_dir) / STAMP
+    path.write_text(json.dumps(make_stamp(scored_dir, bmrb_dir), indent=2) + "\n")
+    return path
+
+
+def read_stamp(scored_dir) -> dict | None:
+    """The stamp of ``scored_dir``, None when it has none."""
+    path = Path(scored_dir) / STAMP
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text())
+
+
+def problems(scored_dir, bmrb_dir=None) -> list[str]:
+    """Why the scores in ``scored_dir`` may not be used by this checkout (empty
+    when they may): no stamp, other scoring code or parser, another snapshot
+    (when ``bmrb_dir`` is given), or a ``scores.json`` changed after the stamp."""
+    scored_dir = Path(scored_dir)
+    stamp = read_stamp(scored_dir)
+    if stamp is None:
+        return [f"{scored_dir} has no {STAMP}: the code that scored it is unknown"]
+    out = []
+    made_by = stamp.get("pipeline_version")
+    if (
+        stamp.get("scoring_code_sha256") != scoring_code_sha256()
+        or stamp.get("scoring_cache_version") != scoring_cache_version()
+    ):
+        out.append(
+            f"scored by {made_by}, whose scoring code differs from this checkout's"
+        )
+    if stamp.get("bmrb_parser_version") != bmrb_parser_version():
+        out.append(
+            f"scored by {made_by}, whose BMRB parser differs from this checkout's"
+        )
+    if bmrb_dir is not None:
+        want, have = _snapshot(bmrb_dir), stamp.get("bmrb_snapshot") or {}
+        keys = [k for k in ("name", "entry_list_sha256", "n_entries") if k in want]
+        if any(have.get(k) != want[k] for k in keys):
+            out.append(
+                f"scored from snapshot {have.get('name')}, not {want.get('name')}"
+            )
+    for tier in TIER_ORDER:
+        path = scored_dir / tier / "scores.json"
+        recorded = (stamp.get("tiers") or {}).get(tier, {}).get("sha256")
+        if not path.is_file():
+            out.append(f"{path} is missing")
+        elif recorded != file_sha256(path):
+            out.append(f"{path} changed after the stamp was written")
+    return out
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("action", choices=("write", "check"))
+    ap.add_argument(
+        "--scored-dir", type=Path, required=True, help="holds <tier>/scores.json"
+    )
+    ap.add_argument(
+        "--bmrb-dir", type=Path, required=True, help="the BMRB snapshot scored"
+    )
+    args = ap.parse_args(argv)
+    if args.action == "write":
+        path = write_stamp(args.scored_dir, args.bmrb_dir)
+        print(f"wrote {path} ({pipeline_version()})")
+        return
+    found = problems(args.scored_dir, args.bmrb_dir)
+    if found:
+        raise SystemExit(
+            "the scores cannot be used by this checkout:\n  " + "\n  ".join(found)
+        )
+    print(
+        f"{args.scored_dir}: scored by {read_stamp(args.scored_dir)['pipeline_version']}, usable"
+    )
+
+
+if __name__ == "__main__":
+    main()

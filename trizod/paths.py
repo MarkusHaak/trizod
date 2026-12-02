@@ -25,10 +25,10 @@ at import (a git worktree has no ``data/`` of its own, and a rebuild keeps its
 snapshot under its own root):
 
 * ``TRIZOD_DATA_ROOT`` -- a checkout (or a rebuild's ``root/``) holding
-  ``data/``. Every ``data/...`` constant (``DATA``, ``RAW``, ``RAW_BMRB``,
-  ``EXTERNAL``, ``INTERIM*``, ``PROCESSED*``, ``RELEASE``, ...) resolves under
-  it. ``ROOT`` stays the code checkout (scripts, docs, the package), and the
-  caches ``TMP`` / ``PKL_DIR`` stay in its ``tmp/``.
+  ``data/``. Every ``data/...`` constant (``DATA``, ``RAW_BMRB``, ``EXT_*``,
+  ``INTERIM*``, ...) resolves under it. ``ROOT`` stays the code checkout
+  (scripts, docs, the package), and the caches ``TMP`` / ``PKL_DIR`` stay in
+  its ``tmp/``.
 * ``TRIZOD_BMRB_DIR`` -- the BMRB snapshot directory (``bmr<ID>/``), e.g.
   ``data/raw/bmrb_entries_2026-11-11``; overrides ``RAW_BMRB`` alone.
 
@@ -95,12 +95,9 @@ def layout(root=None) -> SimpleNamespace:
         # interim (regenerable intermediates)
         interim_scored=data / "interim" / "scored",
         interim_build=data / "interim" / "build",
-        interim_baseline=data / "interim" / "baseline",
-        interim_filter_impact=data / "interim" / "filter_impact",
         interim_chezod_verification=data / "interim" / "chezod_verification",
         lacs_comparison=data / "interim" / "lacs_comparison.npz",
         # processed (final canonical dataset)
-        processed_parquet=data / "processed" / "trizod_dataset.parquet",
         processed_deploy=data / "processed" / "deploy",
         # ephemeral cache (separate from data/)
         tmp=root / "tmp",
@@ -114,29 +111,18 @@ _CODE = layout()
 # --- module-level constants: code at the repo root, data at data_root() ----
 ROOT = _CODE.root
 DATA = _L.data
-RAW = _L.raw
-EXTERNAL = _L.external
 INTERIM = _L.interim
-PROCESSED = _L.processed
-RELEASE = _L.release
 
 RAW_BMRB = bmrb_dir()
 
-EXT_CHEZOD = _L.ext_chezod
 EXT_CHEZOD_1325 = _L.ext_chezod_1325
-EXT_CHEZOD117 = _L.ext_chezod117
 EXT_BMRB_LACS = _L.ext_bmrb_lacs
 EXT_PANAV = _L.ext_panav
 
 INTERIM_SCORED = _L.interim_scored
 INTERIM_BUILD = _L.interim_build
-INTERIM_BASELINE = _L.interim_baseline
-INTERIM_FILTER_IMPACT = _L.interim_filter_impact
 INTERIM_CHEZOD_VERIFICATION = _L.interim_chezod_verification
 LACS_COMPARISON = _L.lacs_comparison
-
-PROCESSED_PARQUET = _L.processed_parquet
-PROCESSED_DEPLOY = _L.processed_deploy
 
 TMP = _CODE.tmp
 PKL_DIR = _CODE.pkl_dir

@@ -112,13 +112,14 @@ def test_999_exactly_where_mask_false_or_nan():
     assert y[1] == 0.25 and y[3] == 0.75 and y[5] == pytest.approx(0.1)
 
 
-def test_labels_are_float32_identical_to_parquet():
-    # float32 values as pyarrow hands them back (double-widened float32)
-    raw = [float(np.float32(v)) for v in (0.1234, 0.3333, 0.7, 1e-05, 0.0, 1.0)]
-    y = ex.label_values(raw, [True] * len(raw))
-    assert [_f32(a) == _f32(b) for a, b in zip(y, raw)] == [True] * len(raw)
-    # and printed short: the shortest repr that round-trips the float32
-    assert json.dumps(y[0]) == "0.1234"
+def test_labels_are_the_g_as_scored():
+    """y is G at its 4 scored decimals: the float64 value of a v0.4.3 Parquet
+    as it is, and the scored value back from a float32 copy (up to v0.4.2), so
+    G = 0.35 and 0.70 stay on their cut."""
+    scored = [0.1234, 0.35, 0.7, 1e-04, 0.0, 1.0]
+    for raw in (scored, [float(_f32(v)) for v in scored]):
+        assert ex.label_values(raw, [True] * len(raw)) == scored
+    assert json.dumps(ex.label_values([0.35], [True])[0]) == "0.35"
 
 
 def test_label_length_mismatch_raises():
@@ -189,11 +190,11 @@ def test_valid_and_train_disjoint_by_cluster(rows):
         assert {r["id"] for r in v["train"]}.isdisjoint({r["id"] for r in v["valid"]})
 
 
-def test_valid_fraction_counts_clusters(rows):
+def test_valid_fraction_counts_chains(rows):
     v = ex.build_views(rows, tiers=("tolerant",), valid_fraction=0.10, seed=0)
     v = v["trizod_tolerant"]
-    n_clusters = len({ex.cluster_key(r) for r in v["train"] + v["valid"]})
-    assert len({ex.cluster_key(r) for r in v["valid"]}) == round(0.10 * n_clusters)
+    n_chains = len(v["train"]) + len(v["valid"])
+    assert len(v["valid"]) == round(0.10 * n_chains)
 
 
 def test_test_is_test_trizod_only(rows):
@@ -288,6 +289,18 @@ def test_verify_catches_a_changed_value(rows, tmp_path):
     assert problems and any("9001_1_1_1" in s or "9002_1_1_1" in s for s in problems)
 
 
+def test_verify_compares_as_float64(rows, tmp_path):
+    """A float32 copy of a label is not the label: 0.1234 widened from
+    float32 is 0.12340000271797180."""
+    views = ex.build_views(rows, seed=42)
+    ex.write_views(views, tmp_path)
+    p = tmp_path / "trizod_strict" / "test.jsonl"
+    recs = _read_jsonl(p)
+    recs[0]["y"][1] = float(_f32(recs[0]["y"][1]))
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    assert ex.verify_views(tmp_path, rows, views)
+
+
 def test_verify_catches_unmasked_999(rows, tmp_path):
     views = ex.build_views(rows, seed=42)
     ex.write_views(views, tmp_path)
@@ -303,14 +316,14 @@ def test_verify_catches_unmasked_999(rows, tmp_path):
 # --------------------------------------------------------------------------- #
 
 
-def _write_parquet(rows, path):
+def write_parquet(rows, path):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     schema = pa.schema(
         [
             ("id", pa.string()),
             ("sequence", pa.string()),
-            ("gscores", pa.list_(pa.float32())),
+            ("gscores", pa.list_(pa.float64())),
             ("mask", pa.list_(pa.bool_())),
             ("split", pa.string()),
             ("train_tier", pa.string()),
@@ -325,7 +338,7 @@ def _write_parquet(rows, path):
 
 def test_export_end_to_end_from_parquet(rows, tmp_path):
     src = tmp_path / "release.parquet"
-    _write_parquet(rows, src)
+    write_parquet(rows, src)
     out = tmp_path / "out"
     summary = ex.export(src, out, seed=42)
     assert (out / "README.md").is_file()

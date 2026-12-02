@@ -38,8 +38,11 @@ def test_outside_span_counts_labelled_residues_outside_the_segment(tmp_path):
          "xrefs": [_xref("1ABC", "A", "P12345")]},  # not a SIFTS-level chain
         {"id": "3_1_1_1", "split": "excluded", "sequence": seq, "mask": mask,
          "uniprot_source": "sifts", "uniprot_ids": ["P12345"],
-         "xrefs": [_xref("1ABC", "A", "P12345")]},  # not a training/test split
+         "xrefs": [_xref("1ABC", "A", "P12345")]},  # every split is measured
     ]  # fmt: skip
     got = cs.outside_span(rows, tmp_path)
     # labelled: 1 tag residue + 5 SEQRES residues before RES_BEG = 6 outside
-    assert got == {"1_1_1_1": (6, len(seq) - 1)}
+    assert got == {"1_1_1_1": (6, len(seq) - 1), "3_1_1_1": (6, len(seq) - 1)}
+    assert cs.outside_span(rows, tmp_path, splits=("train",)) == {
+        "1_1_1_1": (6, len(seq) - 1)
+    }

@@ -10,11 +10,12 @@ memory.
 from __future__ import annotations
 
 import logging
-import pickle
 from itertools import groupby
 from pathlib import Path
 
-from trizod.bmrb.bmrb import get_deposited_shifts
+from trizod.bmrb.bmrb import BmrbEntry, get_deposited_shifts
+from trizod.pipeline import load_cached_entry
+from trizod.shifts.correct import scorer_input
 
 SHIFTS_PARQUET_NAME = "trizod_shifts.parquet"
 
@@ -39,15 +40,17 @@ def entry_chains(entry, keep_ids=None):
 
 
 def load_entry(entry_id: str, pkl_dir: Path, bmrb_dir: Path | None = None):
-    """Load one ``BmrbEntry`` from the pickle cache, re-parsing if necessary."""
+    """Load one ``BmrbEntry`` from the pickle cache, parsing ``bmrb_dir`` when
+    the pickle is absent or was written by other parsing code."""
     pkl = Path(pkl_dir) / f"{entry_id}.pkl"
-    if pkl.exists():
-        with pkl.open("rb") as fh:
-            return pickle.load(fh)
+    entry = load_cached_entry(pkl)
+    if entry is not None:
+        return entry
     if bmrb_dir is None:
-        raise FileNotFoundError(f"no cached entry {pkl} and no bmrb_dir to parse from")
-    from trizod.bmrb.bmrb import BmrbEntry
-
+        raise FileNotFoundError(
+            f"cached entry {pkl} is absent or written by other parsing code, "
+            "and there is no bmrb_dir to parse from"
+        )
     return BmrbEntry(entry_id, Path(bmrb_dir) / f"bmr{entry_id}")
 
 
@@ -56,36 +59,36 @@ def iter_chains(ids, pkl_dir, bmrb_dir=None, progress_every=2000):
 
     Every chain of an entry is contiguous under a lexicographic sort of the IDs
     (they share the ``<entry>_`` prefix), so each pickle is loaded exactly once.
+    An entry that cannot be read, or that lacks a requested chain, is an error.
     """
     ids = sorted(ids)
     id_set = set(ids)
-    n_entries = 0
-    for entry_id, group in groupby(ids, key=lambda i: i.split("_", 1)[0]):
+    by_entry = groupby(ids, key=lambda i: i.split("_", 1)[0])
+    for n_entries, (entry_id, group) in enumerate(by_entry, start=1):
         group = list(group)
-        n_entries += 1
         if progress_every and n_entries % progress_every == 0:
             log.info(f"  {n_entries} entries processed")
-        try:
-            entry = load_entry(entry_id, pkl_dir, bmrb_dir)
-        except Exception as exc:  # noqa: BLE001 - report and keep going
-            log.error(f"entry {entry_id}: {type(exc).__name__}: {exc}")
-            continue
+        entry = load_entry(entry_id, pkl_dir, bmrb_dir)
         chains = {
             cid: (seq, shifts) for cid, seq, shifts in entry_chains(entry, id_set)
         }
+        missing = [cid for cid in group if cid not in chains]
+        if missing:
+            raise ValueError(f"entry {entry_id} has no chain {', '.join(missing)}")
         for cid in group:
-            if cid in chains:
-                yield (cid, *chains[cid])
+            yield (cid, *chains[cid])
 
 
 def iter_shift_frames(ids, pkl_dir, bmrb_dir=None, progress_every=2000, stats=None):
-    """Yield ``(chain_id, DataFrame)`` for ``ids``, in sorted ``id`` order.
+    """Yield ``(chain_id, DataFrame, ScorerInput)`` for ``ids``, in sorted ``id``
+    order: the chain's deposited shifts and what the scorer read of them
+    (:func:`trizod.shifts.correct.scorer_input`).
 
     Chains whose table fails a sequence-consistency guard are skipped, so the
-    released table has no empty groups (it still joins into the main table).
-    ``stats`` (a :class:`trizod.shifts.parquet.ShiftTableStats`) counts the raw
-    values of every yielded chain, among them those on non-canonical residues
-    that the extraction excludes.
+    released table has no empty groups; a release build checks that none of
+    its chains is. ``stats`` (a :class:`trizod.shifts.parquet.ShiftTableStats`)
+    counts the raw values of every yielded chain, among them those on
+    non-canonical residues that the extraction excludes.
     """
     for cid, seq, shifts in iter_chains(ids, pkl_dir, bmrb_dir, progress_every):
         df = get_deposited_shifts(shifts, seq)
@@ -93,4 +96,4 @@ def iter_shift_frames(ids, pkl_dir, bmrb_dir=None, progress_every=2000, stats=No
             continue
         if stats is not None:
             stats.add_raw(cid, shifts)
-        yield cid, df
+        yield cid, df, scorer_input(shifts, seq)

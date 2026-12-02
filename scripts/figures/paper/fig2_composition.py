@@ -171,21 +171,21 @@ def shift_table() -> pd.DataFrame:
 def draw_a(fig, box, df, summ):
     """pH x temperature density with tier windows; imputed values apart."""
     x0, y0, W_, H_ = box  # mm, top-left origin of the panel
-    FW, FH = fig.get_size_inches() / sp.MM
-
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / FW, 1 - (y_top + h) / FH, w / FW, h / FH])
 
     strip = 3.6  # mm, the "none" row / column
     gap = 0.8
     main_w, main_h = 44.0, 33.0
     left, top = x0 + 10.0, y0 + AX_BOTTOM - main_h - gap - strip
-    ax = ax_mm(left, top + strip + gap, main_w, main_h)
-    ax_top = ax_mm(left, top, main_w, strip)  # pH not deposited: temperature known
-    ax_rt = ax_mm(left + main_w + gap, top + strip + gap, strip, main_h)  # T missing
-    ax_cn = ax_mm(left + main_w + gap, top, strip, strip)  # both missing
-    cax = ax_mm(
-        left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
+    ax = sp.axes_mm(fig, left, top + strip + gap, main_w, main_h)
+    ax_top = sp.axes_mm(
+        fig, left, top, main_w, strip
+    )  # pH not deposited: temperature known
+    ax_rt = sp.axes_mm(
+        fig, left + main_w + gap, top + strip + gap, strip, main_h
+    )  # T missing
+    ax_cn = sp.axes_mm(fig, left + main_w + gap, top, strip, strip)  # both missing
+    cax = sp.axes_mm(
+        fig, left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
     )
 
     both = ~df.ph_imputed & ~df.temperature_imputed

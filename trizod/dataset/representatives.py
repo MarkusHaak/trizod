@@ -38,8 +38,7 @@ from pathlib import Path
 import pandas as pd
 
 from trizod.dataset.paths import resolve_paths
-
-TIERS = ["strict", "moderate", "tolerant", "unfiltered"]
+from trizod.dataset.tiers import STRICT_TO_LOOSE
 
 
 def load_ranked(tier: str, final: Path) -> pd.DataFrame:
@@ -71,7 +70,7 @@ def main(argv=None):
     mmseqs = paths.mmseqs
     final = paths.final_dataset
 
-    for tier in TIERS:
+    for tier in STRICT_TO_LOOSE:
         print(f"=== {tier} ===")
         clu = load_clusters(tier, mmseqs)
         ranked = load_ranked(tier, final)
@@ -99,9 +98,13 @@ def main(argv=None):
         )  # fmt: skip
 
         merged = clu.merge(quality, on="member", how="left")
-        if merged["member_quality"].isna().any():
-            n_miss = int(merged["member_quality"].isna().sum())
-            print(f"  WARNING: {n_miss} cluster members not in ranked table")
+        unranked = merged.loc[merged["member_quality"].isna(), "member"].tolist()
+        if unranked:
+            raise SystemExit(
+                f"{len(unranked)} members of train_{tier}_clu.tsv are not in "
+                f"{tier}_all_ranked.tsv, e.g. {unranked[:5]}: the two come from "
+                "different builds"
+            )
 
         # Pick best member per cluster. `member` is a deterministic final
         # tiebreak so equal-quality members resolve reproducibly (pandas' sort
@@ -145,13 +148,10 @@ def main(argv=None):
         with out_fa.open("w") as fh:
             for cluster_repr, row in best.set_index("cluster_repr").iterrows():
                 m = row["member"]
-                seq = seq_by_member.get(m)
-                if seq is None:
-                    continue
                 fh.write(
                     f">{m} cluster_repr={cluster_repr} "
                     f"quality={row['member_quality']:.1f} "
-                    f"tier={row['member_tier']}\n{seq}\n"
+                    f"tier={row['member_tier']}\n{seq_by_member[m]}\n"
                 )
 
         # Save overrides (cases where best != mmseqs)

@@ -1,14 +1,13 @@
 """Perturbing-cosolvent tokens, the sample-component matcher, and membrane mimetics.
 
-The filter was called ``chemical-denaturants`` until 2026-08. Only urea and the
-guanidinium salts denature; TFE, HFIP and DMSO are helix inducers, so the two
-halves of the list bias the score in OPPOSITE directions. What every token
-shares is that the sample is no longer aqueous buffer, which is where POTENCI
-and the LACS reference tables are parameterised -- see the naming note beside
-``COSOLVENT_TOKENS`` in ``trizod/trizod.py``.
+Only urea and the guanidinium salts on the list denature; TFE, HFIP and DMSO
+are helix inducers, so the two halves of the list bias the score in OPPOSITE
+directions. What every token shares is that the sample is no longer aqueous
+buffer, which is where POTENCI and the LACS reference tables are parameterised
+-- see the naming note beside ``COSOLVENT_TOKENS`` in ``trizod/trizod.py``.
 
 The matcher reads ``_Sample_component.Mol_common_name`` for components that are
-not the studied polymer itself (``_Sample_component.Entity_ID`` unset). Four
+not the studied polymer itself (``_Sample_component.Entity_ID`` unset). Five
 things are pinned here:
 
 * the tier token lists -- ``TFE``/``trifluoroethanol`` added, ``TFA`` and
@@ -22,11 +21,8 @@ things are pinned here:
 * the ``membrane_mimetic`` column, which names the membrane-mimetic classes
   found in the same samples (the class rule and its filter are pinned in
   ``tests/test_membrane_mimetic.py``) -- never a cosolvent;
-* the CLI surface: ``--perturbing-cosolvents`` and its deprecated alias
-  ``--chemical-denaturants``.
+* the CLI surface: ``--perturbing-cosolvents``.
 """
-
-import logging
 
 import pandas as pd
 import pytest
@@ -409,7 +405,7 @@ def test_real_membrane_entry_is_a_mimetic_not_a_cosolvent():
 
 
 # --------------------------------------------------------------------------- #
-# CLI surface: --perturbing-cosolvents and its deprecated alias
+# CLI surface: --perturbing-cosolvents (the deprecated alias is removed)
 # --------------------------------------------------------------------------- #
 
 
@@ -448,37 +444,20 @@ def test_perturbing_cosolvents_flag_sets_the_token_list(monkeypatch, tmp_path):
     assert args.perturbing_cosolvents == ["urea"]
 
 
-def test_deprecated_alias_still_works_and_warns(monkeypatch, tmp_path, caplog):
-    """`--chemical-denaturants` is kept for one release, and must say so."""
-    with caplog.at_level(logging.WARNING, logger="trizod"):
-        result, args = _run_score(
-            monkeypatch, tmp_path, ["--chemical-denaturants", "urea"]
-        )
-    assert result.exit_code == 0, result.output
-    assert args.perturbing_cosolvents == ["urea"]
-    assert "deprecated" in caplog.text
-    assert "--perturbing-cosolvents" in caplog.text
+def test_the_removed_alias_is_rejected(monkeypatch, tmp_path):
+    """`--chemical-denaturants` (renamed 2026-08) was kept for one release and
+    is gone now: the CLI refuses it rather than ignoring it."""
+    result, args = _run_score(monkeypatch, tmp_path, ["--chemical-denaturants", "urea"])
+    assert result.exit_code != 0
+    assert "--chemical-denaturants" in result.output
+    assert args is None
 
 
-def test_new_flag_wins_when_both_are_given(monkeypatch, tmp_path, caplog):
-    with caplog.at_level(logging.WARNING, logger="trizod"):
-        _result, args = _run_score(
-            monkeypatch,
-            tmp_path,
-            ["--chemical-denaturants", "urea", "--perturbing-cosolvents", "DMSO"],
-        )
-    assert args.perturbing_cosolvents == ["DMSO"]
-    assert "deprecated" in caplog.text
-
-
-def test_no_deprecation_warning_without_the_alias(monkeypatch, tmp_path, caplog):
-    with caplog.at_level(logging.WARNING, logger="trizod"):
-        _result, args = _run_score(monkeypatch, tmp_path, [])
-    # falls back to the tier default, which is the tolerant token list
+def test_the_default_token_list_is_the_tolerant_one(monkeypatch, tmp_path):
+    _result, args = _run_score(monkeypatch, tmp_path, [])
     assert args.perturbing_cosolvents == list(
         filter_defaults.loc["tolerant", "perturbing-cosolvents"]
     )
-    assert "deprecated" not in caplog.text
 
 
 def test_help_advertises_the_new_flag_and_hides_the_alias():

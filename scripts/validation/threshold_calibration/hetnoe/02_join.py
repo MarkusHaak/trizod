@@ -1,73 +1,68 @@
 """Step 2: QC the extracted hetNOE / S2 values and join them to the release
 Parquet per residue.
 
+Value QC per list: median and range plausible for an I/I0 ratio. A hetNOE list
+whose values are all at or below 0.1 with a negative median and no stated value
+type (Heteronuclear_NOE_val_type blank) is read as the NOE enhancement
+I/I0 - 1 and dropped (a folded domain sits at about -0.2 there; bmr5131 and
+bmr5801); all-negative lists with a stated intensity-based type are kept and
+listed for review (counts_join.json).
+
 Same-entry join: hetNOE row (entry, Entity_assembly_ID_1, Entity_ID_1, Seq_ID_1)
 -> chain (entry_id, entity_assem_id, entity_id); Seq_ID is 1-based on the entity
-sequence; residue names must match. Among several shift lists (st_id) of that
-entity, the one with the closest pH/T is used; a list is accepted if
+sequence; residue names must match. A residue with more than one value in one
+list is dropped (all its rows) and counted. Among several shift lists (st_id) of
+that entity, the one with the closest pH/T is used; a list is accepted if
 |dpH| <= 0.5 and |dT| <= 5 K (or if a value is missing on either side).
 Cross-entry join (robustness): hetNOE of an identical entity sequence from a
 different entry, with both pH and T known and |dpH| <= 0.5, |dT| <= 5 K.
 
 Chain filter = the one of the DisProt/X-ray calibration (chains_filtered.parquet
-of threshold-calibration-2026-11-16, 10,887 chains), applied to all splits.
+of xray/01_map_and_label.py, --chains-filtered), applied to all splits. The
+release Parquet (--release) is the label build: its chain ids, sequences and
+scored residues.
+
+Run (TRIZOD_ROOT = the checkout that holds data/):
+  uv run --with pyarrow python <this file> --base <label folder of 01_extract.py>
+      --chains-filtered <chains_filtered.parquet> [--release <label-build Parquet>]
+Writes <base>/out/{noe,s2}_residues_all.parquet, {noe,s2}_list_join_status.csv and
+counts_join.json (with the inputs and their SHA-256).
 """
 
 from __future__ import annotations
 
-import os as _os
-from pathlib import Path as _Path
-
-# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
-ROOT = _Path(
-    _os.environ.get("TRIZOD_ROOT")
-    or next(
-        p
-        for p in _Path(__file__).resolve().parents
-        if (p / "data" / "interim").is_dir()
-    )
-)
-
+import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-BASE = Path(f"{ROOT}/data/interim/threshold-calibration-hetnoe-2026-11-16")
-OUT = BASE / "out"
-PARQUET = Path(
-    _os.environ.get("TRIZOD_RELEASE_PARQUET")
-    or f"{ROOT}/data/interim/rebuild-2026-11-11/release/trizod_dataset.parquet"
+from trizod.constants import AA3TO1
+from trizod.provenance import file_sha256
+
+# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
+ROOT = Path(
+    os.environ.get("TRIZOD_ROOT")
+    or next(
+        p for p in Path(__file__).resolve().parents if (p / "data" / "interim").is_dir()
+    )
 )
-FILTERED = Path(
-    f"{ROOT}/data/interim/threshold-calibration-2026-11-16/out/chains_filtered.parquet"
+PARQUET = Path(
+    os.environ.get("TRIZOD_RELEASE_PARQUET")
+    or ROOT
+    / "data"
+    / "interim"
+    / "rebuild-2026-11-11"
+    / "release"
+    / "trizod_dataset.parquet"
 )
 DPH, DT = 0.5, 5.0
 TERM = 3  # residues from either sequence end counted as terminal
-
-AA3 = {
-    "ALA": "A",
-    "ARG": "R",
-    "ASN": "N",
-    "ASP": "D",
-    "CYS": "C",
-    "GLN": "Q",
-    "GLU": "E",
-    "GLY": "G",
-    "HIS": "H",
-    "ILE": "I",
-    "LEU": "L",
-    "LYS": "K",
-    "MET": "M",
-    "PHE": "F",
-    "PRO": "P",
-    "SER": "S",
-    "THR": "T",
-    "TRP": "W",
-    "TYR": "Y",
-    "VAL": "V",
-}
+# hetNOE enhancement lists (I/I0 - 1): every value <= ENH_MAX, median < 0, value type not stated
+ENH_MAX = 0.1
+NULL_VAL_TYPES = {"", ".", "?", "na", "n/a", "nan", "none", "not reported"}
 
 
 def to_int(x):
@@ -75,6 +70,23 @@ def to_int(x):
         return int(float(x))
     except (TypeError, ValueError):
         return None
+
+
+def enhancement_lists(st, lists):
+    """hetNOE lists that hold the NOE enhancement I/I0 - 1, not the ratio I/I0: every value
+    <= ENH_MAX and a negative median, and no stated value type (a stated intensity-based type
+    says ratio; such lists are returned second, kept, for review). ``st``: per (entry_id, list_id)
+    median ``med`` and maximum ``max``. Returns (dropped, kept) lists of (entry_id, list_id)."""
+    vt = (
+        lists[lists.kind == "noe"]
+        .set_index(["entry_id", "list_id"])
+        .val_type.astype(str)
+        .str.strip()
+        .str.lower()
+    )
+    cand = st[(st["max"] <= ENH_MAX) & (st.med < 0)]
+    unstated = [i for i in cand.index if vt.get(i, "") in NULL_VAL_TYPES]
+    return unstated, [i for i in cand.index if i not in set(unstated)]
 
 
 def qc(raw, lists, kind, counts):
@@ -98,6 +110,7 @@ def qc(raw, lists, kind, counts):
     st = pd.DataFrame(
         {
             "med": g.median(),
+            "max": g.max(),
             "inrange": g.apply(lambda v: ((v >= lo) & (v <= hi)).mean()),
         }
     )
@@ -105,10 +118,16 @@ def qc(raw, lists, kind, counts):
     c["lists_before_value_qc"] = len(st)
     c["lists_dropped_value_qc"] = len(bad)
     c["lists_dropped_value_qc_ids"] = [f"{e}:{lid}" for e, lid in bad.index]
+    if kind == "noe":
+        enh, neg = enhancement_lists(st.drop(bad.index), lists)
+        c["lists_dropped_as_enhancement"] = len(enh)
+        c["lists_dropped_as_enhancement_ids"] = [f"{e}:{lid}" for e, lid in enh]
+        c["all_negative_lists_kept_ids"] = [f"{e}:{lid}" for e, lid in neg]
+        bad = bad.index.append(pd.MultiIndex.from_tuples(enh, names=st.index.names))
+    else:
+        bad = bad.index
     raw = (
-        raw.set_index(["entry_id", "list_id"])
-        .drop(bad.index, errors="ignore")
-        .reset_index()
+        raw.set_index(["entry_id", "list_id"]).drop(bad, errors="ignore").reset_index()
     )
     n0 = len(raw)
     raw = raw[(raw.val >= lo) & (raw.val <= hi)]
@@ -136,7 +155,7 @@ def map_list(sub, ch_rows):
             continue
         p = pos[ok].astype(int) - 1
         inb = (p >= 0) & (p < len(seq))
-        aa = sub.loc[ok, "comp"].str.upper().map(AA3)
+        aa = sub.loc[ok, "comp"].str.upper().map(AA3TO1)
         match = inb & np.array(
             [inb_ and seq[pp] == a for pp, a, inb_ in zip(p, aa, inb)]
         )
@@ -209,6 +228,10 @@ def join(qcd, rel, filt_ids, kind, counts):
             row = cand.iloc[0]
             ok, dph, dt = cond_ok(rec["pH"], rec["T"], row.ph, row.temperature)
             rate, m = map_list(s2, row)
+            # a residue with more than one value in this list: drop all its rows
+            dup = m.idx0.duplicated(keep=False).to_numpy()
+            rec["duplicate_residue_rows_dropped"] = int(dup.sum())
+            m = m[~dup]
             rec.update(
                 {
                     "chain": row.id,
@@ -233,6 +256,12 @@ def join(qcd, rel, filt_ids, kind, counts):
             per_list.append(rec)
     pl = pd.DataFrame(per_list)
     c["list_entity_status"] = pl.status.value_counts().to_dict()
+    if "duplicate_residue_rows_dropped" in pl:
+        d = pl.duplicate_residue_rows_dropped.fillna(0)
+        c["duplicate_residue_rows_dropped"] = int(d.sum())
+        c["duplicate_residue_lists"] = [
+            f"{e}:{lid}" for e, lid in pl.loc[d > 0, ["entry_id", "list_id"]].values
+        ]
     # residue table: all lists that mapped with good names (any filter/condition flag kept for audits)
     rows = []
     for r in pl.itertuples():
@@ -256,11 +285,48 @@ def join(qcd, rel, filt_ids, kind, counts):
     return pl, res, c
 
 
-def main():
-    counts = {"noe": {}, "s2": {}}
-    lists = pd.read_parquet(OUT / "lists_meta.parquet")
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--base", type=Path, required=True, help="the label folder of 01_extract.py"
+    )
+    ap.add_argument(
+        "--release",
+        type=Path,
+        default=PARQUET,
+        help=f"label-build Parquet (default $TRIZOD_RELEASE_PARQUET, else {PARQUET})",
+    )
+    ap.add_argument(
+        "--chains-filtered",
+        type=Path,
+        required=True,
+        help="chains_filtered.parquet of xray/01_map_and_label.py on the same "
+        "label build (the chain filter)",
+    )
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    out = a.base / "out"
+    for f in (a.release, a.chains_filtered):
+        if not f.is_file():
+            raise SystemExit(f"missing input {f}")
+    counts = {
+        "inputs": {
+            k: {"path": str(f), "sha256": file_sha256(f)}
+            for k, f in (
+                ("release", a.release),
+                ("chains_filtered", a.chains_filtered),
+                ("lists_meta", out / "lists_meta.parquet"),
+            )
+        },
+        "noe": {},
+        "s2": {},
+    }
+    lists = pd.read_parquet(out / "lists_meta.parquet")
     rel = pd.read_parquet(
-        PARQUET,
+        a.release,
         columns=[
             "id",
             "entry_id",
@@ -277,7 +343,7 @@ def main():
             "temperature",
         ],
     )
-    filt = pd.read_parquet(FILTERED)
+    filt = pd.read_parquet(a.chains_filtered)
     filt_ids = set(filt.id)
     # cluster key: cluster_repr; else that of a train/redundant chain with identical sequence; else the sequence
     seq2cl = (
@@ -291,12 +357,12 @@ def main():
     )
     gmap = rel.set_index("id")
     for kind, fn in (("noe", "hetnoe_raw.parquet"), ("s2", "s2_raw.parquet")):
-        raw = pd.read_parquet(OUT / fn)
+        raw = pd.read_parquet(out / fn)
         qcd = qc(raw, lists, kind, counts)
         pl, res, c = join(qcd, rel, filt_ids, kind, counts)
         counts[kind]["join"] = c
         pl.drop(columns=["sequence"], errors="ignore").to_csv(
-            OUT / f"{kind}_list_join_status.csv", index=False
+            out / f"{kind}_list_join_status.csv", index=False
         )
 
         def attach(df):
@@ -321,9 +387,6 @@ def main():
         res = attach(res)
         res["source"] = "same_entry"
         # cross-entry: identical entity sequence, other entry, both conditions known and within limits
-        ok_lists = pl[
-            pl.status.isin(["ok", "chain removed by chain filter", "conditions differ"])
-        ]
         src = res.drop_duplicates(["entry_id", "list_id", "chain"])[
             ["entry_id", "list_id", "chain", "pH", "T", "field", "sequence"]
         ]
@@ -362,7 +425,7 @@ def main():
             cr["source"] = "cross_entry"
         allres = pd.concat([res, cr], ignore_index=True)
         allres["G"] = allres.G.astype(float)
-        allres.to_parquet(OUT / f"{kind}_residues_all.parquet")
+        allres.to_parquet(out / f"{kind}_residues_all.parquet")
         c2 = {}
         se = res[res.status == "ok"]
         c2["same_entry_ok_lists"] = int(
@@ -389,7 +452,7 @@ def main():
             c2["cross_entry_residues_scored"] = len(cs)
         counts[kind]["joined"] = c2
         print(kind, json.dumps(counts[kind], indent=1, default=str)[:3000], flush=True)
-    (OUT / "counts_join.json").write_text(json.dumps(counts, indent=1, default=str))
+    (out / "counts_join.json").write_text(json.dumps(counts, indent=1, default=str))
 
 
 if __name__ == "__main__":

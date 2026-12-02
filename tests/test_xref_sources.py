@@ -43,7 +43,9 @@ def sources(tmp_path):
         ">1d3z_C mol:na length:10  DNA\nACGTACGTAC\n"
         f">2abc_A mol:protein length:80  UBIQUITIN, TAGGED\nGSHM{UBQ}\n"
         f">5xyz_A mol:protein length:76  UBIQUITIN\n{UBQ}\n"
-        f">1brv_A mol:protein length:76  UBIQUITIN\n{UBQ}\n",
+        f">1brv_A mol:protein length:76  UBIQUITIN\n{UBQ}\n"
+        f">6fus_A mol:protein length:105  UBIQUITIN-PARTNER FUSION\n"
+        f"{UBQ}GSGS{PARTNER}\n",
     )
     _gz(
         d / xs.SIFTS,
@@ -53,7 +55,9 @@ def sources(tmp_path):
         "1d3z\tB\tQ99999\t1\t25\t1\t25\t1\t25\n"
         "2abc\tA\tP0CG48\t5\t80\t1\t76\t609\t684\n"
         "5xyz\tA\tP62988\t1\t76\t1\t76\t1\t76\n"
-        "1brv\tA\tP0CG47\t1\t76\t1\t76\t1\t76\n",
+        "1brv\tA\tP0CG47\t1\t76\t1\t76\t1\t76\n"
+        "6fus\tA\tP0CG48\t1\t76\t1\t76\t609\t684\n"
+        "6fus\tA\tQ99999\t81\t105\t81\t105\t1\t25\n",
     )
     files = {}
     for name in (xs.BMRB_PDB_MATCH, xs.SEQRES, xs.SIFTS):
@@ -67,6 +71,12 @@ def sources(tmp_path):
         }
     (d / xs.MANIFEST).write_text(json.dumps({"files": files}))
     return d
+
+
+def _author_pdb(pdb_id):
+    return xr.Xref(
+        xr.PDB, pdb_id, "author", None, None, "Related_entries", "PDB", pdb_id
+    )
 
 
 def _snapshot_exact(pdb_id):
@@ -103,6 +113,39 @@ def test_empty_sequences_do_not_match():
     assert xs.sequence_match("", UBQ) == (0.0, 0.0)
 
 
+@pytest.mark.parametrize(
+    ("query", "subject"),
+    [
+        ("XVPML", "YVPML"),  # 1H9O chain B: phosphotyrosine, X in the BMRB chain
+        ("YVPMX", "YVPML"),
+        (UBQ[:20] + "X" + UBQ[21:], UBQ),
+        (UBQ[:20] + "XX" + UBQ[22:], "GSHM" + UBQ),
+        ("RVRTRKGRRIRIXP", "RVRTRKGRRIRIPP"),  # 30046: X before the same letter
+        ("XSKTFIQVXX", "XSKTFIQVPX"),  # 31240: an X on an X counts as before
+    ],
+)
+def test_a_modified_residue_matches_its_parent_letter(query, subject):
+    """A modified residue is X in the BMRB chain and its parent letter in the
+    wwPDB SEQRES file: an X the alignment places on a residue counts as a
+    match (source-check X1)."""
+    assert xs.sequence_match(query, subject) == (100.0, 100.0)
+
+
+def test_an_x_does_not_hide_a_substitution():
+    # the X counts, the K/R substitution beside it does not
+    coverage, identity = xs.sequence_match("MAXKLV", "MAYRLV")
+    assert coverage == pytest.approx(100 * 5 / 6, abs=0.01)
+    assert identity == pytest.approx(100 * 5 / 6, abs=0.01)
+
+
+def test_a_chain_of_mostly_x_does_not_match_on_its_x():
+    # X counts only beside at least as many real matches: a placeholder chain
+    # (I-08) cannot reach the thresholds on a few real residues
+    coverage, _ = xs.sequence_match("XXXXXAXXXX", "MKLVNAGTRE")
+    assert coverage == 10.0
+    assert xs.sequence_match("XXVPML", "YYVPML") == (100.0, 100.0)
+
+
 # --------------------------------------------------------------------------- #
 # reading the files
 # --------------------------------------------------------------------------- #
@@ -123,8 +166,11 @@ def test_seqres_keeps_protein_chains_of_the_wanted_structures_only(sources):
 def test_sifts_is_read_per_chain_for_the_wanted_structures_only(sources):
     got = xs.read_sifts(sources / xs.SIFTS, {"1D3Z", "2ABC"})
     assert got == {
-        "1D3Z": {"A": ["P0CG48"], "B": ["Q99999"]},
-        "2ABC": {"A": ["P0CG48"]},
+        "1D3Z": {
+            "A": [xs.SiftsSegment("P0CG48", 1, 76)],
+            "B": [xs.SiftsSegment("Q99999", 1, 25)],
+        },
+        "2ABC": {"A": [xs.SiftsSegment("P0CG48", 5, 80)]},
     }
 
 
@@ -148,7 +194,7 @@ def test_load_refuses_a_directory_without_a_manifest(tmp_path):
 def ext(sources):
     # 5XYZ: an exact PDB entry named only by an entry's NMR-STAR snapshot
     return xs.ExternalSources.load(
-        sources, ["16000", "4020", "17000"], extra_pdb_ids=["5XYZ"]
+        sources, ["16000", "4020", "17000"], extra_pdb_ids=["5XYZ", "6FUS"]
     )
 
 
@@ -178,6 +224,44 @@ def test_uniprot_comes_from_the_sequence_matched_chain_only(ext):
 def test_the_partner_chain_gets_the_partner_accession(ext):
     uni = [x for x in ext.links("16000", PARTNER, []) if x.db == xr.UNIPROT]
     assert [x.accession for x in uni] == ["Q99999"]
+
+
+def test_a_fusion_partner_accession_is_not_given_to_one_half(ext):
+    # 16873_1_1_1 (GB1) matched inside GB1 fusions such as 2I2Y and was given
+    # the partner's accessions: only the segment its residues align to counts
+    author = _author_pdb("6FUS")
+    for chain, accession in ((UBQ, "P0CG48"), (PARTNER, "Q99999")):
+        uni = [x for x in ext.links("18000", chain, [author]) if x.db == xr.UNIPROT]
+        assert [x.accession for x in uni] == [accession]
+
+
+def test_a_chimera_chain_gets_the_accession_of_each_part(ext):
+    uni = [
+        x.accession
+        for x in ext.links("18000", f"{UBQ}GSGS{PARTNER}", [_author_pdb("6FUS")])
+        if x.db == xr.UNIPROT
+    ]
+    assert uni == ["P0CG48", "Q99999"]
+
+
+@pytest.mark.parametrize(
+    ("segments", "aligned", "expected"),
+    [
+        # most of the aligned residues, or most of the segment
+        ([xs.SiftsSegment("A", 1, 100)], range(1, 51), ["A"]),
+        ([xs.SiftsSegment("A", 1, 10)], range(1, 101), ["A"]),
+        # a few residues of a long partner segment
+        ([xs.SiftsSegment("B", 98, 300)], range(1, 101), []),
+        # one accession in two segments (102L chain A)
+        (
+            [xs.SiftsSegment("A", 1, 40), xs.SiftsSegment("A", 42, 165)],
+            range(1, 166),
+            ["A"],
+        ),
+    ],
+)
+def test_segment_accessions(segments, aligned, expected):
+    assert xs.segment_accessions(segments, set(aligned)) == expected
 
 
 def test_snapshot_exact_pdb_entries_are_used_for_sifts_too(ext):
@@ -219,6 +303,39 @@ def test_a_structure_without_sequence_or_sifts_rows_adds_only_the_pdb_link(ext):
     assert _keys(links) == {(xr.PDB, "9ZZZ", "exact", xs.ORIGIN_MATCH)}
 
 
+def test_a_chain_with_a_modified_residue_gets_the_sifts_accession(ext):
+    phospho = UBQ[:64] + "X" + UBQ[65:]  # pS65 ubiquitin
+    uni = [x for x in ext.links("16000", phospho, []) if x.db == xr.UNIPROT]
+    assert {x.accession for x in uni} == {"P0CG48"}
+    assert (uni[0].coverage, uni[0].identity) == (100.0, 100.0)
+
+
+def _tracking(pdb_id, source):
+    return xr.Xref(
+        xr.PDB,
+        pdb_id,
+        source,
+        None,
+        None,
+        "Related_entries",
+        "PDB",
+        pdb_id,
+        "BMRB Entry Tracking System",
+    )
+
+
+def test_an_older_tracking_link_is_searched_and_not_repeated(ext):
+    """A BMRB Entry Tracking System row of an entry <= 15000 is 'unspecified'
+    but still the entry's own structure: SIFTS is read for it, and the match
+    file does not add it a second time."""
+    links = ext.links("4020", UBQ, [_tracking("1BRV", "unspecified")])
+    assert not [x for x in links if x.db == xr.PDB]
+    assert [x.accession for x in links if x.db == xr.UNIPROT] == ["P0CG47"]
+    # also when the match file does not list the entry
+    links = ext.links("4021", UBQ, [_tracking("1BRV", "unspecified")])
+    assert [x.accession for x in links if x.db == xr.UNIPROT] == ["P0CG47"]
+
+
 def test_manifest_summary_names_every_file(ext):
     summary = ext.provenance()
     assert set(summary["files"]) == {xs.BMRB_PDB_MATCH, xs.SEQRES, xs.SIFTS}
@@ -250,3 +367,51 @@ def test_uniprot_ids_prefer_author_then_sifts_then_full_blast_hits(ext):
         "author",
     )
     assert xr.uniprot_ids(xr.rank_links([blast])) == (["P0CG47"], "blast")
+
+
+# --------------------------------------------------------------------------- #
+# downloading
+# --------------------------------------------------------------------------- #
+
+
+class _Response:
+    """A urlopen response that announces ``announced`` bytes and sends ``body``."""
+
+    def __init__(self, body, announced):
+        self._body = body
+        self.headers = {"Content-Length": str(announced), "Last-Modified": "x"}
+
+    def read(self, n=-1):
+        out, self._body = (
+            (self._body, b"") if n < 0 else (self._body[:n], self._body[n:])
+        )
+        return out
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fetch(monkeypatch, tmp_path, body, announced):
+    import urllib.request
+
+    monkeypatch.setattr(xs, "URLS", {xs.BMRB_PDB_MATCH: "https://example.org/x"})
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: _Response(body, announced)
+    )
+    return xs.fetch(tmp_path / "out", "2026-12-02T00:00:00Z")
+
+
+def test_fetch_records_a_complete_download(monkeypatch, tmp_path):
+    manifest = _fetch(monkeypatch, tmp_path, b"16000,1D3Z\n", 11)
+    assert manifest["files"][xs.BMRB_PDB_MATCH]["bytes"] == 11
+
+
+def test_fetch_refuses_a_truncated_download(monkeypatch, tmp_path):
+    # urllib returns a short body without error when the server closes early
+    with pytest.raises(OSError, match="truncated"):
+        _fetch(monkeypatch, tmp_path, b"16000,1D3Z\n", 1000)
+    assert not (tmp_path / "out" / xs.BMRB_PDB_MATCH).exists()
+    assert not (tmp_path / "out" / xs.MANIFEST).exists()

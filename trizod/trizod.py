@@ -37,7 +37,9 @@ from trizod.offsets import (
 )
 from trizod.pipeline import (
     ZscoreComputationError,
+    check_filter_names,
     compute_scores,
+    failure_report,
     find_bmrb_files,
     load_bmrb_entries,
     postfilter_dataframe,
@@ -45,19 +47,6 @@ from trizod.pipeline import (
     print_filter_losses,
 )
 from trizod.provenance import pipeline_version
-
-
-class OffsetTooLargeException(Exception):
-    pass
-
-
-class OffsetCausedFilterException(Exception):
-    pass
-
-
-class FilterException(Exception):
-    pass
-
 
 #: Keywords that must match as whole words rather than as substrings.
 #: ``bound`` is the only one: 22 moderate rows match it exclusively through
@@ -181,8 +170,7 @@ def _token_matches(token, texts, word_boundary, patterns=None):
 
 
 # WHY `perturbing-cosolvents` AND NOT `chemical-denaturants` (renamed 2026-08;
-# `--chemical-denaturants` survives as a deprecated CLI alias for one release,
-# the `filter_defaults` key and the `cosolvent_evidence` column do not).
+# the deprecated CLI alias `--chemical-denaturants` was removed in 0.4.3).
 #
 # 1. The real predicate is not denaturation. What this list tests is "the sample
 #    is NOT aqueous buffer, so POTENCI and LACS are both out of domain":
@@ -343,11 +331,14 @@ filter_defaults = pd.DataFrame(
         # the pH filter) and 'Potassium Pyrophosphate' removed (a buffer, added in
         # an unreviewed grab-bag commit). Net data impact of both: +1 strict row.
         # 'TFE' is genuinely new -- 'trifluoroethanol' does not contain 'tfe'.
+        # 'structure', not 'structures': the PDB-style subtype is also written
+        # in the singular ('NMR, 1 STRUCTURE'). Neither 'X-RAY DIFFRACTION' nor
+        # 'THEORETICAL' contains it.
         "exp-method-whitelist": [
             ["", "."],
-            ["", "solution", "structures"],
-            ["", "solution", "structures"],
-            ["solution", "structures"],
+            ["", "solution", "structure"],
+            ["", "solution", "structure"],
+            ["solution", "structure"],
         ],
         "exp-method-blacklist": [
             [],
@@ -402,11 +393,13 @@ def fill_row_data(
 ):
     """Fill in one peptide row's metadata, keyword flags and state columns.
 
-    ``keyword_search_scope`` defaults to ``"all"`` -- the historical behaviour of
-    this function -- while the shipped tier defaults resolve it to ``"sample"``
-    through ``filter_defaults``, like every other filter policy.
+    The entry is the row's ``entry`` (left out of the returned row), else
+    looked up in ``bmrb_entries``. ``keyword_search_scope`` defaults to
+    ``"all"`` -- the historical behaviour of this function -- while the shipped
+    tier defaults resolve it to ``"sample"`` through ``filter_defaults``, like
+    every other filter policy.
     """
-    entry = bmrb_entries.loc[row["entryID"], "entry"]  # row['entry']
+    entry = _row_entry(row, bmrb_entries)
     peptide_shifts = entry.get_peptide_shifts()
     shifts, condID, assemID, sampleIDs = peptide_shifts[
         (row["stID"], row["entity_assemID"], row["entityID"])
@@ -605,7 +598,34 @@ def fill_row_data(
     row["bbshift_positions_post"] = np.nan
     for column in OFFSET_COLUMNS:
         row[column] = pd.NA
-    return row
+    return _without_entry(row)
+
+
+def _row_entry(row, bmrb_entries):
+    """The ``BmrbEntry`` of ``row``: its ``entry`` field, else the one in
+    ``bmrb_entries``."""
+    if "entry" in row.index:
+        return row["entry"]
+    return bmrb_entries.loc[row["entryID"], "entry"]
+
+
+def _without_entry(row):
+    """``row`` without its ``entry``, which must not travel back from a worker.
+
+    A new Series: ``row.pop`` would change the row object that ``apply``
+    reuses for the next row."""
+    return row.drop("entry") if "entry" in row.index else row
+
+
+def _with_entries(df, bmrb_entries, rows=None):
+    """``df`` with each row's ``BmrbEntry`` in column ``entry`` (``None`` outside
+    ``rows``). A ``parallel_apply`` then sends every worker the entries of its
+    own rows only; as a keyword argument the whole table is pickled once per
+    worker."""
+    entries = df["entryID"].map(bmrb_entries["entry"])
+    if rows is not None:
+        entries = [entry if keep else None for entry, keep in zip(entries, rows)]
+    return df.assign(entry=entries)
 
 
 def create_peptide_dataframe(
@@ -620,9 +640,10 @@ def create_peptide_dataframe(
     keyword_search_scope="all",
     progress=False,
 ):
+    check_filter_names(keywords, perturbing_cosolvents)
     data = []
     columns = [
-        "entryID",  #'entry',
+        "entryID",
         "stID",
         "entity_assemID",
         "entityID",
@@ -633,9 +654,8 @@ def create_peptide_dataframe(
         for stID, entity_assemID, entityID in peptide_shifts:
             data.append([])
             data[-1].append(id_)
-            # data[-1].append(entry)
             data[-1].extend([stID, entity_assemID, entityID])
-    df = pd.DataFrame(data, columns=columns)
+    df = _with_entries(pd.DataFrame(data, columns=columns), bmrb_entries)
     df = df.parallel_apply(
         fill_row_data,
         axis=1,
@@ -646,7 +666,6 @@ def create_peptide_dataframe(
         include_shifts=include_shifts,
         no_shift_averaging=no_shift_averaging,
         keyword_search_scope=keyword_search_scope,
-        bmrb_entries=bmrb_entries,
     )
     df = df.astype(
         dict.fromkeys(
@@ -681,11 +700,12 @@ def compute_scores_row(
     if score_types is None:
         score_types = ["zscores"]
     if not row["pass_pre"]:
-        return row
+        return _without_entry(row)
+    entry = _row_entry(row, bmrb_entries)
     try:
         start_time = time.time()
         scores, k, cmp_mask, offsets, exe_times, lacs_offsets = compute_scores(
-            bmrb_entries.loc[row["entryID"], "entry"],
+            entry,
             row["stID"],
             row["entity_assemID"],
             row["entityID"],
@@ -703,7 +723,6 @@ def compute_scores_row(
         for score_type, score_array in zip(score_types, scores):
             row[score_type] = score_array
         row["k"] = k
-        # row['cmp_mask'] = cmp_mask
         for atom_type in BACKBONE_ATOMS:
             # `offsets` is in sigma units, `lacs_offsets` in ppm -- the column
             # names carry the difference, and total_offset_ppm() is the one
@@ -723,7 +742,7 @@ def compute_scores_row(
         row["ttotal"] = time.time() - start_time
     except ZscoreComputationError:
         pass
-    return row
+    return _without_entry(row)
 
 
 def output_dataset(
@@ -860,12 +879,20 @@ def run_scoring_pipeline(args):
 
     logging.getLogger("trizod").info("Loading BMRB files.")
     bmrb_files = find_bmrb_files(args.input_dir, args.BMRB_file_pattern)
+    if not bmrb_files:
+        raise SystemExit(
+            f"No BMRB file matching {args.BMRB_file_pattern} in {args.input_dir} "
+            "or its subdirectories."
+        )
     bmrb_entries, failed = load_bmrb_entries(bmrb_files, cache_dir=args.cache_dir)
     print()
     if failed:
         logging.getLogger("trizod").warning(
-            f"Failed loading {len(failed)} of {len(bmrb_files)} BMRB files"
+            f"Failed loading {len(failed)} of {len(bmrb_files)} BMRB files:\n  "
+            + "\n  ".join(failure_report(failed))
         )
+    if bmrb_entries.empty:
+        raise SystemExit("No BMRB file could be loaded.")
     logging.getLogger("trizod").info("Parsing and filtering relevant information.")
     df = create_peptide_dataframe(
         bmrb_entries,
@@ -904,7 +931,7 @@ def run_scoring_pipeline(args):
     )
     print()
     logging.getLogger("trizod").info("Computing scores for each remaining entry.")
-    df = df.parallel_apply(
+    df = _with_entries(df, bmrb_entries, rows=df["pass_pre"]).parallel_apply(
         compute_scores_row,
         axis=1,
         score_types=args.score_types,
@@ -913,7 +940,6 @@ def run_scoring_pipeline(args):
         reject_shift_type_only=args.reject_shift_type_only,
         cache_dir=args.cache_dir,
         rereference_mode=args.rereference_mode,
-        bmrb_entries=bmrb_entries,
     )
     if args.progress:
         print()  # prevents overwriting last line of progress bars
@@ -945,13 +971,13 @@ def run_scoring_pipeline(args):
         ):
             entry = bmrb_entries.loc[row["entryID"], "entry"]
             peptide_shifts = entry.get_peptide_shifts()
-            shifts, _, _, _ = peptide_shifts[
+            shifts, cond_id, _, _ = peptide_shifts[
                 (row["stID"], row["entity_assemID"], row["entityID"])
             ]
             seq = row["seq"]
-            ret = bmrb.get_valid_bbshifts(
-                shifts, seq, averaging=not args.no_shift_averaging
-            )
+            # averaged also under --no-shift-averaging: the writer has one column
+            # per BACKBONE_ATOMS, and these are the shifts that were scored
+            ret = bmrb.get_valid_bbshifts(shifts, seq)
             if ret is None:
                 continue
             bbshifts_arr, bbshifts_mask = ret
@@ -990,6 +1016,14 @@ def run_scoring_pipeline(args):
                 potenci_residual_offsets_sigma=potenci_offsets,
                 rereference_mode=args.rereference_mode,
                 pipeline_version=pipeline_version(),
+                entity_assembly_id=row["entity_assemID"],
+                entity_id=row["entityID"],
+                shift_list_id=row["stID"],
+                sample_condition_list_id=cond_id,
+                chem_shift_reference_id=getattr(
+                    entry.shift_tables.get(row["stID"]), "chem_shift_reference", None
+                )
+                or None,
             )
 
     logging.getLogger("trizod").info("Output filtering results.")

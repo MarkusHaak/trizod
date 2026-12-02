@@ -1,4 +1,13 @@
-"""Emit re-referenced backbone-shifts-only NMR-STAR (.str) files."""
+"""Emit re-referenced backbone shifts as NMR-STAR text (.str files).
+
+The shift saveframe uses the NMR-STAR 3 dictionary's tags (prefix
+``_Assigned_chem_shift_list``), with every tag the dictionary does not allow
+to be null in that saveframe and its ``_Atom_chem_shift`` loop, so NMR-STAR
+tools read it. The ``trizod_rereferencing`` saveframe holds the
+offsets and is no dictionary category, and the file has no entry, entity or
+sample saveframes: it is NMR-STAR syntax with its own layout, not a complete
+NMR-STAR 3 entry.
+"""
 
 from pathlib import Path
 
@@ -29,6 +38,15 @@ def _atom_type_for(atom_id):
     return "C"
 
 
+#: ``_Atom_chem_shift.Atom_isotope_number`` per ``Atom_type``.
+_ISOTOPE = {"H": "1", "C": "13", "N": "15"}
+
+
+def _id(value):
+    """A source ID as written, or the NMR-STAR null when it is not known."""
+    return _NULL if value is None or str(value) == "" else str(value)
+
+
 def write_rereferenced_str(
     out_path,
     entry_id,
@@ -39,8 +57,14 @@ def write_rereferenced_str(
     potenci_residual_offsets_sigma,
     rereference_mode,
     pipeline_version,
+    *,
+    entity_assembly_id=None,
+    entity_id=None,
+    shift_list_id=None,
+    sample_condition_list_id=None,
+    chem_shift_reference_id=None,
 ):
-    """Write a backbone-shifts-only NMR-STAR file for a re-referenced entry.
+    """Write the re-referenced backbone shifts of one chain as NMR-STAR text.
 
     Args:
         out_path: destination file (Path or str). Parent directory is created.
@@ -61,6 +85,13 @@ def write_rereferenced_str(
             per-atom POTENCI RMSD, NOT ppm. `None` is handled as above.
         rereference_mode: which mode produced the shifts; copied to metadata.
         pipeline_version: free-form string copied to metadata.
+        entity_assembly_id, entity_id, shift_list_id, sample_condition_list_id,
+        chem_shift_reference_id:
+            the chain's IDs in the source BMRB entry, written to the
+            dictionary tags that point back to it. An unknown one is written
+            as the NMR-STAR null (the shift list ID as 1); the mandatory
+            ``Entity_ID``, ``Sample_condition_list_ID`` and
+            ``Chem_shift_reference_ID`` then fail an NMR-STAR validation.
 
     Three per-atom offset loops are written, and every tag names its unit:
     `LACS_offsets` (ppm), `POTENCI_residual_offsets` (sigma plus its ppm
@@ -70,27 +101,41 @@ def write_rereferenced_str(
     """
     out_path = Path(out_path)
     entry = pynmrstar.Entry.from_scratch(f"bmr{entry_id}_rereferenced")
+    list_id = "1" if shift_list_id in (None, "") else str(shift_list_id)
+    entity_assembly_id, entity_id = _id(entity_assembly_id), _id(entity_id)
 
-    # Saveframe 1: chemical shifts
-    sf = pynmrstar.Saveframe.from_scratch(
-        "assigned_chem_shift_list_1", "assigned_chemical_shifts"
-    )
+    # Saveframe 1: chemical shifts, with the dictionary's tags
+    framecode = f"assigned_chem_shift_list_{list_id}"
+    sf = pynmrstar.Saveframe.from_scratch(framecode, "_Assigned_chem_shift_list")
     sf.add_tag("Sf_category", "assigned_chemical_shifts")
-    sf.add_tag("Sf_framecode", "assigned_chem_shift_list_1")
-    sf.add_tag("ID", "1")
+    sf.add_tag("Sf_framecode", framecode)
+    sf.add_tag("Entry_ID", str(entry_id))
+    sf.add_tag("ID", list_id)
+    sf.add_tag("Sample_condition_list_ID", _id(sample_condition_list_id))
+    sf.add_tag("Chem_shift_reference_ID", _id(chem_shift_reference_id))
+    sf.add_tag(
+        "Details",
+        "Backbone shifts re-referenced by TriZOD; the offsets are in "
+        "save_trizod_rereferencing_info.",
+    )
 
-    loop = pynmrstar.Loop.from_scratch("Atom_chem_shift")
-    loop.set_category("Atom_chem_shift")
+    loop = pynmrstar.Loop.from_scratch("_Atom_chem_shift")
     loop.add_tag(
         [
             "ID",
+            "Entity_assembly_ID",
+            "Entity_ID",
+            "Comp_index_ID",
             "Seq_ID",
             "Comp_ID",
             "Atom_ID",
             "Atom_type",
+            "Atom_isotope_number",
             "Val",
             "Val_err",
             "Ambiguity_code",
+            "Entry_ID",
+            "Assigned_chem_shift_list_ID",
         ]
     )
 
@@ -103,16 +148,23 @@ def write_rereferenced_str(
             if not bbshifts_mask[i, j]:
                 continue
             row_id += 1
+            atom_type = _atom_type_for(atom)
             loop.add_data(
                 [
                     str(row_id),
+                    entity_assembly_id,
+                    entity_id,
+                    str(i + 1),  # Comp_index_ID: the position in the sequence
                     str(i + 1),
                     comp_id,
                     atom,
-                    _atom_type_for(atom),
+                    atom_type,
+                    _ISOTOPE[atom_type],
                     f"{bbshifts_arr[i, j]:.4f}",
                     ".",
                     _AMBIGUITY_NOT_SET,
+                    str(entry_id),
+                    list_id,
                 ]
             )
     sf.add_loop(loop)

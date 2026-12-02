@@ -1,7 +1,7 @@
 # POTENCI — Random Coil Chemical Shift Prediction
 
-POTENCI (**P**rediction **O**f **T**otal **E**ffects on **N**MR **C**hemical shifts
-from **I**ntrinsically disordered proteins) predicts the **random coil chemical shifts**
+POTENCI ("prediction of temperature, neighbor and pH-corrected chemical shifts for
+intrinsically disordered proteins") predicts the **random coil chemical shifts**
 of backbone atoms in a protein sequence — i.e., the shifts you'd expect if the protein
 had no structure, just a flexible disordered chain.
 
@@ -14,10 +14,10 @@ Based on the POTENCI method published in:
 
 > Nielsen JT, Mulder FAA. *POTENCI: prediction of temperature, neighbor and pH-corrected
 > chemical shifts for intrinsically disordered proteins.* J Biomol NMR. 2018;70:141-165.
-> [doi:10.1007/s10858-018-0175-y](https://doi.org/10.1007/s10858-018-0175-y)
+> [doi:10.1007/s10858-018-0166-5](https://doi.org/10.1007/s10858-018-0166-5)
 
 Adapted from [protein-nmr/POTENCI](https://github.com/protein-nmr/POTENCI)
-(commit `17dd2e6`, file `pytenci1_3.py`), originally by Frans Mulder
+(commit `17dd2e6`, file `potenci1_3.py`), originally by Frans Mulder
 (fmulder@chem.au.dk). Adapted by Markus Haak (markus.haak@tum.de) and
 Tobias Senoner (tobias.senoner@tum.de).
 
@@ -26,7 +26,7 @@ Tobias Senoner (tobias.senoner@tum.de).
 Our implementation is functionally equivalent (identical data tables, identical
 algorithm) but improved for integration into the TriZOD pipeline:
 
-| Aspect              | Upstream (`potenci.py3`)               | Ours                                                    |
+| Aspect              | Upstream (`potenci1_3.py`)             | Ours                                                    |
 | ------------------- | -------------------------------------- | ------------------------------------------------------- |
 | Data tables         | Hardcoded multi-line strings           | CSV files in `data/`                                    |
 | pKa inner loop      | Nested Python loops                    | NumPy vectorized over pH values                         |
@@ -51,8 +51,8 @@ algorithm) but improved for integration into the TriZOD pipeline:
 | `HA` | Alpha proton | |
 | `HB` | Beta proton | |
 
-Terminal residues (first and last) are excluded from predictions because they
-lack the full 5-residue context window.
+The first and the last residue are not predicted. The second and the second-last
+one are, with a virtual terminus completing the 5-residue window (see below).
 
 ## The prediction model (4 additive terms)
 
@@ -76,8 +76,8 @@ Computed in `pred_pent_shift()` using a **5-residue sliding window (pentamer)**:
 pentamer = [i-2, i-1, center, i+1, i+2]
 ```
 
-For terminal residues, out-of-bounds positions are replaced by virtual `"n"` and `"c"`
-residues with their own correction coefficients (`termcorrs.csv`).
+For the second and the second-last residue, the out-of-bounds position is replaced by
+a virtual `"n"` or `"c"` residue with its own correction coefficients (`termcorrs.csv`).
 
 On top of simple neighbor corrections, there are **combination corrections**
 (`combdevs.csv`, 247 entries) that capture non-additive effects. Amino acids are
@@ -96,9 +96,19 @@ Coefficients are per amino acid x atom type. Not applied to HB.
 
 ### 4. pH correction (the expensive part)
 
-Only applied when `use_ph_corr=True` (i.e., pH != 7.0). This accounts for the
-protonation state of titratable residues (D, E, H, C, K, R, Y, and N/C-termini)
-at non-neutral pH. This is where ~92% of compute time goes.
+Only applied when `use_ph_corr=True`; the pipeline sets it unless pH is exactly 7.0.
+This follows upstream POTENCI, whose `potenci()` switches the correction off from
+pH 6.99 to 7.01, and is kept on purpose. It accounts for the
+protonation state of titratable residues (D, E, H, C, K, R, Y)
+at non-neutral pH; the N- and C-terminus titrate in the model but change no shift.
+This is where ~92% of compute time goes.
+
+The switch makes a step at pH 7.0: the formula below does not give 0 there, because the
+predicted pKa differ from the reference pKa. A chain at exactly pH 7.0, which includes
+every imputed pH, gets no correction; a chain at pH 6.9 or 7.1 gets one. The step is
+largest at His (up to about 4 sigma for His CB, about 2 sigma for its C', CA, HA and
+HB, under 1 sigma at the neighbours) and averages 0.02 to 0.04 sigma over all atoms.
+On the v0.4.2 chains it moves G by 0.0008 on average.
 
 #### Step 1: Predict pKa values (`calc_pkas_from_seq`)
 
@@ -121,7 +131,7 @@ The algorithm iteratively predicts effective pKa values for all titratable sites
      combines: intrinsic pKa, pH, pairwise interactions, and the current titration
      state of sites outside the window
    - Sum Boltzmann weights to get the titration fraction at each pH value (54 pH points
-     from 2.0 to 10.0)
+     from 1.99 to 9.94)
    - Fit the resulting titration curve to a Henderson-Hasselbalch equation using
      `scipy.curve_fit` to extract effective pKa and Hill coefficient (nH)
    - Use the new titration fractions as input for the next cycle
@@ -180,7 +190,12 @@ get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True)
 - `temperature` — in Kelvin (e.g. 298.0)
 - `pH` — sample pH (e.g. 7.0)
 - `ion` — ionic strength in M (e.g. 0.1)
-- `use_ph_corr` — apply pH-dependent corrections (set `False` for pH=7.0)
+- `use_ph_corr` — apply pH-dependent corrections (the pipeline passes `False` at
+  pH 7.0, see above)
+
+`getpredshifts(seq, temperature, pH, ion, usephcor=True, pkacsvfile=None,
+identifier="")` keeps the upstream name and signature for PeptoneBench;
+`pkacsvfile` and `identifier` are ignored.
 
 ## Caching
 
@@ -201,14 +216,15 @@ module-level constants:
 
 ### Pipeline-level caching (disk)
 
-Since POTENCI output depends only on `(seq, temperature, pH, ionic_strength)`, the
-pipeline caches results to disk via `--cache-dir`:
+Since POTENCI output depends only on `(seq, temperature, pH, ionic_strength)` and on
+the POTENCI code and tables, the pipeline caches results to disk via `--cache-dir`:
 
-- **Key**: SHA-256 hash of `"{seq}|{T}|{pH}|{ion}"` (truncated to 16 chars)
+- **Key**: SHA-256 hash of `"{seq}|{T}|{pH}|{ion}|{version}"` (truncated to 16
+  chars), where `version` is `provenance.potenci_cache_version()`, a digest of
+  `trizod/potenci/*.py` and the `data/*.csv` tables. A change to either makes every
+  cached prediction a miss.
 - **Storage**: `{cache_dir}/potenci/{hash}.json`
-- **Precompute**: `scripts/precompute_potenci_cache.py` can batch-compute the cache
-  for the entire dataset upfront, with an index file (`_index.tsv`) to skip
-  already-processed BMRB entries on re-runs
+- Any `trizod` run fills the cache for the chains it scores.
 
 ## Performance profile
 

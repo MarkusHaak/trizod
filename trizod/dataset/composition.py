@@ -97,14 +97,42 @@ METAL_ENTITY_NAMES = {
     "perrhenate": (METAL_COFACTOR, "REO"),
 }
 
-# Words that mark repeated ``_Entity_assembly`` rows as alternative conformers
-# of ONE molecule rather than copies of it. Deliberately narrow and
-# word-anchored: "chain A"/"unit B"/"subunit 3" must not match, or genuine
-# oligomers (bmr6851 XPF dimer, bmr53193 PF4 tetramer) would be demoted.
-_CONFORMER_RE = re.compile(
-    r"\b(cis|trans|major|minor|conformer|conformers|conformation|conformational"
-    r"|isomer|isomers|rotamer|form|forms|folded|unfolded)\b",
+# Words in an ``_Entity_assembly`` row NAME that mark the row as one conformer
+# of a molecule rather than a copy of it. Word-anchored: "chain A"/"unit
+# B"/"subunit 3" must not match, or genuine oligomers (bmr6851 XPF dimer,
+# bmr53193 PF4 tetramer) would be demoted. "form" counts only with a conformer
+# label after it ("TDP-43, form A"), never in "Apo form gt CsoR, 1" (bmr18472).
+_CONFORMER_NAME_RE = re.compile(
+    r"\b(?:cis|trans|major|minor|folded|unfolded|conformers?|conformations?"
+    r"|conformational|isomers?|rotamers?)\b"
+    r"|\bform\s+(?-i:[A-Z]|\d+)\b",
     re.IGNORECASE,
+)
+# In the free-text Details only conformer and isomer NOUNS count: the verb in
+# "forms a homodimer" (bmr26852) or "240 copies of Cp149 form the capsid"
+# (bmr27317) must not demote an oligomer.
+_CONFORMER_DETAILS_RE = re.compile(
+    r"\b(?:conformers?|conformations?|conformational|isomers?|isomeri[sz]ation"
+    r"|rotamers?)\b",
+    re.IGNORECASE,
+)
+# A plural noun in one Details text shared by every row says the rows ARE the
+# conformers (bmr25146 "Chains A and B represent two conformers").
+_CONFORMERS_PLURAL_RE = re.compile(
+    r"\b(?:conformers|conformations|isomers|rotamers)\b", re.IGNORECASE
+)
+# A copy label in a row name ("chain 1", "subunit B", "monomer 2"), dropped so
+# the copies of one conformer get one key.
+_COPY_LABEL_RE = re.compile(
+    r"\b(?:chain|chains|subunit|monomer|protomer|copy|molecule|unit|strand)"
+    r"\s*[-#]?\s*(?:[a-z]|\d+)\b",
+    re.IGNORECASE,
+)
+# A bare trailing label ("CsoR, 1"), dropped unless it labels a conformer
+# ("form A", "conformer 2", "isomer 1", "state 2").
+_TRAILING_LABEL_RE = re.compile(r"[\s,;:-]+(?:[a-z]|\d+)\s*$")
+_CONFORMER_LABEL_WORDS = frozenset(
+    {"conformer", "isomer", "rotamer", "form", "state", "conformation"}
 )
 
 _FORMULA_STD = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -240,50 +268,117 @@ def classify_entity_metal(entity, chem_comps):
 # --------------------------------------------------------------------------- #
 
 
+def _copy_key(text):
+    """A row name (or Details) without its copy label: the copies of one
+    conformer share it ("HSP27 trans, chain 1" / "chain 2" -> "hsp27 trans")."""
+    text = _COPY_LABEL_RE.sub(" ", text.lower())
+    m = _TRAILING_LABEL_RE.search(text)
+    if m:
+        before = text[: m.start()].split()
+        if not before or before[-1].strip(",;:-") not in _CONFORMER_LABEL_WORDS:
+            text = text[: m.start()]
+    return " ".join(text.replace(",", " ").split())
+
+
+def _copies_per_conformer(rows):
+    """Copies among ``rows`` (one entity, one state): the raw row count, unless
+    a row is named as a conformer, or the Details name conformers; then the
+    rows of each conformer are counted and the largest count is returned."""
+    names = [_clean(r.name) for r in rows]
+    details = [_clean(r.details) for r in rows]
+    in_names = any(_CONFORMER_NAME_RE.search(n) for n in names)
+    in_details = any(_CONFORMER_DETAILS_RE.search(d) for d in details)
+    if not (in_names or in_details):
+        return len(rows)
+    if (
+        not in_names
+        and len(set(details)) == 1
+        and _CONFORMERS_PLURAL_RE.search(details[0])
+    ):
+        return 1
+    keys = Counter(
+        (_copy_key(n), "" if in_names else _copy_key(d)) for n, d in zip(names, details)
+    )
+    return max(keys.values())
+
+
 def derive_copy_count(rows):
     """Conservative number of copies of one entity inside one assembly.
 
     Priority, per plan §3.3:
 
-    (a) ``Magnetic_equivalence_group_code`` populated on every row -> the size
-        of the largest group (bmr19377 IL-10 3 rows -> 2; bmr27605 4 -> 2;
-        bmr7091 GroES 7 -> 7).
+    (a) ``Magnetic_equivalence_group_code`` populated on every row and grouping
+        at least two rows -> the copies in the largest group (bmr19377 IL-10 3
+        rows -> 2; bmr27605 4 -> 2; bmr6743 codes 1,1,2,2,3,3 -> 2; bmr7091
+        GroES 7 -> 7). Rows of one group named as different conformers are
+        one copy (bmr7056 'DPDE-trans' / 'DPDE-cis', both code 1 -> 1).
     (b) otherwise, rows spanning more than one ``Physical_state`` describe
         alternative states, not copies (bmr19104, native/unfolded/native -> 1).
-    (c) otherwise, a conformer word in a row name or Details demotes to 1
-        (bmr15711 apoSOD1 cis/trans, bmr51492 "TDP-43, form A"/"form B").
+    (c) otherwise, conformer rows: a conformer word in a row name, or a
+        conformer noun in the Details, makes the rows of each conformer the
+        copies (bmr15711 apoSOD1 cis/trans -> 1, bmr51492 "TDP-43, form A" /
+        "form B" -> 1, bmr26994 HSP27 trans and cis, two chains each -> 2).
+        Rows that differ only by a copy label ("chain 1", "subunit B", a
+        trailing ", 2") are copies of one conformer.
     (d) otherwise, the raw row count.
 
     ``Conformational_isomer`` is parsed and reported but is deliberately NOT a
     demotion trigger on its own: bmr53193 (asymmetric PF4 tetramer) and bmr7091
     (GroES heptamer) both set it while being genuine oligomers.
 
-    The result is a lower bound in both directions -- under-annotated homodimers
-    deposited as a single row (bmr15021) read as 1.
+    The result is a lower bound: under-annotated homodimers deposited as a
+    single row (bmr15021) read as 1, and conformer rows are never counted as
+    copies of one another.
     """
     if len(rows) <= 1:
         return len(rows)
 
     groups = [_clean(r.magnetic_equivalence_group) for r in rows]
     if all(groups):
-        largest = max(Counter(groups).values())
+        by_code = {}
+        for code, row in zip(groups, rows):
+            by_code.setdefault(code, []).append(row)
         # Only when the code actually GROUPS rows. The tag says which chains are
         # magnetically equivalent, never how many there are, so every row in its
         # own group means the chains are inequivalent -- an asymmetric multimer
         # (bmr26708 NEMO 1/2, bmr5606 'HI0719 homotrimer 1/2/3') -- not a
         # monomer. Reading the largest group there returns 1 and overrides the
-        # raw row count that is right. Falling through also keeps bmr6743
-        # (codes 1,1,2,2,3,3 = a dimer in three conformers) at 2 via (c).
-        if largest > 1:
-            return largest
+        # raw row count that is right.
+        if max(len(g) for g in by_code.values()) > 1:
+            return max(_copies_per_conformer(g) for g in by_code.values())
 
     if len({_clean(r.physical_state).lower() for r in rows}) > 1:
         return 1
 
-    for row in rows:
-        if _CONFORMER_RE.search(f"{_clean(row.name)} {_clean(row.details)}"):
-            return 1
-    return len(rows)
+    return _copies_per_conformer(rows)
+
+
+def declared_partners(entry) -> dict:
+    """Partners an entry's assemblies declare outside its entity records:
+    ``_Assembly.Organic_ligands`` and ``_Assembly.Metal_ions`` (summed over the
+    assemblies; unset or unreadable counts as 0) and the ``_Entity_assembly``
+    rows without an ``Entity_ID``. ``is_bound`` ignores all three (it is built
+    from entity records); a positive count on an unbound entry is a candidate
+    for the reviewed known issue ``is_bound_partner_not_listed``."""
+
+    def count(value):
+        try:
+            return max(int(float(_clean(value) or 0)), 0)
+        except ValueError:
+            return 0
+
+    out = {
+        "declared_organic_ligands": 0,
+        "declared_metal_ions": 0,
+        "assembly_rows_without_entity": 0,
+    }
+    for asm in entry.assemblies.values():
+        out["declared_organic_ligands"] += count(getattr(asm, "organic_ligands", None))
+        out["declared_metal_ions"] += count(getattr(asm, "metal_ions", None))
+        out["assembly_rows_without_entity"] += sum(
+            1 for r in asm.entity_assembly_rows if not _clean(r.entity_id)
+        )
+    return out
 
 
 # --------------------------------------------------------------------------- #

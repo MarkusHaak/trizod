@@ -44,16 +44,14 @@ import numpy as np
 from scipy.stats import pearsonr, spearmanr
 
 from trizod import paths
+from trizod.figures.chezod import load_chezod
 from trizod.offsets import max_abs_offset, total_off_ppm_col
 
 CHEZOD = paths.EXT_CHEZOD_1325
-SEQS = CHEZOD / "allseqs1325.txt"
-SCORES = CHEZOD / "allscores1325newest.txt"
 TRIZOD_SCORES = paths.INTERIM_SCORED / "unfiltered" / "scores.json"
 OUT = paths.INTERIM_CHEZOD_VERIFICATION
 
 ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
-NA = 999.0
 LOW_CORR = 0.5  # flag matched entries below this Pearson r
 SMALL_REREF = 0.5  # |total offset| (ppm) below which divergence is NOT re-ref
 
@@ -62,24 +60,6 @@ SMALL_REREF = 0.5  # |total offset| (ppm) below which divergence is NOT re-ref
 #: term alone -- the POTENCI residual correction moves the shifts too, and
 #: reading only LACS misclassified those entries as genuine discrepancies.
 TOTAL_PPM_COLS = [total_off_ppm_col(a) for a in ATOMS]
-
-
-def load_chezod() -> dict[str, dict]:
-    seq_lines = [ln.rstrip("\n") for ln in SEQS.open() if ln.strip()]
-    score_lines = [ln.rstrip("\n") for ln in SCORES.open() if ln.strip()]
-    assert len(seq_lines) == len(score_lines), "CheZOD seq/score line mismatch"
-    out: dict[str, dict] = {}
-    for sline, scline in zip(seq_lines, score_lines):
-        parts = sline.split(None, 1)
-        if len(parts) < 2 or not parts[0].isdigit():
-            continue  # skip the 2 non-numeric IDs (dss1, hmbdi)
-        bmrb_id, seq = parts[0], parts[1].replace(" ", "")
-        vals = [float(v) for v in scline.strip().strip("[]").split(",") if v.strip()]
-        if len(vals) != len(seq):
-            continue
-        z = [None if v == NA else v for v in vals]
-        out[bmrb_id] = {"seq": seq, "z": z}
-    return out
 
 
 def load_trizod() -> dict[str, list[dict]]:
@@ -142,7 +122,7 @@ def concordance(cz_z: list, tz_z: list) -> dict:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    chezod = load_chezod()
+    chezod = load_chezod(CHEZOD)  # without the 2 non-numeric IDs (dss1, hmbdi)
     trizod = load_trizod()
     print(f"CheZOD1325 entries (numeric BMRB ID): {len(chezod)}")
     print(f"TriZOD unfiltered distinct entryIDs:  {len(trizod)}")

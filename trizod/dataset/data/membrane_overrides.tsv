@@ -15,8 +15,17 @@
 # automatically.
 # id:     a BMRB entry ID (every chain of the entry) or a chain ID
 #         <entry>_<shift table>_<entity assembly>_<entity> (that chain only)
-# class:  a MIMETIC_CLASSES label of trizod/bmrb/membrane.py
+# class:  a MIMETIC_CLASSES label of trizod/bmrb/membrane.py, or "aqueous"
 # reason: where the evidence is, quoted
+# Class "aqueous" marks a reviewed false positive of the rule: the verdict is
+# cleared, the recognised labels stay. Review 2026-12-02 (finding bug10): the
+# bicelle samples of 4577 and 5396 serve only RDC experiments, but the entries
+# predate _Experiment.Sample_state and their shift lists cite no sample, so the
+# rule cannot set them apart; 5813 has one sample typed "bicell_solution" that
+# holds no lipid. 4831: its shift list cites samples 1 and 2, but sample 1 is
+# the aqueous one and the only 13C-labelled one, so the 13C shifts (and the
+# triple-resonance experiments that assigned them) come from water; the
+# [U-15N] DMPC/DHPC samples 2 and 3 are RDC alignment media.
 # Reviewed and NOT listed (the chain's own sample is aqueous, or the evidence does
 # not attach to the deposited sample): 16514, 19253, 5494_1_1_1, 6068, 7233,
 # 7168_3_1_1 (two-state entries, chain measured in buffer); 15717 (the bicelle
@@ -60,6 +69,10 @@ id	class	reason
 23	DPC	title: "Glucagon Bound to Perdeuterated Dodecylphosphocholine Micelles"
 1343	micelle	title: "Mitochondrial Signal Peptide Bound to a Micelle"; no sample component deposited
 2249	DPC	title: "Epidermal Growth Factor Bound to Perdeuterated Dodecylphosphocholine Micelles"
+4577	aqueous	samples 1-3 are aqueous (_Sample.Type solution); samples 4 ("3:1 DMPC:DHPC") and 5 (Pf1 phage) are typed "bicell" and serve the RDC experiment "IPAP 15N HSQC"; the shift list and the experiments cite no sample
+4831	aqueous	sample 1 (Type solution, "[U-95% 13C; U-98% 15N]") is the only 13C-labelled sample, so the 364 13C shifts and the HNCO/HNCA/CBCANH/HCCH experiments that assigned them come from it; samples 2-3 are [U-15N] DMPC/DHPC (/CTAB) bicelles (Type "Bi-cell"), the alignment media of RDC lists 1 and 2; the shift list cites samples 1 and 2, the experiments cite none
+5396	aqueous	samples 1-2 are aqueous; sample 3 ("DMPC/DHPC (3/1)" 5 %, Type "Bi-cell") is the RDC sample ("J-modulated 1H-15N HSQC"); the shift list and the experiments cite no sample
+5813	aqueous	the one sample is typed "bicell_solution" but lists only protein, phosphate, H2O, D2O and DTT; soluble N-terminal domain of CopA
 6857_3_1_1	DPC	shift list 3 is recorded under sample conditions "conditions of FF2 in DPC" (study "MBP immunodomiant peptide in 100mM DPC-d38"), though its experiment cites the aqueous sample 1
 7340	unnamed mimetic	diacylglycerol kinase, "40 kDa membrane protein" (title, citation; as 15019), solution NMR; the sample lists DAGK only (probable; validation 2026-11-17c, C8)
 15019	unnamed mimetic	diacylglycerol kinase, "40 kDa membrane protein" (title, citation), solution NMR; the sample lists DAGK only (probable; validation 2026-11-17c, C8)

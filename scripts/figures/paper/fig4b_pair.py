@@ -14,9 +14,9 @@ rest of the chain agrees (median |dG| < 0.06) and the median shift counts k diff
 most 2. Nothing is picked by hand: the generator draws whatever pair ranks
 first, and fails loudly if none ranks.
 
-Left: the unfiltered G-score profiles of the two chains (Parquet labels, the labels of the
-condition comparison in Fig. 4a), solid for the lower and dashed for the higher value of the
-changed factor, named by one line-style key above the panel (18 Nov 2026; until then the
+Left: the unfiltered G-score profiles of the two chains (``scores/unfiltered/scores.json``,
+``fig3_replicates.Data.G_unf``, the labels of the condition comparison in Fig. 4a), solid
+for the lower and dashed for the higher value of the changed factor, named by one line-style key above the panel (18 Nov 2026; until then the
 values were written on the curves); every crossing residue is shaded, and a second key line
 names the shade (23 Nov 2026, author review); below, the shift count
 k of each chain per residue on the shared k scale, sp.K_CMAP (blank = residue not scored).
@@ -103,7 +103,8 @@ def profiles(D: fr.Data, top) -> pd.DataFrame:
     ga, gb = D.G_unf[top.a], D.G_unf[top.b]
     ka, kb = D.K_unf[top.a], D.K_unf[top.b]
     with np.errstate(invalid="ignore"):
-        cross_a = (ga >= fr.CROSS_HI) & (gb < fr.CROSS_LO)  # a disordered, b ordered
+        # a disordered, b not disordered (below the binary cut)
+        cross_a = (ga >= fr.CROSS_HI) & (gb < fr.CROSS_LO)
         cross_b = (gb >= fr.CROSS_HI) & (ga < fr.CROSS_LO)
     seq = top.sequence
     return pd.DataFrame(

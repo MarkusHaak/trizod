@@ -70,9 +70,11 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24722871
     description: "TriZOD dataset v0.4.2"
+  - type: doi
+    value: 10.5281/zenodo.RESERVE-AT-DRAFT
+    description: "TriZOD dataset v0.4.3"
 license: CC-BY-4.0
-date-released: "2026-12-01"
-version: "0.4.2"
+version: "0.4.3"
 keywords:
   - NMR
   - BMRB

@@ -12,9 +12,14 @@ import them. Convention: a residue is disordered at G >= t, never G > t.
 
 **Split values** (:data:`TEST_SPLITS`): the release Parquet's ``split`` column.
 
-**Build selection** (:func:`resolve`). The default is the build of record, the 2026-11-11
-snapshot rebuild at ``trizod-a481315`` in ``data/interim/rebuild-2026-11-11/`` of the
-checkout that holds ``data/`` (a git worktree uses the main checkout's). Environment
+**Build selection** (:func:`resolve`). The default is the build of record, the build behind
+the published dataset v0.4.2 (bundle ``trizod-2db6457`` of ``data/interim/rebuild-2026-11-24/``,
+release Parquets of ``data/release/trizod-dataset-v0.4.2/``) in the checkout that holds
+``data/`` (a git worktree uses the main checkout's). It is the same build that
+``env_2026-12-01.sh`` selects. A default build whose dataset version is not
+``release_info.DATASET_VERSION`` stops the generators (:func:`require_current`), so a new
+dataset version needs a new build of record here or the variables below. ``make_numbers``
+has no default build: it stops unless the four build variables are set. Environment
 variables override each path (``README.md``, "Selecting the build"):
 
 =====================  ===================================================  ==============================
@@ -22,17 +27,20 @@ variable               what                                                 defa
 =====================  ===================================================  ==============================
 ``TRIZOD_DATA_ROOT``   root with ``data/raw``, ``data/external``, ``tmp/``  ``<record>/root``
 ``TRIZOD_BUILD_DIR``   ``final_dataset/``, ``testset/``, ``mmseqs/``        ``<root>/data/interim/build``
-``TRIZOD_RELEASE_DIR`` ``trizod_dataset.parquet``, ``trizod_shifts.parquet``  ``<record>/release``
+``TRIZOD_RELEASE_DIR`` ``trizod_dataset.parquet``, ``trizod_shifts.parquet``  ``data/release/trizod-dataset-v0.4.2``
 ``TRIZOD_BUNDLE``      release bundle (``MANIFEST.json``, ``scores/`` ...)  ``<build>/release_bundle/trizod-dataset-2026-11``
-``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/rebuild_2026-11-11.log``
+``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/rebuild_2026-11-24_with_scoring.log``
 ``TRIZOD_PKL_DIR``     the build's BmrbEntry pickles                        ``<root>/tmp/bmrb_entries``
 ``TRIZOD_DRAW_DIR``    the 2026-08-11 test-set draw (``_tmp/``)             ``<build>/testset`` if it holds ``_tmp/``, else ``<checkout>/data/interim/build/testset``
-``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               ``<root>/data/interim/chezod_verification``
+``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               the record's run of 2026-11-28 (other roots: ``<root>/data/interim/chezod_verification``)
 ``TRIZOD_CACHE_DIR``   the generators' caches                               ``tmp/`` of the code checkout
+``TRIZOD_MMSEQS``      the MMseqs2 binary (:func:`mmseqs_exe`)              ``tools/mmseqs-18-8cc5c`` of the root or the checkout, else PATH
 =====================  ===================================================  ==============================
 
 The four build variables (build, release, bundle, log) go together: setting some of them
-but not all raises, so a partial override never mixes two builds. ``TRIZOD_CHEZOD_VER``
+but not all raises, and the generators and ``make_numbers`` stop when another data root is
+set without them (:func:`require_one_build`), so a partial override never mixes two builds.
+``TRIZOD_CHEZOD_VER``
 names the folder of one CheZOD1325 reproduction run (``trizod_potenci_only.json``,
 ``reproduce_summary.json``, ``summary.json``, ``per_entry.csv``; written by
 ``scripts/validation/reproduce_chezod.py`` and ``verify_chezod_parsing.py``); the
@@ -104,15 +112,24 @@ G_CONF = 0.70  # disordered edge: a residue with G >= G_CONF is confidently diso
 TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets: never training
 
 # ----------------------------------------------------------------------------------
-# build of record
+# build of record: dataset v0.4.2 (published 1 Dec 2026), as env_2026-12-01.sh selects it
 # ----------------------------------------------------------------------------------
-BUILD_OF_RECORD = "trizod-a481315"  # pipeline_version of the build the paper reports
-FROZEN_BUILD = (
-    "trizod-5b8147a"  # the pre-fix 2026-10 build the first draft was written on
+BUILD_OF_RECORD = "trizod-2db6457"  # pipeline_version of the bundle behind v0.4.2
+RECORD_VERSION = (
+    "0.4.2"  # its dataset_version (release_info.DATASET_VERSION when built)
 )
-RECORD_NAME = "rebuild-2026-11-11"  # <checkout>/data/interim/<RECORD_NAME>
+RECORD_NAME = (
+    "rebuild-2026-11-24"  # <checkout>/data/interim/<RECORD_NAME>: root/, the log
+)
 RECORD_BUNDLE = "trizod-dataset-2026-11"
-RECORD_LOG = "rebuild_2026-11-11.log"
+RECORD_LOG = "rebuild_2026-11-24_with_scoring.log"
+# below <checkout>/data: the published Parquet pair, the CheZOD1325 reproduction run (LACS
+# off, release code, 2026-11-28) and the threshold framework run of the release
+RECORD_RELEASE = Path("release") / f"trizod-dataset-v{RECORD_VERSION}"
+RECORD_CHEZOD = (
+    Path("interim") / "chezod_verification_2026-11-28" / "snapshot_2026-11-11"
+)
+RECORD_FRAMEWORK = Path("interim") / "threshold-framework-2026-11-24"
 BUILD_VARS = (
     "TRIZOD_BUILD_DIR",
     "TRIZOD_RELEASE_DIR",
@@ -190,8 +207,8 @@ def resolve(root: Path | None = None) -> Build:
             "(scripts/figures/paper/README.md, 'Selecting the build') or none for the "
             f"build of record ({RECORD_DIR})"
         )
+    record_root = RECORD_DIR / "root"
     if root is None:
-        record_root = RECORD_DIR / "root"
         root = env_path(
             "TRIZOD_DATA_ROOT", record_root if record_root.is_dir() else CHECKOUT
         )
@@ -199,18 +216,89 @@ def resolve(root: Path | None = None) -> Build:
     L = paths.layout(root)
     build = env_path("TRIZOD_BUILD_DIR", L.interim_build)
     testset = build / "testset"
+    on_record = root == record_root.resolve()
     return Build(
         root=root,
         build=build,
-        release=env_path("TRIZOD_RELEASE_DIR", RECORD_DIR / "release"),
+        release=env_path("TRIZOD_RELEASE_DIR", CHECKOUT / "data" / RECORD_RELEASE),
         bundle=env_path("TRIZOD_BUNDLE", build / "release_bundle" / RECORD_BUNDLE),
         log=env_path("TRIZOD_REBUILD_LOG", RECORD_DIR / RECORD_LOG),
         pkl=env_path("TRIZOD_PKL_DIR", L.pkl_dir),
         draw=env_path(
             "TRIZOD_DRAW_DIR", _draw_dir(testset, L.interim_build / "testset")
         ),
-        chezod_ver=env_path("TRIZOD_CHEZOD_VER", L.interim_chezod_verification),
+        chezod_ver=env_path(
+            "TRIZOD_CHEZOD_VER",
+            CHECKOUT / "data" / RECORD_CHEZOD
+            if on_record
+            else L.interim_chezod_verification,
+        ),
     )
+
+
+def is_default(b: Build) -> bool:
+    """True when ``b`` is the build of record (no build variable set, the record's root)."""
+    return b.root == (RECORD_DIR / "root").resolve() and not any(
+        os.environ.get(v) for v in BUILD_VARS
+    )
+
+
+def require_one_build(b: Build) -> None:
+    """Fail when ``b`` has another data root than the build of record but its release and
+    log (the build and the bundle follow the root, the release and the log do not)."""
+    if b.root != (RECORD_DIR / "root").resolve() and not any(
+        os.environ.get(v) for v in BUILD_VARS
+    ):
+        raise SystemExit(
+            f"data root {b.root} is not the build of record's ({RECORD_DIR / 'root'}): set "
+            f"{', '.join(BUILD_VARS)} too (scripts/figures/paper/README.md, 'Selecting the "
+            "build')"
+        )
+
+
+def current_version() -> str:
+    """The dataset version the code describes (``release_info.DATASET_VERSION``)."""
+    from trizod.dataset.release_info import DATASET_VERSION
+
+    return DATASET_VERSION
+
+
+def require_current(b: Build, release_version: str | None) -> None:
+    """Stop when the build of record is not the current dataset version.
+
+    ``release_version`` is the ``dataset_version`` of the build's Parquet (None when it
+    records none). The default build must be the current version, so a run without the
+    ``TRIZOD_*`` variables never describes an older release under the current version
+    number. A build selected by the variables may be an older one (to redraw a published
+    figure, say); it gets a note on stderr."""
+    want = current_version()
+    if release_version == want:
+        return
+    msg = (
+        f"the build's Parquet ({b.pq_main}) is dataset version {release_version}, the "
+        f"code describes {want}"
+    )
+    if is_default(b):
+        raise SystemExit(
+            f"{msg}: the build of record (paper_config.RECORD_*) is stale. Point it at "
+            "the build of the current version, or select a build with the TRIZOD_* "
+            "variables (scripts/figures/paper/README.md, 'Selecting the build')"
+        )
+    print(f"NOTE: {msg}", file=sys.stderr)
+
+
+def framework_dir() -> Path:
+    """The threshold framework run (``$TRIZOD_THRESHOLD_FRAMEWORK_DIR``): the record's run
+    for the build of record; a build selected by the variables must name its own."""
+    v = os.environ.get("TRIZOD_THRESHOLD_FRAMEWORK_DIR")
+    if v:
+        return Path(v).expanduser().resolve()
+    if any(os.environ.get(x) for x in BUILD_VARS):
+        raise SystemExit(
+            "TRIZOD_* build variables set but not TRIZOD_THRESHOLD_FRAMEWORK_DIR: name "
+            "the threshold framework run of that build"
+        )
+    return CHECKOUT / "data" / RECORD_FRAMEWORK
 
 
 def _draw_dir(*candidates: Path) -> Path:
@@ -263,6 +351,21 @@ def build_digest(b: Build) -> str:
         sha = file_sha256(b.manifest) if b.manifest.is_file() else _sha(b"")
         pv = read_manifest(b).get("pipeline_version")
         _DIGESTS[k] = f"{pv}:{sha}"
+    return _DIGESTS[k]
+
+
+def release_digest(b: Build) -> str:
+    """Digest of the release Parquet pair. A release can change under one bundle (v0.4.2
+    reuses the v0.4.1 bundle), so a cache computed from the Parquets keys on this, not only
+    on :func:`build_digest`."""
+    k = ("release", str(b.pq_main), str(b.pq_shifts))
+    if k not in _DIGESTS:
+        _DIGESTS[k] = _sha(
+            "".join(
+                file_sha256(p) if p.is_file() else "missing"
+                for p in (b.pq_main, b.pq_shifts)
+            ).encode()
+        )
     return _DIGESTS[k]
 
 
@@ -329,3 +432,83 @@ def keyed_json(
     write_keyed(path, inputs, out)
     print(f"  computed {Path(path).name} in {time.time() - t:.0f} s", file=sys.stderr)
     return out
+
+
+# ----------------------------------------------------------------------------------
+# MMseqs2: one binary for every generator, the build's
+# ----------------------------------------------------------------------------------
+MMSEQS_TOOL = "mmseqs-18-8cc5c"  # <base>/tools/<MMSEQS_TOOL>/mmseqs/bin/mmseqs
+# the MMseqs2 build of the releases since 0.4.1 (trizod.dataset.mmseqs.RELEASE_MMSEQS)
+RELEASE_MMSEQS = "8cc5ce367b5638c4306c2d7cfc652dd099a4643f"
+
+
+def mmseqs_exe(root: Path | None = None) -> str:
+    """The MMseqs2 binary: ``$TRIZOD_MMSEQS``, else ``tools/mmseqs-18-8cc5c`` of the data
+    root or of the checkout, else ``mmseqs`` on PATH."""
+    v = os.environ.get("TRIZOD_MMSEQS")
+    if v:
+        return v
+    for base in [*([root] if root is not None else []), CHECKOUT, REPO]:
+        exe = Path(base) / "tools" / MMSEQS_TOOL / "mmseqs" / "bin" / "mmseqs"
+        if exe.exists():
+            return str(exe)
+    return "mmseqs"
+
+
+def mmseqs_version(exe: str | None = None) -> str | None:
+    """``mmseqs version`` of ``exe`` (default :func:`mmseqs_exe`), None when it cannot run."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [exe or mmseqs_exe(), "version"], capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def _mmseqs_build(version: str) -> str:
+    """The build a version string names: ``8cc5c`` for the commit ``8cc5ce3...`` and for
+    the release tag ``18-8cc5c``."""
+    return version.rsplit("-", 1)[-1][:5]
+
+
+def mmseqs_label(exe: str | None = None) -> str:
+    """MMseqs2 label without local paths: ``MMseqs2 18-8cc5c`` for the tools folder, else
+    the first 7 characters of ``mmseqs version``."""
+    exe = exe or mmseqs_exe()
+    for d in Path(exe).parents:
+        if d.name.startswith("mmseqs-"):
+            return f"MMseqs2 {d.name.removeprefix('mmseqs-')}"
+    v = mmseqs_version(exe)
+    return f"MMseqs2 {v[:7]}" if v else "MMseqs2 (version unknown)"
+
+
+def require_mmseqs(expected: str | None = None, exe: str | None = None) -> str:
+    """The version of ``exe``; stop unless it is the build of ``expected`` (the version a
+    build recorded, e.g. ``MANIFEST.json`` ``leakage.mmseqs_version``; default
+    :data:`RELEASE_MMSEQS`). Versions differ on alignments near the thresholds, so a
+    figure searched with another one does not show the build's split."""
+    expected = expected or RELEASE_MMSEQS
+    exe = exe or mmseqs_exe()
+    found = mmseqs_version(exe)
+    if found is None or _mmseqs_build(found) != _mmseqs_build(expected):
+        raise SystemExit(
+            f"MMseqs2 {exe} is {found or 'not runnable'}, the build used {expected}: set "
+            f"TRIZOD_MMSEQS or put tools/{MMSEQS_TOOL} in place"
+        )
+    return found
+
+
+def run_mmseqs(args: list, log: Path, exe: str | None = None) -> None:
+    """Run ``mmseqs <args>``, appending its output to ``log``."""
+    import subprocess
+
+    with open(log, "a") as fh:
+        subprocess.run(
+            [exe or mmseqs_exe(), *map(str, args)],
+            check=True,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )

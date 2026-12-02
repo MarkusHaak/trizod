@@ -11,14 +11,12 @@ published CheZOD1325 Z-scores, for two re-referencing modes:
   ``$TRIZOD_CHEZOD_VER``), the folder ``make_numbers`` reads for the
   ``\\maeCheZODPotenciOnly*`` macros. The paper's run is the release-code run of
   2026-11-28 (snapshot 2026-11-11,
-  ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``). The
-  June 2026 run predates the offset-column rename, so the file is read with a
-  lenient loader (only ``seq`` and ``zscores`` are needed here).
-  ``--potenci-only PATH`` reads another run.
+  ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``), read with
+  ``trizod.figures.chezod.load_trizod``, which refuses a run made before the
+  offset-column rename (the June 2026 run). ``--potenci-only PATH`` reads another run.
 
   The artwork carries no provenance mark (11 Nov 2026 redesign): the draft's
-  coordinator states the run's vintage outside the figure. ``is_prebuild`` only
-  reports on stdout whether the run predates the offset-column rename.
+  coordinator states the run's vintage outside the figure.
 * ``both`` -- LACS then POTENCI/AIC, the mode of the released labels. Input:
   the 2026-10 released unfiltered labels
   (``release_bundle/.../scores/unfiltered/scores.json``), i.e. current code.
@@ -51,7 +49,6 @@ layout is imported from ``fig2a_kpaired.py``) and <out-dir>/source_data/fig3c_ch
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -68,8 +65,7 @@ from fig2a_kpaired import (  # noqa: E402  (row layout)
     XLABEL_Y_MM,
 )
 
-from trizod.figures.chezod import load_chezod, stats  # noqa: E402
-from trizod.offsets import off_sigma_col, total_off_ppm_col  # noqa: E402
+from trizod.figures.chezod import load_chezod, load_trizod, stats  # noqa: E402
 
 # the CheZOD reproduction run (LACS off; paper_config.Build.chezod_ver)
 PO = sp.CHEZOD_VER / "trizod_potenci_only.json"
@@ -78,64 +74,18 @@ WITHIN = 0.1  # "within 0.1 Z at every residue"
 FLOOR = 1e-3  # errors below this are drawn at the floor (log axis)
 X_MAX = 6.0  # right end of the x axis (largest per-entry error: 4.7)
 OUT_NAME = "fig3c_chezod"  # Fig. 3c (fig3a_chezod.pdf on 16 Nov, fig2c_chezod.pdf on 11 Nov, fig2c.pdf before)
-# Offset columns as named by 2026-10 code; a pre-build scores.json has only
-# ``off_<atom>``/``lacs_off_<atom>``.
-CURRENT_SCHEMA_COLS = (off_sigma_col("CA"), total_off_ppm_col("CA"))
-
-
-def is_prebuild(path: Path) -> bool:
-    """True if ``path`` (TriZOD scores.json, JSONL) predates the offset-column rename.
-
-    The first non-empty record decides: 2026-10 code writes every column in
-    ``CURRENT_SCHEMA_COLS``; the June 2026 run writes none of them.
-    """
-    with open(path) as fh:
-        for line in fh:
-            if line.strip():
-                rec = json.loads(line)
-                return not all(c in rec for c in CURRENT_SCHEMA_COLS)
-    raise ValueError(f"{path} has no records")
-
-
-def load_scores_lenient(path: Path) -> dict:
-    """``{entry_id: [{"seq", "z"}]}`` from a TriZOD scores.json (JSONL).
-
-    Unlike ``trizod.figures.chezod.load_trizod`` this does not read the offset
-    columns, so the pre-rename potenci-only file can be used.
-    """
-    by: dict = {}
-    with open(path) as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            by.setdefault(str(r["entryID"]), []).append(
-                {"seq": r["seq"] or "", "z": r["zscores"] or [], "off": 0.0}
-            )
-    return by
 
 
 def per_entry(chezod: dict, trizod: dict) -> dict:
     """``{entry_id: (mae, max_abs_err, n)}`` for entries with >= 5 compared residues."""
-    from trizod.figures.chezod import best
-
     out = {}
     for eid, cz in chezod.items():
         recs = trizod.get(eid)
         if not recs:
             continue
         s = stats(cz, recs)
-        if s is None:
-            continue
-        rec, off = best(cz, recs)
-        d = [
-            abs(cv - rec["z"][k + off])
-            for k, cv in enumerate(cz["z"])
-            if 0 <= k + off < len(rec["z"])
-            and cv is not None
-            and rec["z"][k + off] is not None
-        ]
-        out[eid] = (s["mae"], float(max(d)), s["n"])
+        if s is not None:
+            out[eid] = (s["mae"], s["max_abs_err"], s["n"])
     return out
 
 
@@ -242,15 +192,11 @@ def main() -> None:
         help="potenci-only TriZOD scores.json (default: %(default)s)",
     )
     args = sp.parse_args(ap)
-    prebuild = is_prebuild(args.potenci_only)
-    print(
-        f"potenci-only input: {args.potenci_only} "
-        f"({'PRE-BUILD run (June 2026 code)' if prebuild else 'current schema'})"
-    )
+    print(f"potenci-only input: {args.potenci_only}")
     chezod = load_chezod(sp.CHEZOD_1325)
     res = {
-        "potenci-only": per_entry(chezod, load_scores_lenient(args.potenci_only)),
-        "both": per_entry(chezod, load_scores_lenient(BOTH)),
+        "potenci-only": per_entry(chezod, load_trizod(args.potenci_only)),
+        "both": per_entry(chezod, load_trizod(BOTH)),
     }
     print(f"CheZOD1325 entries with scores: {len(chezod):,}")
     for mode, r in res.items():

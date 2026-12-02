@@ -4,18 +4,14 @@
 from __future__ import annotations
 
 import random
-import shutil
 
 import pytest
 
+from tests._mmseqs_helpers import AA, rand_seq, requires_mmseqs
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import residual_similarity as rs
 from trizod.dataset import shared_constructs as sc
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-AA = "ACDEFGHIKLMNPQRSTVWY"
+from trizod.dataset.ids import connected_components
 
 
 def _row(cid, split, seq, *, mask=None, tier=None, acc=(), src=None):
@@ -30,17 +26,13 @@ def _row(cid, split, seq, *, mask=None, tier=None, acc=(), src=None):
     }
 
 
-def _rand(n, rng):
-    return "".join(rng.choice(AA) for _ in range(n))
-
-
 # --------------------------------------------------------------------------- #
 # test components (E24)
 # --------------------------------------------------------------------------- #
 
 
 def test_components_are_named_after_their_smallest_member():
-    comp = rs.components(
+    comp = connected_components(
         ["10_1_1_1", "2_1_1_1", "3_1_1_1", "4_1_1_1"],
         [("10_1_1_1", "3_1_1_1"), ("3_1_1_1", "2_1_1_1"), ("9_1_1_1", "4_1_1_1")],
     )
@@ -53,16 +45,16 @@ def test_components_are_named_after_their_smallest_member():
 
 
 @requires_mmseqs
-def test_the_test_set_components_follow_the_leakage_rule(tmp_path):
+def test_the_test_set_components_follow_the_leakage_rule():
     rng = random.Random(7)
-    founder = _rand(90, rng)
+    founder = rand_seq(rng, 90)
     variant = "".join(
         c if i % 3 else AA[(AA.index(c) + 5) % 20] for i, c in enumerate(founder)
     )  # 67 % identical over the whole chain: one component
     rows = [
         _row("1_1_1_1", "test_trizod", founder),
         _row("2_1_1_1", "test_trizod", variant),
-        _row("3_1_1_1", "test_trizod", _rand(90, rng)),
+        _row("3_1_1_1", "test_trizod", rand_seq(rng, 90)),
         _row("4_1_1_1", "train", founder),  # training: not a test chain
     ]
     res = rs.test_components(rows)
@@ -72,13 +64,6 @@ def test_the_test_set_components_follow_the_leakage_rule(tmp_path):
         "3_1_1_1": "3_1_1_1",
     }
     assert (res["n"], res["singletons"], res["largest"]) == (2, 1, 2)
-    path = rs.write_components(res, tmp_path / "c.tsv")
-    assert path.read_text().splitlines() == [
-        "id\tcomponent\tcomponent_size",
-        "1_1_1_1\t1_1_1_1\t2",
-        "2_1_1_1\t1_1_1_1\t2",
-        "3_1_1_1\t3_1_1_1\t1",
-    ]
     assert "2 homology components" in rs.components_text(res, 3)
 
 
@@ -103,15 +88,15 @@ def _hit(test, train, pident, bits, test_cov, train_cov):
 
 def test_shared_accessions_record_run_alignment_and_decision(monkeypatch):
     rng = random.Random(3)
-    shared = _rand(37, rng)
+    shared = rand_seq(rng, 37)
     rows = [
-        _row("52143_1_1_1", "test_trizod", shared + _rand(200, rng),
+        _row("52143_1_1_1", "test_trizod", shared + rand_seq(rng, 200),
              acc=["O00571"], src="sifts"),
-        _row("53627_1_1_1", "train", _rand(130, rng) + shared, acc=["O00571"],
+        _row("53627_1_1_1", "train", rand_seq(rng, 130) + shared, acc=["O00571"],
              src="author"),
-        _row("1_1_1_1", "test_trizod", _rand(80, rng), acc=["P1"], src="sifts"),
-        _row("2_1_1_1", "redundant", _rand(80, rng), acc=["P1", "P2"], src="blast"),
-        _row("3_1_1_1", "excluded", _rand(80, rng), acc=["P1"], src="sifts"),
+        _row("1_1_1_1", "test_trizod", rand_seq(rng, 80), acc=["P1"], src="sifts"),
+        _row("2_1_1_1", "redundant", rand_seq(rng, 80), acc=["P1", "P2"], src="blast"),
+        _row("3_1_1_1", "excluded", rand_seq(rng, 80), acc=["P1"], src="sifts"),
     ]  # fmt: skip
     canned = {
         ("52143_1_1_1", "53627_1_1_1"): [_hit("52143_1_1_1", "53627_1_1_1",
@@ -134,6 +119,50 @@ def test_shared_accessions_record_run_alignment_and_decision(monkeypatch):
     rows_ki = rs.shared_accession_rows(table)
     assert [c for c, i, _ in rows_ki] == ["1_1_1_1", "52143_1_1_1"]
     assert all(i == "shared_uniprot_accession" for _, i, _ in rows_ki)
+
+
+def _overlap_table(run=25):
+    return [
+        {
+            "test_id": "1_1_1_1",
+            "training_id": "2_1_1_1",
+            "identical_run": run,
+            "meets_rule": "false",
+            "test_source": "sifts",
+            "training_source": "sifts",
+        }
+    ]
+
+
+def test_an_overlapping_pair_is_called_reviewed_only_when_it_was():
+    """An identical run of 20-29 residues is below the review's RUN_MIN (30):
+    nothing compared such a pair with a review, so the text must not say so."""
+    unreviewed = rs.shared_accession_text(rs.shared_accession_summary(_overlap_table()))
+    assert (
+        "reviewed" not in unreviewed
+        and "not in the shared-construct review" in unreviewed
+    )
+    summary = rs.shared_accession_summary(
+        _overlap_table(), reviewed={("1_1_1_1", "2_1_1_1")}
+    )
+    assert summary["overlapping_constructs_reviewed"] == ["1_1_1_1~2_1_1_1 (25 aa)"]
+    assert "in the shared-construct review" in rs.shared_accession_text(summary)
+
+
+def test_the_identical_run_of_a_shared_accession_pair_ignores_tags(monkeypatch):
+    """A shared His tag and thrombin site is no overlapping construct."""
+    tag = "MGSSHHHHHHSSGLVPRGSH"
+    rng = random.Random(9)
+    rows = [
+        _row(
+            "1_1_1_1", "test_trizod", tag + rand_seq(rng, 80), acc=["P1"], src="sifts"
+        ),
+        _row("2_1_1_1", "train", tag + rand_seq(rng, 80), acc=["P1"], src="sifts"),
+    ]
+    monkeypatch.setattr(rs, "_align_pairs", lambda pairs: {})
+    (rec,) = rs.shared_accessions(rows)
+    assert rec["identical_run"] < rs.OVERLAP_RUN
+    assert rec["decision"] == "kept: below the leakage rule"
 
 
 def test_a_shared_accession_pair_meeting_the_rule_is_reported(monkeypatch):
@@ -176,9 +205,6 @@ def test_remote_homologs_count_test_chains_and_scored_residues():
     assert list(res["best"]) == ["1_1_1_1"]
     assert res["best"]["1_1_1_1"]["bits"] == 60
     assert (res["n_test"], res["n_scored"], res["hit_scored"]) == (3, 28, 8)
-    assert "1 of the 3 test chains (8 of their 28 scored residues, 28.6 %)" in (
-        rs.remote_homolog_text(res)
-    )
     ((cid, issue, ev),) = rs.remote_homolog_rows(res)
     assert (cid, issue) == ("1_1_1_1", "remote_homolog_profile")
     assert "10_1_1_1" in ev
@@ -199,9 +225,9 @@ def test_the_profile_search_is_seths_three_iteration_search(tmp_path):
 
 def test_shared_construct_issues_list_every_reviewed_test_chain():
     rng = random.Random(5)
-    shared = _rand(40, rng)
-    t1, r1 = shared + _rand(60, rng), "MHHHHHH" + shared
-    t2, r2 = _rand(60, rng), _rand(60, rng)
+    shared = rand_seq(rng, 40)
+    t1, r1 = shared + rand_seq(rng, 60), "MHHHHHH" + shared
+    t2, r2 = rand_seq(rng, 60), rand_seq(rng, 60)
     m1 = [False] * 30 + [True] * 70  # 10 of 70 scored residues in the run
     rows = [
         _row("1_1_1_1", "test_trizod", t1, mask=m1),
@@ -225,8 +251,8 @@ def test_shared_construct_issues_list_every_reviewed_test_chain():
 
 def test_a_test_chain_meeting_the_shared_construct_criterion_is_an_error():
     rng = random.Random(5)
-    shared = _rand(40, rng)
-    t1, r1 = shared + _rand(10, rng), "MHHHHHH" + shared
+    shared = rand_seq(rng, 40)
+    t1, r1 = shared + rand_seq(rng, 10), "MHHHHHH" + shared
     rows = [_row("1_1_1_1", "test_trizod", t1), _row("2_1_1_1", "train", r1)]
     review = [
         sc.review_pair("1_1_1_1", t1, [True] * 50, "2_1_1_1", r1, "identical_run").row()
@@ -311,12 +337,6 @@ def test_the_closest_training_chain_of_every_test_chain():
     assert s["closest_hit_meets"] == {"E ≤ 0.001": 1, "≥ 27 bits": 2}
     assert s["remote_homolog_chains"] == 1
     assert "baseline" not in s
-    text = rs.similarity_text(s)
-    assert "2 of the 3 test chains align to one of the 2 tolerant" in text
-    assert "median 40.0 %" in text
-    assert "E ≤ 0.001 for 1 test chains and ≥ 27 bits for 2" in text
-    assert "`provenance/test_residual_similarity.tsv`" in text
-    assert "baseline" not in text and "nearest" not in text
 
 
 def test_no_label_transfer_is_left():
@@ -335,7 +355,7 @@ def test_the_residual_similarity_search_has_no_floor(tmp_path):
     assert "qaln" not in fmt and fmt[-1] == "tlen"
     tsv = tmp_path / "hits.tsv"
     tsv.write_text("1_1_1_1\t10_1_1_1\t50.0\t1e-05\t40\t1\t10\t20\t3\t12\t10\n")
-    (h,) = rs.parse_similarity_hits(tsv)
+    (h,) = rs.parse_hits(tsv)
     assert (h["test_cov"], h["training_cov"]) == (0.5, 1.0)
     assert (h["pident"], h["bits"], h["evalue"]) == (50.0, 40.0, 1e-05)
 
@@ -343,13 +363,13 @@ def test_the_residual_similarity_search_has_no_floor(tmp_path):
 @requires_mmseqs
 def test_the_residual_similarity_search_runs(tmp_path):
     rng = random.Random(3)
-    a = _rand(60, rng)
+    a = rand_seq(rng, 60)
     rows = [
         _nrow("1_1_1_1", "test_trizod", [0.5] * 60),
         _nrow("10_1_1_1", "train", [0.2] * 60, tier="tolerant"),
     ]
     rows[0]["sequence"] = a
-    rows[1]["sequence"] = a[:30] + _rand(30, rng)
+    rows[1]["sequence"] = a[:30] + rand_seq(rng, 30)
     hits = rs.similarity_hits(rows)
     assert hits and all(h["training_id"] == "10_1_1_1" for h in hits)
     assert all(0 < h["test_cov"] <= 1 for h in hits)

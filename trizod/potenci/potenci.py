@@ -402,7 +402,18 @@ def _get_ph_corrs(seq, temperature, pH, ion):
 # ── Public API ───────────────────────────────────────────────────────────
 
 
-def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True, **kwargs):
+def uses_ph_corr(pH):
+    """Whether the TriZOD scorer applies the pH correction at this pH.
+
+    Not at exactly 7.0, like upstream POTENCI (6.99 to 7.01), although the
+    correction is not zero there (docs/potenci.md). The rule lives in this
+    package so that the POTENCI and scoring cache versions, which hash it,
+    change with it.
+    """
+    return pH != 7.0
+
+
+def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True):
     """Predict random coil chemical shifts for a protein sequence.
 
     Parameters:
@@ -410,7 +421,8 @@ def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True, **kwargs):
         temperature: in Kelvin (e.g. 298.0)
         pH: sample pH (e.g. 7.0)
         ion: ionic strength in M (e.g. 0.1)
-        use_ph_corr: apply pH-dependent corrections (set False for pH=7.0)
+        use_ph_corr: apply pH-dependent corrections. The TriZOD pipeline
+            passes :func:`uses_ph_corr` of the pH: False at pH 7.0.
 
     Returns:
         dict[(residue_num, aa_letter)] -> dict[atom_type -> shift_value]
@@ -445,8 +457,11 @@ def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True, **kwargs):
     return shift_dict
 
 
-# Deprecated pre-2026-04 name, kept for PeptoneBench (trizod_gscores.py and
-# nmrcs.py import it from here). Positional calls and its `pkacsvfile=` keyword
-# (swallowed by **kwargs) behave as before; the old `usephcor=` keyword is now
-# `use_ph_corr=`.
-getpredshifts = get_pred_shifts
+def getpredshifts(
+    seq, temperature, pH, ion, usephcor=True, pkacsvfile=None, identifier=""
+):
+    """Deprecated pre-2026-04 name of :func:`get_pred_shifts`, with the upstream
+    POTENCI signature. Kept for PeptoneBench (trizod_gscores.py and nmrcs.py
+    import it from here). ``pkacsvfile`` and ``identifier`` are ignored: the
+    pKa values are always computed."""
+    return get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=usephcor)

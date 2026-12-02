@@ -12,18 +12,22 @@ temperature, the strict tier then excludes the chain and the other tiers score
 it at the default 298 K; ``temperature_placeholder`` marks it.
 """
 
-import json
 import math
 
-import numpy as np
-import pandas as pd
-import pynmrstar
 import pytest
 
 import trizod.bmrb.bmrb as bmrb
-from tests._stubs import Entry, Sample, condition_frame, fill, prefilter_tier
-from trizod.bmrb.bmrb import SampleConditions, states_zero_celsius
-from trizod.trizod import output_dataset
+from tests._stubs import (
+    Entry,
+    Sample,
+    condition_frame,
+    emit_scores_json,
+    fill,
+    prefilter_tier,
+    sample_conditions,
+    scored_frame,
+)
+from trizod.bmrb.bmrb import states_zero_celsius
 
 # --------------------------------------------------------------------------- #
 # the condition list
@@ -31,16 +35,7 @@ from trizod.trizod import output_dataset
 
 
 def _conditions(val, unit="K", stated=False):
-    sf = pynmrstar.Saveframe.from_scratch(
-        "sample_conditions_1", "_Sample_condition_list"
-    )
-    sf.add_tag("Sf_category", "sample_conditions")
-    sf.add_tag("ID", "1")
-    loop = pynmrstar.Loop.from_scratch("_Sample_condition_variable")
-    loop.add_tag(["Type", "Val", "Val_err", "Val_units"])
-    loop.add_data([["temperature", val, ".", unit or "."]])
-    sf.add_loop(loop)
-    cond = SampleConditions(sf)
+    cond = sample_conditions(("temperature", val, unit))
     cond.zero_celsius_stated = stated
     return cond
 
@@ -83,10 +78,7 @@ def test_corroborated_273_is_kept():
 
 
 def test_no_temperature_row_is_not_a_placeholder():
-    cond = SampleConditions.__new__(SampleConditions)
-    cond.id = "1"
-    cond.temperature = (None, None)
-    assert cond.is_temperature_placeholder() is False
+    assert sample_conditions().is_temperature_placeholder() is False
 
 
 @pytest.mark.parametrize(
@@ -101,6 +93,13 @@ def test_no_temperature_row_is_not_a_placeholder():
         "0 degC",
         "0 deg C",
         "AT 0 DEG C",
+        "0.0 °C",
+        "0.00 degC",
+        "spectra at 273 K.",
+        "(273K)",
+        "at 273 Kelvin",
+        "0 \u00baC",
+        "0 °Celsius",
     ],
 )
 def test_zero_celsius_is_stated(text):
@@ -109,7 +108,27 @@ def test_zero_celsius_is_stated(text):
 
 @pytest.mark.parametrize(
     "text",
-    ["10 °C", "20 oC", "100 °C", "298 K", "1273 K", "", None, "pH 7.0"],
+    [
+        "10 °C",
+        "20 oC",
+        "100 °C",
+        "298 K",
+        "1273 K",
+        "",
+        None,
+        "pH 7.0",
+        # a decimal ending in 0 is not a statement of 0 C
+        "10.0 °C",
+        "spectra at 25.0 °C",
+        "at 30.0 oC",
+        "25.0 degC",
+        "298.0 K, 5.0 °C",
+        "0.5 °C",
+        # nor is a mass
+        "273 kDa complex",
+        "273 KDa",
+        "0 °Cys",
+    ],
 )
 def test_zero_celsius_is_not_stated(text):
     assert states_zero_celsius(text) is False
@@ -337,46 +356,9 @@ def test_strict_excludes_the_placeholder_and_moderate_scores_it_at_298():
 
 
 def test_scores_json_carries_the_new_flags(tmp_path):
-    seq = "AGAGA"
-    frame = pd.DataFrame(
-        {
-            "entryID": ["1", "2"],
-            "stID": ["1", "1"],
-            "entity_assemID": ["1", "1"],
-            "entityID": ["1", "1"],
-            "entity_name": ["p", "p"],
-            "exp_method": ["NMR", "NMR"],
-            "exp_method_subtype": ["solution", "solution"],
-            "sample_state_evidence": ["solution", "solution"],
-            "physical_state": ["native", "native"],
-            "cosolvent_evidence": [False, False],
-            "membrane_mimetic": ["DPC", None],
-            "membrane_mimetic_sample": [True, False],
-            "citation_DOI": [None, None],
-            "citation_title": [None, None],
-            "ionic_strength": [0.1, 0.1],
-            "pH": [7.0, 7.0],
-            "temperature": [298.0, 298.0],
-            "temperature_placeholder": [True, False],
-            "pressure_bar": [np.nan, np.nan],
-            "bbshift_positions_post": [5, 5],
-            "bbshift_types_post": [3, 3],
-            "total_bbshifts": [15, 15],
-            "seq": [seq, seq],
-            "k": [[3] * 5, [3] * 5],
-            "zscores": [[0.5] * 5, [0.5] * 5],
-            "pass_post": [True, True],
-        }
+    frame = scored_frame(
+        temperature_placeholder=[True, False], membrane_mimetic_sample=[True, False]
     )
-    from trizod.offsets import OFFSET_COLUMNS
-
-    for column in OFFSET_COLUMNS:
-        frame[column] = 0.0
-    output_dataset(frame, tmp_path / "scores", "json", ["zscores"], 4, False, False)
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "scores.json").read_text().splitlines()
-        if line.strip()
-    ]
+    records = emit_scores_json(frame, tmp_path)
     assert [r["temperature_placeholder"] for r in records] == [True, False]
     assert [r["membrane_mimetic_sample"] for r in records] == [True, False]

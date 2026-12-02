@@ -23,39 +23,16 @@ matching in ``SampleConditions.__init__`` is exercised as well as the getters.
 The regressions on real entries skip when the BMRB mirror is absent.
 """
 
+import logging
 import math
 
 import pynmrstar
 import pytest
 
+from tests._stubs import sample_conditions
 from tests.conftest import requires_bmrb_data
 from trizod import paths
 from trizod.bmrb.bmrb import SampleConditions
-
-# --------------------------------------------------------------------------- #
-# helpers
-# --------------------------------------------------------------------------- #
-
-
-def _conditions(*rows):
-    """``SampleConditions`` parsed from (Type, Val, Val_units) rows.
-
-    An empty string is written as the NMR-STAR null ``.``.
-    """
-    sf = pynmrstar.Saveframe.from_scratch(
-        "sample_conditions_1", "_Sample_condition_list"
-    )
-    sf.add_tag("Sf_category", "sample_conditions")
-    sf.add_tag("ID", "1")
-    if rows:
-        loop = pynmrstar.Loop.from_scratch("_Sample_condition_variable")
-        loop.add_tag(["Type", "Val", "Val_err", "Val_units"])
-        loop.add_data(
-            [[t, v or ".", ".", u or "."] for t, v, u in rows],
-        )
-        sf.add_loop(loop)
-    return SampleConditions(sf)
-
 
 _TEMP = ("temperature", "298", "K")
 
@@ -68,7 +45,7 @@ _TEMP = ("temperature", "298", "K")
 @pytest.mark.parametrize("type_", ["pH*", "PH*", "ph*"])
 def test_ph_star_row_is_read_as_ph(type_):
     # bmr4741: 'pH* 2.50 n/a' -- the uncorrected meter reading in D2O.
-    cond = _conditions((type_, "2.50", "n/a"), _TEMP)
+    cond = sample_conditions((type_, "2.50", "n/a"), _TEMP)
     assert cond.get_pH() == pytest.approx(2.5)
     assert cond.get_pH(return_default=False) == pytest.approx(2.5)
     assert cond.get_pH_scale() == "pH*"
@@ -77,20 +54,20 @@ def test_ph_star_row_is_read_as_ph(type_):
 @pytest.mark.parametrize("unit", ["pH", "pD", "n/a"])
 def test_pd_row_is_shifted_onto_the_ph_star_scale(unit):
     # 89 rows are typed pD (72 of them with the unit 'pH'): pD = pH* + 0.4.
-    cond = _conditions(("pD", "7.4", unit), _TEMP)
+    cond = sample_conditions(("pD", "7.4", unit), _TEMP)
     assert cond.get_pH() == pytest.approx(7.0)
     assert cond.get_pH_scale() == "pD"
 
 
 def test_ph_typed_row_with_pd_unit_is_a_pd():
     # Eight chains are typed 'pH' but carry the unit 'pD'.
-    cond = _conditions(("pH", "4.4", "pD"), _TEMP)
+    cond = sample_conditions(("pH", "4.4", "pD"), _TEMP)
     assert cond.get_pH() == pytest.approx(4.0)
     assert cond.get_pH_scale() == "pD"
 
 
 def test_ph_typed_row_with_ph_star_unit_is_used_unchanged():
-    cond = _conditions(("pH", "4.4", "pH*"), _TEMP)
+    cond = sample_conditions(("pH", "4.4", "pH*"), _TEMP)
     assert cond.get_pH() == pytest.approx(4.4)
     assert cond.get_pH_scale() == "pH*"
 
@@ -101,7 +78,7 @@ def test_plain_ph_row_wins_over_ph_star_and_pd(other, plain_first):
     # bmr4052/4053 deposit both 'pH 5.1' and 'pH* 5.5' in one list.
     plain = ("pH", "5.1", "n/a")
     rows = (plain, other) if plain_first else (other, plain)
-    cond = _conditions(*rows, _TEMP)
+    cond = sample_conditions(*rows, _TEMP)
     assert cond.get_pH() == pytest.approx(5.1)
     assert cond.get_pH_scale() == "pH"
 
@@ -118,20 +95,20 @@ def test_pd_unit_on_a_bare_instance():
 
 
 def test_plain_ph_is_unchanged():
-    cond = _conditions(("pH", "6.60", "n/a"), _TEMP)
+    cond = sample_conditions(("pH", "6.60", "n/a"), _TEMP)
     assert cond.get_pH() == pytest.approx(6.6)
     assert cond.get_pH_scale() == "pH"
 
 
 def test_missing_ph_keeps_default_and_nan():
-    cond = _conditions(_TEMP)
+    cond = sample_conditions(_TEMP)
     assert cond.get_pH() == 7.0
     assert math.isnan(cond.get_pH(return_default=False))
     assert cond.get_pH_scale() is None
 
 
 def test_null_ph_star_keeps_default_and_nan():
-    cond = _conditions(("pH*", "", "n/a"), _TEMP)
+    cond = sample_conditions(("pH*", "", "n/a"), _TEMP)
     assert cond.get_pH() == 7.0
     assert math.isnan(cond.get_pH(return_default=False))
 
@@ -147,13 +124,13 @@ def test_controller_setting_does_not_override_temperature(plain_first):
     plain = ("temperature", "283", "K")
     ctrl = ("temperature controller setting", "265", "K")
     rows = (plain, ctrl) if plain_first else (ctrl, plain)
-    cond = _conditions(*rows)
+    cond = sample_conditions(*rows)
     assert cond.get_temperature() == pytest.approx(283.0)
 
 
 def test_controller_setting_is_used_when_it_is_the_only_temperature():
     # bmr15380, 16484, 18809 ... deposit only the controller setting.
-    cond = _conditions(("temperature controller setting", "280", "K"))
+    cond = sample_conditions(("temperature controller setting", "280", "K"))
     assert cond.get_temperature() == pytest.approx(280.0)
 
 
@@ -162,7 +139,7 @@ def test_unparseable_plain_temperature_does_not_hide_a_recorded_one(plain_first)
     plain = ("temperature", "ambient", "K")
     ctrl = ("temperature controller setting", "288", "K")
     rows = (plain, ctrl) if plain_first else (ctrl, plain)
-    cond = _conditions(*rows)
+    cond = sample_conditions(*rows)
     assert cond.get_temperature(return_default=False) == pytest.approx(288.0)
 
 
@@ -171,7 +148,7 @@ def test_unparseable_plain_ph_does_not_hide_a_ph_star(plain_first):
     plain = ("pH", "n/a", "pH")
     star = ("pH*", "6.5", "pH*")
     rows = (plain, star) if plain_first else (star, plain)
-    cond = _conditions(*rows, _TEMP)
+    cond = sample_conditions(*rows, _TEMP)
     assert cond.get_pH(return_default=False) == pytest.approx(6.5)
     assert cond.get_pH_scale() == "pH*"
 
@@ -183,7 +160,7 @@ def test_unparseable_plain_ph_does_not_hide_a_ph_star(plain_first):
 
 @pytest.mark.parametrize("unit", ["mu", "MU", "μ", "µ"])  # Greek mu, micro sign
 def test_ionic_strength_unit_mu_is_molar(unit):
-    cond = _conditions(("ionic strength", "0.150", unit))
+    cond = sample_conditions(("ionic strength", "0.150", unit))
     assert cond.get_ionic_strength() == pytest.approx(0.15)
 
 
@@ -191,7 +168,7 @@ def test_ionic_strength_unit_mu_is_molar(unit):
     ("val", "unit", "molar"), [("0.15", "M", 0.15), ("150", "mM", 0.15)]
 )
 def test_ionic_strength_m_and_mm_unchanged(val, unit, molar):
-    cond = _conditions(("ionic strength", val, unit))
+    cond = sample_conditions(("ionic strength", val, unit))
     assert cond.get_ionic_strength() == pytest.approx(molar)
 
 
@@ -205,13 +182,13 @@ def test_ionic_strength_m_and_mm_unchanged(val, unit, molar):
     ],
 )
 def test_ionic_strength_unit_written_in_the_value(val, unit, molar):
-    cond = _conditions(("ionic strength", val, unit))
+    cond = sample_conditions(("ionic strength", val, unit))
     assert cond.get_ionic_strength() == pytest.approx(molar)
 
 
 def test_ionic_strength_type_with_underscore_is_read():
     # bmr4345 list 2 types it 'ionic_strength'.
-    cond = _conditions(("ionic_strength", "0.25", "M"))
+    cond = sample_conditions(("ionic_strength", "0.25", "M"))
     assert cond.get_ionic_strength() == pytest.approx(0.25)
 
 
@@ -239,7 +216,7 @@ def test_ionic_strength_type_with_underscore_is_read():
     ],
 )
 def test_convert_val_parses_deposited_spellings(raw, expected):
-    assert _conditions().convert_val(raw) == pytest.approx(expected)
+    assert sample_conditions().convert_val(raw) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize(
@@ -247,7 +224,7 @@ def test_convert_val_parses_deposited_spellings(raw, expected):
 )
 def test_convert_val_unparseable_is_nan(raw):
     # '<0.1' is a bound, not a value; '1,000' is ambiguous (thousands or decimal).
-    assert math.isnan(_conditions().convert_val(raw))
+    assert math.isnan(sample_conditions().convert_val(raw))
 
 
 @pytest.mark.parametrize(
@@ -262,17 +239,17 @@ def test_convert_val_unparseable_is_nan(raw):
     ],
 )
 def test_temperature_spellings(val, unit, kelvin):
-    cond = _conditions(("temperature", val, unit))
+    cond = sample_conditions(("temperature", val, unit))
     assert cond.get_temperature() == pytest.approx(kelvin)
 
 
 def test_ph_range_uses_midpoint():
-    cond = _conditions(("pH", "7.5-8", "pH"))
+    cond = sample_conditions(("pH", "7.5-8", "pH"))
     assert cond.get_pH() == pytest.approx(7.75)
 
 
 def test_ionic_strength_decimal_comma():
-    cond = _conditions(("ionic strength", "0,092", "M"))
+    cond = sample_conditions(("ionic strength", "0,092", "M"))
     assert cond.get_ionic_strength() == pytest.approx(0.092)
 
 
@@ -286,20 +263,20 @@ def test_ionic_strength_decimal_comma():
 def test_impossible_ph_is_invalid_not_defaulted(val):
     # bmr18863 deposits pH 0.000: NaN even where the tier imputes defaults, so
     # the pH window rejects the entry instead of scoring it at pH 7.0.
-    cond = _conditions(("pH", val, "pH"), _TEMP)
+    cond = sample_conditions(("pH", val, "pH"), _TEMP)
     assert math.isnan(cond.get_pH())
     assert math.isnan(cond.get_pH(return_default=False))
 
 
 @pytest.mark.parametrize("val", ["0.5", "14"])
 def test_ph_window_edges_are_kept(val):
-    cond = _conditions(("pH", val, "pH"), _TEMP)
+    cond = sample_conditions(("pH", val, "pH"), _TEMP)
     assert cond.get_pH() == pytest.approx(float(val))
 
 
 def test_pd_is_range_checked_after_conversion():
     # pD 0.8 -> pH* 0.4: below the window, so invalid.
-    cond = _conditions(("pD", "0.8", "pH"), _TEMP)
+    cond = sample_conditions(("pD", "0.8", "pH"), _TEMP)
     assert math.isnan(cond.get_pH())
 
 
@@ -308,7 +285,7 @@ def test_pd_is_range_checked_after_conversion():
     [("0", "K"), ("105", "K"), ("100-110", "K"), ("400", "K"), ("150", "C")],
 )
 def test_impossible_temperature_is_invalid_not_defaulted(val, unit):
-    cond = _conditions(("temperature", val, unit))
+    cond = sample_conditions(("temperature", val, unit))
     assert math.isnan(cond.get_temperature())
     assert math.isnan(cond.get_temperature(return_default=False))
 
@@ -318,27 +295,44 @@ def test_impossible_temperature_is_invalid_not_defaulted(val, unit):
     [("250", "K", 250.0), ("373", "K", 373.0), ("-5", "C", 268.15)],
 )
 def test_temperature_window_edges_are_kept(val, unit, kelvin):
-    cond = _conditions(("temperature", val, unit))
+    cond = sample_conditions(("temperature", val, unit))
     assert cond.get_temperature() == pytest.approx(kelvin)
 
 
 def test_negative_ionic_strength_is_invalid_not_defaulted():
-    cond = _conditions(("ionic strength", "-0.1", "M"))
+    cond = sample_conditions(("ionic strength", "-0.1", "M"))
     assert math.isnan(cond.get_ionic_strength())
     assert math.isnan(cond.get_ionic_strength(return_default=False))
 
 
-def test_zero_ionic_strength_is_kept():
+@pytest.mark.parametrize("unit", ["M", "mM"])
+def test_zero_ionic_strength_is_kept(unit):
     # bmr18863 deposits 0.000 M: implausible as a buffer, but not impossible.
-    cond = _conditions(("ionic strength", "0.000", "M"))
+    cond = sample_conditions(("ionic strength", "0.000", unit))
     assert cond.get_ionic_strength() == 0.0
+
+
+@pytest.mark.parametrize("unit", ["Not defined", "not defined", "", "n/a", "na"])
+def test_a_zero_without_a_unit_is_missing_not_zero_molar(unit):
+    # 104 condition lists deposit '0' with the unit 'Not defined' (bmr30355,
+    # 34892): the deposition form's placeholder, not a salt-free sample
+    # (source-check N1). Missing: the default where the tier imputes.
+    cond = sample_conditions(("ionic strength", "0", unit))
+    assert cond.get_ionic_strength() == 0.1
+    assert cond.get_ionic_strength(return_default=False) is None
+
+
+def test_a_value_with_the_unit_not_defined_is_still_read():
+    # only the zero is a placeholder; '0.15 Not defined' is read as molar
+    cond = sample_conditions(("ionic strength", "0.15", "Not defined"))
+    assert cond.get_ionic_strength() == pytest.approx(0.15)
 
 
 @pytest.mark.parametrize("val", ["", "n/a", "acid"])
 def test_absent_conditions_keep_default_where_the_tier_imputes(val):
     # Absent (null) or not a number at all: the historical default when the
     # tier imputes (return_default=True), NaN/None when it does not.
-    cond = _conditions(("pH", val, "pH"), ("temperature", val, "K"))
+    cond = sample_conditions(("pH", val, "pH"), ("temperature", val, "K"))
     cond.ionic_strength = (val, "M")
     assert cond.get_pH() == 7.0
     assert cond.get_temperature() == 298.0
@@ -349,10 +343,22 @@ def test_absent_conditions_keep_default_where_the_tier_imputes(val):
 
 
 def test_absent_rows_keep_default_where_the_tier_imputes():
-    cond = _conditions()  # no condition rows at all
+    cond = sample_conditions()  # no condition rows at all
     assert cond.get_pH() == 7.0
     assert cond.get_temperature() == 298.0
     assert cond.get_ionic_strength() == 0.1
+
+
+def test_ionic_strength_unknown_unit_logs_molar_not_kelvin(caplog):
+    """An unrecognized ionic-strength unit is assumed to be Molar; the INFO log
+    must say so (previously copied 'assuming K' from the temperature branch)."""
+    cond = sample_conditions(("ionic strength", "0.15", "weird-unit"))
+    with caplog.at_level(logging.INFO, logger="trizod.bmrb"):
+        val = cond.get_ionic_strength()
+    assert val == pytest.approx(0.15)  # value is unaffected either way
+    msgs = " ".join(r.getMessage() for r in caplog.records)
+    assert "assuming M" in msgs
+    assert "assuming K" not in msgs
 
 
 # --------------------------------------------------------------------------- #
@@ -413,3 +419,10 @@ def test_real_impossible_temperature_entry():
     # bmr2606 records 218 K: invalid, not the 298 K default.
     cond = _entry_conditions("2606")["1"]
     assert math.isnan(cond.get_temperature())
+
+
+@requires_bmrb_data
+def test_real_ionic_strength_placeholder_entry():
+    # bmr30355: 'ionic strength 0 Not defined'
+    cond = _entry_conditions("30355")["1"]
+    assert cond.get_ionic_strength(return_default=False) is None

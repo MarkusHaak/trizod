@@ -11,7 +11,8 @@ from trizod.lacs import compute_lacs_offsets
 
 
 def chi2_cdf_approx(rss, k):
-    """Wilson-Hilferty approximation to the chi-squared CDF."""
+    """The chi-squared CDF of ``rss`` at ``k`` degrees of freedom as a standard
+    normal deviate (Canal 2005), the transform of the CheZOD program."""
     with np.errstate(divide="ignore", invalid="ignore"):
         # RuntimeWarnings expected: k can be 0
         result = (
@@ -151,12 +152,11 @@ def compute_weighted_diffs(diff_arr, mask, offset_dict=None):
         [offset_dict.get(atom_type, 0.0) for atom_type in BACKBONE_ATOMS]
     )
     weighted_diffs = diff_arr / weights
-    # copy needed: weighted_diffs is reused later, subtract with out= would overwrite it
-    abs_weighted_diffs = weighted_diffs.copy()
-    abs_weighted_diffs = np.abs(
-        np.subtract(weighted_diffs, offsets, where=mask, out=abs_weighted_diffs)
-    )
-    return weighted_diffs, abs_weighted_diffs
+    # 0 where nothing is compared: a shift without a prediction (Pro H) holds
+    # its raw ppm value there and must not count (the CheZOD program skips it)
+    abs_weighted_diffs = np.zeros_like(weighted_diffs)
+    np.subtract(weighted_diffs, offsets, where=mask, out=abs_weighted_diffs)
+    return weighted_diffs, np.abs(abs_weighted_diffs)
 
 
 def compute_zscores(diffs, dof, mask):
@@ -235,8 +235,9 @@ def apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq):
           subtracted (corrected_arr[:, j] = bbshifts_arr[:, j] - offsets[atom]).
           Atoms not covered by LACS (HB) are unchanged.
           offsets_dict has all 7 BACKBONE_ATOMS as keys; values are the LACS
-          offset in ppm, or 0.0 if LACS returned None (no offset detected) or
-          the atom is outside _LACS_ATOMS.
+          offset in ppm as fitted and applied (no size limit, N and HN
+          included), or 0.0 if LACS returned None (no offset detected) or the
+          atom is outside _LACS_ATOMS.
     """
     n = len(seq)
     seq_nums = np.arange(1, n + 1)

@@ -23,6 +23,14 @@ import pytest
 
 import trizod.bmrb.bmrb as bmrb
 import trizod.bmrb.sample_state as sample_state
+from tests._stubs import (
+    Entry,
+    Sample,
+    condition_frame,
+    fill,
+    fill_real,
+    prefilter_tier,
+)
 from tests.conftest import BMRB_DIR, requires_bmrb_data
 from trizod import paths
 from trizod.bmrb.sample_state import (
@@ -31,99 +39,27 @@ from trizod.bmrb.sample_state import (
     unseen_physical_states,
     warn_unseen_physical_states,
 )
-from trizod.pipeline import prefilter_dataframe
-from trizod.trizod import fill_row_data, filter_defaults
+from trizod.trizod import filter_defaults
 
 TOLERANT_DENY = filter_defaults.loc["tolerant", "physical-state-blacklist"]
 MODERATE_DENY = filter_defaults.loc["moderate", "physical-state-blacklist"]
 STRICT_DENY = filter_defaults.loc["strict", "physical-state-blacklist"]
 
 
-class _Conditions:
-    """Stand-in for ``bmrb.SampleConditions`` -- constant, valid conditions."""
-
-    def get_ionic_strength(self, **kwargs):
-        return 0.1
-
-    def get_pH(self, **kwargs):
-        return 7.0
-
-    def get_temperature(self, **kwargs):
-        return 298.0
-
-    def is_temperature_placeholder(self):
-        return False
-
-    def get_pressure_bar(self):
-        return float("nan")
-
-
-class _Named:
-    """Stand-in for Assembly/Entity/Sample: only the free-text fields matter."""
-
-    def __init__(self, name=None, details=None, framecode=None, entities=None):
-        self.name = name
-        self.details = details
-        self.framecode = framecode
-        self.entities = entities if entities is not None else [("1", "1", "$e", None)]
-        self.seq = None  # skips the backbone-shift block in fill_row_data
-        self.paramagnetic = None
-        self.solvent_system = None
-        self.components = []
-        self.type = "solution"
-
-
-class _Entry:
-    def __init__(
-        self,
-        title=None,
-        details=None,
-        citation_title=None,
-        citation_keywords=None,
-        struct_keywords=None,
-        assembly_entities=None,
-        sample_name=None,
-    ):
-        self.id = "1"
-        self.title = title
-        self.details = details
-        self.citation_title = citation_title
-        self.citation_DOI = None
-        self.exp_method = "NMR"
-        self.exp_method_subtype = "solution"
-        self.citation_keywords = citation_keywords
-        self.struct_keywords = struct_keywords
-        self.entities = {"1": _Named(name="entity name")}
-        self.assemblies = {
-            "1": _Named(name="assembly name", entities=assembly_entities)
-        }
-        self.samples = {"1": _Named(name=sample_name, framecode="sample_1")}
-        self.conditions = {"1": _Conditions()}
-        self.experiment_list = _ExperimentList()
-
-    def get_peptide_shifts(self):
-        return {
+def _Entry(sample_name=None, **kwargs):
+    """An entry with one sample and a shift table of entity assemblies 1 and 2."""
+    return Entry(
+        {"1": Sample(name=sample_name)},
+        peptide_shifts={
             ("1", "1", "1"): (None, "1", "1", ["1"]),
             ("1", "2", "1"): (None, "1", "1", ["1"]),
-        }
-
-
-class _ExperimentList:
-    experiments = [("1", "2D 1H-15N HSQC", None, "1", None, "isotropic")]
-
-
-def _fill(entry, keywords, entity_assemID="1", **kwargs):
-    row = pd.Series(
-        {"entryID": "1", "stID": "1", "entity_assemID": entity_assemID, "entityID": "1"}
-    )
-    bmrb_entries = pd.DataFrame({"entry": [entry]}, index=["1"])
-    return fill_row_data(
-        row,
-        perturbing_cosolvents=[],
-        keywords=keywords,
-        bmrb_entries=bmrb_entries,
+        },
         **kwargs,
     )
+
+
+def _fill(entry, keywords, **kwargs):
+    return fill(entry, keywords=keywords, **kwargs)
 
 
 # --------------------------------------------------------------------------- #
@@ -244,8 +180,8 @@ def test_interacti_is_no_longer_a_strict_default():
 def test_physical_state_resolved_to_this_rows_entity_assembly():
     entities = [("1", "1", "$e", "native"), ("2", "1", "$e", "denatured")]
     entry = _Entry(assembly_entities=entities)
-    assert _fill(entry, [], entity_assemID="1")["physical_state"] == "native"
-    assert _fill(entry, [], entity_assemID="2")["physical_state"] == "denatured"
+    assert _fill(entry, [], entity_assem_id="1")["physical_state"] == "native"
+    assert _fill(entry, [], entity_assem_id="2")["physical_state"] == "denatured"
 
 
 def test_physical_state_absent_is_na():
@@ -392,46 +328,12 @@ def test_known_physical_states_do_not_warn(caplog):
 # --------------------------------------------------------------------------- #
 
 
-def _state_frame(states, cosolvent_evidence=None):
-    n = len(states)
-    return pd.DataFrame(
-        {
-            "cosolvent_evidence": (
-                [False] * n if cosolvent_evidence is None else cosolvent_evidence
-            ),
-            "exp_method": ["NMR"] * n,
-            "exp_method_subtype": ["solution"] * n,
-            "physical_state": states,
-            "sample_state_evidence": ["solution"] * n,
-            "temperature": [298.0] * n,
-            "ionic_strength": [0.1] * n,
-            "pH": [7.0] * n,
-            "seq": ["A" * 20] * n,
-            "total_bbshifts": [80] * n,
-            "bbshift_types": [4] * n,
-            "bbshift_positions": [18] * n,
-        }
-    )
-
-
 def _pass_pre(states, deny, cosolvent_evidence=None):
-    df, *_rest = prefilter_dataframe(
-        _state_frame(states, cosolvent_evidence),
-        method_whitelist=["solution"],
-        method_blacklist=["solid"],
-        temperature_range=[-float("inf"), float("inf")],
-        ionic_strength_range=[0.0, float("inf")],
-        pH_range=[-float("inf"), float("inf")],
-        peptide_length_range=[5, float("inf")],
-        min_backbone_shift_types=1,
-        min_backbone_shift_positions=1,
-        min_backbone_shift_fraction=0.0,
-        max_noncanonical_fraction=1.0,
-        max_x_fraction=1.0,
-        keywords=[],
-        perturbing_cosolvents=[],
-        physical_state_blacklist=deny,
+    frame = condition_frame(
+        physical_state=states,
+        cosolvent_evidence=cosolvent_evidence or [False] * len(states),
     )
+    df = prefilter_tier(frame, "unfiltered", physical_state_blacklist=deny)
     return df["pass_pre"].tolist()
 
 
@@ -488,46 +390,15 @@ def test_real_non_native_entries_are_denied_from_tolerant_up(entry_id, state):
             assert is_physical_state_denied(state, deny, corroborated=False) is True
 
     # ... and the real pipeline drops the row, not just the predicate.
-    stID, entity_assemID, entityID = next(iter(entry.get_peptide_shifts()))
-    row = pd.Series(
-        {
-            "entryID": entry_id,
-            "stID": stID,
-            "entity_assemID": entity_assemID,
-            "entityID": entityID,
-        }
-    )
-    df = pd.DataFrame(
-        [
-            fill_row_data(
-                row,
-                perturbing_cosolvents=[],
-                keywords=[],
-                bmrb_entries=pd.DataFrame({"entry": [entry]}, index=[entry_id]),
-            )
-        ]
-    )
+    df = pd.DataFrame([fill_real(entry_id)])
     df["exp_method_subtype"] = df["exp_method_subtype"].astype("string")
-    out, _missing, sels_pre, *_rest = prefilter_dataframe(
-        df,
-        method_whitelist=["", "solution", "structures"],
-        method_blacklist=["solid"],
-        temperature_range=[-float("inf"), float("inf")],
-        ionic_strength_range=[0.0, float("inf")],
-        pH_range=[-float("inf"), float("inf")],
-        peptide_length_range=[5, float("inf")],
-        min_backbone_shift_types=1,
-        min_backbone_shift_positions=1,
-        min_backbone_shift_fraction=0.0,
-        max_noncanonical_fraction=1.0,
-        max_x_fraction=1.0,
-        keywords=[],
-        perturbing_cosolvents=[],
-        physical_state_blacklist=MODERATE_DENY,
+    out, _missing, sels_pre, *_rest = prefilter_tier(
+        df, "unfiltered", item=None, physical_state_blacklist=MODERATE_DENY
     )
     state_key = ("physical state", f"[{len(MODERATE_DENY)} denied]")
     assert bool(sels_pre[state_key].iloc[0]) is False
     assert bool(out["pass_pre"].iloc[0]) is False
+    assert bool(prefilter_tier(df, "unfiltered")["pass_pre"].iloc[0]) is True
 
 
 # --------------------------------------------------------------------------- #

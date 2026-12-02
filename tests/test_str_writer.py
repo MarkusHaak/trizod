@@ -250,3 +250,105 @@ def test_a_rejected_offset_is_null_not_a_measured_zero(tmp_path):
     assert _raw_loop_value(total, "N", "Offset_ppm") == "."
     # ... while a genuine zero still reports as a measured zero
     assert _loop_value(total, "CA", "Offset_ppm") == pytest.approx(0.0)
+
+
+# --------------------------------------------------------------------------- #
+# NMR-STAR 3 tags of the shift saveframe (source-check N4)
+# --------------------------------------------------------------------------- #
+
+
+def _write_shifts(out_path, **ids):
+    seq = "MKV"
+    arr = np.full((3, len(BACKBONE_ATOMS)), 8.0)
+    mask = np.zeros_like(arr, dtype=bool)
+    for atom, val in (("CA", 55.1), ("N", 120.3), ("H", 8.21)):
+        j = BACKBONE_ATOMS.index(atom)
+        arr[:, j], mask[:, j] = val, True
+    write_rereferenced_str(
+        out_path,
+        entry_id="16000",
+        seq=seq,
+        bbshifts_arr=arr,
+        bbshifts_mask=mask,
+        lacs_offsets_ppm=dict.fromkeys(BACKBONE_ATOMS, 0.0),
+        potenci_residual_offsets_sigma=dict.fromkeys(BACKBONE_ATOMS, 0.0),
+        rereference_mode="both",
+        pipeline_version="trizod-test",
+        **ids,
+    )
+    return pynmrstar.Entry.from_file(str(out_path))
+
+
+SOURCE_IDS = {
+    "entity_assembly_id": "1",
+    "entity_id": "2",
+    "shift_list_id": "3",
+    "sample_condition_list_id": "1",
+    "chem_shift_reference_id": "4",
+}
+
+
+def _mandatory_tags(category):
+    """Tags the pynmrstar schema marks non-nullable for ``category``, without
+    ``Sf_ID`` (an internal database key that archive files do not carry).
+    pynmrstar's ``validate()`` does not report a missing tag, so the test
+    checks these itself."""
+    prefix = category.lower() + "."
+    return {
+        spec["Tag field"]
+        for tag, spec in pynmrstar.Schema().schema.items()
+        if tag.startswith(prefix)
+        and spec["Nullable"] is False
+        and spec["Tag field"] != "Sf_ID"
+    }
+
+
+def test_the_shift_saveframe_carries_every_mandatory_tag(tmp_path):
+    """The shift saveframe carries the dictionary's tag prefix and every tag the
+    dictionary does not allow to be null, so NMR-STAR tools read it. The
+    TriZOD saveframe is no dictionary category, so the file as a whole is not
+    a complete NMR-STAR 3 entry."""
+    parsed = _write_shifts(tmp_path / "bmr16000_rereferenced.str", **SOURCE_IDS)
+    (sf,) = parsed.get_saveframes_by_category("assigned_chemical_shifts")
+    assert sf.tag_prefix == "_Assigned_chem_shift_list"
+    sf_tags = {tag for tag, _ in sf.tags}
+    loop = sf.get_loop("_Atom_chem_shift")
+    for category, present in (
+        ("_Assigned_chem_shift_list", sf_tags),
+        ("_Atom_chem_shift", set(loop.tags)),
+    ):
+        mandatory = _mandatory_tags(category)
+        assert mandatory, category
+        assert mandatory <= present, (category, sorted(mandatory - present))
+    # every value known: no null in a non-nullable tag
+    assert sf.validate() == []
+    assert sf.get_tag("Entry_ID") == ["16000"]
+    assert sf.get_tag("ID") == ["3"]
+    assert sf.get_tag("Sample_condition_list_ID") == ["1"]
+    assert sf.get_tag("Chem_shift_reference_ID") == ["4"]
+    loop = sf.get_loop("_Atom_chem_shift")
+    for tag in (
+        "Entity_assembly_ID",
+        "Entity_ID",
+        "Comp_index_ID",
+        "Seq_ID",
+        "Atom_isotope_number",
+        "Entry_ID",
+        "Assigned_chem_shift_list_ID",
+    ):
+        assert tag in loop.tags, tag
+    rows = loop.get_tag(["Entity_ID", "Comp_index_ID", "Seq_ID", "Atom_ID"])
+    assert {r[0] for r in rows} == {"2"}
+    assert all(r[1] == r[2] for r in rows)
+    isotopes = dict(zip(loop.get_tag("Atom_ID"), loop.get_tag("Atom_isotope_number")))
+    assert isotopes == {"CA": "13", "N": "15", "H": "1"}
+    assert set(loop.get_tag("Assigned_chem_shift_list_ID")) == {"3"}
+
+
+def test_without_source_ids_the_tags_are_null_not_invented(tmp_path):
+    parsed = _write_shifts(tmp_path / "bmr16000_rereferenced.str")
+    loop = parsed.get_loops_by_category("Atom_chem_shift")[0]
+    assert set(loop.get_tag("Entity_ID")) == {"."}
+    assert set(loop.get_tag("Assigned_chem_shift_list_ID")) == {"1"}
+    (sf,) = parsed.get_saveframes_by_category("assigned_chemical_shifts")
+    assert sf.get_tag("Chem_shift_reference_ID") == ["."]

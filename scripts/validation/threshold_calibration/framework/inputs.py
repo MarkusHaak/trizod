@@ -23,10 +23,16 @@ TIERS = (
     "strict",
 )  # permissive -> strict (nested)
 TEST = ("test_trizod", "test_chezod117")
+# decimals G is scored with (trizod score --precision 4; trizod.dataset.class_balance)
+G_DECIMALS = 4
 DENATURED = {"denatured", "unfolded", "partially denatured", "partially unfolded"}
+# hetNOE field split of the field-aware reference C: nominal 600 MHz instruments are deposited
+# as 600.05 to 600.22 MHz, so the split sits between 600 and the next common field
+FIELD_SPLIT_MHZ = 610.0
 REL_COLS = [
     "id",
     "entry_id",
+    "st_id",
     "sequence",
     "split",
     "cluster_repr",
@@ -66,7 +72,9 @@ class Build:
         self.rel = rel
         self.G, self.K = {}, {}
         for cid, g, m, k in zip(rel.id, rel.gscores, rel["mask"], rel.k):
-            g = np.asarray(g, float)
+            # G at the 4 decimals it is scored with: a float32 copy (the Parquets up to
+            # v0.4.2) reads 0.35 as 0.34999999, below the cut (G >= t)
+            g = np.round(np.asarray(g, float), G_DECIMALS)
             ok = np.asarray(m, bool) & np.isfinite(g)
             self.G[cid] = np.where(ok, g, np.nan)
             self.K[cid] = np.asarray(k, float)
@@ -85,6 +93,9 @@ class Build:
             for c, r, s in zip(rel.id, rel.cluster_repr, rel.sequence)
         }
         self.tier, self.tier_check = self._tiers(scored_dir)
+        # non-test chains the build kept out of training as too similar to a test chain
+        # (set_near_test); fit chains, but not in the held-out comparison
+        self.near_test: frozenset = frozenset()
         self._hg, self._hl = {}, {}
 
     def _tiers(self, scored_dir: Path):
@@ -144,6 +155,51 @@ class Build:
 
     def is_test(self, cid) -> bool:
         return self.split[cid] in TEST
+
+    def set_near_test(self, build_dir: Path | None) -> dict:
+        """Mark the non-test chains that the build kept out of training for the test-set leakage
+        criterion (stage 1 and 2 of ``trizod dataset redundancy``: the ids of
+        ``final_dataset/unfiltered/unfiltered.fasta`` missing from
+        ``mmseqs/unfiltered_no_testset.fasta``), and every chain with the sequence of such a chain
+        or of a test chain. ``build_dir`` None marks none. Returns counts for results.json."""
+        if build_dir is None:
+            self.near_test = frozenset()
+            return {"build_dir": None, "near_test_chains": 0}
+        from trizod.dataset.paths import resolve_paths
+        from trizod.io.fasta import read_fasta
+
+        p = resolve_paths(work_dir=build_dir)
+        files = (
+            p.final_dataset / "unfiltered" / "unfiltered.fasta",
+            p.mmseqs / "unfiltered_no_testset.fasta",
+        )
+        missing = [str(f) for f in files if not f.is_file()]
+        if missing:
+            raise SystemExit(
+                f"the build dir {build_dir} lacks {', '.join(missing)}: pass --build-dir, "
+                "the work dir of the same build (scripts/build_dataset.sh: <out>/build)"
+            )
+        pool, kept = (read_fasta(f) for f in files)
+        removed = {s for i, s in pool.items() if i not in kept}
+        test_seqs = {s for c, s in self.seq.items() if self.is_test(c)}
+        self.near_test = frozenset(
+            c
+            for c, s in self.seq.items()
+            if not self.is_test(c) and (s in removed or s in test_seqs)
+        )
+        return {
+            "build_dir": str(build_dir),
+            "rule": "non-test chain with the sequence of a test chain or of a chain the build's "
+            "leakage step removed (unfiltered.fasta minus unfiltered_no_testset.fasta)",
+            "removed_by_leakage_step": len(pool) - len(kept),
+            "near_test_chains": len(self.near_test),
+            "near_test_identical_to_test": sum(
+                self.seq[c] in test_seqs for c in self.near_test
+            ),
+            "near_test_by_split": pd.Series([self.split[c] for c in self.near_test])
+            .value_counts()
+            .to_dict(),
+        }
 
     def hist_g(self, cid, krange=None) -> np.ndarray:
         key = (cid, krange)
@@ -356,19 +412,27 @@ def components(
     krange=None,
     noe_cut=0.5,
     noe_cut_high_field=0.6,
-    field_split=600.0,
+    field_split=FIELD_SPLIT_MHZ,
+    exclude_near_test=False,
 ):
     """Reference histograms (A, B, C, C_field) and the prior histogram (PI) of one chain set.
 
-    which: "fit" = non-test chains, "test" = test-split chains. C: hetNOE < noe_cut at every field
-    (primary); C_field: hetNOE < noe_cut up to field_split MHz and < noe_cut_high_field above (the
-    field-aware sensitivity of the soundness check).
+    which: "fit" = non-test chains (with ``exclude_near_test`` also without the chains similar to a
+    test chain, Build.set_near_test: the fit side of the held-out comparison), "test" = test-split
+    chains. C: hetNOE < noe_cut at every field (primary); C_field: hetNOE < noe_cut up to
+    field_split MHz and < noe_cut_high_field above (the field-aware sensitivity of the soundness
+    check). The split is 610 MHz so that nominal 600 MHz spectrometers (600.05-600.22 MHz deposited)
+    count as 600 MHz.
     """
+
+    def keep(c) -> bool:
+        if which == "test":
+            return b.is_test(c)
+        return not b.is_test(c) and not (exclude_near_test and c in b.near_test)
 
     def sel(df):
         m = np.array(df.id.isin(chains).to_numpy(), dtype=bool)
-        test = df.id.map(b.split).isin(TEST).to_numpy()
-        m &= ~test if which == "fit" else test
+        m &= np.array([keep(c) for c in df.id], dtype=bool)
         if krange is not None:
             m &= (df.k >= krange[0]).to_numpy() & (df.k <= krange[1]).to_numpy()
         return df[m]
@@ -401,7 +465,7 @@ def components(
         "positives": int(yf.sum()),
         "residues_above_split": int(np.sum(n.field.to_numpy() > field_split)),
     }
-    pch = sorted(c for c in chains if (b.split[c] in TEST) == (which == "test"))
+    pch = sorted(c for c in chains if keep(c))
     keys = np.array([b.key[c] for c in pch], dtype=object).astype(str)
     uk, inv = (
         np.unique(keys, return_inverse=True)

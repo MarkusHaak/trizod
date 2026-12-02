@@ -22,9 +22,14 @@ Denominators are explicit, because "completeness" has no canonical definition:
 * methyl-TROSY = ILE CD1, LEU CD1/CD2, VAL CG1/CG2, MET CE, ALA CB (carbons).
 * aromatic = ring carbons and nitrogens of PHE/TYR/TRP/HIS.
 
+Entries come from the pickle cache (--pkl-dir); a pickle written by other parsing
+code is re-parsed from --bmrb-dir, or stops the run when none is given. The counter
+cache (--cache) is reused only for the same scored chains, parser version and code
+of this script.
+
 Usage:
     uv run python scripts/sidechain_coverage.py --output docs/dataset/sidechain-coverage.md
-    uv run python scripts/sidechain_coverage.py --cache tmp/sidechain_coverage.npz
+    uv run python scripts/sidechain_coverage.py --bmrb-dir <snapshot> --cache tmp/sidechain_coverage.npz
 """
 
 import argparse
@@ -41,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from trizod import paths
 from trizod.bmrb.bmrb import BB_ATOM_IDS, get_sidechain_shifts, get_valid_bbshifts
 from trizod.constants import AA1TO3, AA3TO1, BACKBONE_ATOMS
+from trizod.provenance import bmrb_parser_version, file_sha256
 from trizod.shifts import iter_chains
 
 TIERS = ["unfiltered", "tolerant", "moderate", "strict"]
@@ -255,11 +261,15 @@ def chain_counters(seq, shifts):
     return counts
 
 
-def collect(ids, pkl_dir):
-    """Run :func:`chain_counters` over every chain; returns (ids, arrays)."""
+def collect(ids, pkl_dir, bmrb_dir=None):
+    """Run :func:`chain_counters` over every chain; returns (ids, arrays). An entry
+    missing from the pickle cache (or pickled by other parsing code) is parsed from
+    ``bmrb_dir``; without one it is an error, never a silent omission."""
     kept, rows, nucleus = [], {name: [] for name in BLOCKS}, []
     n_sc, n_sc_raw = [], []
-    for n, (cid, seq, shifts) in enumerate(iter_chains(ids, pkl_dir), start=1):
+    for n, (cid, seq, shifts) in enumerate(
+        iter_chains(ids, pkl_dir, bmrb_dir), start=1
+    ):
         if n % 2000 == 0:
             print(f"  {n} chains processed", flush=True)
         counts = chain_counters(seq, shifts)
@@ -276,6 +286,11 @@ def collect(ids, pkl_dir):
     arrays["n_sidechain"] = np.array(n_sc, dtype=np.int64)
     arrays["n_sidechain_raw"] = np.array(n_sc_raw, dtype=np.int64)
     return np.array(kept), arrays
+
+
+def code_version() -> str:
+    """Digest of this script (the counters and their definitions)."""
+    return file_sha256(Path(__file__))[:12]
 
 
 def read_ids(scored_dir: Path, tier: str):
@@ -304,9 +319,11 @@ def report(ids, arrays, tier_ids) -> str:
     out.append("")
 
     sel = {}
+    no_table = {}
     for tier in TIERS:
         rows = np.array([idx[c] for c in tier_ids[tier] if c in idx], dtype=int)
         sel[tier] = rows
+        no_table[tier] = len(tier_ids[tier]) - len(rows)
 
     # --- bulk ------------------------------------------------------------
     out.append("## Bulk")
@@ -326,6 +343,12 @@ def report(ids, arrays, tier_ids) -> str:
             f"({pct(int((n_sc > 0).sum()), len(rows))}) | {int(n_sc.sum())} | "
             f"{med:.0f} | {q1:.0f}–{q3:.0f} | {nuc[0]} | {nuc[1]} | {nuc[2]} |"
         )
+    out.append("")
+    out.append(
+        "Chains without a usable shift table, left out of every count: "
+        + ", ".join(f"{t} {no_table[t]}" for t in TIERS)
+        + "."
+    )
     out.append("")
     dropped = int(
         (arrays["n_sidechain_raw"] - arrays["n_sidechain"])[sel["unfiltered"]].sum()
@@ -439,6 +462,13 @@ def main(argv=None) -> None:
         help="BMRB pickle cache (default: tmp/bmrb_entries)",
     )
     ap.add_argument(
+        "--bmrb-dir",
+        type=Path,
+        default=None,
+        help="BMRB snapshot to parse entries the pickle cache lacks or holds from "
+        "other parsing code (default: none, such an entry stops the run)",
+    )
+    ap.add_argument(
         "--cache",
         type=Path,
         default=None,
@@ -473,10 +503,24 @@ def main(argv=None) -> None:
                 f"({'unstamped' if source_ids is None else len(source_ids)} vs "
                 f"{len(tier_ids['unfiltered'])} chains). Delete it and re-run."
             )
+        for name, now in (
+            ("parser_version", bmrb_parser_version()),
+            ("code", code_version()),
+        ):
+            was = str(cached[name]) if name in cached.files else "unstamped"
+            if was != now:
+                raise SystemExit(
+                    f"{args.cache} was built by other parsing or counting code "
+                    f"({name} {was}, now {now}). Delete it and re-run."
+                )
         ids = cached["ids"]
-        arrays = {k: cached[k] for k in cached.files if k not in ("ids", "source_ids")}
+        arrays = {
+            k: cached[k]
+            for k in cached.files
+            if k not in ("ids", "source_ids", "parser_version", "code")
+        }
     else:
-        ids, arrays = collect(tier_ids["unfiltered"], args.pkl_dir)
+        ids, arrays = collect(tier_ids["unfiltered"], args.pkl_dir, args.bmrb_dir)
         print(f"collected counters for {len(ids)} chains")
         if args.cache:
             args.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -484,6 +528,8 @@ def main(argv=None) -> None:
                 args.cache,
                 ids=ids,
                 source_ids=np.array(sorted(tier_ids["unfiltered"])),
+                parser_version=np.array(bmrb_parser_version()),
+                code=np.array(code_version()),
                 **arrays,
             )
             print(f"cached per-chain counters -> {args.cache}")

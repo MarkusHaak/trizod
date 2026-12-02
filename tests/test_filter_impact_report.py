@@ -272,3 +272,17 @@ def test_unfiltered_tier_denies_no_physical_state():
     results, _total, passing = report.analyse_tier(df, "unfiltered")
     assert passing == 1
     assert not [label for label in _labels(results) if label.startswith("physical")]
+
+
+def test_missing_value_gate_is_reported_and_never_credited_to_a_filter():
+    """``prefilter_dataframe`` also rejects a row with a missing value, so disabling
+    another filter would not admit it: that filter's "unique" must not count it. A
+    missing exp_method (an NA selection) must still appear in the report."""
+    df = _frame("strict", [{}, {"ionic_strength": np.nan}, {"exp_method": None}])
+    results, total, passing = report.analyse_tier(df, "strict")
+    assert (total, passing) == (3, 1)
+    rows = {r["filter"]: r for r in results}
+    assert rows["missing values"]["filtered"] == 2
+    assert all(r["unique"] == 0 for r in results), results
+    method = next(r for r in results if r["filter"].startswith("method"))
+    assert method["filtered"] == 1

@@ -17,7 +17,7 @@ import trizod.pipeline as pipeline
 from tests.conftest import requires_bmrb_data
 from trizod import paths
 from trizod.bmrb import bmrb
-from trizod.provenance import bmrb_parser_version
+from trizod.provenance import bmrb_parser_version, file_sha256
 
 
 class _Stale:
@@ -68,13 +68,37 @@ def test_missing_or_corrupt_pickle_is_a_miss(tmp_path):
     assert pipeline.load_cached_entry(corrupt) is None
 
 
+def test_pickle_of_another_version_of_the_file_is_a_miss(tmp_path):
+    source = tmp_path / "bmr1_3.str"
+    source.write_text("as deposited")
+    entry = _Current(bmrb_parser_version())
+    unrecorded = _pickle(tmp_path / "unrecorded.pkl", entry)
+    entry.source_sha256 = file_sha256(source)
+    recorded = _pickle(tmp_path / "recorded.pkl", entry)
+    assert pipeline.load_cached_entry(recorded, source) is not None
+    # a pickle that does not name its file's contents could be from any
+    assert pipeline.load_cached_entry(unrecorded, source) is None
+    source.write_text("revised")
+    assert pipeline.load_cached_entry(recorded, source) is None
+    source.unlink()
+    assert pipeline.load_cached_entry(recorded, source) is None
+
+
+def _serial_apply(self, func, axis=0, **kwargs):
+    return self.apply(func, axis=axis, **kwargs)
+
+
 def test_load_bmrb_entries_reparses_a_stale_pickle(tmp_path, monkeypatch):
     """Stale and current pickles side by side: only the stale one is re-parsed."""
     cache = tmp_path / "cache"
     (cache / "bmrb_entries").mkdir(parents=True)
-    _pickle(cache / "bmrb_entries" / "1.pkl", _Stale())
-    _pickle(cache / "bmrb_entries" / "2.pkl", _Current(bmrb_parser_version()))
     bmrb_files = {"1": tmp_path / "bmr1_3.str", "2": tmp_path / "bmr2_3.str"}
+    for fp in bmrb_files.values():
+        fp.write_text(fp.name)
+    _pickle(cache / "bmrb_entries" / "1.pkl", _Stale())
+    current = _Current(bmrb_parser_version())
+    current.source_sha256 = file_sha256(bmrb_files["2"])
+    _pickle(cache / "bmrb_entries" / "2.pkl", current)
 
     parsed = []
 
@@ -82,16 +106,43 @@ def test_load_bmrb_entries_reparses_a_stale_pickle(tmp_path, monkeypatch):
         parsed.append(row.name)
         return _Current(bmrb_parser_version())
 
-    def _serial_apply(self, func, axis=0, **kwargs):
-        return self.apply(func, axis=axis, **kwargs)
-
     monkeypatch.setattr(pipeline, "parse_bmrb_file", _fake_parse)
     monkeypatch.setattr(pd.DataFrame, "parallel_apply", _serial_apply, raising=False)
 
     entries, failed = pipeline.load_bmrb_entries(bmrb_files, cache_dir=cache)
     assert parsed == ["1"]
-    assert failed == []
+    assert failed == {}
     assert sorted(entries.index) == ["1", "2"]
+
+
+def test_load_bmrb_entries_names_each_failure_and_its_reason(tmp_path, monkeypatch):
+    bmrb_files = {i: tmp_path / f"bmr{i}_3.str" for i in ("10", "11", "12", "13")}
+    reasons = {
+        "10": "ValueError: no chemical shift data in 10",
+        "12": "ValueError: no chemical shift data in 12",
+        "13": "ValueError: non-unique shift table IDs in 13",
+    }
+
+    def _fake_parse(row, cache_dir=None):
+        return reasons.get(row.name, _Current(bmrb_parser_version()))
+
+    monkeypatch.setattr(pipeline, "parse_bmrb_file", _fake_parse)
+    monkeypatch.setattr(pd.DataFrame, "parallel_apply", _serial_apply, raising=False)
+
+    entries, failed = pipeline.load_bmrb_entries(bmrb_files)
+    assert list(entries.index) == ["11"]
+    assert failed == reasons
+    assert pipeline.failure_report(failed) == [
+        "2 x ValueError: no chemical shift data in <id>: 10, 12",
+        "1 x ValueError: non-unique shift table IDs in <id>: 13",
+    ]
+
+
+def test_parse_failure_returns_the_reason(tmp_path):
+    (tmp_path / "bmr1").mkdir()
+    row = pd.Series({"dir": tmp_path / "bmr1"}, name="1")
+    reason = pipeline.parse_bmrb_file(row)
+    assert isinstance(reason, str) and "file not found" in reason
 
 
 @requires_bmrb_data

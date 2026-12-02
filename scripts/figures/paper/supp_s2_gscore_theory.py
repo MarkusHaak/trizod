@@ -270,21 +270,19 @@ def main():
     # ---- figure: a | b (simulation over k) above c | d (the G-Z relation)
     W, H = sp.W_DOUBLE, 100.0  # mm
 
-    def ax_mm(x, top, w, h, **kw):
-        """Axes at ``x`` mm from the left, ``top`` mm from the top, ``w`` x ``h`` mm."""
-        return fig.add_axes([x / W, 1 - (top + h) / H, w / W, h / H], **kw)
-
     fig = sp.figure(W, H)
     # a and b 41 mm wide (45 until 23 Nov 2026): their line labels carry a window icon
-    axa = ax_mm(12.0, 5.0, 41.0, 37.0)
-    axb = ax_mm(91.0, 5.0, 41.0, 37.0)
-    axc = ax_mm(12.0, 55.0, 62.0, 36.0)
+    axa = sp.axes_mm(fig, 12.0, 5.0, 41.0, 37.0)
+    axb = sp.axes_mm(fig, 91.0, 5.0, 41.0, 37.0)
+    axc = sp.axes_mm(fig, 12.0, 55.0, 62.0, 36.0)
     # d keeps c's footprint (91, 55, 62 x 36 mm): the joint histogram shares c's bottom and
     # left edge, the Z marginal sits on top of it, the G marginal at its right
     dm, dg = D_MARGIN, D_MARGIN_GAP
-    axd = ax_mm(91.0, 55.0 + dm + dg, 62.0 - dm - dg, 36.0 - dm - dg)
-    axd_top = ax_mm(91.0, 55.0, 62.0 - dm - dg, dm, sharex=axd)
-    axd_right = ax_mm(153.0 - dm, 55.0 + dm + dg, dm, 36.0 - dm - dg, sharey=axd)
+    axd = sp.axes_mm(fig, 91.0, 55.0 + dm + dg, 62.0 - dm - dg, 36.0 - dm - dg)
+    axd_top = sp.axes_mm(fig, 91.0, 55.0, 62.0 - dm - dg, dm, sharex=axd)
+    axd_right = sp.axes_mm(
+        fig, 153.0 - dm, 55.0 + dm + dg, dm, 36.0 - dm - dg, sharey=axd
+    )
 
     # a and b: each line is labelled at its right end with a picture of its three-residue
     # window (filled square = ordered residue, open = disordered) and the number of ordered

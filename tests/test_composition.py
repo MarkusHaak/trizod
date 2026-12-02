@@ -16,12 +16,15 @@ checked against the raw ``bmr<id>_3.str`` tags first.
 """
 
 import pickle
+from types import SimpleNamespace
 
 import pytest
 
+from tests._stubs import stub_entry
 from tests.conftest import BMRB_DIR, requires_bmrb_data
 from trizod.bmrb.bmrb import EntityAssemblyRow
 from trizod.dataset import composition as comp
+from trizod.provenance import bmrb_parser_version
 
 
 def load_entry(entry_id):
@@ -188,9 +191,134 @@ def test_conformer_named_rows_are_not_copies():
     assert comp.derive_copy_count(rows) == 1
 
 
-def test_conformer_token_in_details_demotes():
-    rows = [_row(1, "chain A", details="major form"), _row(2, "chain B")]
+def test_conformer_noun_in_details_demotes():
+    rows = [_row(1, "chain A", details="major conformer"), _row(2, "chain B")]
     assert comp.derive_copy_count(rows) == 1
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # bmr26852: the verb 'forms' in the Details
+        [
+            _row(i, f"VirB8p subunit, {i}", details="VirB8 forms a homodimer.")
+            for i in (1, 2)
+        ],
+        # bmr52522
+        [
+            _row(1, "hSTING, subunit 1", details="forms a homodimer with subunit 2"),
+            _row(2, "hSTING, subunit 2", details="forms a homodimer with subunit 1"),
+        ],
+    ],
+)
+def test_the_verb_form_does_not_demote(rows):
+    assert comp.derive_copy_count(rows) == 2
+
+
+def test_apo_form_in_a_name_does_not_demote():
+    """bmr18472 'Apo form gt CsoR, 1' .. '4': 'form' names the state of all
+    four copies, no conformer."""
+    rows = [_row(i, f"Apo form gt CsoR, {i}") for i in range(1, 5)]
+    assert comp.derive_copy_count(rows) == 4
+
+
+def test_the_verb_form_on_one_row_does_not_collapse_the_others():
+    """bmr27317: '240 copies of Cp149 form the capsid.' on the first of four rows."""
+    rows = [_row(1, "Cp149, 1", details="240 copies of Cp149 form the capsid.")]
+    rows += [_row(i, f"Cp149, {i}") for i in (2, 3, 4)]
+    assert comp.derive_copy_count(rows) == 4
+
+
+def test_copies_are_counted_per_conformer():
+    """bmr26994: two chains in each of the trans and cis forms is a dimer."""
+    rows = [
+        _row(1, "HSP27 trans, chain 1"),
+        _row(2, "HSP27 trans, chain 2"),
+        _row(3, "HSP27 cis, chain 1", details="P194 is in the cis form"),
+        _row(4, "HSP27 cis, chain 2", details="P194 is in the cis form"),
+    ]
+    assert comp.derive_copy_count(rows) == 2
+
+
+def test_a_folded_dimer_beside_unfolded_monomers_is_a_dimer():
+    """bmr50421 HdeA: a folded dimer and two unfolded monomer conformers."""
+    rows = [
+        _row(1, "HdeA dimer, chain 1, folded state"),
+        _row(2, "HdeA dimer, chain 2, folded state"),
+        _row(3, "HdeA monomer, conformer 1, unfolded state"),
+        _row(4, "HdeA monomer, conformer 2, unfolded state"),
+    ]
+    assert comp.derive_copy_count(rows) == 2
+
+
+def test_conformers_sharing_a_magnetic_group_are_one_copy():
+    """bmr7056: 'DPDE-trans' and 'DPDE-cis' carry the same group code 1."""
+    rows = [
+        _row(1, "DPDE-trans", meq="1", details="Pro3 in the trans form (75 %)"),
+        _row(2, "DPDE-cis", meq="1", details="Pro3 in the cis form (25 %)"),
+    ]
+    assert comp.derive_copy_count(rows) == 1
+
+
+def test_a_shared_statement_that_the_rows_are_conformers_demotes():
+    """bmr25146: 'Chains A and B represent two conformers ...' on both rows."""
+    note = "Chains A and B represent two conformers of residues 16-19."
+    rows = [
+        _row(1, "htt, Chain A", details=note),
+        _row(2, "htt, Chain B", details=note),
+    ]
+    assert comp.derive_copy_count(rows) == 1
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # bmr52628: the Details name the conformation of each row
+        [
+            _row(1, "p14ARF (state 1)", details="open conformation"),
+            _row(2, "p14ARF (state 2)", details="closed conformation"),
+        ],
+        # bmr51492
+        [_row(1, "TDP-43, form A"), _row(2, "TDP-43, form B")],
+    ],
+)
+def test_differently_named_conformers_are_one_copy(rows):
+    assert comp.derive_copy_count(rows) == 1
+
+
+def test_a_trans_word_in_a_protein_name_does_not_demote():
+    rows = [_row(i, f"Tat trans-activator, chain {c}") for i, c in ((1, "A"), (2, "B"))]
+    assert comp.derive_copy_count(rows) == 2
+
+
+# --------------------------------------------------------------------------- #
+# partners an assembly declares without an entity (bug43)
+# --------------------------------------------------------------------------- #
+
+
+def test_declared_partners_counts_assembly_ligands_metals_and_bare_rows():
+    entry = stub_entry(
+        assembly_rows=[
+            _row(1, "thrombin"),
+            EntityAssemblyRow("2", "PPACK", "", "", "native", "no", "", ""),
+        ]
+    )
+    entry.assemblies["1"].organic_ligands = "1"
+    entry.assemblies["1"].metal_ions = "2"
+    assert comp.declared_partners(entry) == {
+        "declared_organic_ligands": 1,
+        "declared_metal_ions": 2,
+        "assembly_rows_without_entity": 1,
+    }
+
+
+def test_declared_partners_reads_unset_counts_as_zero():
+    entry = stub_entry(assembly_rows=[_row(1, "protein")])
+    assert comp.declared_partners(entry) == {
+        "declared_organic_ligands": 0,
+        "declared_metal_ions": 0,
+        "assembly_rows_without_entity": 0,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -372,55 +500,37 @@ def test_metal_never_makes_an_entry_bound_on_its_own():
 # --------------------------------------------------------------------------- #
 
 
-def test_build_surfaces_classifier_errors(tmp_path):
-    """A stale pickle (an object without the attributes the classifier reads)
-    used to be caught by a bare ``except Exception`` that wrote
-    ``{"is_bound": True, "error": ...}`` and let the build complete silently
-    with NaN composition metadata on thousands of entries."""
+@pytest.mark.parametrize(
+    ("entry", "error"),
+    [
+        ({"not": "a BmrbEntry"}, "other parsing code"),
+        # readable, but without the attributes the classifier reads
+        (SimpleNamespace(parser_version=bmrb_parser_version()), "AttributeError"),
+    ],
+)
+def test_build_surfaces_classifier_errors(tmp_path, entry, error):
+    """An unusable pickle used to be caught by a bare ``except Exception`` that
+    wrote ``{"is_bound": True, "error": ...}`` and let the build complete
+    silently with NaN composition metadata on thousands of entries."""
     from trizod.dataset import build
 
     with (tmp_path / "12345.pkl").open("wb") as fh:
-        pickle.dump({"not": "a BmrbEntry"}, fh)
+        pickle.dump(entry, fh)
 
-    with pytest.raises(RuntimeError) as excinfo:
+    with pytest.raises(RuntimeError, match=f"12345: .*{error}"):
         build.build_composition_cache(tmp_path)
-    assert "12345" in str(excinfo.value)
 
 
 def test_build_composition_cache_accepts_a_valid_entry(tmp_path):
     from trizod.dataset import build
 
-    entry = _StubEntry()
+    entry = stub_entry(assembly_rows=[_row(1, "stub")])
     with (tmp_path / "99999.pkl").open("wb") as fh:
         pickle.dump(entry, fh)
 
     cache = build.build_composition_cache(tmp_path)
     assert cache["99999"]["is_bound"] is False
     assert cache["99999"]["n_copies"] == 1
-
-
-class _StubEntity:
-    def __init__(self):
-        self.id = "1"
-        self.name = "stub"
-        self.type = "polymer"
-        self.polymer_type = "polypeptide(L)"
-        self.nonpolymer_comp_id = ""
-        self.nonpolymer_comp_label = ""
-
-
-class _StubAssembly:
-    def __init__(self):
-        self.id = "1"
-        self.entities = [("1", "1", "$stub", "native")]
-        self.entity_assembly_rows = [_row(1, "stub")]
-
-
-class _StubEntry:
-    def __init__(self):
-        self.entities = {"1": _StubEntity()}
-        self.assemblies = {"1": _StubAssembly()}
-        self.chem_comps = {}
 
 
 def test_exclude_homo_oligomers_flag_is_opt_in():
@@ -431,3 +541,23 @@ def test_exclude_homo_oligomers_flag_is_opt_in():
     parser = build.make_parser()
     assert parser.parse_args([]).exclude_homo_oligomers is False
     assert parser.parse_args(["--exclude-homo-oligomers"]).exclude_homo_oligomers
+
+
+def test_the_build_lists_unbound_entries_that_declare_a_partner():
+    from trizod.dataset import build
+
+    none = {
+        "declared_organic_ligands": 0,
+        "declared_metal_ions": 0,
+        "assembly_rows_without_entity": 0,
+    }
+    comp_by_entry = {"50676": {"is_bound": False}, "7": {"is_bound": True}}
+    comp_by_entry["12"] = {"is_bound": False}
+    partners = {
+        "50676": {**none, "declared_organic_ligands": 1},
+        "7": {**none, "declared_metal_ions": 1},  # bound anyway
+        "12": none,
+    }
+    review = build.declared_partner_review(comp_by_entry, partners)
+    assert review["entryID"].tolist() == ["50676"]
+    assert review.columns.tolist() == list(build.DECLARED_PARTNER_COLUMNS)

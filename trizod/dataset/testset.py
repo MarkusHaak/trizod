@@ -92,17 +92,18 @@ import shutil
 from pathlib import Path
 
 from trizod.dataset import mmseqs as mm
+from trizod.dataset.chezod_overlap import chezod1325_records
+from trizod.dataset.ids import natural_key
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import TEST_SET_NAME
+from trizod.dataset.tiers import STRICT_TO_LOOSE
 from trizod.io.fasta import read_fasta, write_fasta
 
 SEED = 42
 SAMPLE_FRACTION = 0.25
 CHEZOD_PREFIX = "CHEZOD__"
 
-# Strictest first: the first tier whose pool holds a sequence is its label_tier.
-TIER_ORDER = ("strict", "moderate", "tolerant", "unfiltered")
 # Tier the pin is resolved against — see the module docstring for why.
 RESOLVE_TIER = "strict"
 UNKNOWN_TIER = "unknown"
@@ -124,16 +125,9 @@ DisProt/ROC figure in the manuscript. The default (pinned) mode is what the
 release chain uses; --redraw exists only to establish a NEW pin on purpose."""
 
 
-def _entry_sort_key(entry_id: str):
-    """Deterministic key so the lowest-numbered entry ID sharing a sequence is
-    chosen. Splits on '_'; numeric parts sort before non-numeric parts."""
-    key = []
-    for part in entry_id.split("_"):
-        key.append((0, int(part)) if part.isdigit() else (1, part))
-    return tuple(key)
-
-
-def load_tier_pools(final_dataset: Path, tiers=TIER_ORDER) -> dict[str, dict[str, str]]:
+def load_tier_pools(
+    final_dataset: Path, tiers=STRICT_TO_LOOSE
+) -> dict[str, dict[str, str]]:
     """Read the per-tier deduplicated pools, strictest first.
 
     Returns {tier: {entry_id: sequence}} for the ``<tier>/<tier>.fasta`` files
@@ -149,7 +143,7 @@ def load_tier_pools(final_dataset: Path, tiers=TIER_ORDER) -> dict[str, dict[str
 
 
 def _label_tier(seq: str, tier_seqs: dict[str, set]) -> str:
-    """Strictest tier (per ``TIER_ORDER``) whose pool contains ``seq``."""
+    """Strictest tier (per ``STRICT_TO_LOOSE``) whose pool contains ``seq``."""
     for tier, seqs in tier_seqs.items():
         if seq in seqs:
             return tier
@@ -164,8 +158,11 @@ def resolve_pinned_testset(
     """Resolve pinned test sequences against the current ``pool`` (strict).
 
     Each pinned sequence maps to its pinned entry ID if that entry is still in
-    the pool, else to the lowest-numbered current entry sharing the identical
-    sequence. A pinned sequence absent from the pool is listed in
+    the pool, else to the pool's record of the identical sequence. The pool
+    FASTAs of ``trizod dataset build`` hold one record per sequence, named after
+    its highest-quality chain (``global_repr_ID``), so that chain is the
+    substitute; only a pool with several records of one sequence falls back to
+    the lowest-numbered. A pinned sequence absent from the pool is listed in
     ``info["dropped"]``; :func:`main` refuses it (:func:`unresolved_problems`).
 
     ``tier_pools`` ({tier: {id: seq}}, strictest first — see
@@ -181,13 +178,17 @@ def resolve_pinned_testset(
     seq_to_ids: dict[str, list[str]] = {}
     for eid, seq in pool.items():
         seq_to_ids.setdefault(seq, []).append(eid)
-    # Sort by TIER_ORDER so the label is the strictest satisfied tier whatever
+    # Sort by STRICT_TO_LOOSE so the label is the strictest satisfied tier whatever
     # order the caller assembled the pools in; unknown names rank last.
     tier_seqs = {
         t: set((tier_pools or {})[t].values())
         for t in sorted(
             tier_pools or {},
-            key=lambda t: TIER_ORDER.index(t) if t in TIER_ORDER else len(TIER_ORDER),
+            key=lambda t: (
+                STRICT_TO_LOOSE.index(t)
+                if t in STRICT_TO_LOOSE
+                else len(STRICT_TO_LOOSE)
+            ),
         )
     }
 
@@ -201,7 +202,7 @@ def resolve_pinned_testset(
         if not ids:
             dropped.append(pid)
             continue
-        chosen = pid if pid in ids else min(ids, key=_entry_sort_key)
+        chosen = pid if pid in ids else min(ids, key=natural_key)
         if chosen != pid:
             substitutions.append([pid, chosen])
         if chosen in test_recs:
@@ -236,16 +237,6 @@ def resolve_pinned_testset(
         "id_map": id_map,
     }
     return test_recs, info
-
-
-def chezod1325_records(path: Path) -> dict[str, str]:
-    """Parse allseqs1325.txt ('<BMRB_ID> <sequence>' per line) into id->seq."""
-    recs: dict[str, str] = {}
-    for line in path.open():
-        parts = line.split()
-        if len(parts) >= 2:
-            recs[parts[0]] = parts[1]
-    return recs
 
 
 def _easy_cluster(in_fa, pref, work, min_seq_id, log, *, append=False) -> None:
@@ -416,7 +407,7 @@ def chezod117_problems(hits) -> list[str]:
     original sequence usually both do), in a stable order."""
     by_chain: dict[str, list] = {}
     for h in mm.strongest_per_pair(
-        sorted(hits, key=lambda h: (_entry_sort_key(h.train_id), -h.bits, h.test_id))
+        sorted(hits, key=lambda h: (natural_key(h.train_id), -h.bits, h.test_id))
     ):
         by_chain.setdefault(h.train_id, []).append(h)
     out = []
@@ -438,10 +429,10 @@ def within_test_problems(hits) -> list[str]:
     out = []
     for h in sorted(
         hits,
-        key=lambda h: tuple(sorted((h.train_id, h.test_id), key=_entry_sort_key)),
+        key=lambda h: tuple(sorted((h.train_id, h.test_id), key=natural_key)),
     ):
         cov = {h.train_id: h.train_cov, h.test_id: h.test_cov}
-        a, b = sorted(cov, key=_entry_sort_key)
+        a, b = sorted(cov, key=natural_key)
         out.append(
             f"{a} and {b} are near-duplicates within the test set "
             f"({h.pident:.1f} % identity over {cov[a] * 100:.0f} % / "
@@ -480,20 +471,14 @@ def find_within_test_pairs(
     work.mkdir(parents=True, exist_ok=True)
     fa = work / "trizod_test.fasta"
     write_fasta(test_recs, fa)
-    hits = mm.search_both_directions(
-        fa,
+    return mm.find_self_leaks(
         fa,
         work / "within_test_hits.tsv",
         work / "tmp_within_test",
         work / "within_test_search.log",
+        rule="either",
+        min_seq_id=mm.WITHIN_TEST_MIN_SEQ_ID,
     )
-    pairs: dict[frozenset, mm.LeakageHit] = {}
-    for h in hits:
-        if h.train_id != h.test_id and mm.is_leak(
-            h, rule="either", min_seq_id=mm.WITHIN_TEST_MIN_SEQ_ID
-        ):
-            pairs.setdefault(frozenset((h.train_id, h.test_id)), h)
-    return list(pairs.values())
 
 
 def _write_fasta_with_attrs(path: Path, recs: dict[str, str], attrs: dict) -> None:
@@ -545,6 +530,13 @@ def main(argv=None) -> None:
         help="repository root (default: auto-detected)",
     )
     ap.add_argument(
+        "--pin",
+        type=Path,
+        default=None,
+        help="pinned test set to resolve, or to overwrite with --redraw "
+        "(default: the one committed with this code, never one under --root)",
+    )
+    ap.add_argument(
         "--redraw",
         action="store_true",
         help="Redraw the seeded test set and OVERWRITE the committed pin "
@@ -559,7 +551,7 @@ def main(argv=None) -> None:
     )
     ap.add_argument(
         "--resolve-tier",
-        choices=TIER_ORDER,
+        choices=STRICT_TO_LOOSE,
         default=RESOLVE_TIER,
         help=f"pool the pinned sequences are resolved against "
         f"(default: {RESOLVE_TIER}; see the module docstring). A pinned "
@@ -567,6 +559,8 @@ def main(argv=None) -> None:
     )
     args = ap.parse_args(argv)
     paths = resolve_paths(args.work_dir, args.root)
+    if args.pin is not None:
+        paths.pinned_testset = Path(args.pin).resolve()
     out = paths.testset
     out.mkdir(parents=True, exist_ok=True)
 
@@ -587,7 +581,8 @@ def main(argv=None) -> None:
     if not paths.pinned_testset.exists():
         raise SystemExit(
             f"Pinned test set not found at {paths.pinned_testset}. "
-            f"Run `trizod dataset test-set --redraw` to establish it."
+            "Run `trizod dataset test-set --redraw --confirm-redraw` to "
+            "establish it."
         )
 
     tier_pools = load_tier_pools(paths.final_dataset)
@@ -608,6 +603,7 @@ def main(argv=None) -> None:
     # unresolved pinned sequence does -- the test set never shrinks silently.
     if not shutil.which("mmseqs"):
         raise SystemExit("mmseqs binary not found in PATH (test-set checks)")
+    mm.warn_mmseqs_version()
     for src in (paths.chezod117, paths.chezod117_original):
         if not src.exists():
             raise SystemExit(
@@ -650,7 +646,8 @@ def main(argv=None) -> None:
     if info["substitutions"]:
         print(
             f"WARNING: {len(info['substitutions'])} pinned representatives were "
-            f"substituted by the lowest-numbered entry with the same sequence. "
+            f"substituted by the pool's representative (highest quality) of the "
+            f"same sequence. "
             f"The sequence is unchanged but the ID is NOT the released one — "
             f"ID-based joins against an older release must go through "
             f"TriZOD_test_set_labels.tsv: {info['substitutions']}"

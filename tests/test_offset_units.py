@@ -9,8 +9,9 @@ TriZOD carries two per-atom referencing offsets that are *not* in the same unit:
   straight off the raw shift array.
 
 They used to be emitted as ``off_<atom>`` and ``lacs_off_<atom>``, names that
-say nothing about either unit. A downstream analysis added the two together and
-injected up to 21.2 ppm of pure unit error. These tests pin the fix: every
+say nothing about either unit. A downstream analysis added the two together, a
+unit error of tens of ppm (the release metadata ``offset_columns`` states the
+largest: 128.3 ppm in v0.4.2, 51071_1_1_1 N). These tests pin the fix: every
 emitted offset column carries a ``_sigma`` or ``_ppm`` suffix, and the derived
 ``total_off_<atom>_ppm`` column hands users the ready-made ppm quantity so the
 conversion never has to be done by hand again.
@@ -26,7 +27,6 @@ that is not there.
 """
 
 import ast
-import json
 import re
 from pathlib import Path
 
@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests._stubs import emit_scores_json, post_frame, scored_frame
 from trizod import paths
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.offsets import (
@@ -47,7 +48,7 @@ from trizod.offsets import (
     total_offset_ppm,
 )
 from trizod.pipeline import postfilter_dataframe
-from trizod.trizod import compute_scores_row, output_dataset
+from trizod.trizod import compute_scores_row
 
 #: Any column name mentioning an offset at all.
 _OFFSET_NAME = re.compile(r"off_")
@@ -59,57 +60,8 @@ LEGACY_NAMES = {f"off_{a}" for a in BACKBONE_ATOMS} | {
 }
 
 
-def _scored_frame():
-    """One passing row carrying every column ``output_dataset`` reads."""
-    seq = "AGAGA"
-    n = len(seq)
-    row = {
-        "entryID": ["12345"],
-        "stID": ["1"],
-        "entity_assemID": ["1"],
-        "entityID": ["1"],
-        "entity_name": ["test peptide"],
-        "exp_method": ["NMR"],
-        "exp_method_subtype": ["solution"],
-        "sample_state_evidence": ["solution"],
-        "physical_state": ["native"],
-        "cosolvent_evidence": [False],
-        "membrane_mimetic": ["SDS;micelle"],
-        "membrane_mimetic_sample": [True],
-        "citation_DOI": ["10.1000/xyz"],
-        "citation_title": ["A title"],
-        "ionic_strength": [0.15],
-        "pH": [7.0],
-        "temperature": [298.0],
-        "temperature_placeholder": [False],
-        "pressure_bar": [1.01325],
-        "bbshift_positions_post": [n],
-        "bbshift_types_post": [3],
-        "total_bbshifts": [3 * n],
-        "seq": [seq],
-        "k": [[3] * n],
-        "zscores": [[0.5] * n],
-        "pass_post": [True],
-    }
-    for atom in BACKBONE_ATOMS:
-        row[off_sigma_col(atom)] = [2.0]
-        row[lacs_off_ppm_col(atom)] = [0.3]
-        row[total_off_ppm_col(atom)] = [total_offset_ppm(atom, 0.3, 2.0)]
-    return pd.DataFrame(row)
-
-
 def _emit(tmp_path):
-    output_dataset(
-        _scored_frame(),
-        tmp_path / "scores",
-        "json",
-        ["zscores"],
-        6,
-        include_shifts=False,
-        no_shift_averaging=False,
-    )
-    text = (tmp_path / "scores.json").read_text()
-    return [json.loads(line) for line in text.splitlines() if line.strip()][0]
+    return emit_scores_json(scored_frame(), tmp_path)[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -162,7 +114,6 @@ def test_emitted_json_carries_the_three_offset_families(tmp_path):
 # offset, so a sigma/ppm mix-up cannot hide. Values below are the deposited
 # off_/lacs_off_ numbers; the totals are hand-computed as
 # lacs_ppm + sigma * REFINED_WEIGHTS[atom].
-PINNED_CHAIN = "18256_1_1_1"
 PINNED_OFFSETS = {
     # atom: (off_sigma, lacs_off_ppm, expected total_off_ppm)
     "C": (9.2934276844, 0.34, 2.0555667505402395),
@@ -287,29 +238,16 @@ def test_compute_scores_row_stores_the_unconverted_sigma_offset(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def _post_frame(n):
-    data = {
-        "seq": ["A" * 20] * n,
-        "zscores": [np.zeros(20)] * n,
-        "bbshift_types_post": [4] * n,
-        "bbshift_positions_post": [18] * n,
-        "pass_pre": [True] * n,
-    }
-    for atom_type in BACKBONE_ATOMS:
-        data[off_sigma_col(atom_type)] = [0.0] * n
-    return pd.DataFrame(data)
-
-
 def test_postfilter_rejects_on_the_sigma_column():
     """The offset-rejection mask reads off_<atom>_sigma, and only that."""
-    df = _post_frame(4)
+    df = post_frame(4)
     df.loc[2, off_sigma_col("CA")] = np.nan  # offset rejected during scoring
     postfilter_dataframe(df, 1, 1, 0.0, False, ["zscores"])
     assert df["pass_post"].tolist() == [True, True, False, True]
 
 
 def test_postfilter_reports_offsets_under_unit_labelled_keys():
-    df = _post_frame(2)
+    df = post_frame(2)
     _, sels_off, _ = postfilter_dataframe(df, 1, 1, 0.0, False, ["zscores"])
     assert set(sels_off) == {off_sigma_col(a) for a in BACKBONE_ATOMS}
 

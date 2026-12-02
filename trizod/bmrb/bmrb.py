@@ -75,6 +75,51 @@ def normalize_sequence(deposited: str) -> str | None:
     return seq or None
 
 
+def comp_index_sequence(ids, comp_ids) -> str | None:
+    """The sequence an ``_Entity_comp_index`` loop names: one letter per
+    component, X for a non-standard one (a modified residue, a cap). None when
+    the loop is absent or its IDs are not 1..n, so that position i cannot be
+    read as ``Comp_index_ID`` i."""
+    ids = [str(i).strip() for i in ids or []]
+    if not comp_ids or ids != [str(i) for i in range(1, len(comp_ids) + 1)]:
+        return None
+    return "".join(AA3TO1.get(str(c).strip().upper(), "X") for c in comp_ids)
+
+
+def agrees_with_comp_index(seq: str, comp_seq: str) -> bool:
+    """Does the one-letter code ``seq`` name the residues of the comp index?
+
+    Every standard residue of the comp index must have its letter at its
+    position; a non-standard one may be X or a parent letter (25082 writes Y
+    for PTR). The comp index may be longer only by non-standard components at
+    the end: a C-terminal cap, or bmr50015's stop symbol, which the code does
+    not list as a residue.
+    """
+    if len(seq) > len(comp_seq):
+        return False
+    head = all(c == "X" or s == c for s, c in zip(seq, comp_seq))
+    return head and set(comp_seq[len(seq) :]) <= {"X"}
+
+
+def entity_sequence(one_letter: str | None, comp_seq: str | None) -> str | None:
+    """The sequence of a polypeptide entity (source-check N3).
+
+    The shifts point into the comp index (``Comp_index_ID``, NMR-STAR
+    dictionary), not into ``_Entity.Polymer_seq_one_letter_code``. The code is
+    kept where it agrees with the comp index (``agrees_with_comp_index``); where
+    it does not, or is absent, the comp index is the sequence. In the
+    2026-11-11 snapshot that is 28 polypeptide entities, and every shift of
+    each matches the comp index: bmr50010's code carries a His at 248 that its
+    249 components lack, bmr52460 lists no N-terminal ACE, and bmr6524, 6526
+    and 18689 deposit no code.
+    """
+    if comp_seq is None or (
+        one_letter is not None and agrees_with_comp_index(one_letter, comp_seq)
+    ):
+        return one_letter
+    return comp_seq
+
+
 class Entity:
     def __init__(self, sf):
         super().__init__()
@@ -89,9 +134,10 @@ class Entity:
         self.polymer_author_seq_details = get_tag_vals(
             sf, "_Entity.Polymer_author_seq_details", indices=0
         )
-        # Ligand identity. _Entity.Type is never "metal" (polymer / non-polymer /
-        # water / SACCHARIDE only), so the PDB chem-comp code is the only handle
-        # on what a non-polymer entity actually is.
+        # Ligand identity. _Entity.Type is never "metal" (the dictionary allows
+        # polymer, non-polymer, water, aggregate and solvent; the 2026-11-11
+        # snapshot holds polymer, non-polymer, water and (D-)SACCHARIDE), so the
+        # PDB chem-comp code is the only handle on what a non-polymer entity is.
         self.nonpolymer_comp_id = get_tag_vals(
             sf, "_Entity.Nonpolymer_comp_ID", indices=0
         )
@@ -103,6 +149,18 @@ class Entity:
             self.seq = normalize_sequence(self.seq)
         else:
             self.seq = None
+        if self.type == "polymer" and str(self.polymer_type).startswith("polypeptide"):
+            comp_seq = comp_index_sequence(
+                get_tag_vals(sf, "_Entity_comp_index.ID", default=[]),
+                get_tag_vals(sf, "_Entity_comp_index.Comp_ID", default=[]),
+            )
+            seq = entity_sequence(self.seq, comp_seq)
+            if seq != self.seq:
+                logging.getLogger("trizod.bmrb").info(
+                    f"entity {self.id}: one-letter code disagrees with the comp "
+                    "index, using the comp index"
+                )
+            self.seq = seq
         self.paramagnetic = get_tag_vals(sf, "_Entity.Paramagnetic", indices=0)
         self.fragment = get_tag_vals(sf, "_Entity.Fragment")
         self.weight = get_tag_vals(sf, "_Entity.Formula_weight")
@@ -250,10 +308,15 @@ HIGH_PRESSURE_BAR = 400.0
 TEMPERATURE_PLACEHOLDER_VALUES = frozenset({"273", "273.0"})
 TEMPERATURE_PLACEHOLDER_UNITS = frozenset({"k", ""})
 
-#: Text that states a sample temperature of 0 C: "273 K"/"273K", or "0 °C",
-#: "0oC", "0 degC" (case-insensitive). A digit or point before 273 is excluded
-#: so "1273 K" and "0.273 K" do not read as 273 K.
-_ZERO_CELSIUS_RE = re.compile(r"(?<![\d.])273\s?K|\b0\s?(?:°|o|deg)\s?C", re.IGNORECASE)
+#: Text that states a sample temperature of 0 C: "273 K", "273K", "273 Kelvin",
+#: or "0 °C", "0.0 oC", "0 degC", "0 ºC" (case-insensitive). A digit or point
+#: before the number is excluded, so "1273 K", "0.273 K" and "25.0 °C" do not
+#: count, and so is a letter after the unit, so "273 kDa" does not either.
+_ZERO_CELSIUS_RE = re.compile(
+    r"(?<![\d.])273\s?K(?:elvin)?(?![a-z])"
+    r"|(?<![\d.])0(?:\.0+)?\s?(?:°|º|o|deg)\s?C(?:elsius)?(?![a-z])",
+    re.IGNORECASE,
+)
 
 
 def states_zero_celsius(text) -> bool:
@@ -292,6 +355,13 @@ PD_TO_PH_STAR_OFFSET = 0.4
 #: unit conversion; pH after the pD conversion.
 PH_RANGE = (0.5, 14.0)
 TEMPERATURE_RANGE_K = (250.0, 373.0)
+
+#: Ionic-strength units (``_key`` form) that name no unit: the deposition
+#: form's 'Not defined', or nothing. A ZERO deposited with one of them is the
+#: form's placeholder, not a salt-free sample (104 condition lists of the
+#: 2026-11-11 snapshot deposit '0 Not defined'), and is read as not deposited.
+#: Any other value is read as molar, as before.
+IONIC_STRENGTH_NO_UNIT = frozenset({"notdefined", "", ".", "n/a", "na"})
 
 #: Ionic-strength units that are the ionic-strength symbol mu itself, i.e. a
 #: value already in M -- not "micro" (bmr4065: '0.150 mu' is 0.15 M). Greek
@@ -557,6 +627,12 @@ class SampleConditions:
         unit = self.ionic_strength[1]
         if unit_in_val in ("M", "mM") or unit_in_val.lower() in IONIC_STRENGTH_MU_UNITS:
             unit = unit_in_val
+        if val == 0 and _key(unit) in IONIC_STRENGTH_NO_UNIT:
+            logging.getLogger("trizod.bmrb").info(
+                f"Ionic strength 0 without a unit for sample condition {self.id}, "
+                "a placeholder: read as not deposited"
+            )
+            val = np.nan
         if not np.isnan(val) and val < 0:
             # recorded but impossible: invalid (NaN) at every tier, no default
             logging.getLogger("trizod.bmrb").info(
@@ -585,6 +661,10 @@ class SampleConditions:
             )
         else:
             return np.nan
+        # Only the high side is repaired. Values deposited in mM below 1 mM
+        # (83 chains; strict training 34167, 34826, 5845, 5849, 5880) are most
+        # likely molar, but no single rule also fixes 19732, deposited as 0 M,
+        # so they stay as deposited and are listed as known issues.
         if fix_outliers and factor == 1.0 and val > 5:
             logging.getLogger("trizod.bmrb").info(
                 f"High ionic strength: {val}, assuming unit should be mM"
@@ -664,8 +744,13 @@ class Sample:
 
 
 class ExperimentList:
-    def __init__(self, sf):
+    def __init__(self, sf=None):
+        """``sf`` None: an entry that deposits no experiment list (an empty one)."""
         super().__init__()
+        self.id = self.details = None
+        self.experiments = []
+        if sf is None:
+            return
         self.id = get_tag_vals(sf, "_Experiment_list.ID", indices=0)
         self.details = get_tag_vals(sf, "_Experiment_list.Details", indices=0)
         self.experiments = list(
@@ -696,6 +781,14 @@ class ShiftTable:
         self.id = get_tag_vals(sf, "_Assigned_chem_shift_list.ID", indices=0)
         self.conditions = get_tag_vals(
             sf, "_Assigned_chem_shift_list.Sample_condition_list_ID", indices=0
+        )
+        # the referencing saveframe the list names; the re-referenced .str
+        # file (trizod.io.str_writer) carries it on
+        self.chem_shift_reference = get_tag_vals(
+            sf,
+            "_Assigned_chem_shift_list.Chem_shift_reference_ID",
+            indices=0,
+            default=None,
         )
         self.experiments = list(
             zip(
@@ -732,6 +825,33 @@ class ShiftTable:
         return f"<ShiftTable {self.id}>"
 
 
+def _by_unique_id(objs, noun, entry_id):
+    """``{obj.id: obj}`` of parsed saveframes; ValueError when two share an ID."""
+    ids = [obj.id for obj in objs]
+    if len(ids) != len(set(ids)):
+        logging.getLogger("trizod.bmrb").error(
+            f"BMRB entry {entry_id} contains {noun} saveframes with non-unique ID"
+        )
+        raise ValueError(f"non-unique {noun} IDs in {entry_id}")
+    return {obj.id: obj for obj in objs}
+
+
+#: ``_Citation.Class`` of the paper that reports the entry itself, as opposed
+#: to a 'reference citation' (an earlier or background paper).
+ENTRY_CITATION_CLASS = "entry citation"
+
+
+def entry_citation(citations):
+    """The entry's own citation saveframe: the first whose ``_Citation.Class``
+    is 'entry citation', else the first in file order. 118 entries of the
+    2026-11-11 snapshot list a 'reference citation' first (bmr15437, 16306)."""
+    for sf in citations:
+        cls = get_tag_vals(sf, "_Citation.Class", indices=0)
+        if str(cls or "").strip().lower() == ENTRY_CITATION_CLASS:
+            return sf
+    return citations[0]
+
+
 class BmrbEntry:
     def __init__(self, id_, bmrb_dir):
         super().__init__()
@@ -747,7 +867,6 @@ class BmrbEntry:
         self.details = None
         self.submission_date = None
         self.nmr_star_version = None
-        self.original_nmr_star_version = None
         self.exp_method = None
         self.exp_method_subtype = None
         self.struct_keywords = []
@@ -758,11 +877,12 @@ class BmrbEntry:
         self.citation_keywords = []
         self.assemblies = {}
         self.db_links = []
-        self.n_components = None
-        self.n_entities = None
         self.entities = {}  # Physical_state, Name, Type, [(Database_code, Accession_code), ...]
         self.chem_comps = {}
+        self.samples = {}
         self.conditions = {}
+        self.experiment_list = ExperimentList()
+        self.experiment_dict = {}
         self.shift_tables = {}
 
         self.entry_path = Path(bmrb_dir) / f"bmr{id_}"
@@ -796,9 +916,6 @@ class BmrbEntry:
             self.nmr_star_version = get_tag_vals(
                 entry_information[0], "_Entry.NMR_STAR_version", indices=0
             )
-            self.original_nmr_star_version = get_tag_vals(
-                entry_information[0], "_Entry.Original_NMR_STAR_version", indices=0
-            )
             self.exp_method = get_tag_vals(
                 entry_information[0], "_Entry.Experimental_method", indices=0
             )
@@ -829,21 +946,20 @@ class BmrbEntry:
                 )
             )
 
-        # citation info
+        # citation info: the entry citation, not the first in file order
         citations = entry.get_saveframes_by_category("citations")
         if citations:
-            self.citation_title = get_tag_vals(
-                citations[0], "_Citation.Title", indices=0
-            )
+            citation = entry_citation(citations)
+            self.citation_title = get_tag_vals(citation, "_Citation.Title", indices=0)
             self.citation_journal = get_tag_vals(
-                citations[0], "_Citation.Journal_abbrev", indices=0
+                citation, "_Citation.Journal_abbrev", indices=0
             )
             self.citation_PubMed_ID = get_tag_vals(
-                citations[0], "_Citation.PubMed_ID", indices=0
+                citation, "_Citation.PubMed_ID", indices=0
             )
-            self.citation_DOI = get_tag_vals(citations[0], "_Citation.DOI", indices=0)
+            self.citation_DOI = get_tag_vals(citation, "_Citation.DOI", indices=0)
             self.citation_keywords = get_tag_vals(
-                citations[0], "_Citation_keyword.Keyword", default=[]
+                citation, "_Citation_keyword.Keyword", default=[]
             )
 
         # Assembly info
@@ -853,15 +969,9 @@ class BmrbEntry:
                 f"BMRB entry {id_} contains no assembly information"
             )
             raise ValueError(f"no assembly information in {id_}")
-        self.assemblies = [Assembly(sf) for sf in entry_assemblies]
-        if len([assembly.id for assembly in self.assemblies]) != len(
-            {assembly.id for assembly in self.assemblies}
-        ):
-            logging.getLogger("trizod.bmrb").error(
-                "entry contains assemblies with non-unique ID"
-            )
-            raise ValueError(f"non-unique assembly IDs in {id_}")
-        self.assemblies = {assembly.id: assembly for assembly in self.assemblies}
+        self.assemblies = _by_unique_id(
+            [Assembly(sf) for sf in entry_assemblies], "assembly", id_
+        )
 
         entry_entities = entry.get_saveframes_by_category("entity")
         if len(entry_entities) == 0:
@@ -869,13 +979,9 @@ class BmrbEntry:
                 f"BMRB entry {id_} contains no entity information"
             )
             raise ValueError(f"no entity information in {id_}")
-        self.entities = [Entity(sf) for sf in entry_entities]
-        if len([e.id for e in self.entities]) != len({e.id for e in self.entities}):
-            logging.getLogger("trizod.bmrb").error(
-                "entry contains entities with non-unique ID"
-            )
-            raise ValueError(f"non-unique entity IDs in {id_}")
-        self.entities = {e.id: e for e in self.entities}
+        self.entities = _by_unique_id(
+            [Entity(sf) for sf in entry_entities], "entity", id_
+        )
 
         # chem_comp saveframes are optional (only entries with non-polymer
         # components carry them) and their ID may be unset, so this is a
@@ -891,43 +997,39 @@ class BmrbEntry:
             logging.getLogger("trizod.bmrb").warning(
                 f"BMRB entry {id_} contains no sample information"
             )
-        else:
-            self.samples = [Sample(sf) for sf in entry_samples]
-            if len([sample.id for sample in self.samples]) != len(
-                {sample.id for sample in self.samples}
-            ):
-                logging.getLogger("trizod.bmrb").error(
-                    "entry contains samples with non-unique ID"
-                )
-                raise ValueError(f"non-unique sample IDs in {id_}")
-            self.samples = {sample.id: sample for sample in self.samples}
+        self.samples = _by_unique_id(
+            [Sample(sf) for sf in entry_samples], "sample", id_
+        )
 
         entry_conditions = entry.get_saveframes_by_category("sample_conditions")
         if len(entry_conditions) == 0:
             logging.getLogger("trizod.bmrb").warning(
                 f"BMRB entry {id_} contains no sample condition information"
             )
-        else:
-            self.conditions = [SampleConditions(sf) for sf in entry_conditions]
-            if len([condition.id for condition in self.conditions]) != len(
-                {condition.id for condition in self.conditions}
-            ):
-                logging.getLogger("trizod.bmrb").error(
-                    "entry contains conditions with non-unique ID"
-                )
-                raise ValueError(f"non-unique condition IDs in {id_}")
-            self.conditions = {condition.id: condition for condition in self.conditions}
+        self.conditions = _by_unique_id(
+            [SampleConditions(sf) for sf in entry_conditions], "condition", id_
+        )
 
+        # The experiment list is optional evidence: get_peptide_shifts needs it
+        # only to resolve the Experiment_IDs a shift table cites. 28 entries of
+        # the 2026-11-11 snapshot deposit none (bmr6588, 6985) and are read with
+        # an empty one; no entry deposits several.
         entry_experiment_lists = entry.get_saveframes_by_category("experiment_list")
-        if len(entry_experiment_lists) != 1:
+        if len(entry_experiment_lists) > 1:
             logging.getLogger("trizod.bmrb").error(
-                f"BMRB entry {id_} contains no or more than one experiment list, currently not supported"
+                f"BMRB entry {id_} contains more than one experiment list, "
+                "currently not supported"
             )
-            # TODO: find a solution to include these as well
             raise ValueError(
-                f"expected 1 experiment list in {id_}, found {len(entry_experiment_lists)}"
+                f"expected at most 1 experiment list in {id_}, "
+                f"found {len(entry_experiment_lists)}"
             )
-        self.experiment_list = ExperimentList(entry_experiment_lists[0])
+        if entry_experiment_lists:
+            self.experiment_list = ExperimentList(entry_experiment_lists[0])
+        else:
+            logging.getLogger("trizod.bmrb").warning(
+                f"BMRB entry {id_} contains no experiment list"
+            )
         self.experiment_dict = {e[0]: e for e in self.experiment_list.experiments}
 
         # A deposited 273 K is a placeholder unless the entry itself says 0 C
@@ -935,9 +1037,7 @@ class BmrbEntry:
         # sentence in the experiment list covers every condition list -- so it
         # is decided here and handed down to each SampleConditions.
         corroborating_texts = [self.details, self.experiment_list.details]
-        corroborating_texts += [
-            s.details for s in getattr(self, "samples", {}).values()
-        ]
+        corroborating_texts += [s.details for s in self.samples.values()]
         for cond in self.conditions.values():
             corroborating_texts += [cond.name, cond.framecode, cond.details]
         self.zero_celsius_stated = any(map(states_zero_celsius, corroborating_texts))
@@ -952,17 +1052,9 @@ class BmrbEntry:
                 f"BMRB entry {id_} contains no chemical shift information"
             )
             raise ValueError(f"no chemical shift data in {id_}")
-        self.shift_tables = [ShiftTable(sf) for sf in entry_shift_tables]
-        if len([shift_table.id for shift_table in self.shift_tables]) != len(
-            {shift_table.id for shift_table in self.shift_tables}
-        ):
-            logging.getLogger("trizod.bmrb").error(
-                "entry contains shift tables with non-unique ID"
-            )
-            raise ValueError(f"non-unique shift table IDs in {id_}")
-        self.shift_tables = {
-            shift_table.id: shift_table for shift_table in self.shift_tables
-        }
+        self.shift_tables = _by_unique_id(
+            [ShiftTable(sf) for sf in entry_shift_tables], "shift table", id_
+        )
 
     def get_peptide_shifts(self):
         peptide_shifts = {}
@@ -976,9 +1068,10 @@ class BmrbEntry:
             exp_missing = False
             sampleIDs = []
             experimentIDs = []
-            # for eID in experimentIDs:
             for eID, _, sID, _ in st.experiments:
-                if eID:
+                # An entry without experiments (no experiment list) cannot
+                # resolve a cited Experiment_ID; its Sample_ID still counts.
+                if eID and self.experiment_dict:
                     if eID not in self.experiment_dict:
                         exp_missing = True
                         break
@@ -1122,91 +1215,122 @@ class BmrbEntry:
 BB_EXTRA_ATOM_IDS = ["HA2", "HA3", "HB1", "HB2", "HB3"]
 
 
-def get_valid_bbshifts(shifts, seq, filter_amb=True, max_err=1.3, averaging=True):
-    bb_atm_ids = BACKBONE_ATOMS[:]
-    # 0: '_Atom_chem_shift.Entity_assembly_ID'
-    # 1: '_Atom_chem_shift.Entity_ID'
-    # 2: '_Atom_chem_shift.Seq_ID'
-    # 3: '_Atom_chem_shift.Comp_ID'
-    # 4: '_Atom_chem_shift.Atom_ID'
-    # 5: '_Atom_chem_shift.Atom_type'
-    # 6: '_Atom_chem_shift.Val'
-    # 7: '_Atom_chem_shift.Val_err'
-    # 8: '_Atom_chem_shift.Ambiguity_code'
-    df = pd.DataFrame(
-        shifts,
-        columns=[
-            "entity_assemID",
-            "entityID",
-            "pos",
-            "aa3",
-            "atm_id",
-            "atm_type",
-            "val",
-            "err",
-            "ambc",
-        ],
-    )
-    # convert sequence index
+#: The fields of one ``ShiftTable.shifts`` tuple, in order, as named in the
+#: frame :func:`_canonical_shift_frame` returns.
+_SHIFT_TUPLE_FIELDS = [
+    "entity_assemID",  # _Atom_chem_shift.Entity_assembly_ID
+    "entityID",  # _Atom_chem_shift.Entity_ID
+    "seq_id",  # _Atom_chem_shift.Seq_ID
+    "comp_id",  # _Atom_chem_shift.Comp_ID
+    "atom_id",  # _Atom_chem_shift.Atom_ID
+    "atom_type",  # _Atom_chem_shift.Atom_type
+    "val_ppm",  # _Atom_chem_shift.Val
+    "val_err_ppm",  # _Atom_chem_shift.Val_err
+    "ambiguity_code",  # _Atom_chem_shift.Ambiguity_code
+]
+
+
+def _canonical_shift_frame(shifts, seq):
+    """The shifts of one chain on its canonical residues, checked against the
+    chain's sequence ``seq``; None when the table fails a guard.
+
+    The guards both readers share (:func:`get_valid_bbshifts`,
+    :func:`get_deposited_shifts`): every ``Seq_ID`` an integer in
+    ``[1, len(seq)]``, every canonical ``Comp_ID`` equal to ``seq[seq_id - 1]``
+    and every value a number. Shifts on other residues and groups are left
+    out. ``val_ppm`` is float, ``val_err_ppm`` float with NaN for a missing or
+    non-numeric error (never a reason to drop the table), and
+    ``ambiguity_code`` the deposited string.
+    """
+    df = pd.DataFrame(shifts, columns=_SHIFT_TUPLE_FIELDS)
     try:
-        df["pos"] = df["pos"].astype(int) - 1
-        assert np.all(df["pos"] >= 0)
+        df["seq_id"] = df["seq_id"].astype(int)
+        assert np.all(df["seq_id"] >= 1)
     except (ValueError, AssertionError):
         logging.getLogger("trizod.bmrb").error(
             "conversion to integer failed for at least one position index"
         )
-        return
-    if np.any(df["pos"] >= len(seq)):
+        return None
+    if np.any(df["seq_id"] > len(seq)):
         logging.getLogger("trizod.bmrb").error(
             "shift array sequence longer than polymer sequence"
         )
-        return
-    # only process canonical bases, check if AAs match sequence
-    df = df.loc[df["aa3"].isin(AA3TO1.keys())]
-    df["aa1"] = df["aa3"].replace(AA3TO1)
-    if np.any(df["aa1"] != df["pos"].replace(dict(enumerate(seq)))):
+        return None
+    # only canonical residues, and they must match the sequence. .map() and a
+    # positional take, not .replace(dict): pandas runs one masked pass per dict
+    # key, so .replace(dict(enumerate(seq))) is O(rows x len(seq)), ~11x slower
+    # on a whole table. Neither lookup can miss: comp_id is filtered to AA3TO1
+    # keys and seq_id is pinned to [1, len(seq)] above.
+    df = df.loc[df["comp_id"].isin(AA3TO1.keys())]
+    aa1 = df["comp_id"].map(AA3TO1).to_numpy()
+    if np.any(aa1 != np.array(list(seq))[df["seq_id"].to_numpy() - 1]):
         logging.getLogger("trizod.bmrb").error(
             "canonical amino acid mismatch between sequence and shift array"
         )
-        return
-    # convert value and error
+        return None
     try:
-        df["val"] = df["val"].astype(float)  # will throw error on failed conversion
+        df["val_ppm"] = df["val_ppm"].astype(float)  # throws on failed conversion
     except ValueError:
         logging.getLogger("trizod.bmrb").error(
             "conversion to float failed for at least one shift value"
         )
-        return
-    df["err"] = pd.to_numeric(
-        df["err"]
-    )  # will create NaN for non-numeric entries, which is intended
+        return None
+    df["val_err_ppm"] = pd.to_numeric(df["val_err_ppm"], errors="coerce")
+    return df
+
+
+#: Deposited ambiguity codes the scorer reads: 1 (unique), 2 (geminal or
+#: methyl partners, averaged below), or none deposited ("" after
+#: ``get_tag_vals``; "." kept for safety). Every other code is dropped,
+#: including 0, which is outside the dictionary (209 released backbone rows).
+SCORED_AMBIGUITY_CODES = ("1", "2", "", ".")
+
+
+def get_valid_bbshifts(shifts, seq, filter_amb=True, max_err=1.3, averaging=True):
+    """The backbone shifts of one chain the scorer reads, as ``(values, mask)``
+    arrays of shape ``(len(seq), len(BACKBONE_ATOMS))``; None when the table
+    fails a guard of :func:`_canonical_shift_frame`, holds an unexpected atom
+    on a canonical residue, or two different values for one atom.
+
+    ``max_err``: drop values whose deposited error is larger (a missing or
+    non-numeric error is kept); falsy keeps all. ``filter_amb``: keep only the
+    ``SCORED_AMBIGUITY_CODES``. ``averaging``: degenerate partners (Gly
+    HA2/HA3, HB2/HB3, Ala HB1-3) are averaged into ``HA``/``HB``; without it
+    the arrays have one column per atom of ``BACKBONE_ATOMS +
+    BB_EXTRA_ATOM_IDS``.
+    """
+    bb_atm_ids = BACKBONE_ATOMS[:]
+    df = _canonical_shift_frame(shifts, seq)
+    if df is None:
+        return None
     # filter data with large measurement errors
     if max_err:
-        df = df.loc[(df["err"] <= max_err) | pd.isna(df["err"])]
-    # filter certain ambiguous codes
-    df = df.loc[df["ambc"].isin(["1", "2", "", "."])]
+        df = df.loc[(df["val_err_ppm"] <= max_err) | pd.isna(df["val_err_ppm"])]
+    if filter_amb:
+        df = df.loc[df["ambiguity_code"].isin(SCORED_AMBIGUITY_CODES)]
     # filter non-backbone atoms
-    # TODO: maybe move this up to fasten processing
-    df = df.loc[df["atm_id"].isin(bb_atm_ids + BB_EXTRA_ATOM_IDS)]
-    df["atm_id_single"] = df["atm_id"]
+    df = df.loc[df["atom_id"].isin(bb_atm_ids + BB_EXTRA_ATOM_IDS)]
+    df["pos"] = df["seq_id"] - 1
+    df["atm_id_single"] = df["atom_id"]
     # look for non-standard shifts
     df.loc[
-        (df["aa3"] != "ALA") & df["atm_id"].isin(["HB2", "HB3"]), "atm_id_single"
+        (df["comp_id"] != "ALA") & df["atom_id"].isin(["HB2", "HB3"]), "atm_id_single"
     ] = "HB"
     df.loc[
-        (df["aa3"] == "ALA") & df["atm_id"].isin(["HB1", "HB2", "HB3"]), "atm_id_single"
+        (df["comp_id"] == "ALA") & df["atom_id"].isin(["HB1", "HB2", "HB3"]),
+        "atm_id_single",
     ] = "HB"
     df.loc[
-        (df["aa3"] == "GLY") & df["atm_id"].isin(["HA2", "HA3"]), "atm_id_single"
+        (df["comp_id"] == "GLY") & df["atom_id"].isin(["HA2", "HA3"]), "atm_id_single"
     ] = "HA"
     if np.any(~df["atm_id_single"].isin(bb_atm_ids)):
         logging.getLogger("trizod.bmrb").error(
             "found unexpected shift for a canonical amino acid in shift table"
         )
-        return
+        return None
     # duplicated shifts
     dupl = df[
-        ["pos", "atm_id_single", "atm_id", "val", "err"]
+        ["pos", "atm_id_single", "atom_id", "val_ppm", "val_err_ppm"]
     ].duplicated()  # identical rows
     if np.any(dupl):
         logging.getLogger("trizod.bmrb").warning(
@@ -1214,25 +1338,24 @@ def get_valid_bbshifts(shifts, seq, filter_amb=True, max_err=1.3, averaging=True
         )
     df = df.loc[~dupl]
     # conflicting data
-    conflicting = df[["pos", "atm_id_single", "atm_id"]].duplicated(keep=False)
+    conflicting = df[["pos", "atm_id_single", "atom_id"]].duplicated(keep=False)
     if np.any(conflicting):
         logging.getLogger("trizod.bmrb").error(
             "multiple shifts found for the same position and atom_id"
         )
-        return
+        return None
     # averaging
     if averaging:
-        df = df.groupby(["pos", "atm_id_single"])[["val"]].agg("mean").reset_index()
+        df = df.groupby(["pos", "atm_id_single"])[["val_ppm"]].agg("mean").reset_index()
     else:
-        df["atm_id_single"] = df["atm_id"]
+        df["atm_id_single"] = df["atom_id"]
         bb_atm_ids = bb_atm_ids + BB_EXTRA_ATOM_IDS
     bbshifts_arr = np.zeros(shape=(len(seq), len(bb_atm_ids)))
     bbshifts_mask = np.full(shape=(len(seq), len(bb_atm_ids)), fill_value=False)
     for i, atm_id in enumerate(bb_atm_ids):
         sel = df["atm_id_single"] == atm_id
-        bbshifts_arr[df.loc[sel, "pos"], i] = df.loc[sel, "val"]
+        bbshifts_arr[df.loc[sel, "pos"], i] = df.loc[sel, "val_ppm"]
         bbshifts_mask[df.loc[sel, "pos"], i] = True
-    # """
     return bbshifts_arr, bbshifts_mask
 
 
@@ -1254,6 +1377,14 @@ SHIFT_COLUMNS = [
 #: The side-chain-only view: the same columns minus the partition flag.
 SIDECHAIN_COLUMNS = [c for c in SHIFT_COLUMNS if c != "is_backbone"]
 
+#: Deposited ambiguity codes kept as data: every single digit. The NMR-STAR
+#: dictionary defines 1-6 and 9; 0 is deposited too (mostly Ala HB1-3 and
+#: Ser/Gln HB pairs) and kept, so that a null code means none was deposited,
+#: as it does for the scorer (``SCORED_AMBIGUITY_CODES``). Anything else
+#: becomes null: non-numeric text, and two '11' typos on released chains
+#: (27967_1_1_1 C, 34041_1_1_1 H), which the scorer drops.
+DEPOSITED_AMBIGUITY_CODES = range(0, 10)
+
 
 def get_deposited_shifts(shifts, seq):
     """Return every assigned chemical shift **on a canonical residue** of one
@@ -1265,7 +1396,7 @@ def get_deposited_shifts(shifts, seq):
     8,380,186 are backbone). The backbone read is untouched, so scoring is
     unaffected.
 
-    Not **every** deposited value: the ``Comp_ID in AA3TO1`` guard below drops
+    Not **every** deposited value: the ``Comp_ID in AA3TO1`` guard drops
     shifts on non-canonical residues and groups, because ``seq_id`` is only a
     usable join key into the released ``sequence`` for a residue that sequence
     actually names. Measured on release 2026-08 that is 16,502 of 11,855,542
@@ -1275,18 +1406,17 @@ def get_deposited_shifts(shifts, seq):
     DAL) and the terminal or lipid groups (ACE, NH2, MYR) — i.e. exactly what a
     PTM-interested consumer would come looking for.
 
-    The sequence-consistency guards are the same as the backbone read's (Seq_ID
-    convertible and in range, canonical Comp_ID matching the polymer sequence,
-    numeric Val), because ``seq_id`` is only a usable join key if
-    ``seq[seq_id - 1]`` really is the residue named by ``comp_id``. The three
-    backbone *quality* filters are deliberately **not** applied:
+    The sequence-consistency guards are the backbone read's
+    (:func:`_canonical_shift_frame`), because ``seq_id`` is only a usable join
+    key if ``seq[seq_id - 1]`` really is the residue named by ``comp_id``. The
+    three backbone *quality* filters are deliberately **not** applied:
 
     * no atom whitelist — the whitelist is published as the ``is_backbone``
       column instead of as a deletion, so a consumer filters in one line;
     * no ``max_err <= 1.3`` cut — the deposited error ships as a column;
     * no ambiguity whitelist — the backbone rule (``1``/``2``/empty) would drop
       85,831 aromatic ring-degenerate (code 3) values alone.
-      ``ambiguity_code`` ships as data.
+      ``ambiguity_code`` ships as data (``DEPOSITED_AMBIGUITY_CODES``).
 
     Values are **as deposited**: no re-referencing or offset correction of any
     kind is applied here. :func:`trizod.shifts.annotate_offsets` adds the
@@ -1303,62 +1433,15 @@ def get_deposited_shifts(shifts, seq):
         ``(seq_id, atom_id)``; or ``None`` when the table fails a
         sequence-consistency guard.
     """
-    df = pd.DataFrame(
-        shifts,
-        columns=[
-            "entity_assemID",
-            "entityID",
-            "seq_id",
-            "comp_id",
-            "atom_id",
-            "atom_type",
-            "val_ppm",
-            "val_err_ppm",
-            "ambiguity_code",
-        ],
-    )
-    # sequence index, kept 1-based as deposited
-    try:
-        df["seq_id"] = df["seq_id"].astype(int)
-        assert np.all(df["seq_id"] >= 1)
-    except (ValueError, AssertionError):
-        logging.getLogger("trizod.bmrb").error(
-            "conversion to integer failed for at least one position index"
-        )
-        return
-    if np.any(df["seq_id"] > len(seq)):
-        logging.getLogger("trizod.bmrb").error(
-            "shift array sequence longer than polymer sequence"
-        )
-        return
-    # only process canonical bases, check if AAs match sequence
-    df = df.loc[df["comp_id"].isin(AA3TO1.keys())]
-    # .map()/positional take, not .replace(dict): pandas runs one full masked
-    # pass per dict key, so .replace(dict(enumerate(seq))) is O(rows x len(seq))
-    # -- ~11x slower here over the whole deposited table. Neither lookup can
-    # miss: comp_id was just filtered to AA3TO1 keys and seq_id is pinned to
-    # [1, len(seq)] above, so .map cannot introduce a NaN that .replace would
-    # have passed through unchanged.
-    aa1 = df["comp_id"].map(AA3TO1)
-    seq_arr = np.array(list(seq))
-    if np.any(aa1.to_numpy() != seq_arr[df["seq_id"].to_numpy() - 1]):
-        logging.getLogger("trizod.bmrb").error(
-            "canonical amino acid mismatch between sequence and shift array"
-        )
-        return
-    try:
-        df["val_ppm"] = df["val_ppm"].astype(float)  # throws on failed conversion
-    except ValueError:
-        logging.getLogger("trizod.bmrb").error(
-            "conversion to float failed for at least one shift value"
-        )
-        return
-    # non-numeric errors and codes become NaN/NA, which is intended: they are
-    # carried as metadata, they must never abort the extraction. Codes outside
-    # the BMRB dictionary domain (1-9) are dropped rather than cast blindly.
-    df["val_err_ppm"] = pd.to_numeric(df["val_err_ppm"], errors="coerce")
+    df = _canonical_shift_frame(shifts, seq)
+    if df is None:
+        return None
+    # non-numeric codes become NA, which is intended: they are carried as
+    # metadata and must never abort the extraction
     ambc = pd.to_numeric(df["ambiguity_code"], errors="coerce")
-    df["ambiguity_code"] = ambc.where(ambc.isin(range(1, 10))).astype("Int8")
+    df["ambiguity_code"] = ambc.where(ambc.isin(DEPOSITED_AMBIGUITY_CODES)).astype(
+        "Int8"
+    )
     df["is_backbone"] = df["atom_id"].isin(BB_ATOM_IDS)
     # identical rows are redundant re-statements of one measurement; rows that
     # differ in any field are kept (3 corpus-wide, all in one chain, same value

@@ -1,12 +1,14 @@
 """TriZOD CLI — Typer entry point.
 
-A single ``score`` command that mirrors the historical argparse flag surface 1:1,
-so both ``trizod <flags>`` (Typer's single-command mode) and
-``python -m trizod.trizod <flags>`` behave exactly as before. Filter options
-default to a sentinel (``None``) and are resolved from the ``--filter-defaults``
-tier preset, reproducing the old two-phase argparse behaviour. Subcommands
-(``dataset``, ``figures``, …) will be added as that code is promoted into the
-package; adding a second command switches the CLI to ``trizod <command> …``.
+Bare ``trizod <flags>`` (and ``python -m trizod.trizod <flags>``) scores BMRB
+entries; ``trizod dataset ...`` builds the dataset. The scoring flags keep the
+names of the historical argparse interface, with two differences: a list
+option takes one value per flag, so it is repeated for several values
+(``--keywords-blacklist denatur --keywords-blacklist unfold``), and an empty
+value (``--keywords-blacklist ""``) clears a keyword, cosolvent or
+physical-state list. Filter options default to a sentinel (``None``) and are
+resolved from the ``--filter-defaults`` tier preset, reproducing the old
+two-phase argparse behaviour.
 """
 
 import logging
@@ -137,22 +139,32 @@ def score(
     unit_assumptions: bool | None = typer.Option(
         None,
         "--unit-assumptions/--no-unit-assumptions",
-        help="Assume units for Temp., Ionic str. and pH if they are not given and exclude entries instead.",
+        help=(
+            "Read a temperature or ionic strength without a known unit as K or "
+            "M. With --no-unit-assumptions such a value counts as missing."
+        ),
     ),
     unit_corrections: bool | None = typer.Option(
         None,
         "--unit-corrections/--no-unit-corrections",
-        help="Correct values for Temp., Ionic str. and pH if units are most likely wrong.",
+        help="Correct temperature and ionic strength values whose unit is most likely wrong.",
     ),
     default_conditions: bool | None = typer.Option(
         None,
         "--default-conditions/--no-default-conditions",
-        help="Assume standard conditions if pH (7), ionic strength (0.1 M) or temperature (298 K) are missing and exclude entries instead.",
+        help=(
+            "Use standard conditions where pH (7), ionic strength (0.1 M) or "
+            "temperature (298 K) is missing. With --no-default-conditions such "
+            "an entry is excluded."
+        ),
     ),
     peptide_length_range: list[int] | None = typer.Option(
         None,
         "--peptide-length-range",
-        help="Minimum (and optionally maximum) peptide sequence length.",
+        help=(
+            "Minimum peptide sequence length; given twice, minimum and maximum "
+            "(--peptide-length-range 5 --peptide-length-range 100)."
+        ),
     ),
     min_backbone_shift_types: int | None = typer.Option(
         None,
@@ -182,7 +194,11 @@ def score(
     keywords_blacklist: list[str] | None = typer.Option(
         None,
         "--keywords-blacklist",
-        help="Exclude entries with any of these keywords as a substring of a searched free-text field, case ignored. See --keyword-search-scope.",
+        help=(
+            "Exclude entries with this keyword as a substring of a searched "
+            "free-text field, case ignored. Repeat the flag for each keyword; "
+            '"" clears the list. See --keyword-search-scope.'
+        ),
     ),
     keyword_search_scope: KeywordSearchScope | None = typer.Option(
         None,
@@ -198,14 +214,19 @@ def score(
     physical_state_blacklist: list[str] | None = typer.Option(
         None,
         "--physical-state-blacklist",
-        help="Exclude entries whose _Entity_assembly.Physical_state EXACTLY equals one of these values, case ignored.",
+        help=(
+            "Exclude entries whose _Entity_assembly.Physical_state EXACTLY "
+            "equals this value, case ignored. Repeat the flag for each value; "
+            '"" clears the list.'
+        ),
     ),
     perturbing_cosolvents: list[str] | None = typer.Option(
         None,
         "--perturbing-cosolvents",
         help=(
-            "Exclude entries with any of these chemicals as substrings of sample "
-            "components, case ignored. Urea/GdmCl, TFE/HFIP and DMSO all take the "
+            "Exclude entries with this chemical as a substring of a sample "
+            'component, case ignored. Repeat the flag for each chemical; "" '
+            "clears the list. Urea/GdmCl, TFE/HFIP and DMSO all take the "
             "sample out of aqueous buffer, where POTENCI and the LACS reference "
             "tables are parameterised; note the two halves bias in opposite "
             "directions (denaturants toward apparent disorder, the alcohols and "
@@ -213,21 +234,22 @@ def score(
             "glycerol are deliberately not in this family."
         ),
     ),
-    chemical_denaturants: list[str] | None = typer.Option(
-        None,
-        "--chemical-denaturants",
-        hidden=True,
-        help="DEPRECATED alias of --perturbing-cosolvents. Will be removed after one release.",
-    ),
     exp_method_whitelist: list[str] | None = typer.Option(
         None,
         "--exp-method-whitelist",
-        help="Include only entries with any of these keywords as substring of the experiment subtype, case ignored.",
+        help=(
+            "Include only entries with this keyword as a substring of the "
+            'experiment subtype, case ignored; "" admits a missing subtype. '
+            "Repeat the flag for each keyword."
+        ),
     ),
     exp_method_blacklist: list[str] | None = typer.Option(
         None,
         "--exp-method-blacklist",
-        help="Exclude entries with any of these keywords as substring of the experiment subtype, case ignored.",
+        help=(
+            "Exclude entries with this keyword as a substring of the experiment "
+            "subtype, case ignored. Repeat the flag for each keyword."
+        ),
     ),
     method_fallback: MethodFallback | None = typer.Option(
         None,
@@ -269,15 +291,23 @@ def score(
     score_types: list[ScoreType] = typer.Option(
         [ScoreType.zscores, ScoreType.gscores],
         "--score-types",
-        help="Which type of scores are created: observation-count-independent zscores (zscores) or geometric mean of observation probabilities (gscores).",
+        help=(
+            "Which scores are written: CheZOD Z-scores (zscores), or G-scores, "
+            "the geometric mean of the per-shift probabilities (gscores). "
+            "Repeat the flag for both."
+        ),
     ),
     offset_correction: bool = typer.Option(
         True,
         "--offset-correction/--no-offset-correction",
-        help="Compute correction offsets for random coil chemical shifts.",
+        help=(
+            "Re-reference the shifts (default). --no-offset-correction scores "
+            "them as deposited, like --rereference-mode none; with "
+            "--rereference-mode lacs it keeps the LACS step."
+        ),
     ),
-    rereference_mode: RereferenceMode = typer.Option(
-        RereferenceMode.both,
+    rereference_mode: RereferenceMode | None = typer.Option(
+        None,
         "--rereference-mode",
         help=(
             "Chemical shift re-referencing strategy. 'none': no correction (raw shifts). "
@@ -328,21 +358,42 @@ def score(
     def resolve(value, key):
         return tier[key] if value is None else value
 
-    # `--chemical-denaturants` was renamed to `--perturbing-cosolvents` in
-    # 2026-08: the list is not (only) denaturants, and the two halves of it bias
-    # the score in opposite directions -- see the naming note in
-    # `trizod/trizod.py` beside COSOLVENT_TOKENS. Kept as a deprecated alias for
-    # one release. A separate parameter rather than a second option string on
-    # `--perturbing-cosolvents`, because Click reports which *parameter* was
-    # supplied, not which spelling, and the deprecation warning has to be able
-    # to tell.
-    if chemical_denaturants is not None:
-        _LOG.warning(
-            "--chemical-denaturants is deprecated and will be removed after one "
-            "release; use --perturbing-cosolvents instead."
+    for flag, values in (
+        ("--keywords-blacklist", keywords_blacklist),
+        ("--physical-state-blacklist", physical_state_blacklist),
+        ("--perturbing-cosolvents", perturbing_cosolvents),
+        ("--exp-method-whitelist", exp_method_whitelist),
+        ("--exp-method-blacklist", exp_method_blacklist),
+    ):
+        for value in values or ():
+            if value.startswith("--"):
+                raise typer.BadParameter(
+                    f"{value!r} looks like a flag: {flag} takes a value",
+                    param_hint=flag,
+                )
+    if peptide_length_range is not None and len(peptide_length_range) > 2:
+        raise typer.BadParameter(
+            "give a minimum, or a minimum and a maximum",
+            param_hint="--peptide-length-range",
         )
-        if perturbing_cosolvents is None:
-            perturbing_cosolvents = chemical_denaturants
+    # --no-offset-correction meant raw shifts before LACS existed; it still does
+    if rereference_mode is None:
+        rereference_mode = (
+            RereferenceMode.both if offset_correction else RereferenceMode.none
+        )
+    elif not offset_correction and rereference_mode in (
+        RereferenceMode.both,
+        RereferenceMode.potenci_only,
+    ):
+        raise typer.BadParameter(
+            f"--no-offset-correction turns off the POTENCI offset that mode "
+            f"{rereference_mode.value!r} applies; use mode 'none' or 'lacs'",
+            param_hint="--rereference-mode",
+        )
+
+    def cleared(values):
+        """A list option without its empty values: "" clears the list."""
+        return [value for value in values if value]
 
     args = SimpleNamespace(
         input_dir=input_dir,
@@ -377,17 +428,17 @@ def score(
             resolve(max_noncanonical_fraction, "max-noncanonical-fraction")
         ),
         max_x_fraction=float(resolve(max_x_fraction, "max-x-fraction")),
-        keywords_blacklist=list(resolve(keywords_blacklist, "keywords-blacklist")),
+        keywords_blacklist=cleared(resolve(keywords_blacklist, "keywords-blacklist")),
         keyword_search_scope=str(
             resolve(
                 keyword_search_scope.value if keyword_search_scope else None,
                 "keyword-search-scope",
             )
         ),
-        physical_state_blacklist=list(
+        physical_state_blacklist=cleared(
             resolve(physical_state_blacklist, "physical-state-blacklist")
         ),
-        perturbing_cosolvents=list(
+        perturbing_cosolvents=cleared(
             resolve(perturbing_cosolvents, "perturbing-cosolvents")
         ),
         exp_method_whitelist=list(
@@ -408,7 +459,7 @@ def score(
         exclude_membrane_mimetic=bool(
             resolve(exclude_membrane_mimetic, "exclude-membrane-mimetic")
         ),
-        score_types=[s.value for s in score_types],
+        score_types=list(dict.fromkeys(s.value for s in score_types)),
         offset_correction=offset_correction,
         rereference_mode=rereference_mode.value,
         max_offset=float(resolve(max_offset, "max-offset")),
@@ -751,7 +802,8 @@ def _dataset_finalize(
     scoring_commit: str | None = typer.Option(
         None,
         "--scoring-commit",
-        help="Commit that scored the entries (default: the bundle's pipeline_version).",
+        help="Commit that scored the entries (default: the scoring stamp in the "
+        "bundle MANIFEST); must match the Parquet's scoring_commit.",
     ),
     calibration_input: str | None = typer.Option(
         None,

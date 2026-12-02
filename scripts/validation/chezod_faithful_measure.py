@@ -10,64 +10,19 @@ Usage: uv run python scripts/validation/chezod_faithful_measure.py <scores.json>
 
 from __future__ import annotations
 
-import json
 import sys
-from difflib import SequenceMatcher
 
 import numpy as np
 
 from trizod import paths
-
-CHEZOD = str(paths.EXT_CHEZOD_1325)
-NA = 999.0
-
-
-def load_chezod():
-    out = {}
-    for sl, scl in zip(
-        [x.rstrip() for x in open(f"{CHEZOD}/allseqs1325.txt") if x.strip()],
-        [x.rstrip() for x in open(f"{CHEZOD}/allscores1325newest.txt") if x.strip()],
-    ):
-        p = sl.split(None, 1)
-        if len(p) < 2 or not p[0].isdigit():
-            continue
-        seq = p[1].replace(" ", "")
-        vals = [float(v) for v in scl.strip().strip("[]").split(",") if v.strip()]
-        if len(vals) == len(seq):
-            out[p[0]] = {"seq": seq, "z": [None if v == NA else v for v in vals]}
-    return out
-
-
-def load_trizod(path):
-    by = {}
-    for line in open(path):
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        by.setdefault(str(r["entryID"]), []).append(
-            {"seq": r["seq"] or "", "z": r["zscores"] or []}
-        )
-    return by
-
-
-def best(cz, recs):
-    bn, bo, br = -1, 0, None
-    for r in recs:
-        i, j, n = max(
-            SequenceMatcher(
-                None, cz["seq"], r["seq"], autojunk=False
-            ).get_matching_blocks(),
-            key=lambda b: b.size,
-        )
-        if n > bn:
-            bn, bo, br = n, j - i, r
-    return br, bo
+from trizod.figures.chezod import best, load_chezod, load_trizod
 
 
 def main():
     path = sys.argv[1]
     label = sys.argv[2] if len(sys.argv) > 2 else path
-    chez, tz = load_chezod(), load_trizod(path)
+    # offsets=False: older runs lack the offset columns, and none are needed here
+    chez, tz = load_chezod(paths.EXT_CHEZOD_1325), load_trizod(path, offsets=False)
     maxdiffs, maes, n = [], [], 0
     for eid, cz in chez.items():
         recs = tz.get(eid)

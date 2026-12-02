@@ -21,7 +21,7 @@ of the entry if it references none) meets one of three conditions:
     Digitonin counts whenever present.
 
 Why three classes and not one CMC test: CMCs span three orders of magnitude
-(LPPG 0.018 mM to octyl glucoside 18 mM), and sub-CMC SDS already induces
+(FC-16 0.013 mM to octyl glucoside 18 mM), and sub-CMC SDS already induces
 helix in disordered chains (dehydrin K2, alpha-synuclein, XAO). A CMC test on a
 classic mimetic also turns a deposition unit error into a false "aqueous"
 label: bmr21013 is titled "DPC micelle bound RI23" but lists DPC at "10 uM".
@@ -37,9 +37,9 @@ Not mimetics, whatever the name suggests: bile-acid ligands (cholate,
 glycochenodeoxycholate), acyl-CoA, lysozyme, lipid II, sarcosine itself,
 anti-lipopolysaccharide factors and proteins of LPS binding, transport,
 export or assembly (LBP, LptA, LptD). A
-mixture deposited as one component name ("DMPC/DHPC", "DMPC+CHAPS") is
-classified part by part; each part is assigned the first class of
-``MIMETIC_CLASSES`` whose pattern it matches.
+mixture deposited as one component name ("DMPC/DHPC", "DMPC+CHAPS",
+"DMPC:DHPC") is classified part by part; each part is assigned the first
+class of ``MIMETIC_CLASSES`` whose pattern it matches.
 
 Water CMCs are upper bounds for ionic detergents (they fall in salt), and the
 CHAPSO CMC is taken equal to CHAPS's. Recall depends on a name regex that
@@ -64,16 +64,21 @@ Which components and which sample fields are read (release audit C8,
 * Sample-level fallback: ``_Sample.Type`` (micelle, bicelle, liposome,
   membrane, nanodisc ..., but not "reverse micelle" or "liquid crystal") and
   explicit mimetic tokens in ``_Sample.Details``, ``_Sample.Solvent_system``
-  or ``_Sample.Name`` (not negated: "absence of", "without", "-free") make the
+  or ``_Sample.Name`` (not negated: "absence of", "without", "free of", "no",
+  "not containing", "-free"; not "SDS-PAGE") make the
   sample a mimetic when no component says so (bmr11049: "in DPC micelles", the
-  peptide the only component; bmr15853: solvent system "SDS"). A sample
-  every experiment of which is anisotropic (an RDC alignment sample,
-  bmr30410's bicelle samples) is not judged by this fallback: its type
-  describes the alignment medium, not the medium the shifts were measured in.
+  peptide the only component; bmr15853: solvent system "SDS").
+* A sample every experiment of which is anisotropic, beside one that is not
+  (an RDC alignment sample, bmr30410's bicelle samples), is not judged at all,
+  neither by its components nor by the fallback, when the chain cites another
+  sample: it describes the alignment medium, not the medium the shifts were
+  measured in. A chain that cites only alignment samples is judged by them
+  (bmr19867: PISEMA shifts of an oriented POPC/POPG film).
 * Entries whose only evidence is the title were reviewed against the raw
   files; the genuine ones are listed in the committed
   ``trizod/dataset/data/membrane_overrides.tsv`` (:func:`load_overrides`).
-  Titles are never matched automatically.
+  Titles are never matched automatically. The same table lists reviewed
+  false positives as class ``aqueous``, which clears the verdict.
 
 Known recall limits: a mimetic named only in free text the rule does not read
 (the citation, a bare "detergent"), or only in a title not yet reviewed; a
@@ -84,7 +89,13 @@ reviewed overrides only); and a bare "MSP" linked to a polymer (scaffold
 protein or merozoite antigen, the name cannot tell -- bmr30639). Known false
 positive: bmr34151 (its C12E5 sample 4 is the RDC alignment sample, but it
 serves an isotropic IPAP-HSQC as well and lists no n-alkanol, so neither the
-anisotropic-sample nor the CnEm/n-alkanol exception applies).
+anisotropic-sample nor the CnEm/n-alkanol exception applies). Entries
+deposited before ``_Experiment.Sample_state`` existed cannot mark an RDC
+alignment sample, so a bicelle sample beside the aqueous ones still flags a
+shift table that cites no sample; the reviewed cases are ``aqueous``
+overrides (bmr4577, 5396; bmr5813, a sample typed 'bicell_solution' with no
+lipid; and bmr4831, whose shift list cites the aqueous sample 1, the only
+13C-labelled one, and the bicelle alignment sample 2).
 """
 
 from __future__ import annotations
@@ -96,6 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trizod.bmrb.bmrb import parse_condition_value
+from trizod.dataset.curated import load_curated
 
 BILAYER, MICELLE, ADDITIVE = "bilayer", "micelle", "additive"
 
@@ -152,7 +164,9 @@ MIMETIC_CLASSES: tuple[MimeticClass, ...] = (
     MimeticClass(
         "LPPG",
         MICELLE,
-        0.018,
+        # in water; 0.018 mM in buffer (Stafford et al. 1989). Unused: a
+        # micelle former counts at any concentration
+        0.60,
         507.0,
         r"lppg|lyso\w*[\s-]*palmit|palmit\w*[\s-]*lyso|16:0[\s-]*lyso[\s-]*pg"
         r"|palmit\w*-2-hydroxy.*glycerol",
@@ -160,7 +174,7 @@ MIMETIC_CLASSES: tuple[MimeticClass, ...] = (
     MimeticClass(
         "LMPG",
         MICELLE,
-        0.16,
+        3.0,  # in water; 0.16 mM in buffer (Stafford et al. 1989)
         478.5,
         r"lmpg|lyso\w*[\s-]*myrist|myrist\w*[\s-]*lyso|14:0[\s-]*lyso[\s-]*pg"
         r"|myrist\w*-2-hydroxy.*glycerol",
@@ -392,10 +406,35 @@ EXPLICIT_MIMETIC = re.compile(
 #: (bmr34477/34490): never sample-level evidence.
 _REVERSE_MICELLE = re.compile(r"reverse[\s_-]*micell\w*")
 
-#: A mention in free text that is negated: "in the absence of SDS", "without
-#: DPC" (the words just before), "SDS-free" (just after).
-_NEGATED_BEFORE = re.compile(r"(?:absence\s+of|without|free\s+of)\W+(?:\S+\W+){0,3}$")
-_NEGATED_AFTER = re.compile(r"^\S*?-?free(?![a-z])")
+#: A mention in free text that is negated by the words just before it: "in
+#: the absence of 50 mM SDS", "without DPC", "free of SDS", "no DPC", "not
+#: containing SDS". Up to three words may stand between, but no clause
+#: boundary (, ; : . or a bracket) and no word that opens another phrase
+#: ("without salt, 50 mM SDS", "free of NaCl in DPC micelles" are no negation
+#: of the mimetic). A number may stand only right after the negation ("absence
+#: of 50 mM SDS"); after another word it opens the next phrase ("without salt
+#: 50 mM SDS", "no detergent 100 mM DPC"). A decimal point inside a number is
+#: no boundary.
+_NEGATION = r"(?:absence\s+of|without|free\s+of|(?<![a-z])no|not\s+containing)"
+#: A number, with any unit glued to it ("50", "0.5", "10%", "2h").
+_WINDOW_NUMBER = r"\d+(?:[.,]\d+)*[a-z%]*"
+#: A word that is no number and opens no other phrase.
+_WINDOW_WORD = (
+    r"(?!(?:in|into|with|and|plus|but|then|containing)(?![a-z]))"
+    r"(?!\d)[^\s,;:.()\[\]/+&-]+"
+)
+_WINDOW_SEPARATOR = r"[\s/+&-]+"
+_NEGATED_BEFORE = re.compile(
+    rf"{_NEGATION}{_WINDOW_SEPARATOR}"
+    rf"(?:{_WINDOW_NUMBER}{_WINDOW_SEPARATOR}"
+    rf"(?:{_WINDOW_WORD}{_WINDOW_SEPARATOR}){{0,2}}"
+    rf"|(?:{_WINDOW_WORD}{_WINDOW_SEPARATOR}){{0,3}})$"
+)
+#: ... or by the word just after: "SDS-free", "SDS free buffer" (not "SDS free
+#: of contaminants").
+_NEGATED_AFTER = re.compile(r"^[^\s,;:.()]*?[\s-]?free(?![a-z])(?!\s+of(?![a-z]))")
+#: "SDS-PAGE" names the gel, not a sample component.
+_GEL_AFTER = re.compile(r"^[\s-]?page(?![a-z])")
 
 #: Sample types that are never sample-level evidence, whatever they contain.
 _NOT_A_MIMETIC_SAMPLE_TYPE = re.compile(r"reverse[\s_-]*micell|liquid crystal")
@@ -502,13 +541,17 @@ def _components(sample, entities=None):
 
 def explicit_classes(text) -> list[MimeticClass]:
     """The classes of the ``EXPLICIT_MIMETIC`` tokens in ``text`` (a name or
-    free text), in order of appearance; a reverse micelle and a negated
-    mention ("absence of", "without", "-free") are no evidence."""
+    free text), in order of appearance; a reverse micelle, "SDS-PAGE" and a
+    negated mention ("absence of", "without", "free of", "no", "not
+    containing", "-free"; see ``_NEGATED_BEFORE``) are no evidence."""
     text = _REVERSE_MICELLE.sub(" ", str(text or "").lower())
     found = []
     for match in EXPLICIT_MIMETIC.finditer(text):
-        if _NEGATED_BEFORE.search(text[: match.start()]) or _NEGATED_AFTER.match(
-            text[match.end() :]
+        after = text[match.end() :]
+        if (
+            _NEGATED_BEFORE.search(text[: match.start()])
+            or _NEGATED_AFTER.match(after)
+            or _GEL_AFTER.match(after)
         ):
             continue
         cls = classify_component(match.group(0))
@@ -518,9 +561,10 @@ def explicit_classes(text) -> list[MimeticClass]:
 
 
 #: Separators of a mixture written as one component name: "DMPC/DHPC" (a
-#: bicelle), "DMPC+CHAPS". Not ':' (``14:0 PC``, ``16:0 Lyso PG``) and not ','
+#: bicelle), "DMPC+CHAPS", and ':' between letters ("3:1 DMPC:DHPC", bmr4577).
+#: Not ':' between digits (``14:0 PC``, ``16:0 Lyso PG``) and not ','
 #: (``1,2-dimyristoyl-...``).
-_MIXTURE_SEPARATOR = re.compile(r"\s*[/+;]\s*")
+_MIXTURE_SEPARATOR = re.compile(r"\s*[/+;]\s*|(?<=[a-z]):(?=[a-z])", re.IGNORECASE)
 
 
 def classify_name(name) -> list[MimeticClass]:
@@ -575,6 +619,10 @@ def sample_level_classes(sample) -> list[MimeticClass]:
     return found
 
 
+def _sample_id(sample) -> str:
+    return str(getattr(sample, "id", None) or "").strip()
+
+
 def alignment_sample_ids(experiments) -> set[str]:
     """IDs of the samples every experiment of which is anisotropic, beside
     another sample that is not: RDC alignment samples (bmr30410's bicelle
@@ -600,17 +648,21 @@ def classify_samples(
     ``labels`` names every recognised class once, in ``MIMETIC_CLASSES`` order,
     whether or not it counts (a sub-CMC CHAPS is still named); the bool is the
     membrane-mimetic rule. ``entities`` is the entry's ``{entity ID: entity}``
-    (see :func:`classify_sample`). The sample-level fallback
-    (:func:`sample_level_classes`) is read for every sample whose ID is not in
-    ``alignment_samples`` (:func:`alignment_sample_ids`).
+    (see :func:`classify_sample`). Each sample is judged by its components
+    (:func:`classify_sample`) and by the sample-level fallback
+    (:func:`sample_level_classes`). A sample whose ID is in
+    ``alignment_samples`` (:func:`alignment_sample_ids`) is not judged at all
+    when the chain has another sample: its components, type and text describe
+    the alignment medium, not the medium the shifts were measured in. A chain
+    whose samples are all alignment samples is judged by them.
     """
+    samples = list(samples)
+    measured = [s for s in samples if _sample_id(s) not in alignment_samples]
     seen, is_mimetic = set(), False
-    for sample in samples:
+    for sample in measured or samples:
         for cls, counts in classify_sample(sample, entities):
             seen.add(cls.label)
             is_mimetic |= counts
-        if str(getattr(sample, "id", None) or "").strip() in alignment_samples:
-            continue
         for cls in sample_level_classes(sample):
             seen.add(cls.label)
             is_mimetic = True
@@ -628,6 +680,13 @@ MEMBRANE_OVERRIDES_TSV = (
     Path(__file__).resolve().parents[1] / "dataset" / "data" / "membrane_overrides.tsv"
 )
 OVERRIDE_COLUMNS = ("id", "class", "reason")
+#: The class of a reviewed false positive: the chain's sample is not a membrane
+#: mimetic although the class rule says so (an RDC alignment sample the rule
+#: cannot set apart, a sample type naming a bicelle with no lipid deposited).
+#: The verdict is cleared; the recognised labels stay named.
+AQUEOUS = "aqueous"
+#: Allowed values of the ``class`` column.
+OVERRIDE_LABELS = (*MIMETIC_CLASSES_BY_LABEL, AQUEOUS)
 #: An override key: a BMRB entry ID (every chain of the entry) or a chain ID
 #: ``<entry>_<shift table>_<entity assembly>_<entity>`` (that chain only, for an
 #: entry whose other shift tables were measured outside the mimetic).
@@ -638,7 +697,7 @@ _OVERRIDE_ID = re.compile(r"^\d+(?:_\d+_\d+_\d+)?$")
 class MembraneOverride:
     """A reviewed entry or chain (``id``, see ``_OVERRIDE_ID``): a
     membrane-mimetic sample of class ``label`` (a ``MIMETIC_CLASSES`` label),
-    for ``reason``."""
+    or, with ``label`` ``AQUEOUS``, a sample that is none, for ``reason``."""
 
     id: str
     label: str
@@ -647,33 +706,20 @@ class MembraneOverride:
 
 @functools.cache
 def _load_overrides(path: Path) -> dict[str, MembraneOverride]:
-    overrides: dict[str, MembraneOverride] = {}
-    header = None
-    for lineno, raw in enumerate(path.read_text().splitlines(), start=1):
-        if not raw.strip() or raw.startswith("#"):
-            continue
-        fields = raw.split("\t")
-        if header is None:
-            if tuple(fields) != OVERRIDE_COLUMNS:
-                raise ValueError(
-                    f"{path}:{lineno}: header must be {OVERRIDE_COLUMNS}, got {fields}"
-                )
-            header = fields
-            continue
-        if len(fields) != len(OVERRIDE_COLUMNS):
-            raise ValueError(f"{path}:{lineno}: expected 3 fields, got {fields}")
-        key, label, reason = (f.strip() for f in fields)
+    overrides = load_curated(
+        path,
+        MembraneOverride,
+        OVERRIDE_COLUMNS,
+        key=lambda o: o.id,
+        noun="id",
+        field="label",
+        allowed=OVERRIDE_LABELS,
+    )
+    for key, override in overrides.items():
         if not _OVERRIDE_ID.match(key):
-            raise ValueError(f"{path}:{lineno}: {key!r} is no entry or chain ID")
-        if label not in MIMETIC_CLASSES_BY_LABEL:
-            raise ValueError(f"{path}:{lineno}: unknown class {label!r}")
-        if not reason:
-            raise ValueError(f"{path}:{lineno}: {key} has no reason")
-        if key in overrides:
-            raise ValueError(f"{path}:{lineno}: duplicate id {key}")
-        overrides[key] = MembraneOverride(key, label, reason)
-    if header is None:
-        raise ValueError(f"{path}: no header {OVERRIDE_COLUMNS}")
+            raise ValueError(f"{path}: {key!r} is no entry or chain ID")
+        if not override.reason:
+            raise ValueError(f"{path}: {key} has no reason")
     return overrides
 
 
@@ -688,7 +734,9 @@ def classify_chain(entry, samples, chain_id=None) -> tuple[list[str], bool]:
     """``(labels, is_membrane_mimetic)`` of a chain of ``entry`` whose shift
     table references ``samples``: :func:`classify_samples` with the entry's
     entities and alignment samples, then the reviewed override of the chain
-    (``chain_id``) or of its entry, if any (:func:`load_overrides`)."""
+    (``chain_id``) or of its entry, if any (:func:`load_overrides`). An
+    ``AQUEOUS`` override clears the verdict and keeps the labels; any other
+    sets the verdict and adds its class."""
     experiments = getattr(getattr(entry, "experiment_list", None), "experiments", ())
     labels, is_mimetic = classify_samples(
         samples,
@@ -699,7 +747,9 @@ def classify_chain(entry, samples, chain_id=None) -> tuple[list[str], bool]:
     override = overrides.get(str(chain_id)) or overrides.get(
         str(getattr(entry, "id", "")).strip()
     )
-    if override is not None:
+    if override is not None and override.label == AQUEOUS:
+        is_mimetic = False
+    elif override is not None:
         seen = set(labels) | {override.label}
         labels = [label for label in MIMETIC_CLASSES_BY_LABEL if label in seen]
         is_mimetic = True

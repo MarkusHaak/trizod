@@ -12,6 +12,9 @@ from types import SimpleNamespace
 
 from trizod import paths
 
+#: The committed pinned TriZOD test set, part of the package.
+PINNED_TESTSET = Path(__file__).resolve().parent / "pinned" / "TriZOD_test_set.fasta"
+
 
 def repo_root() -> Path:
     """Repository root (delegates to :func:`trizod.paths.repo_root`)."""
@@ -23,7 +26,9 @@ def resolve_paths(work_dir=None, root=None) -> SimpleNamespace:
 
     Args:
         work_dir: output/intermediate root (default ``data/interim/build``).
-        root:     repository root (default: auto-detected).
+        root:     root holding ``data/`` and ``tmp/`` (default: the repository
+                  root). The pinned test set always comes from this code
+                  (:data:`PINNED_TESTSET`), whatever ``root`` is.
     """
     layout = paths.layout(root)
     work_dir = (
@@ -45,13 +50,9 @@ def resolve_paths(work_dir=None, root=None) -> SimpleNamespace:
         / "seth_github"
         / "CheZOD1174_training_set_sequences.fasta",
         chezod1325_txt=layout.ext_chezod_1325 / "allseqs1325.txt",
-        bundle_readme=layout.root / "docs" / "dataset" / "bundle-README.md",
-        # committed pinned test set (repo-root input, not a work-dir artifact)
-        pinned_testset=layout.root
-        / "trizod"
-        / "dataset"
-        / "pinned"
-        / "TriZOD_test_set.fasta",
+        # the pinned test set shipped with this code, never one under --root
+        # (an older pin there would be resolved and gated without notice)
+        pinned_testset=PINNED_TESTSET,
         # work-dir artifacts
         final_dataset=work_dir / "final_dataset",
         mmseqs=work_dir / "mmseqs",

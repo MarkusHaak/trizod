@@ -23,10 +23,17 @@ re-runs on one and the same input (the rBMRB raw ``noref`` arrays of each list):
               The swap is done on the imported module at run time; no library file changes.
 
 Also triangulates N against two PANAV runs: the makeshift PANAV in rBMRB and BMRB's
-panav.jar run of TriZOD (data/external/panav_offsets.json, loops mapped to st_id by the
-cache of scripts/figures/paper/fig2b_panav.py).
+panav.jar run of TriZOD (rbmrb_common.JAR, loops mapped to st_id on the release's
+snapshot by rbmrb_common.panav_loop_map, the traversal of fig2b_panav.py).
 
-Run (worktree root, serial; about 10 min the first time, the re-runs are cached):
+A list where TriZOD's LACS was not fitted carries lacs_off_<A>_ppm = 0.0 in the
+release; pairs.parquet holds NaN there (tz_<A>; rbmrb_common.tz_lacs_fitted), as for
+rBMRB's unfitted lists, so neither enters a comparison as an offset of zero. Every
+other released value is the fit: TriZOD applies every fitted offset, N and HN included.
+Paths and release: rbmrb_common.py.
+
+Run (worktree root, serial; about 10 min the first time; the re-runs are cached and
+redone when the match tables, TriZOD's LACS code or this code change):
     uv run --with pyarrow --with scipy --with scikit-learn --with matplotlib \
         python scripts/rbmrb/analyse_lacs.py [--force]
 Outputs: data/interim/rbmrb-compare-2026-11-27/lacs/
@@ -35,30 +42,34 @@ Outputs: data/interim/rbmrb-compare-2026-11-27/lacs/
 
 from __future__ import annotations
 
-import os
 import argparse
 import json
 import math
 import time
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from rbmrb_common import (
+    BASE,
+    JAR,
+    MATCH,
+    SNAP,
+    cache_key,
+    cached,
+    code_digest,
+    file_digest,
+    panav_loop_map,
+    stamp,
+    tz_lacs_fitted,
+)
 from scipy import stats
 from scipy.optimize import minimize_scalar
 
-DATA = (
-    Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-    / "data"
-)
-MATCH = DATA / "interim/rbmrb-compare-2026-11-27/match"
-OUT = DATA / "interim/rbmrb-compare-2026-11-27/lacs"
-PANAV_JAR = DATA / "interim/rebuild-2026-11-24/root/data/external/panav_offsets.json"
-PANAV_LOOPS = (
-    DATA / "interim/paper-regen-2026-11-17d/cache/paper_figs/panav_loop_to_st_id.json"
-)
+from trizod.provenance import scoring_cache_version
+
+OUT = BASE / "lacs"
 ATOMS = ["CA", "CB", "C", "N", "H"]
 DEADBAND = {
     "CA": 0.10,
@@ -80,11 +91,6 @@ ORD_G = 0.15  # TriZOD cut: ordered G < 0.15
 # ------------------------------------------------------------------------------------
 # makeshift 0.2.0 tables (makeshift/data/*.csv @1bee3eb), transcribed
 # ------------------------------------------------------------------------------------
-THREE = {
-    "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS", "Q": "GLN", "E": "GLU",
-    "G": "GLY", "H": "HIS", "I": "ILE", "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE",
-    "P": "PRO", "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
-}  # fmt: skip
 # random_coil.csv: CA, CB, N, H (NaN = empty cell)
 MS_RC = {
     "A": (52.5, 19.1, 123.8, 8.24), "R": (56.0, 30.9, 120.5, 8.23), "N": (53.1, 38.9, 118.7, 8.40),
@@ -376,9 +382,10 @@ def run_reruns(inputs: dict) -> pd.DataFrame:
 
 
 def load_jar(L: pd.DataFrame) -> pd.DataFrame:
-    pan = json.loads(PANAV_JAR.read_text())
-    loops = json.loads(PANAV_LOOPS.read_text())
-    loops = loops.get("data", loops)  # cache wrapper {_key, _inputs, data}
+    pan = json.loads(JAR.read_text())
+    loops = panav_loop_map(
+        {e for e, v in pan.items() if v} & set(L.entry_id.astype(str))
+    )
     rows = []
     for e, v in pan.items():
         if not v or e not in loops or loops[e] is None:
@@ -407,7 +414,7 @@ def main():
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     res: dict = {"inputs": {"lists": str(MATCH / "lists.parquet"), "residues": str(MATCH / "residues.parquet"),
-                            "panav_jar": str(PANAV_JAR), "panav_loops": str(PANAV_LOOPS)}}  # fmt: skip
+                            "panav_jar": str(JAR), "panav_loops": f"rbmrb_common.panav_loop_map on {SNAP}"}}  # fmt: skip
 
     L = pd.read_parquet(MATCH / "lists.parquet")
     L["st_id"] = L["st_id"].astype("string")
@@ -454,7 +461,15 @@ def main():
 
     # ---------------- 2. re-runs on the rBMRB input ---------------------------------------
     rr_path = OUT / "reruns.parquet"
-    if rr_path.exists() and not args.force:
+    rr_key = cache_key(
+        lists=file_digest(MATCH / "lists.parquet"),
+        residues=file_digest(MATCH / "residues.parquet"),
+        trizod_lacs=scoring_cache_version(),
+        code=code_digest(
+            run_reruns, build_inputs, ms_lacs, _huber, load_residue_arrays
+        ),
+    )
+    if cached(rr_path, rr_key) and not args.force:
         RR = pd.read_parquet(rr_path)
     else:
         inputs = build_inputs(R, L)
@@ -463,12 +478,14 @@ def main():
         )
         RR = run_reruns(inputs)
         RR.to_parquet(rr_path, index=False)
+        stamp(rr_path, rr_key)
     D = L.merge(RR, on="key", how="left")
     for a in ATOMS:
         D[f"rb_{a}"] = -D[f"rbmrb_lacs_add_{a}_ppm"]
         D.loc[D[f"rb_{a}"] == 0, f"rb_{a}"] = 0.0  # -0.0 -> 0.0
         D[f"rbp_{a}"] = -D[f"rbmrb_panav_add_{a}_ppm"]
         D[f"tz_{a}"] = D[f"tz_lacs_off_{a}_ppm"].astype(float)
+        D[f"tz_{a}"] = tz_lacs_fitted(D, a)  # NaN where TriZOD's LACS was not fitted
         D[f"tztot_{a}"] = D[f"tz_total_off_{a}_ppm"].astype(float)
     J = load_jar(L)
     D = D.merge(J, on=["entry_id", "st_id"], how="left")
@@ -505,7 +522,7 @@ def main():
     import trizod.lacs.lacs as tl
 
     const = {}
-    for aa, (n_raw, h_raw) in tl._ORDN_NCORR_RAW.items():
+    for aa in tl._ORDN_NCORR_RAW:
         ms_corr = MS_N_PREV[aa] - MS_N_PREV["G"]
         tz_corr = tl._NCORR[aa][tl._NCORR_N]
         const[aa] = round(ms_corr - tz_corr, 6)
@@ -543,13 +560,13 @@ def main():
             ["list_not_in_lacs_v1", "not_fitted", "zero_deadband"],
             "nonzero",
         )
-        tzcat = np.select(
-            [X[f"tz_{a}"].isna(), X[f"tz_{a}"] == 0], ["null", "zero"], "nonzero"
-        )
+        # the released value (0.0 also where TriZOD's LACS was not fitted)
+        tzrel = X[f"tz_lacs_off_{a}_ppm"].astype(float)
+        tzcat = np.select([tzrel.isna(), tzrel == 0], ["null", "zero"], "nonzero")
         tzdb = np.where(
-            X[f"tz_{a}"].abs() > DEADBAND[a] + 1e-9,
+            tzrel.abs() > DEADBAND[a] + 1e-9,
             "nonzero",
-            np.where(X[f"tz_{a}"].isna(), "null", "zero"),
+            np.where(tzrel.isna(), "null", "zero"),
         )
         ct = pd.crosstab(pd.Series(rbcat, name="rb"), pd.Series(tzcat, name="tz"))
         ct2 = pd.crosstab(
@@ -557,19 +574,19 @@ def main():
         )
         # TriZOD zero split by whether the TriZOD algorithm fits on the TriZOD values
         tzr_none = X[f"tzt_{a}"].isna()
-        z = X[f"tz_{a}"] == 0
+        z = tzrel == 0
         cont[a] = {
             "rb_x_tz": {r: {c: int(ct.loc[r, c]) for c in ct.columns} for r in ct.index},
             "rb_x_tz_after_makeshift_deadband": {r: {c: int(ct2.loc[r, c]) for c in ct2.columns} for r in ct2.index},
             "tz_zero_and_trizod_alg_on_tz_values_returns_none": int((z & tzr_none).sum()),
             "tz_zero_and_trizod_alg_on_tz_values_returns_value": int((z & ~tzr_none).sum()),
             "tz_nonzero_vs_recomputed_tzt_frac_equal(|d|<=0.005)": float(
-                ((X[f"tz_{a}"] - X[f"tzt_{a}"]).abs() <= 0.005)[~z & X[f"tzt_{a}"].notna()].mean()),
+                ((tzrel - X[f"tzt_{a}"]).abs() <= 0.005)[~z & X[f"tzt_{a}"].notna()].mean()),
         }  # fmt: skip
         # decision agreement after applying makeshift's dead band to TriZOD
         fit = X.in_lacs_v1 & X[f"rb_{a}"].notna()
         rb_apply = X[f"rb_{a}"][fit] != 0
-        tz_apply = X[f"tz_{a}"][fit].abs() > DEADBAND[a] + 1e-9
+        tz_apply = tzrel[fit].abs() > DEADBAND[a] + 1e-9
         cont[a]["decision_agreement_deadband"] = {
             "n": int(fit.sum()),
             "both_apply": int((rb_apply & tz_apply).sum()),
@@ -752,10 +769,10 @@ def _kappa(a, b):
 
 def _cause(r, a):
     rb, tz = r[f"rb_{a}"], r[f"tz_{a}"]
-    msr, tzr, tzt = r[f"ms_raw_{a}"], r[f"tzr_{a}"], r[f"tzt_{a}"]
+    msr, tzr = r[f"ms_raw_{a}"], r[f"tzr_{a}"]
     if r.content_flag not in ("exact",):
         return f"input_version({r.content_flag})"
-    if tz == 0 and not np.isfinite(tzt):
+    if not np.isfinite(tz):  # tz_lacs_fitted: TriZOD's LACS not fitted
         return "tz_not_fitted(<20 obs)"
     if r.n_cacb_noGCP_rb < 0.8 * r.n_cacb_noGCP_tz:
         return "rb_5sd_mask_removed_CA/CB(input)"

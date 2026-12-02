@@ -32,7 +32,7 @@ def overlap_column(name: str) -> str:
     return f"{name}_overlap"
 
 
-def _chezod1325(path: Path) -> dict[str, str]:
+def chezod1325_records(path: Path) -> dict[str, str]:
     """``allseqs1325.txt``: ``<BMRB ID> <sequence>`` per line."""
     recs: dict[str, str] = {}
     for line in Path(path).open():
@@ -59,7 +59,7 @@ def load_chezod_sets(root=None) -> dict[str, dict[str, str]]:
             **read_fasta(paths.chezod117),
             **read_fasta(paths.chezod117_original),
         },
-        "chezod1325": _chezod1325(paths.chezod1325_txt),
+        "chezod1325": chezod1325_records(paths.chezod1325_txt),
         "chezod1174": read_fasta(paths.chezod1174),
     }
 

@@ -295,14 +295,13 @@ _COSOLVENT_WORD_TOKENS = (
     "tfe",
     "hfip",
     "dmso",
+    # the tier filter's long spellings too (bmr5627: 'dimethyl sulfoxide' 5 %)
+    "dimethyl sulfoxide",
+    "dimethylsulfoxide",
     "sds",
     "gdn-hcl",
     "gdncl",
     *ORGANIC_SOLVENT_WORD_TOKENS,
-)
-
-COSOLVENT_EVIDENCE_TOKENS = (
-    _COSOLVENT_PREFIX_TOKENS + _COSOLVENT_WORD_TOKENS + tuple(COSOLVENT_PATTERNS)
 )
 
 # Lookarounds rather than `\b`, matching the convention of the sibling matcher

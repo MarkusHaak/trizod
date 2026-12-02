@@ -1,14 +1,16 @@
 # TriZOD dataset — construction note
 
 A single end-to-end reference for how the TriZOD disorder dataset is built:
-dataset release **v0.4.2** with the TriZOD test set, data licensed
+dataset release **v0.4.3** with the TriZOD test set, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
 figure
 `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`
 visualises this pipeline; its caption text lives in
 [`figure-caption.md`](figure-caption.md).
 
-Reproduce everything with `scripts/build_dataset.sh`.
+A release is built end to end from one commit with `scripts/build_dataset.sh`
+(scoring, the dataset chain, both Parquets with the calibration, finalize; see
+"Scripts" at the end).
 
 > The per-stage numbers on this page are a **worked example from the
 > `2026-08` development build** (under `data/interim/build/`), kept to show the
@@ -74,7 +76,7 @@ Compared record-for-record against the `2026-07` (v0.3.0) release, by `ID`:
 | in both | 2,891 | 10,624 | 15,050 | 16,851 |
 | removed | 380 | 317 | 390 | 0 |
 | added | 1,217 | 535 | 30 | 0 |
-| **net** | **+599** | **−131** | **−253** | **0** |
+| **net** | **+837** | **+218** | **−360** | **0** |
 
 `unfiltered` is the identical record set: every new filter policy is empty or
 `off` there, so it is unchanged by construction. Strict grows because the
@@ -90,6 +92,16 @@ absent, and because `interacti` no longer fires on paper-topic metadata.
   entity (homo-oligomers kept; a `water` entity is **not** an assembly member).
   4,559 of 16,963 cached entries (26.9 %) are flagged.
 - **Length filter** — drop sequences < 20 aa.
+- **Exclusion table** — drop the chains of
+  `trizod/dataset/data/excluded_chains.tsv` (deposited shifts known to be wrong,
+  e.g. 13C peaks deposited folded), so they land in split `excluded` with an
+  `excluded_<reason>` row in `known_issues.tsv`. A listed chain whose ID or
+  sequence is in the pinned TriZOD test set stops the build: the test set
+  changes only deliberately.
+- **Declared partners** — `declared_partners.tsv` lists the unbound entries
+  whose assemblies declare an organic ligand, a metal ion or a row without an
+  entity outside their entity records; `is_bound` ignores these, so the list is
+  the review list of the known issue `is_bound_partner_not_listed`.
 - **Exact-sequence dedup** — keep the highest-`quality_score` record per
   identical sequence (`quality_score = tier_rank·10⁶ + (n_bb_pos × n_bb_types) −
   max|POTENCI residual|`); a `global_repr_ID` is carried so identical sequences
@@ -123,11 +135,15 @@ its own: the dataset version identifies it, `TEST_SET_SINCE` names the version
 since which the list is unchanged, and its size is in the release's `test_set`
 metadata). The pin at
 `trizod/dataset/pinned/TriZOD_test_set.fasta` (seed 42, sample fraction 0.25,
-redrawn 2026-08-11 from the final strict pool) holds since dataset release
-v0.4.1 exactly the **400** sequences of the v0.4.0 test set (`split ==
-"test_trizod"`), matched by sequence; its provenance sidecar lists the 52
-sequences trimmed then. `trizod dataset test-set` resolves each pinned sequence
-against the **current strict pool** and writes `TriZOD_test_set.fasta` plus
+redrawn 2026-08-11 from the final strict pool) held in dataset releases
+v0.4.1 and v0.4.2 exactly the **400** sequences of the v0.4.0 test set (`split ==
+"test_trizod"`), matched by sequence. Since v0.4.3 it holds **399**:
+`16887_1_1_1` was removed deliberately, because with the exact LACS port its
+residual H offset is 2.25 σ (v0.4.2: 1.95), above the strict limit of 2.0, so
+it is no longer strict. The provenance sidecar records both trims (the 52
+sequences of v0.4.1 and this one) and the SHA-256 of the 400-chain pin.
+`trizod dataset test-set` resolves each pinned sequence against the **current
+strict pool** and writes `TriZOD_test_set.fasta` plus
 `TriZOD_test_set_labels.tsv` (`test_id`, `pinned_id`, `substituted`,
 `label_tier`, `length`). The TriZOD test set is defined as strict-tier
 sequences (since 2026-11; from 2026-08 it was resolved against tolerant to keep
@@ -171,9 +187,10 @@ residues with a training chain** (`split` train or redundant) **covers ≥ 50 %
 of the test chain's scored residues**. Such a chain is no valid test chain;
 since the test set is a fixed list, a test chain that meets the criterion is
 an error (finalize refuses the release, and the test set needs a new version).
-The run is the longest common substring of the stripped sequences, mapped back
-to the deposited test sequence; the coverage counts the scored residues
-(`mask`) inside it. The review covers every test × training pair with such a
+Every maximal identical run of ≥ 30 residues of the stripped sequences is
+tested, mapped back to the deposited test sequence; the coverage counts the
+scored residues (`mask`) inside it, and the run with the highest coverage is
+reported. The review covers every test × training pair with such a
 run (an exhaustive 30-mer scan) and the pairs that meet the leakage rule only
 after tag stripping; every pair's outcome (tags removed, run, scored residues,
 coverage, keep / fail) is in `trizod/dataset/data/shared_construct_review.tsv`,
@@ -203,24 +220,12 @@ For the `2026-08` build (`build_test_set_summary.json`):
 | ID-substituted | 0 |
 | `label_tier` = strict / moderate / tolerant | 460 / 0 / 0 |
 
-`19342_1_1_1` ("Transmembrane-cytosolic part of Trop2") is dropped because it
-lists a sample component `TFE` at **70 %** (`_Sample.Solvent_system` reads
-`30%H2O/70% trifluoroethanol`), now matched by the new TFE cosolvent token —
-tolerant already carries it, so the chain leaves the resolve pool. At that
-concentration the shifts report a solvent-forced helical conformation, not the
-aqueous state, so this is a correction rather than collateral.
-`50998_1_1_1` → `5599_1_1_1` is a byte-identical 199-residue sequence under a
-lower entry number; **ID-based joins against v0.3.0 must go through
-`TriZOD_test_set_labels.tsv`.** The 17 chains whose `label_tier` is no longer
-`strict` are retained on purpose — test numbers must stay comparable across
-releases even while training sets move.
-
 → `data/interim/build/testset/`. CheZOD117 (the external benchmark) is **not**
 rebuilt; it stays fixed at 115.
 
-Run `trizod dataset test-set --redraw` to re-run the seeded recipe from scratch
-and overwrite the pin — only when deliberately regenerating the test set (e.g.
-after a BMRB refresh). The draw is **not** stable under a pool change even with
+Run `trizod dataset test-set --redraw --confirm-redraw` (it refuses to run without
+the second flag) to re-run the seeded recipe from scratch and overwrite the pin —
+only when deliberately regenerating the test set (e.g. after a BMRB refresh). The draw is **not** stable under a pool change even with
 the same seed, so a redraw invalidates comparison with every previous release.
 
 ## 4. Redundancy reduction (two-stage leakage removal + clustering)
@@ -234,7 +239,10 @@ chain at all, so until 2026-11-17 a training chain could hold one of them
 (`34812_1_1_1` is "hmbdi" with one extra N-terminal Gly; release audit E23).
 Common mmseqs options throughout:
 `--alignment-mode 3 -s 7.5 --comp-bias-corr 0 --mask 0`, with `--cov-mode 0`
-(80 % coverage of **both** sequences) everywhere except the stage-2 search.
+(80 % coverage of **both** sequences) everywhere except the stage-2 search. In the
+clustering steps mmseqs 18 itself sets `--comp-bias-corr` to 1 for the cascade steps
+after the first, whatever is passed (its log shows it), so the option holds there for
+the first step only; the stage-2 search and the release gate do run with 0.
 
 **Leakage criterion.** A training chain leaks when an alignment to a test chain
 reaches **≥ 30 % identity and ≥ 27 bits over ≥ 80 %** of the chain(s) named by
@@ -300,7 +308,11 @@ score.
 - **Stage 1 — remove all cluster members** (A0): cluster the unfiltered
   superset with the test sequences at 30 % id / 80 % coverage of both
   sequences (`--cov-mode 0`) and drop every training sequence sharing a
-  cluster with a test sequence (catches transitive leaks). Stage 1 keeps
+  cluster with a test sequence. The clustering can join a training chain to a
+  test chain through a third chain, which no direct search does, but it is no
+  exhaustive closure: it runs with mmseqs' clustering defaults, E ≤ 10⁻³ and
+  at most 20 prefilter hits per query. The release gate checks direct pairs
+  only. Stage 1 keeps
   `--cov-mode 0` on purpose: target coverage in a clustering would let a long
   multi-domain construct pull fragments of its other domains into one
   cluster, dropping chains unrelated to any test chain. The containment case
@@ -329,14 +341,16 @@ score.
 - **Cluster** the strict residual at **50 % id / 80 % cov** (B), then iterative
   **`clusterupdate`** strict → moderate → tolerant → unfiltered (C) so each
   tier extends the previous and shared sequences keep the strict-tier
-  representative.
+  representative. Both keep mmseqs' clustering defaults: E ≤ 10⁻³ and at most
+  20 prefilter hits per query (300 in `clusterupdate`'s search of the new
+  sequences against the old representatives).
 
 | | strict | moderate | tolerant | unfiltered |
 |---|--:|--:|--:|--:|
 | input (unique sequences, §2) | 3,048 | 7,221 | 8,901 | 9,482 |
 | leakage dropped (total) | 714 | 1,183 | 1,341 | 1,381 |
 | — of which stage-2 `easy-search` hits | 660 | 1,054 | 1,189 | 1,222 |
-| — of which stage-1-only (transitive) | 54 | 129 | 152 | 159 |
+| — of which stage-1-only (clustering) | 54 | 129 | 152 | 159 |
 | **non-redundant** (after leakage) | **2,334** | **6,038** | **7,560** | **8,101** |
 | **training reps** (cluster representatives) | **1,895** | **4,520** | **5,466** | **5,803** |
 
@@ -418,7 +432,9 @@ review (`shared_construct_review.tsv`) and each test chain's closest tolerant
 training representative at any identity (`test_residual_similarity.tsv`).
 `MANIFEST.json` lists every file under its path in the archive (SHA-256, size,
 row and chain counts) with the version and version DOI, licence, the scoring
-commit apart from the build and finalize commits, snapshot and
+commit (from the scored tiers' `SCORED_BY.json` stamp) and the dataset-chain
+commit (the bundle's `pipeline_version`) apart from the build and finalize
+commits, each with what it did, snapshot and
 cross-reference-source hashes, cuts, calibration and threshold-framework
 commit, leakage rule and known-issue counts. The views one predictor trains on
 are not part of the deposit: `trizod dataset export-jsonl` writes UdonPred's
@@ -447,12 +463,17 @@ shared-accession pairs and the shared-construct review
 assessed".
 
 Finalize refuses a Parquet without calibration, test FASTAs that disagree with
-the Parquet, a Parquet whose scoring commit differs from the bundle's, a
+the Parquet, a Parquet whose scoring or dataset-chain commit differs from the
+one the deposit would name (the bundle's, or `--scoring-commit`), identical
+sequences with different `design_class` values (apart from the chains in
+`designed.DESIGN_CLASS_EXCEPTIONS`), a chain of the exclusion table outside
+split `excluded`, a
 snapshot whose file count differs from the one the Parquet names, and any
 shipped file that still names an absolute path of the build machine (the
 crosswalk records deposit-, bundle- or repo-relative paths after finalize
 rewrites them). The same inputs give byte-identical files, archives included,
-in any output folder.
+in any output folder (the archive's bytes also depend on the zlib build that
+compresses it).
 
 ## 7. How training is separated from the test sets
 
@@ -496,7 +517,12 @@ singletons, the largest of 10 chains).
 A released `sequence` holds the **20 standard residues plus X, U and Z**: X for
 an unknown or non-standard residue, U for selenocysteine, Z for Glx, each as
 deposited in `_Entity.Polymer_seq_one_letter_code` (upper-cased, line breaks
-removed). Characters that are not letters are no residues (release audit D15):
+removed). The shifts index the `_Entity_comp_index` loop; where the one-letter
+code disagrees with it, or is absent, the sequence is read from the comp index
+(X for a non-standard component). In the 2026-11-11 snapshot this concerns 28
+polypeptide entities, among them 50010_1_1_1, whose code carries a His that the
+comp index and the shifts lack. Characters that are not letters are no residues
+(release audit D15):
 
 - A **trailing** run of non-letters is stripped at parse time
   (`trizod.bmrb.bmrb.normalize_sequence`), before any per-residue array is
@@ -529,8 +555,24 @@ CheZOD1325) for a fair comparison.
 ## Scripts (run order)
 
 ```bash
-scripts/build_dataset.sh         # the whole chain end to end
-# = trizod dataset build → test-set → redundancy → representatives → package
+# a release, end to end from one clean commit (MMseqs2 18-8cc5c first on PATH):
+scripts/build_dataset.sh --bmrb-dir data/raw/bmrb_entries_<date> \
+    --xref-sources data/external/xref_sources/<date> --out <build dir> \
+    --data-root <checkout holding data/> \
+    [--xray-labels <residues.parquet>] [--hetnoe-labels <noe_residues_primary.parquet>] \
+    [--construct-caveats <TSV>] [--ionic-drivers <TSV>] [--seed-cache <earlier tmp/>]
+# = trizod score (four tiers) + python -m trizod.dataset.scored write
+#   → trizod dataset build → test-set → redundancy → representatives → package
+#   → build_parquet_dataset.py → threshold framework → build_parquet_dataset.py
+#     --calibration → trizod dataset finalize
+# The threshold framework runs on this build: its work dir (--build-dir), its
+# snapshot (--bmrb-dir) and its uncalibrated Parquet. Default labels: X-ray
+# data/interim/threshold-calibration-2026-11-16, hetNOE
+# data/interim/threshold-calibration-hetnoe-2026-12-02 (under --data-root); a
+# missing label file stops the build.
+# Scores are reused only when their SCORED_BY.json stamp shows this checkout's
+# scoring code, parser and snapshot; otherwise the script stops (--rescore).
+# The steps one by one:
 uv run --with pyarrow python scripts/build_parquet_dataset.py \
     --in-bundle <bundle> --out <trizod_dataset.parquet> --shifts-out <trizod_shifts.parquet> \
     --composition-csv <work-dir>/final_dataset/_composition_cache.csv \

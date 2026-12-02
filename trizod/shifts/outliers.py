@@ -10,8 +10,10 @@ ships that rule as two columns of ``trizod_shifts.parquet`` instead of applying 
 ``mad_z``
     ``(val_ppm - median) / (1.4826 x MAD)`` of the shift's ``(comp_id, atom_id)``
     group in the frozen reference, rounded to 0.01 and stored as float32. Scaled
-    by 1.4826, the MAD estimates the sigma of a normal distribution, so this is a
-    z-score. Dataset v0.4.1 and earlier divided by the raw MAD.
+    by 1.4826, the MAD estimates the sigma of a normal distribution, so for a
+    near-normal group this is a z-score. A group that mixes states is not one:
+    CYS CB mixes reduced and oxidised cysteines, so its MAD is wide and its
+    flag fires almost never. Dataset v0.4.1 and earlier divided by the raw MAD.
 ``is_far_outlier``
     ``|mad_z| > MAD_K[atom_id]``, evaluated on the rounded value, so the
     published column reproduces the flag exactly.
@@ -93,6 +95,19 @@ class MadReference:
                 t["comp_id"], t["atom_id"], t["median_ppm"], t["mad_ppm"]
             )
         }
+
+    @classmethod
+    def from_metadata(cls, metadata: dict[bytes, bytes]) -> MadReference:
+        """The reference a shift Parquet embeds (:meth:`metadata`)."""
+        groups = json.loads(metadata[b"mad_reference"])
+        table = pd.DataFrame(
+            [
+                (*key.split(" ", 1), g["n"], g["median_ppm"], g["mad_ppm"])
+                for key, g in sorted(groups.items())
+            ],
+            columns=REFERENCE_COLUMNS,
+        )
+        return cls(table, metadata.get(b"mad_reference_source", b"").decode())
 
     def missing_groups(self) -> list[tuple[str, str]]:
         """Canonical ``(comp_id, atom_id)`` groups this reference cannot assess."""
@@ -176,6 +191,19 @@ def annotate_mad(df: pd.DataFrame, reference: MadReference) -> pd.DataFrame:
     df["mad_z"] = z
     df["is_far_outlier"] = flag
     return df
+
+
+def mad_mismatches(df: pd.DataFrame, reference: MadReference) -> int:
+    """Rows of an annotated frame whose ``mad_z`` or ``is_far_outlier`` is not
+    what :func:`annotate_mad` gives with ``reference`` (NaN/NA equal NaN/NA)."""
+    want = annotate_mad(df.drop(columns=["mad_z", "is_far_outlier"]), reference)
+    z_got = df["mad_z"].to_numpy(dtype=np.float32)
+    z_want = want["mad_z"].to_numpy(dtype=np.float32)
+    z_ok = (z_got == z_want) | (np.isnan(z_got) & np.isnan(z_want))
+    f_got = df["is_far_outlier"].astype("boolean")
+    f_want = want["is_far_outlier"].astype("boolean")
+    f_ok = ((f_got == f_want) | (f_got.isna() & f_want.isna())).fillna(False)
+    return int((~(z_ok & f_ok.to_numpy(dtype=bool))).sum())
 
 
 def write_mad_reference(

@@ -26,12 +26,13 @@ Membership / split (defaults):
   (``<work-dir>/mmseqs/train_tolerant_best.fasta``).
 * ``SET=test``  -- the TriZOD test set
   (``<work-dir>/testset/TriZOD_test_set.fasta``).
-* ``SET=val``   -- optional. With ``--val-fraction F`` (e.g. 0.15), a uniform
-  random subset of the training records (seeded by ``--seed``, default 42) is
-  relabelled ``SET=val``; the rest stay ``SET=train``. The val set is carved
-  *across the whole train set* (not stratified) and is disjoint from test (it
-  is a subset of train). Default ``--val-fraction 0``
-  emits only train + test.
+* ``SET=val``   -- optional. With ``--val-fraction F`` (e.g. 0.15), that
+  fraction of the training chains is relabelled ``SET=val`` (seeded by
+  ``--seed``, default 42), drawn as :mod:`trizod.dataset.export_jsonl` draws
+  its valid split: whole homology components, so no train chain meets the
+  leakage rule against a val chain (needs mmseqs). A component larger than
+  what is still missing stays in train.
+  Default ``--val-fraction 0`` emits only train + test.
 
 Which ``scores.json`` supplies the labels: per-residue G-scores are NOT
 tier-independent. Tolerant is the only tier that combines a finite
@@ -70,13 +71,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 from pathlib import Path
 
+from trizod.dataset.export_jsonl import (
+    draw_valid_components,
+    representative_components,
+    training_leakage_pairs,
+)
+from trizod.dataset.ids import natural_key
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import DATASET_VERSION, TEST_SET_NAME, cut_block
 from trizod.dataset.tiers import LABEL_SOURCE_RULE, TIER_ORDER, label_source_tier
-from trizod.io.fasta import fasta_ids
+from trizod.io.fasta import fasta_ids, read_fasta
 
 SENTINEL = "999.0"  # masked / no-score per-residue value (matches reference)
 
@@ -99,11 +105,6 @@ def load_scores(path: Path) -> dict[str, dict]:
             e = json.loads(line)
             recs[e["ID"]] = e
     return recs
-
-
-def natural_key(rec_id: str) -> tuple:
-    """Sort key for IDs like '15036_1_1_1' -> (15036, 1, 1, 1)."""
-    return tuple(int(p) if p.isdigit() else p for p in rec_id.split("_"))
 
 
 def format_target(gscores: list) -> tuple[str, str]:
@@ -169,8 +170,9 @@ def main(argv=None) -> None:
         "--val-fraction",
         type=float,
         default=0.0,
-        help="fraction of the train set to relabel SET=val (uniform random, "
-        "seeded). 0 = no val split (default). The reference uses ~0.15.",
+        help="fraction of the training chains relabelled SET=val, drawn as whole "
+        "homology components (seeded; a component larger than what is missing "
+        "stays in train). 0 = no val split (default).",
     )
     ap.add_argument(
         "--seed",
@@ -217,14 +219,14 @@ def main(argv=None) -> None:
             f"train/test ID overlap ({len(overlap)}): {sorted(overlap)[:10]}"
         )
 
-    # Carve a uniform-random validation subset out of train (seeded). Sample
-    # from the sorted IDs so the draw is deterministic regardless of FASTA
-    # order. val is disjoint from test (subset of the already-disjoint train).
-    n_val = round(args.val_fraction * len(train_ids))
     val_ids: set[str] = set()
-    if n_val > 0:
-        rng = random.Random(args.seed)
-        val_ids = set(rng.sample(sorted(train_ids, key=natural_key), n_val))
+    if args.val_fraction > 0:
+        train = [
+            {"id": i, "sequence": seq} for i, seq in read_fasta(train_fasta).items()
+        ]
+        comp = representative_components(train, training_leakage_pairs(train))
+        valid = draw_valid_components(comp, args.val_fraction, args.seed)
+        val_ids = {i for i in train_ids if comp[i] in valid}
 
     scores = {t: load_scores(p) for t, p in score_paths.items()}
     reps = {t: set(fasta_ids(p)) for t, p in rep_paths.items()}
@@ -305,7 +307,7 @@ def main(argv=None) -> None:
         "label_tier_source_counts": source_counts,
         "out": str(out),
         "val_fraction": args.val_fraction,
-        "seed": args.seed if n_val > 0 else None,
+        "seed": args.seed if val_ids else None,
         "n_train": n_by_set["train"],
         "n_val": n_by_set["val"],
         "n_test": n_by_set["test"],
@@ -320,10 +322,10 @@ def main(argv=None) -> None:
 
     print(f"Wrote {summary['n_total']} records -> {out}")
     print(f"  train (SET=train): {summary['n_train']}")
-    if n_val > 0:
+    if val_ids:
         print(
-            f"  val   (SET=val)  : {summary['n_val']} "
-            f"({args.val_fraction:.0%} of train, seed={args.seed})"
+            f"  val   (SET=val)  : {summary['n_val']} ({args.val_fraction:.0%} "
+            f"of the train chains as whole homology components, seed={args.seed})"
         )
     print(f"  test  (SET=test) : {summary['n_test']}")
     print(f"  labels by selecting tier: {source_counts}")

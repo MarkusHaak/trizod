@@ -13,8 +13,9 @@ a, share of residues by size and direction of the change; green, unbound replica
    directions show the same value, the mean of the two.
 b, mean Delta G per sequence, sorted.
 
-Run (code worktree root):
-    TRIZOD_RELEASE_DIR=<release> uv run --extra figures --with pyarrow python \
+Run (code worktree root; another build than the build of record: README.md, "Selecting the
+build"):
+    uv run --extra figures --with pyarrow python \
         scripts/figures/paper/supp_s23_bound_trend.py --out-dir <draft>/Figures/paper
 Outputs: S23.pdf; fig4_data/S23_bins.csv, S23_sequences.csv. ``bound_numbers.py`` imports
 :func:`analysis`, so text and artwork quote one analysis.

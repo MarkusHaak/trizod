@@ -61,7 +61,7 @@ def _json(meta, key):
 
 def test_version_and_licences_are_stated(release):
     meta = release["meta"]
-    assert meta["dataset_version"] == ri.DATASET_VERSION == "0.4.2"
+    assert meta["dataset_version"] == ri.DATASET_VERSION
     assert meta["data_license"] == "CC-BY-4.0"
     assert meta["code_license"] == "MIT"
     assert "CC BY 4.0" in meta["license"] and "MIT" in meta["license"]
@@ -126,6 +126,14 @@ def test_calibration_summary_is_recorded(release):
     assert set(cal["prevalence_by_split"]) == {"train", "test_trizod", "test_chezod117"}
     assert cal["prevalence_by_split"]["test_trizod"]["pi"]["value"] == 0.15
     assert cal["replicate_agreement_by_k"]["k >= 10"]["kappa_binary"]["value"] == 0.94
+    # the fit chains near a test chain (framework: Build.set_near_test)
+    assert cal["calibration_set"] == {
+        "tier": "strict",
+        "chains": 30,
+        "fit_chains": 25,
+        "held_out_chains": 5,
+        "fit_chains_near_test": 2,
+    }
 
 
 def test_column_dictionary_is_pointed_to(release):
@@ -217,18 +225,59 @@ def test_metadata_round_trips_through_the_parquet(release):
 
 
 def test_scoring_commit_is_recorded_apart_from_the_build_commit(release):
-    """The commit that scored the entries and wrote the package bundle is not
-    the commit that built the Parquet (G35)."""
+    """The commit that scored the entries is not the commit that built the
+    Parquet (G35); the dataset-chain commit is a key of its own."""
     cols = builder.collect_columns(release["bundle"])
     scoring = ri.scoring_block("trizod-bb177b2")
-    meta = builder.table_metadata(cols, commit=BUILD_COMMIT, scoring=scoring)
+    chain = ri.chain_block("trizod-cccccc")
+    meta = builder.table_metadata(
+        cols, commit=BUILD_COMMIT, scoring=scoring, chain=chain
+    )
     got = json.loads(meta[b"scoring_commit"])
     assert got["pipeline_version"] == "trizod-bb177b2"
     assert got["commit"].startswith("bb177b2")
-    assert "package bundle" in got["scope"]
+    assert got["scope"] == ri.SCORING_SCOPE and "scored" in got["scope"]
+    got = json.loads(meta[b"dataset_chain_commit"])
+    assert got["pipeline_version"] == "trizod-cccccc"
+    assert got["scope"] == ri.CHAIN_SCOPE
     assert "built this file" in _json(release["meta"], "code_commit")["scope"]
-    # the package bundle's own pipeline_version is the default
-    assert ri.bundle_pipeline_version(release["bundle"]) == "trizod-cccccc"
+
+
+def test_the_build_reads_both_commits_from_the_bundle(tmp_path):
+    """Default: the scoring commit is the bundle's scoring stamp, the chain
+    commit its pipeline_version; finalize compares the same two keys."""
+    pq = pytest.importorskip("pyarrow.parquet")
+    from trizod.dataset import finalize
+
+    bundle = write_bundle(tmp_path / "bundle")
+    manifest = json.loads((bundle / "MANIFEST.json").read_text())
+    manifest["scoring"] = {"pipeline_version": "trizod-bb177b2", "tiers": {}}
+    (bundle / "MANIFEST.json").write_text(json.dumps(manifest))
+    out = build_release_parquet(bundle, tmp_path / "t.parquet")
+    meta = {k.decode(): v.decode() for k, v in pq.read_schema(out).metadata.items()}
+    assert _json(meta, "scoring_commit")["pipeline_version"] == "trizod-bb177b2"
+    assert _json(meta, "dataset_chain_commit")["pipeline_version"] == "trizod-cccccc"
+    assert {"scoring_commit", "dataset_chain_commit"} <= set(
+        finalize.SHARED_RELEASE_KEYS
+    )
+
+
+def test_a_bundle_without_a_scoring_stamp_records_no_scoring_commit(tmp_path):
+    """Bundles before v0.4.3 name only the chain commit; it is not assumed to
+    have scored the entries."""
+    bundle = write_bundle(tmp_path / "bundle")
+    manifest = json.loads((bundle / "MANIFEST.json").read_text())
+    del manifest["scoring"]
+    (bundle / "MANIFEST.json").write_text(json.dumps(manifest))
+    keys = builder.release_keys(
+        commit=BUILD_COMMIT,
+        scoring=ri.scoring_block(ri.bundle_scoring_version(bundle)),
+        chain=ri.chain_block(ri.bundle_pipeline_version(bundle)),
+    )
+    assert keys["scoring_commit"].startswith("not recorded")
+    assert json.loads(keys["dataset_chain_commit"])["pipeline_version"] == (
+        "trizod-cccccc"
+    )
 
 
 def test_scoring_block_without_a_known_commit_keeps_the_label():
@@ -304,3 +353,25 @@ def test_ph_documentation_states_the_pd_conversion():
     assert "pH* (meter) reading is used as is" in ph
     assert f"pD − {PD_TO_PH_STAR_OFFSET:g}" in ph
     assert "read as deposited" not in ph
+
+
+def test_the_unit_error_is_computed_from_the_release():
+    """No typed bound: the largest |off_sigma * (REFINED_WEIGHTS - 1)| of the
+    release, with the chain and atom it comes from (review 2026-12, bug34)."""
+    from trizod.constants import REFINED_WEIGHTS
+    from trizod.offsets import off_sigma_col
+
+    cols = {"id": ["a_1_1_1", "b_1_1_1"]}
+    for atom in builder.BACKBONE:
+        cols[off_sigma_col(atom)] = [0.5, None]
+    cols[off_sigma_col("N")] = [-243.01, 1.0]
+    bound = builder.unit_error_of(cols)
+    assert bound["id"] == "a_1_1_1" and bound["atom"] == "N"
+    assert bound["ppm"] == pytest.approx(243.01 * (1 - REFINED_WEIGHTS["N"]))
+    doc = builder.offset_columns_doc(bound)
+    assert f"up to {bound['ppm']:.1f} ppm in this release (a_1_1_1, N)" in doc
+    assert "21.2" not in doc
+    # no offset at all: the text names the mistake without a size
+    none = {"id": ["x"], **{off_sigma_col(a): [None] for a in builder.BACKBONE}}
+    assert builder.unit_error_of(none) is None
+    assert "TOGETHER IS a unit error." in builder.offset_columns_doc(None)

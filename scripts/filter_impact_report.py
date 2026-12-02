@@ -170,8 +170,10 @@ def analyse_tier(df, tier):
         sels_all,
     ) = _result
 
-    # Collect all filter selections into one dict
-    all_filters = {}
+    # Collect all filter selections into one dict. prefilter_dataframe also rejects a
+    # row with a missing required value; that gate is a row of its own, and it counts
+    # against every other filter's "unique".
+    all_filters = {"missing values": missing_vals}
     for (name, crit), sel in sels_pre.items():
         label = f"{name} {crit}".strip()
         all_filters[label] = sel
@@ -181,6 +183,8 @@ def analyse_tier(df, tier):
         all_filters[f"cosolvent: {name}"] = sel
     for name, sel in sels_paramag.items():
         all_filters[name] = sel
+    # an NA selection (e.g. no exp_method) fails, as in prefilter_dataframe
+    all_filters = {k: v.fillna(False).astype(bool) for k, v in all_filters.items()}
 
     # Compute per-filter: total filtered, uniquely filtered
     results = []
@@ -215,7 +219,8 @@ def format_markdown(all_results, total_entries):
         "",
         "Each table shows how many entries a filter removes (filtered) and how many",
         "are removed *only* by that filter (unique — would pass if that filter were",
-        "disabled).",
+        "disabled). 'missing values': the method, temperature, ionic strength, pH,",
+        "sequence or backbone-shift count is missing.",
         "",
     ]
 

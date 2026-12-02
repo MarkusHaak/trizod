@@ -6,7 +6,7 @@
 
 - Per-residue lists align 1:1 to `sequence`; `gscores` and `zscores` are NaN exactly where `mask` is false (k > 0 does not imply a score).
 - Null = not recorded, never a default; *never* = no null in this release. *Record* = the per-tier score record the row comes from (`label_tier_source`).
-- Offsets per atom (C carbonyl, CA, CB, H, HA, HB, N): `off_<atom>_sigma` in POTENCI σ units, `lacs_off_<atom>_ppm` in ppm; subtract `total_off_<atom>_ppm` from a deposited shift to get the scored one. Never add the first two (metadata `offset_columns`).
+- Offsets per atom (C carbonyl, CA, CB, H, HA, HB, N): `off_<atom>_sigma` in POTENCI σ units, `lacs_off_<atom>_ppm` in ppm (LACS: BMRB's MATLAB program, ported); subtract `total_off_<atom>_ppm` from a deposited shift to get the scored one. Never add the first two (metadata `offset_columns`).
 - `*_overlap`: ≥ 30 % identity over ≥ 80 % of either chain, ≥ 27 bits. *metadata `key`* = full semantics in `pyarrow.parquet.read_schema(path).metadata`.
 
 ## Identity and source
@@ -19,8 +19,8 @@
 | 35 | `entity_assem_id` | `string` | BMRB `_Entity_assembly.ID` | never |
 | 36 | `st_id` | `string` | BMRB `_Assigned_chem_shift_list.ID` the labels come from | never |
 | 3 | `entity_name` | `string` | `_Entity.Name` | not named |
-| 53 | `citation_title` | `string` | Primary citation title | none |
-| 54 | `citation_doi` | `string` | Primary citation DOI | none |
+| 53 | `citation_title` | `string` | Title of the entry citation (`_Citation.Class`), else of the first citation | none |
+| 54 | `citation_doi` | `string` | DOI of the entry citation (`_Citation.Class`), else of the first citation | none |
 
 ## Sequence and labels
 
@@ -28,7 +28,7 @@
 |--:|---|---|---|---|
 | 76 | `sequence` | `string` | Sequence as scored: 20 standard residues + X, U, Z (metadata `sequence_alphabet`) | never |
 | 46 | `length` | `int32` | Length of `sequence` | never |
-| 77 | `gscores` | `list<float32>` | G-score, 0–1, higher = more disordered: the label. Ordered G < 0.15, disordered ≥ 0.35, confidently disordered ≥ 0.70 (metadata `cuts`) | never; NaN where not `mask` |
+| 77 | `gscores` | `list<float64>` | G-score, 0–1, higher = more disordered: the label, to 4 decimals. Ordered G < 0.15, disordered ≥ 0.35, confidently disordered ≥ 0.70 (metadata `cuts`); float64, so a value at a cut compares exactly | never; NaN where not `mask` |
 | 78 | `zscores` | `list<float32>` | CheZOD Z-score; unbounded, grows with k | never; NaN where not `mask` |
 | 79 | `k` | `list<int32>` | Backbone shifts behind the score (own + neighbours'); k ≥ 10: conventional reliability cut | never |
 | 80 | `mask` | `list<bool>` | Scored: G (and Z) finite. Mask on this, not on k | never |
@@ -83,13 +83,13 @@
 | 59 | `off_HA_sigma` | `float32` | Offset in σ = 0.02631 ppm | rejected by `--max-offset` |
 | 60 | `off_HB_sigma` | `float32` | Offset in σ = 0.02154 ppm | rejected by `--max-offset` |
 | 61 | `off_N_sigma` | `float32` | Offset in σ = 0.4722 ppm | rejected by `--max-offset` |
-| 62 | `lacs_off_C_ppm` | `float32` | LACS offset | record lacks it |
-| 63 | `lacs_off_CA_ppm` | `float32` | LACS offset | record lacks it |
-| 64 | `lacs_off_CB_ppm` | `float32` | LACS offset | record lacks it |
-| 65 | `lacs_off_H_ppm` | `float32` | LACS offset | record lacks it |
-| 66 | `lacs_off_HA_ppm` | `float32` | LACS offset | record lacks it |
-| 67 | `lacs_off_HB_ppm` | `float32` | LACS offset | record lacks it |
-| 68 | `lacs_off_N_ppm` | `float32` | LACS offset | record lacks it |
+| 62 | `lacs_off_C_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
+| 63 | `lacs_off_CA_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
+| 64 | `lacs_off_CB_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
+| 65 | `lacs_off_H_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
+| 66 | `lacs_off_HA_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
+| 67 | `lacs_off_HB_ppm` | `float32` | Always 0: LACS is not applied to HB | record lacks it |
+| 68 | `lacs_off_N_ppm` | `float32` | LACS offset applied, as fitted | record lacks it |
 | 69 | `total_off_C_ppm` | `float64` | `lacs_off_C_ppm + off_C_sigma × 0.1846` | as `off_C_sigma` |
 | 70 | `total_off_CA_ppm` | `float64` | `lacs_off_CA_ppm + off_CA_sigma × 0.1982` | as `off_CA_sigma` |
 | 71 | `total_off_CB_ppm` | `float64` | `lacs_off_CB_ppm + off_CB_sigma × 0.1544` | as `off_CB_sigma` |
@@ -115,7 +115,7 @@
 | 33 | `ligand_names` | `list<string>` | Ligand names; empty = none | unclassified |
 | 21 | `multi_protein_assembly` | `bool` | An assembly holds > 1 distinct non-water entity, protein or not | unclassified |
 | 20 | `n_copies` | `int32` | Lower bound on a polymer entity's copies, max over the entry (metadata `n_copies_semantics`) | unclassified or classifier error |
-| 30 | `has_conformational_isomer` | `bool` | Assembly rows name conformers, so they over-count copies | unclassified |
+| 30 | `has_conformational_isomer` | `bool` | An assembly row deposits `Conformational_isomer` yes; genuine oligomers set it too, so it does not lower `n_copies` | unclassified |
 | 22 | `is_bound` | `bool` | Entry has a non-polymer (metal, cofactor, ligand, capping group) or nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are not bound. In no training pool | unclassified |
 
 ## Cross-references, replicates and design
@@ -123,9 +123,9 @@
 | # | Column | Arrow type | Meaning | Null / NaN |
 |--:|---|---|---|---|
 | 81 | `xrefs` | `list<struct<db: string, accession: string, source: string, identity: float32, coverage: float32, origin: string, raw_db: string, raw_accession: string, details: string>>` | UniProt / PDB links (metadata `xrefs_semantics`) | entry not read; empty: none |
-| 4 | `uniprot_ids` | `list<string>` | The chain's own UniProt accessions at its best evidence level: author, else sifts, else 100 %/100 % hits | entry not read; empty: none |
+| 4 | `uniprot_ids` | `list<string>` | The chain's own UniProt accessions at its best evidence level: own-entity author (only those SIFTS names, when it names any; with the best sifts match, when it names none), else best sifts match, else entry-level author (one-polypeptide entries), else 100 %/100 % hits | entry not read; empty: none |
 | 51 | `uniprot_source` | `string` | Evidence level of `uniprot_ids`: author / sifts / unspecified / blast | `uniprot_ids` empty or not read |
-| 52 | `pdb_ids` | `list<string>` | PDB IDs of `exact` and `author` links | entry not read; empty: none |
+| 52 | `pdb_ids` | `list<string>` | PDB IDs of `exact`, `author` and BMRB tracking links (author: may be another construct, a complex or a homolog) | entry not read; empty: none |
 | 7 | `sequence_group` | `string` | `seq-` + 16 hex of SHA-256 of the upper-case `sequence`: identical sequences, any split; stable across releases. Other constructs usually share `uniprot_ids`, need an alignment (metadata `sequence_group_semantics`) | never |
 | 44 | `sequence_group_size` | `int32` | Chains in the `sequence_group`, all splits (1 = unique) | never |
 | 45 | `design_class` | `string` | `de_novo` / `redesigned`, hand-curated (metadata `design_semantics`) | not identified as designed |

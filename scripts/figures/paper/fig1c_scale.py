@@ -28,8 +28,9 @@ Inputs (read-only): the release Parquet (``sequence``, ``is_bound``, ``length``,
 the sibling ``allseqs1325.fasta`` is malformed) and ``allscores1325newest.txt``
 (published Z-scores, 999 = missing); ``data/external/chezod/seth_github/
 CheZOD117_test_set_sequences.fasta``. Clustering results are cached in
-``--work-dir`` (default ``tmp/fig1c_mmseqs`` in the code checkout), keyed by a
-hash of the input sequences and the command.
+``--work-dir`` (default ``fig1c_mmseqs`` in the cache directory), keyed by the input
+sequences, the command and the MMseqs2 version (``paper_config.mmseqs_exe``; it must be the
+version the bundle's MANIFEST records, else the script stops).
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig1c_scale.py \
@@ -38,17 +39,16 @@ Outputs: ``<out-dir>/fig1c.pdf`` (vector, ``W_DOUBLE`` - 105 - 3 = 52 mm wide an
 73 mm high, placed at 1:1 in the second row of Fig. 1 beside the 105-mm record of panel b,
 ``fig1b.pdf`` from ``fig1b_record.py``, with a 3-mm gap, so the two fill the 160-mm text
 width) and ``<out-dir>/source_data/fig1c.csv``; prints the plotted numbers and compares
-them with the macros of the draft's ``numbers.tex`` (``<out-dir>/../../numbers.tex``)
-when that file exists.
+them with the macros of the draft's ``numbers.tex`` (``--numbers``; by default the one
+found above ``--out-dir``). A difference ends the run with an error, after the figure is
+written.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -80,10 +80,19 @@ CHECK_MACROS = {
 }
 
 
+def find_numbers(out_dir: Path) -> Path | None:
+    """``numbers.tex`` of the draft that holds ``out_dir`` (``Figures/`` or ``Figures/paper/``).
+
+    A file at the draft's top level is a fresh one, not yet moved to ``numbers/``."""
+    for draft in out_dir.resolve().parents[:2]:
+        for path in (draft / "numbers.tex", draft / "numbers" / "numbers.tex"):
+            if path.exists():
+                return path
+    return None
+
+
 def read_macros(path: Path) -> dict:
-    """Integer values of ``CHECK_MACROS`` in ``numbers.tex`` (empty if it is missing)."""
-    if not path.exists():
-        return {}
+    """Integer values of ``CHECK_MACROS`` in ``numbers.tex``."""
     txt = path.read_text()
     out = {}
     for key, name in CHECK_MACROS.items():
@@ -113,36 +122,28 @@ def read_chezod1325() -> tuple[list[str], int]:
 
 
 def mmseqs_clusters(name: str, seqs: list[str], work: Path) -> dict:
-    """Number of 50/80 clusters over ``seqs`` (cached by input + command hash)."""
+    """Number of 50/80 clusters over ``seqs``, cached by the input, the command and the
+    MMseqs2 version (``paper_config.mmseqs_exe``, which must be the build's)."""
     cmd_tail = list(CLUSTER_ARGS)
-    key = hashlib.sha256(
-        ("\n".join(seqs) + "|" + " ".join(cmd_tail)).encode()
-    ).hexdigest()[:16]
+    exe = sp.pc.mmseqs_exe(sp.ROOT)
+    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
+    version = sp.pc.require_mmseqs(rec, exe)
+    key = sp.pc.input_key(
+        {"seqs": "\n".join(seqs), "args": cmd_tail, "mmseqs": version}
+    )
     cache = work / f"clusters_{name}_{key}.json"
     if cache.exists():
         return json.loads(cache.read_text())
-    if shutil.which("mmseqs") is None:
-        raise SystemExit("mmseqs not on PATH (needed once to fill the cache)")
     wd = work / f"clu_{name}_{key}"
     wd.mkdir(parents=True, exist_ok=True)
     fa = wd / "in.fasta"
     with open(fa, "w") as fh:
         for i, s in enumerate(seqs):
             fh.write(f">s{i}\n{s}\n")
-    cmd = [
-        "mmseqs",
-        "easy-cluster",
-        str(fa),
-        str(wd / "res"),
-        str(wd / "tmp"),
-        *cmd_tail,
-    ]
-    with open(wd / "mmseqs.log", "w") as h:
-        subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
+    sp.pc.run_mmseqs(
+        ["easy-cluster", fa, wd / "res", wd / "tmp", *cmd_tail], wd / "mmseqs.log", exe
+    )
     reps = {ln.split("\t")[0] for ln in open(wd / "res_cluster.tsv") if ln.strip()}
-    version = subprocess.run(
-        ["mmseqs", "version"], capture_output=True, text=True
-    ).stdout.strip()
     out = {
         "name": name,
         "n_seqs": len(seqs),
@@ -316,6 +317,9 @@ def _check(name, got, ref, tol=0):
 def main() -> None:
     ap = sp.cli(__doc__)
     ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig1c_mmseqs")
+    ap.add_argument(
+        "--numbers", type=Path, help="numbers.tex to check the counts against"
+    )
     args = sp.parse_args(ap)
     args.work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -323,14 +327,15 @@ def main() -> None:
     print(d.drop(columns=["mmseqs_command", "mmseqs_version"]).to_string(index=False))
     print("cluster command:", d.mmseqs_command[d.quantity == "clusters"].iloc[0])
     v = d.set_index(["quantity", "set"]).value
-    numbers = args.out_dir.resolve().parents[1] / "numbers.tex"
-    ref = read_macros(numbers)
+    numbers = args.numbers or find_numbers(args.out_dir)
+    ref = read_macros(numbers) if numbers else {}
     print(
         f"check against {numbers} (cluster counts may differ by a few between single- "
         "and multi-threaded MMseqs2 runs):"
-        if ref
-        else f"no {numbers}: values printed without a check"
+        if numbers
+        else "no numbers.tex: values printed without a check"
     )
+    differ = []
     for label, got, key, tol in (
         ("TriZOD chains", v[("chains", "TriZOD")], "trizod_chains", 0),
         ("TriZOD scored residues", v[("residues", "TriZOD")], "trizod_residues", 0),
@@ -361,7 +366,8 @@ def main() -> None:
         ),
         ("CheZOD1325 clusters", v[("clusters", "CheZOD1325")], "cz1325_clusters", 10),
     ):
-        _check(label, int(got), ref.get(key), tol)
+        if not _check(label, int(got), ref.get(key), tol):
+            differ.append(label)
     for q in ("chains", "residues", "clusters"):
         print(f"  ratio {q}: {v[(q, 'TriZOD')] / v[(q, 'CheZOD1325')]:.2f}x")
     print(
@@ -374,6 +380,8 @@ def main() -> None:
     plotted.to_csv(args.out_dir / "source_data" / "fig1c.csv", index=False)
     plot(d, "fig1c")
     print(f"wrote {args.out_dir / 'fig1c.pdf'}")
+    if differ:
+        raise SystemExit(f"differs from {numbers}: {', '.join(differ)}")
 
 
 if __name__ == "__main__":

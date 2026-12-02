@@ -9,7 +9,8 @@ Ported from the research code of 2026-11-16:
 
 The isotonic fit is a weighted pool-adjacent-violators that reproduces
 sklearn.isotonic.IsotonicRegression(increasing=True, y_min=0, y_max=1, out_of_bounds="clip") on the
-0.01 bins (fit on the occupied bins, linear interpolation across empty ones), so no sklearn is needed.
+occupied 0.01 bins, so no sklearn is needed; an empty bin takes the log LR interpolated linearly
+between its occupied neighbours (iso_loglr).
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ ZONE_NAMES = ("ordered", "indeterminate", "disordered")
 
 
 def gbin(g) -> np.ndarray:
-    return np.clip(np.floor(np.asarray(g, float) * NB + 1e-9).astype(int), 0, NB - 1)
+    """The 0.01 bin of each G. The guard keeps a multiple of the bin width in the bin it
+    names, also for a float32 G read as float64 (0.35 is 34.9999994 bins); as in
+    trizod/dataset/class_balance.py, G is rounded to its 4 decimals on read
+    (inputs.Build), which the guard alone does not cover for 0.70."""
+    return np.clip(np.floor(np.asarray(g, float) * NB + 1e-6).astype(int), 0, NB - 1)
 
 
 def ci(x, digits: int = 6) -> list:
@@ -82,7 +87,11 @@ def iso_loglr(hp: np.ndarray, hn: np.ndarray) -> np.ndarray:
     """Isotonic P(pos | G) on the 0.01 bins -> block-wise log LR (Haldane 0.5), running maximum.
 
     Within a reference this is the Bayes identity block odds / reference prior odds; the blocks are
-    the runs of equal fitted values (= the segments of the ROC convex hull).
+    the runs of equal fitted values (= the segments of the ROC convex hull). Blocks are found on the
+    occupied bins only; an empty bin takes the log LR interpolated between its occupied neighbours
+    (constant beyond the first and the last). An empty bin is never a block of its own, which would
+    get the Haldane value log(N / P), the reference's class ratio. The interpolated estimator
+    (interp_loglr) takes the same occupied bins, so an empty bin is no knot there either.
     """
     w = hp + hn
     ok = w > 0
@@ -90,23 +99,31 @@ def iso_loglr(hp: np.ndarray, hn: np.ndarray) -> np.ndarray:
     if ok.sum() < 3 or P == 0 or N == 0:
         return np.full(NB, np.nan)
     fit = np.clip(pav(hp[ok] / w[ok], w[ok]), 0.0, 1.0)
-    p = np.interp(XC, XC[ok], fit)
-    brk = np.flatnonzero(np.abs(np.diff(p)) > 1e-12) + 1
-    cp, cn = np.r_[0.0, np.cumsum(hp)], np.r_[0.0, np.cumsum(hn)]
-    out = np.empty(NB)
-    for s, e in zip(np.r_[0, brk], np.r_[brk, NB]):
-        out[s:e] = np.log((cp[e] - cp[s] + 0.5) / P) - np.log((cn[e] - cn[s] + 0.5) / N)
-    return np.maximum.accumulate(out)
+    brk = np.flatnonzero(np.abs(np.diff(fit)) > 1e-12) + 1
+    cp, cn = np.r_[0.0, np.cumsum(hp[ok])], np.r_[0.0, np.cumsum(hn[ok])]
+    occ = np.empty(len(fit))
+    for s, e in zip(np.r_[0, brk], np.r_[brk, len(fit)]):
+        occ[s:e] = np.log((cp[e] - cp[s] + 0.5) / P) - np.log((cn[e] - cn[s] + 0.5) / N)
+    return np.interp(XC, XC[ok], np.maximum.accumulate(occ))
 
 
-def interp_loglr(step: np.ndarray, x: np.ndarray) -> np.ndarray:
+def interp_loglr(
+    step: np.ndarray, x: np.ndarray, occupied: np.ndarray | None = None
+) -> np.ndarray:
     """Log LR interpolated linearly between the midpoints of the isotonic blocks (constant beyond the
-    first and the last midpoint): the smoothed estimator of the soundness check (review r03)."""
+    first and the last midpoint): the smoothed estimator of the soundness check (review r03).
+
+    ``occupied``: the bins that hold labelled residues (default: all). Blocks are the runs of equal
+    values over these bins only, and a block's midpoint lies between its first and its last
+    occupied bin. An empty bin between two blocks holds an interpolated value (iso_loglr); it is
+    no block and no knot of its own."""
     if not np.isfinite(step).all():
         return np.full(len(x), np.nan)
-    brk = np.r_[0, np.flatnonzero(np.abs(np.diff(step)) > 1e-12) + 1, NB]
-    mids = (XC[brk[:-1]] + XC[brk[1:] - 1]) / 2
-    return np.interp(x, mids, step[brk[:-1]])
+    j = np.arange(NB) if occupied is None else np.flatnonzero(occupied)
+    s = step[j]
+    brk = np.r_[0, np.flatnonzero(np.abs(np.diff(s)) > 1e-12) + 1, len(j)]
+    mids = (XC[j[brk[:-1]]] + XC[j[brk[1:] - 1]]) / 2
+    return np.interp(x, mids, s[brk[:-1]])
 
 
 # ----------------------------------------------------------------------------- joint cluster bootstrap
@@ -149,7 +166,8 @@ class Boot:
             st = np.vstack(
                 [iso_loglr(self.Hp[nm][b], self.Hn[nm][b]) for b in range(nboot + 1)]
             )
-            it = np.vstack([interp_loglr(s, x) for s in st])
+            occ = (self.Hp[nm] + self.Hn[nm]) > 0
+            it = np.vstack([interp_loglr(s, x, o) for s, o in zip(st, occ)])
             self.L[nm] = st
             self.Lbin_i[nm] = it[:, :NB]
             self.Lfine[nm] = it[:, NB : NB + NF]

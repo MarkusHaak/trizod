@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trizod"
-version = "0.4.2"
+version = "0.4.3"
 description = "Modern disorder scores for BMRB data"
 readme = "README.md"
 license = "MIT"
@@ -30,9 +30,9 @@ dependencies = [
     "typer>=0.13",
 ]
 
-# matplotlib is imported only by trizod/figures/ (manuscript figure generators);
-# neither the scoring pipeline, the CLI, nor the dataset build depend on it, so
-# it is an opt-in extra: `pip install trizod` stays lean for downstream ML use,
+# matplotlib is imported only by the figure scripts (scripts/figures/paper,
+# scripts/rbmrb/fig_rbmrb_comparison.py); nothing under trizod/ needs it, so it
+# is an opt-in extra: `pip install trizod` stays lean for downstream ML use,
 # `pip install trizod[figures]` adds figure regeneration.
 [project.optional-dependencies]
 figures = ["matplotlib>=3.9.4"]
@@ -85,9 +85,9 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 dev = [
     "pytest>=8.4.2",
     "ruff>=0.15.5",
-    # pulls in the figures extra so the figure-generator tests run under the
-    # standard `uv sync` / `uv run pytest` dev workflow (matplotlib is optional
-    # for consumers but required to exercise trizod/figures/).
+    # pulls in the figures extra so the tests of the figure scripts run under
+    # the standard `uv sync` / `uv run pytest` dev workflow (matplotlib is
+    # optional for consumers).
     "trizod[figures]",
     # pyarrow is NOT here yet, though it should be: without it the Parquet tests
     # in test_parquet_columns.py / test_shifts.py importorskip silently, leaving

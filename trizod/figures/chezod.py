@@ -1,4 +1,4 @@
-"""CheZOD1325 reproduction helpers (Fig 3 + leakage target).
+"""CheZOD1325 reproduction helpers.
 
 CheZOD never used LACS. TriZOD's ``--rereference-mode potenci-only`` IS the
 CheZOD-equivalent method (POTENCI random-coil + AIC offset correction + CheZOD
@@ -38,18 +38,21 @@ def load_chezod(chezod_dir):
 
     Reads ``allseqs1325.txt`` (``<id> <seq>``) line-aligned with
     ``allscores1325newest.txt`` (comma-separated Z, 999 = NA). Returns
-    ``{entry_id: {"seq": str, "z": [float|None]}}``.
+    ``{entry_id: {"seq": str, "z": [float|None]}}``. The two non-numeric IDs
+    (dss1, hmbdi) and entries whose score count differs from the sequence
+    length are left out. Raises if the two files have different line counts.
     """
     chezod_dir = Path(chezod_dir)
+    seqs, scores = (
+        [x.rstrip() for x in (chezod_dir / name).open() if x.strip()]
+        for name in ("allseqs1325.txt", "allscores1325newest.txt")
+    )
+    if len(seqs) != len(scores):
+        raise ValueError(
+            f"{chezod_dir}: {len(seqs)} sequence lines but {len(scores)} score lines"
+        )
     out = {}
-    for sl, scl in zip(
-        [x.rstrip() for x in (chezod_dir / "allseqs1325.txt").open() if x.strip()],
-        [
-            x.rstrip()
-            for x in (chezod_dir / "allscores1325newest.txt").open()
-            if x.strip()
-        ],
-    ):
+    for sl, scl in zip(seqs, scores):
         p = sl.split(None, 1)
         if len(p) < 2 or not p[0].isdigit():
             continue
@@ -60,7 +63,7 @@ def load_chezod(chezod_dir):
     return out
 
 
-def load_trizod(path):
+def load_trizod(path, offsets: bool = True):
     """Load a TriZOD ``scores.json`` (JSONL) keyed by entry ID.
 
     Returns ``{entry_id: [{"seq", "z", "off"}, ...]}`` where ``off`` is the max
@@ -68,17 +71,21 @@ def load_trizod(path):
 
     Raises if a record does not carry the offset columns at all: a scores.json
     written before they were renamed must be regenerated, not silently read as
-    a set of perfectly-referenced chains.
+    a set of perfectly-referenced chains. ``offsets=False`` reads only the
+    sequence and the Z-scores (``off`` is None), for checks that need no
+    offsets; :func:`summarize` needs them.
     """
     by = {}
     for line in Path(path).open():
         if not line.strip():
             continue
         r = json.loads(line)
-        # None means every atom's offset is null, i.e. nothing measurable --
-        # distinct from a missing column (raises) and from a measured 0.0.
-        off = max_abs_offset(r, POTENCI_SIGMA_COLS)
-        off = 0.0 if off is None else off
+        off = None
+        if offsets:
+            # None means every atom's offset is null, i.e. nothing measurable --
+            # distinct from a missing column (raises) and from a measured 0.0.
+            off = max_abs_offset(r, POTENCI_SIGMA_COLS)
+            off = 0.0 if off is None else off
         by.setdefault(str(r["entryID"]), []).append(
             {"seq": r["seq"] or "", "z": r["zscores"] or [], "off": off}
         )
@@ -101,24 +108,35 @@ def best(cz, recs):
 
 
 def stats(cz, recs):
-    """Per-entry concordance stats between CheZOD and the best TriZOD record."""
+    """Per-entry concordance stats between CheZOD and the best TriZOD record.
+
+    The residues compared are those both score, after the alignment of :func:`best`.
+    Returns None for fewer than 5 of them. Besides the statistics, the result holds
+    the compared residues themselves: ``pos`` (1-based CheZOD residue numbers),
+    ``cz`` and ``tz`` (the CheZOD and the TriZOD Z-scores there)."""
     rec, off = best(cz, recs)
-    a, b = [], []
+    pos, a, b = [], [], []
     for k, cv in enumerate(cz["z"]):
         m = k + off
         if 0 <= m < len(rec["z"]) and cv is not None and rec["z"][m] is not None:
+            pos.append(k + 1)
             a.append(cv)
             b.append(rec["z"][m])
     if len(a) < 5:
         return None
-    a, b = np.array(a), np.array(b)
+    a, b = np.array(a, float), np.array(b, float)
+    d = np.abs(a - b)
     return {
         "rec": rec,
         "pearson": float(pearsonr(a, b)[0]),
-        "mae": float(np.mean(np.abs(a - b))),
+        "mae": float(np.mean(d)),
+        "max_abs_err": float(np.max(d)),
         "mean_shift": float(b.mean() - a.mean()),
         "n": len(a),
         "seq_match": cz["seq"] == rec["seq"],
+        "pos": np.array(pos),
+        "cz": a,
+        "tz": b,
     }
 
 

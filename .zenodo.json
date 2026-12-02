@@ -1,7 +1,7 @@
 {
   "title": "TriZOD — Re-referenced BMRB chemical-shift dataset for protein disorder",
   "description": "Per-residue protein-disorder labels from BMRB NMR backbone chemical shifts, ready for machine learning. Every scored protein chain has the continuous TriZOD G-score per residue (0 ordered, 1 disordered; the label), the CheZOD Z-score, the shift count and a mask, aligned to its sequence, with its sample conditions, four nested quality tiers (unfiltered, tolerant, moderate, strict) and a split. The test sets are rows of the same table: the TriZOD test set, a fixed list of strict chains, and CheZOD117. Training chains are separated from both at 30 % identity over 80 % of either chain (27 bits, both search directions). Files: trizod_dataset.parquet (the dataset), trizod_shifts.parquet (every assigned shift, raw and re-referenced), README.md (start here), columns.md, datasheet.md, CHANGELOG.md, known_issues.tsv, and one archive with the build record (MANIFEST, input hashes, audits).",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "creators": [
     {
       "name": "Senoner, Tobias",

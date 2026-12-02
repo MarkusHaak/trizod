@@ -81,10 +81,23 @@ def test_templates_take_version_licence_and_test_set_from_the_build(path):
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.name)
 def test_templates_type_no_counts(path):
     """Counts come from the build. A thousands-separated number typed into a
-    template is a count that will go stale (the previous version's column of
-    the CHANGELOG is rendered from finalize.PREVIOUS, not typed)."""
+    template is a count that will go stale."""
     text = finalize._TEMPLATE_NOTE.sub("", path.read_text())
     assert not re.findall(r"\b\d{1,3},\d{3}\b", text)
+
+
+def test_a_change_to_the_test_set_list_is_stated_in_the_changelog():
+    """A version that changes the list (TEST_SET_SINCE == DATASET_VERSION)
+    names every chain its pin dropped in the CHANGELOG template; the pin's
+    provenance records the same version."""
+    pin = ROOT / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
+    prov = json.loads(pin.with_suffix(".provenance.json").read_text())
+    assert prov["test_set_since"] == ri.TEST_SET_SINCE
+    if ri.TEST_SET_SINCE != ri.DATASET_VERSION:
+        pytest.skip("the test set list is unchanged in this version")
+    changelog = (DOCS / "CHANGELOG.md").read_text()
+    for chain in prov["dropped"]:
+        assert f"`{chain}`" in changelog, chain
 
 
 def test_construction_note_states_version_licence_and_test_set():
@@ -143,6 +156,19 @@ def test_citation_cff_matches_zenodo_and_lists_every_version_doi():
     assert finalize.version_doi(text, "0.4.2") == "10.5281/zenodo.24722871"
     doi = finalize.version_doi(text, ri.DATASET_VERSION)
     assert doi is None or doi.startswith("10.5281/zenodo.")
+
+
+def test_an_unpublished_version_has_no_doi_and_no_release_date_yet():
+    """Until the Zenodo draft reserves it, the version DOI is the placeholder,
+    and the release date is set only on publication: a stale date-released
+    would date the new version with the previous one's day (croissant.json
+    reads it)."""
+    from trizod.dataset import croissant
+
+    text = (ROOT / "CITATION.cff").read_text()
+    if finalize.version_doi(text, ri.DATASET_VERSION) is None:
+        assert f"{finalize.DOI_PLACEHOLDER}" in text
+        assert croissant.date_released(text) is None
 
 
 def test_readme_states_the_current_version_and_the_test_gate():

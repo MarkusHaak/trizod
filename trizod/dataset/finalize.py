@@ -40,10 +40,15 @@ The views one predictor trains on (UdonPred's JSONL, the SETH/ODiNPred-style
 FASTA) are not part of the deposit: ``trizod dataset export-jsonl`` and
 ``trizod dataset deploy`` make them.
 
-Two commits are recorded apart: the **scoring commit** scored the entries and
-ran the dataset chain into the package bundle (its ``pipeline_version``, or
-``--scoring-commit``), the **build/finalize commit** built the Parquet and
-assembled the deposit. No shipped file names a path of the machine it was
+Three commits are recorded apart: the **scoring commit** scored the entries
+(the scored tiers' ``SCORED_BY.json``, copied into the bundle MANIFEST as
+``scoring``, or ``--scoring-commit``), the **dataset-chain commit** ran
+``trizod dataset build`` to ``package`` (the bundle's ``pipeline_version``),
+and the **build/finalize commit** built the Parquet and assembled the deposit.
+``scripts/build_dataset.sh`` runs all of it from one commit. The scoring and
+dataset-chain commits are checked against what the Parquet records (keys
+``scoring_commit`` and ``dataset_chain_commit``); the build commit is read from
+its ``code_commit``. No shipped file names a path of the machine it was
 built on: paths are deposit-, bundle- or repo-relative, or a file name, and
 finalize refuses to finish otherwise.
 
@@ -58,7 +63,8 @@ and pressure units), the construct-caveat and ionic-driver tables
 assessed, never silently left out.
 
 The step is deterministic: the same inputs and output path give byte-identical
-files, archives included. Nothing is uploaded.
+files. The archive is byte-identical with the same zlib build; another zlib
+version may deflate it differently, with the same members. Nothing is uploaded.
 
 Usage
 -----
@@ -97,9 +103,13 @@ from trizod.dataset import mmseqs as mm
 from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
+from trizod.dataset.curated import EXCLUDED_TSV
+from trizod.dataset.designed import inconsistent_sequences
+from trizod.dataset.export_jsonl import meta_json
 from trizod.dataset.mmseqs import describe_rule
-from trizod.dataset.tiers import TIER_ORDER
+from trizod.dataset.tiers import TIER_ORDER, training_representatives
 from trizod.io.fasta import count_fasta, read_fasta
+from trizod.offsets import total_off_ppm_col
 
 #: Docs templates (``docs/dataset/``) -> deposit file.
 TEMPLATES = {
@@ -111,30 +121,6 @@ COLUMNS_DOC = "columns.md"
 #: The human decisions of the final audit, rendered into the deposit's
 #: VALIDATION.md beside VALIDATION.json.
 VALIDATION_DECISIONS = "VALIDATION_decisions.md"
-#: Counts of the previous published version (``release_info.PREVIOUS_VERSION``,
-#: v0.4.1, Zenodo, 2026-11-30), for the CHANGELOG: rows, columns, scored
-#: records and training representatives per tier, test chains, and the
-#: far-outlier flags of its shift table. From its Parquets and MANIFEST.
-PREVIOUS = {
-    "rows": 17403,
-    "columns": 81,
-    "tier_records": {
-        "unfiltered": 17403,
-        "tolerant": 15270,
-        "moderate": 10663,
-        "strict": 3929,
-    },
-    "train_reps": {
-        "unfiltered": 5308,
-        "tolerant": 4968,
-        "moderate": 3890,
-        "strict": 1630,
-    },
-    "test_trizod": 400,
-    "test_chezod117": 115,
-    "far_outliers": 5895,
-    "far_outlier_chains": 1716,
-}
 #: Release Parquet columns finalize reads.
 _READ = (
     "id",
@@ -149,13 +135,7 @@ _READ = (
     "gscores",
     "mask",
     "k",
-    "membrane_mimetic_sample",
     "temperature_placeholder",
-    "ionic_strength",
-    "chezod1325_overlap",
-    "chezod1174_overlap",
-    "label_tier_source",
-    "ph",
     "cosolvent_evidence",
     "is_bound",
     "physical_state",
@@ -163,8 +143,8 @@ _READ = (
     "uniprot_source",
     "xrefs",
     "test_component",
+    "design_class",
 )
-STRICT_IONIC_CAP_M = ki.STRICT_IONIC_CAP_M
 #: What ``total_bytes`` of MANIFEST.json covers.
 TOTAL_BYTES_COVERS = (
     "the files listed under files: every file of the deposit, archive members "
@@ -176,7 +156,8 @@ ARCHIVES = {ri.PROVENANCE_DIR: ri.PROVENANCE_ARCHIVE}
 #: The bundle's test files that ship, in ``provenance/test_set/``: how the pin
 #: resolved, and the CheZOD117 leakage targets as SETH published them.
 TEST_SET_RECORD = ("TriZOD_test_set_labels.tsv", "CheZOD117_original_sequences.fasta")
-#: Fixed member timestamp, so the same files give a byte-identical archive.
+#: Fixed member timestamp, so the same files give the same archive (byte for
+#: byte with the same zlib build).
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z0-9_]+)\s*\}\}")
 #: The maintainer note at the top of a template, dropped when rendering.
@@ -199,22 +180,6 @@ def _json(path: Path, obj) -> None:
 
 def _fmt(n) -> str:
     return f"{n:,}"
-
-
-def _ci(block: dict | None, digits: int = 3) -> str:
-    if not block:
-        return "not recorded"
-    lo, hi = block["ci95"]
-    return f"{block['value']:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
-
-
-def _lr(block: dict) -> str:
-    v, (lo, hi) = block["value"], block["ci95"]
-
-    def f(x):
-        return f"{x:.2f}" if x < 10 else f"{x:.1f}"
-
-    return f"{f(v)} [{f(lo)}, {f(hi)}]"
 
 
 def render_template(text: str, values: dict[str, str], name: str = "template") -> str:
@@ -246,46 +211,16 @@ def read_parquet(path: Path) -> tuple[list[dict], dict[str, str], list[str]]:
     return rows, meta, names
 
 
-def _meta_json(meta: dict[str, str], key: str) -> dict | None:
-    try:
-        value = json.loads(meta.get(key, ""))
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
-
-
 def summarise_rows(rows: list[dict], names: list[str]) -> dict:
     """Counts the docs and the MANIFEST state, all from the Parquet."""
     from collections import Counter
 
     splits = Counter(r["split"] for r in rows)
-    reps = {}
-    for i, tier in enumerate(TIER_ORDER):
-        reps[tier] = sum(
-            1
-            for r in rows
-            if r["split"] == "train"
-            and r.get("train_tier") in TIER_ORDER
-            and TIER_ORDER.index(r["train_tier"]) >= i
-        )
-    test = [r for r in rows if r["split"] == "test_trizod"]
-
-    scored = sum(sum(1 for m in r["mask"] if m) for r in rows)
-    k_low = sum(
-        sum(1 for m, k in zip(r["mask"], r["k"]) if m and k < ri.K_MIN_RELIABLE)
-        for r in rows
-    )
     return {
         "rows": len(rows),
         "columns": len(names),
         "split_counts": dict(sorted(splits.items())),
-        "train_reps": reps,
-        "test_clean_vs": {
-            name: sum(1 for r in test if r.get(f"{name}_overlap") is False)
-            for name in ("chezod1325", "chezod1174")
-        },
-        "scored_residues": scored,
-        "share_k_lt_10": k_low / scored if scored else None,
+        "train_reps": {t: len(training_representatives(rows, t)) for t in TIER_ORDER},
     }
 
 
@@ -371,8 +306,10 @@ def file_entry(path: Path) -> dict:
 
 def pack(out: Path) -> dict[str, list[str]]:
     """Zip every folder of :data:`ARCHIVES` into its archive in ``out`` and
-    remove the folder; returns ``{archive: members}``. The same files give a
-    byte-identical archive (members sorted, fixed timestamps and modes)."""
+    remove the folder; returns ``{archive: members}``. Members are sorted, with
+    fixed timestamps and modes, so the same files give the same members; the
+    archive is byte-identical only with the same zlib build, since deflate
+    output can differ between zlib versions."""
     packed = {}
     for folder, name in ARCHIVES.items():
         src = out / folder
@@ -504,121 +441,21 @@ def machine_paths(out: Path, anchors) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def _tier_table(bundle_manifest: dict, reps: dict) -> str:
-    tiers = bundle_manifest.get("tiers", {})
-    lines = [
-        "| Tier | Scored records | Training representatives |",
-        "|---|--:|--:|",
-    ]
-    for t in TIER_ORDER:
-        rec = tiers.get(t, {}).get("scored_records")
-        lines.append(
-            f"| {t} | {_fmt(rec) if rec is not None else '–'} | {_fmt(reps[t])} |"
-        )
-    return "\n".join(lines)
-
-
-def _changelog_tier_table(bundle_manifest: dict, reps: dict) -> str:
-    tiers = bundle_manifest.get("tiers", {})
-    lines = [
-        f"| Tier | Scored records v{ri.PREVIOUS_VERSION} | Scored records "
-        f"v{ri.DATASET_VERSION} | Training representatives v{ri.PREVIOUS_VERSION} "
-        f"| Training representatives v{ri.DATASET_VERSION} |",
-        "|---|--:|--:|--:|--:|",
-    ]
-    for t in TIER_ORDER:
-        now = tiers.get(t, {}).get("scored_records")
-        lines.append(
-            f"| {t} | {_fmt(PREVIOUS['tier_records'][t])} "
-            f"| {_fmt(now) if now is not None else '–'} "
-            f"| {_fmt(PREVIOUS['train_reps'][t])} | {_fmt(reps[t])} |"
-        )
-    return "\n".join(lines)
-
-
-def _calibration_values(calibration: dict | None) -> dict[str, str]:
-    c0, c1, c2 = (ri.cut_label(c) for c in ri.CUTS)
+def _calibration_set(calibration: dict | None) -> str:
+    """The chains the cuts were calibrated on, in words."""
     if not calibration:
-        missing = "not recorded (the Parquet was built without --calibration)"
-        return {
-            "calibration_pi": missing,
-            "calibration_set": missing,
-            "calibration_lr": missing,
-            "calibration_table": missing,
-            "framework_commit": "not recorded",
-            "results_sha256": "not recorded",
-            "k_kappa": "not recorded",
-            "k_flip": "not recorded",
-        }
-    lr = calibration["likelihood_ratio_at_cuts"]
-    post = calibration["posterior_at_cuts"]
-    est = calibration.get("estimated_cuts", {})
+        return "not recorded (the Parquet was built without --calibration)"
     cs = calibration.get("calibration_set", {})
-    lines = [
-        "| Cut | Zone it opens | Posterior level | Estimated cut [95 % CI] "
-        "| Likelihood ratio [95 % CI] | Posterior at the calibration π [95 % CI] |",
-        "|---|---|--:|---|---|---|",
-    ]
-    names = {
-        c0: f"ordered below (G < {c0})",
-        c1: f"disordered, binary call (G ≥ {c1})",
-        c2: f"confidently disordered (G ≥ {c2})",
-    }
-    for c in (c0, c1, c2):
-        e = est.get(c)
-        e_txt = (
-            f"{e['estimate']:.3f} [{e['ci95'][0]:.3f}, {e['ci95'][1]:.3f}]"
-            if e
-            else "–"
-        )
-        level = ri.CUT_LEVELS[float(c)]
-        lines.append(
-            f"| {c} | {names[c]} | {level:.2f} | {e_txt} | {_lr(lr[c])} "
-            f"| {_ci(post[c])} |"
-        )
-    fw = calibration.get("framework_commit") or {}
-    reps = calibration.get("replicate_agreement_by_k", {})
-    hi, lo = reps.get("k >= 10"), reps.get(f"k < {ri.K_MIN_RELIABLE}")
-    return {
-        "calibration_pi": _ci(calibration["prevalence"]),
-        "calibration_set": (
-            f"the unbound, solution-state {cs.get('tier', '?')}-tier chains "
-            f"without denaturant or cosolvent ({_fmt(cs['chains'])} chains)"
-            if cs.get("chains")
-            else "not recorded"
-        ),
-        "calibration_lr": (
-            f"{_lr(lr[c0])} at {c0}, {_lr(lr[c1])} at {c1} and {_lr(lr[c2])} at {c2}"
-        ),
-        "calibration_table": "\n".join(lines),
-        "framework_commit": fw.get("commit", "not recorded")
-        + (" (uncommitted changes)" if fw.get("dirty") else ""),
-        "results_sha256": calibration.get("results_json_sha256", "not recorded"),
-        "k_kappa": (
-            f"κ {hi['kappa_binary']['value']:.2f} at k ≥ 10 against "
-            f"{lo['kappa_binary']['value']:.2f} below"
-            + (
-                f", over {_fmt(hi['residue_pairs'])} and "
-                f"{_fmt(lo['residue_pairs'])} residue pairs of replicate "
-                "depositions"
-                if hi.get("residue_pairs") and lo.get("residue_pairs")
-                else ""
-            )
-            if hi and lo
-            else "not recorded"
-        ),
-        "k_flip": (
-            f"{100 * hi['disordered_flip']['value']:.1f} % at k ≥ 10 against "
-            f"{100 * lo['disordered_flip']['value']:.1f} % below"
-            if hi and lo
-            else "not recorded"
-        ),
-    }
+    if not cs.get("chains"):
+        return "not recorded"
+    return (
+        f"the unbound, solution-state {cs.get('tier', '?')}-tier chains "
+        f"without denaturant or cosolvent ({_fmt(cs['chains'])} chains)"
+    )
 
 
-def changes_and_issues(
+def known_issues(
     rows: list[dict],
-    bundle: Path,
     root: Path,
     *,
     pkl_dir: Path | None = None,
@@ -628,40 +465,28 @@ def changes_and_issues(
     ionic_drivers: Path | None = None,
     xref_sources: Path | None = None,
     extra_issues: list[tuple[str, str, str]] | None = None,
+    excluded: Path | None = None,
 ) -> tuple[dict[str, str], list[tuple[str, str, str]], dict]:
-    """The CHANGELOG / README values of the known issues, the rows of
+    """The document values of the known issues, the rows of
     ``known_issues.tsv`` and a summary for MANIFEST (:mod:`known_issues`):
     properties of the released chains, never changes against another build.
     ``xref_sources`` measures the outside-span construct caveat at residue
     level (:mod:`trizod.dataset.construct_span`); ``extra_issues`` are rows
     computed elsewhere (the residual-similarity rows), counted with the
-    rest."""
+    rest; ``excluded`` is the exclusion table (default: the committed
+    ``trizod/dataset/data/excluded_chains.tsv``)."""
     rows_by_id = {r["id"]: r for r in rows}
     issues: list[tuple[str, str, str]] = list(extra_issues or [])
     assessed = {}
     not_assessed = []
-    cur = ki.load_build(bundle)
-    values = {"chezod117_placeholders": ki.chezod_placeholder_text(rows)}
     issues += ki.temperature_placeholder_rows(rows)
     if pkl_dir is not None:
         cond_rows = ki.condition_issues(rows, pkl_dir, bmrb_dir)
-        text = ki.condition_text(cond_rows, cur, rows_by_id)
-        values.update(
-            ph_scale_summary=text["ph"],
-            temperature_summary=text["temperature"],
-            pressure_unit_summary=text["pressure"],
-        )
         issues += cond_rows
-        assessed["conditions"] = f"BmrbEntry pickles, {text['unread']} chains unread"
+        unread = {cid for cid, issue, _ in cond_rows if issue == "conditions_unread"}
+        assessed["conditions"] = f"BmrbEntry pickles, {len(unread)} chains unread"
     else:
         not_assessed.append("pH* and pD readings, temperature and pressure units")
-        missing = "not assessed for this deposit (finalize ran without --pkl-dir)"
-        values.update(
-            ph_scale_summary=f"pH* and pD chains {missing}.",
-            temperature_summary=f"Temperature unit corrections {missing}.",
-            pressure_unit_summary=f"Pressures without a unit {missing}.",
-        )
-    caveats = None
     if construct_caveats is not None:
         residue_counts = {}
         if xref_sources is not None:
@@ -672,6 +497,8 @@ def changes_and_issues(
                 "outside_uniprot_span_sifts measured against the xref sources "
                 f"{Path(xref_sources).name} (trizod.dataset.construct_span)"
             )
+        else:
+            not_assessed.append("residue-level UniProt span")
         caveats = ki.construct_caveats(construct_caveats, rows, residue_counts)
         issues += caveats["rows"]
         assessed["construct_caveats"] = Path(construct_caveats).name
@@ -679,49 +506,32 @@ def changes_and_issues(
             assessed["construct_caveats_listed_without_labelled_residue"] = {
                 cls: len(ids) for cls, ids in caveats["dropped"].items()
             }
-    values["construct_caveats"] = ki.construct_text(
-        caveats, ki.nonstandard_counts(rows)
-    )
+    else:
+        not_assessed.append("construct and sample caveats")
     reviewed_path = Path(reviewed) if reviewed is not None else root / ki.REVIEWED_TSV
-    reviewed_rows = (
-        ki.reviewed_issues(reviewed_path, rows_by_id) if reviewed_path.is_file() else []
-    )
-    issues += reviewed_rows
-    values["reviewed_issues"] = ki.reviewed_text(reviewed_rows)
-    chezod = ki.chezod117_conditions(rows)
-    issues += chezod["rows"]
-    values["chezod117_conditions"] = chezod["text"]
+    _check(reviewed_path.is_file(), f"no reviewed known-issue table {reviewed_path}")
+    issues += ki.reviewed_issues(reviewed_path, rows_by_id)
+    excluded_path = Path(excluded) if excluded is not None else EXCLUDED_TSV
+    issues += ki.excluded_chains(excluded_path, rows_by_id)
+    assessed["excluded_chains"] = excluded_path.name
+    issues += ki.chezod117_conditions(rows)
     if ionic_drivers is not None:
-        drivers = ki.ionic_drivers(ionic_drivers, rows_by_id)
-        issues += drivers["rows"]
-        values["ionic_drivers"] = drivers["text"]
+        issues += ki.ionic_drivers(ionic_drivers, rows_by_id)
         assessed["ionic_drivers"] = Path(ionic_drivers).name
     else:
         not_assessed.append("ionic strengths against the sample components")
-        values["ionic_drivers"] = (
-            "Ionic strengths are used as deposited, also where the sample's own "
-            "components imply another value (per-chain list not assessed for "
-            "this deposit: finalize ran without --ionic-drivers)."
-        )
-    few = ki.few_scored_training(rows)
-    issues += few
-    values["few_scored_training"] = (
-        f"{_fmt(len(few))} training representatives have fewer than "
-        f"{ri.K_MIN_RELIABLE} scored residues"
-        + (f" ({', '.join(cid for cid, _, _ in few)})" if few else "")
-    )
+    issues += ki.few_scored_training(rows)
     from collections import Counter
 
     by_issue = dict(sorted(Counter(i for _, i, _ in set(issues)).items()))
-    values["n_known_issues"] = _fmt(len(set(issues)))
-    values["known_issue_counts"] = (
-        ", ".join(f"`{k}` {_fmt(n)}" for k, n in by_issue.items()) or "none"
-    )
-    values["not_assessed"] = (
-        f"Not assessed for this deposit: {'; '.join(not_assessed)}."
-        if not_assessed
-        else ""
-    )
+    values = {
+        "n_known_issues": _fmt(len(set(issues))),
+        "not_assessed": (
+            f"Not assessed for this deposit: {'; '.join(not_assessed)}."
+            if not_assessed
+            else ""
+        ),
+    }
     summary = {"file": "known_issues.tsv", "by_issue": by_issue, "inputs": assessed}
     return values, issues, summary
 
@@ -731,7 +541,12 @@ def read_construct_review(rows: list[dict], path: Path | None = None) -> dict:
     against the release (:func:`residual_similarity.shared_construct_issues`);
     read before the output folder is touched."""
     path = Path(path) if path else sc.REVIEW_TSV
-    return {"path": path, **rsim.shared_construct_issues(sc.read_review(path), rows)}
+    review = sc.read_review(path)
+    return {
+        "path": path,
+        "review": review,
+        **rsim.shared_construct_issues(review, rows),
+    }
 
 
 def residual_outputs(rows: list[dict], prov_out: Path, constructs: dict) -> dict:
@@ -751,8 +566,14 @@ def residual_outputs(rows: list[dict], prov_out: Path, constructs: dict) -> dict
         "of its test chains: rebuild it with scripts/build_parquet_dataset.py",
     )
     acc = rsim.shared_accessions(rows)
-    rsim.write_shared_accessions(acc, prov_out / "test_training_shared_accessions.tsv")
-    acc_summary = rsim.shared_accession_summary(acc)
+    rsim.write_table(
+        acc,
+        rsim.SHARED_ACCESSION_COLUMNS,
+        prov_out / "test_training_shared_accessions.tsv",
+    )
+    acc_summary = rsim.shared_accession_summary(
+        acc, reviewed={(r["test_id"], r["training_id"]) for r in constructs["review"]}
+    )
     _check(
         acc_summary["pairs_meeting_rule"] == 0,
         "a test x training pair sharing a UniProt accession meets the leakage "
@@ -760,17 +581,16 @@ def residual_outputs(rows: list[dict], prov_out: Path, constructs: dict) -> dict
     )
     remote = rsim.remote_homologs(rows)
     closest = rsim.closest_training_chains(rows, remote=set(remote["best"]))
-    rsim.write_similarity_table(
-        closest["table"], prov_out / Path(rsim.SIMILARITY_TABLE).name
+    rsim.write_table(
+        closest["table"],
+        rsim.SIMILARITY_COLUMNS,
+        prov_out / Path(rsim.SIMILARITY_TABLE).name,
     )
     _copy(constructs["path"], prov_out / "shared_construct_review.tsv")
     values = {
-        "n_test_components": _fmt(comp["n"]),
         "n_remote_homolog_test": _fmt(len(remote["best"])),
         "test_components": rsim.components_text(comp, n_test),
         "shared_accessions": rsim.shared_accession_text(acc_summary),
-        "remote_homologs": rsim.remote_homolog_text(remote),
-        "residual_similarity": rsim.similarity_text(closest["summary"]),
         "shared_constructs": constructs["text"],
     }
     issue_rows = (
@@ -870,20 +690,19 @@ def doc_values(
     meta: dict[str, str],
     summary: dict,
     bundle_manifest: dict,
-    class_table: list[dict],
     calibration: dict | None,
     shifts: dict,
     snapshot: dict | None,
     *,
     scoring: dict | None = None,
+    chain: dict | None = None,
     extra: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Every ``{{placeholder}}`` value of the docs templates, from this build."""
-    test_set = _meta_json(meta, "test_set") or {}
-    commit = _meta_json(meta, "code_commit") or {}
-    scoring = scoring or {}
-    leakage = bundle_manifest.get("leakage", {})
-    rule = leakage.get("rule")
+    test_set = meta_json(meta, "test_set") or {}
+    commit = meta_json(meta, "code_commit") or {}
+    scoring, chain = scoring or {}, chain or {}
+    rule = bundle_manifest.get("leakage", {}).get("rule")
     split = summary["split_counts"]
     snap = snapshot or {}
     values = {
@@ -893,7 +712,6 @@ def doc_values(
         "concept_doi": ri.CONCEPT_DOI,
         "repository": ri.REPOSITORY,
         "data_license": ri.DATA_LICENSE_NAME,
-        "data_license_url": ri.DATA_LICENSE_URL,
         "code_license": ri.CODE_LICENSE,
         "bmrb_acknowledgement": ri.BMRB_ACKNOWLEDGEMENT,
         "test_set_name": ri.TEST_SET_NAME,
@@ -903,50 +721,24 @@ def doc_values(
         ),
         "n_test": _fmt(split.get("test_trizod", 0)),
         "n_chezod117": _fmt(split.get("test_chezod117", 0)),
-        "n_test_clean_chezod1325": _fmt(summary["test_clean_vs"]["chezod1325"]),
-        "n_test_clean_chezod1174": _fmt(summary["test_clean_vs"]["chezod1174"]),
-        "n_test_overlap_chezod1325": _fmt(
-            split.get("test_trizod", 0) - summary["test_clean_vs"]["chezod1325"]
-        ),
-        "n_test_overlap_chezod1174": _fmt(
-            split.get("test_trizod", 0) - summary["test_clean_vs"]["chezod1174"]
-        ),
         "n_rows": _fmt(summary["rows"]),
         "n_columns": _fmt(summary["columns"]),
-        "n_columns_previous": _fmt(PREVIOUS["columns"]),
-        "n_test_previous": _fmt(PREVIOUS["test_trizod"]),
         "n_shifts": _fmt(shifts["n_rows"]),
-        "n_shift_chains": _fmt(shifts["n_chains"]),
-        "n_far_outliers": _fmt(shifts["far_outlier"]["flagged"]),
-        "n_far_outlier_chains": _fmt(shifts["far_outlier"]["chains"]),
-        "n_far_outliers_previous": _fmt(PREVIOUS["far_outliers"]),
-        "n_far_outlier_chains_previous": _fmt(PREVIOUS["far_outlier_chains"]),
-        "tier_table": _tier_table(bundle_manifest, summary["train_reps"]),
-        "changelog_tier_table": _changelog_tier_table(
-            bundle_manifest, summary["train_reps"]
-        ),
-        "scored_residues": _fmt(summary["scored_residues"]),
-        "share_k_lt_10": (
-            f"{100 * summary['share_k_lt_10']:.1f} %"
-            if summary["share_k_lt_10"] is not None
-            else "–"
-        ),
         "cut_ordered": ri.cut_label(ri.ORDERED_CUT),
         "cut_disordered": ri.cut_label(ri.DISORDER_CUT),
         "cut_confident": ri.cut_label(ri.CONFIDENT_DISORDER_CUT),
-        "cut_rule": ri.CUT_RULE,
+        "calibration_set": _calibration_set(calibration),
         "code_commit": commit.get("commit", "unknown")
         + ("-dirty" if commit.get("dirty") else ""),
-        "pipeline_version": commit.get("pipeline_version", "unknown"),
         "scoring_commit": (scoring.get("commit") or "not recorded")
         + ("-dirty" if scoring.get("dirty") else ""),
-        "scoring_pipeline_version": scoring.get("pipeline_version") or "not recorded",
+        "chain_commit": (chain.get("commit") or "not recorded")
+        + ("-dirty" if chain.get("dirty") else ""),
         "snapshot_name": snap.get("name", "not recorded"),
         "snapshot_n_entries": (
             _fmt(snap["n_entries"]) if "n_entries" in snap else "not recorded"
         ),
         "snapshot_retrieved": snap.get("retrieved", "not recorded"),
-        "entry_list_sha256": snap.get("entry_list_sha256", "not recorded"),
         "leakage_rule": describe_rule(rule) if rule else "not recorded",
         "leakage_rule_short": (
             f"≥ {mm.LEAKAGE_MIN_SEQ_ID * 100:g} % identity over "
@@ -954,19 +746,25 @@ def doc_values(
             f"(≥ {mm.LEAKAGE_MIN_BITS:g} bits)"
         ),
     }
-    values.update(_calibration_values(calibration))
     values.update(extra or {})
     return values
 
 
-def license_text() -> str:
+def license_text(doi: str | None = None) -> str:
+    """``LICENSE.md``. Credit is a citation of the record's DOI: ``doi``, the
+    version DOI, when it is known; the deposit ships no ``CITATION.cff``."""
+    cite = (
+        f"cite this version's DOI, {doi}"
+        if doi
+        else "cite the version DOI shown on this record's Zenodo page"
+    )
     return (
         f"# Licence\n\n"
         f"**Data** (every file of this deposit): {ri.DATA_LICENSE_NAME}, "
         f"{ri.DATA_LICENSE_URL}. You may share and adapt the data for any "
-        "purpose, provided you give appropriate credit (cite the dataset, see "
-        "`CITATION.cff`), link to the licence and indicate if changes were "
-        "made.\n\n"
+        f"purpose, provided you give appropriate credit ({cite}; the concept DOI "
+        f"{ri.CONCEPT_DOI} names every version), link to the licence and "
+        "indicate if changes were made.\n\n"
         f"**Code** that builds it: {ri.CODE_LICENSE}, {ri.REPOSITORY}.\n\n"
         f"**Source data.** {ri.BMRB_ACKNOWLEDGEMENT}\n"
     )
@@ -1000,6 +798,186 @@ def check_test_fastas(test_dir: Path, rows: list[dict]) -> None:
             f"{split} rows ({len(ids ^ want)} differ, e.g. "
             f"{sorted(ids ^ want)[:5]}): the Parquet was not built from this bundle",
         )
+
+
+def check_replaceable(out: Path, inputs, force: bool) -> None:
+    """``out`` may be replaced: it is empty, or ``force`` is given, and it
+    holds none of the ``inputs``."""
+    inside = [
+        str(p)
+        for p in inputs
+        if p is not None and Path(p).resolve().is_relative_to(out)
+    ]
+    _check(not inside, f"{out} holds inputs of this run: {inside}")
+    _check(
+        force or not out.exists() or not any(out.iterdir()),
+        f"{out} is not empty (pass --force to replace it)",
+    )
+
+
+def check_commits(parquet: Path, meta: dict, scoring: dict, chain: dict) -> None:
+    """The Parquet records the scoring and dataset-chain commits this deposit
+    names (scripts/build_parquet_dataset.py writes both keys from the same
+    sources): a deposit must not name commits other than those its tables
+    were built from. A key the Parquet states as 'not recorded' names no
+    commit; a key it lacks (``dataset_chain_commit`` before v0.4.3) is not
+    checked."""
+    for key, block, source in (
+        (
+            "scoring_commit",
+            scoring,
+            "--scoring-commit, else the bundle's scoring stamp",
+        ),
+        ("dataset_chain_commit", chain, "the bundle's pipeline_version"),
+    ):
+        if key not in meta:
+            continue
+        recorded = meta_json(meta, key) or {"commit": None, "pipeline_version": None}
+        stated = recorded.get("pipeline_version") or recorded.get("commit") or "none"
+        _check(
+            ri.same_commit(recorded, block),
+            f"{parquet} records {key} {stated}, the deposit would name "
+            f"{block.get('pipeline_version') or 'none'} (from {source}): the "
+            "Parquet was not built from this bundle, or pass the commit that "
+            "scored it",
+        )
+
+
+def check_design_classes(rows: list[dict]) -> None:
+    """Identical sequences carry one ``design_class`` (the curated list is per
+    entity, so a designed peptide deposited again can be missed), apart from
+    :data:`~trizod.dataset.designed.DESIGN_CLASS_EXCEPTIONS`."""
+    split = inconsistent_sequences(rows)
+    first = next(iter(split.values()), None)
+    _check(
+        not split,
+        f"{len(split)} sequences carry different design_class values, e.g. "
+        f"{first}: add the entities to trizod/dataset/data/designed_entities.tsv "
+        "or the chains to designed.DESIGN_CLASS_EXCEPTIONS",
+    )
+
+
+#: Metadata keys that the two tables of one release state alike.
+SHARED_RELEASE_KEYS = (
+    "dataset_version",
+    "scoring_commit",
+    "dataset_chain_commit",
+    "bmrb_snapshot",
+)
+
+
+def check_shifts(shifts: Path, meta: dict[str, str], ids: set[str]) -> None:
+    """The shift table belongs to the Parquet with metadata ``meta``: the same
+    version, scoring commit and snapshot, and no chain outside ``ids``."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    stated = {
+        k.decode(): v.decode()
+        for k, v in (pq.read_schema(shifts).metadata or {}).items()
+    }
+    differ = [
+        k for k in SHARED_RELEASE_KEYS if k in stated and stated[k] != meta.get(k)
+    ]
+    _check(not differ, f"{shifts} and the Parquet differ in {', '.join(differ)}")
+    found = set(
+        pc.unique(pq.read_table(shifts, columns=["id"]).column("id")).to_pylist()
+    )
+    unknown, absent = sorted(found - ids), sorted(ids - found)
+    _check(
+        not unknown,
+        f"{shifts} holds {len(unknown)} chains the Parquet lacks, e.g. {unknown[:5]}",
+    )
+    _check(
+        not absent,
+        f"{shifts} lacks {len(absent)} chains of the Parquet, e.g. {absent[:5]}",
+    )
+
+
+def _same_offset(a, b) -> bool:
+    def null(x):
+        return x is None or x != x  # NaN
+
+    if null(a) or null(b):
+        return null(a) and null(b)
+    return abs(a - b) <= 1e-9
+
+
+def _offset_agrees(applied, stated) -> bool:
+    """One shift-table row against the Parquet's offset of its chain. A null
+    ``applied`` is a slot the scorer read no value of; the scorer then states
+    0.0 (or null) for it."""
+    if applied is None or applied != applied:  # NaN
+        return stated is None or stated != stated or stated == 0.0
+    return _same_offset(applied, stated)
+
+
+def check_shift_offsets(shifts: Path, parquet: Path, atom: str = "CA") -> None:
+    """The shift table subtracted the offsets the Parquet states: for every
+    chain, the ``offset_applied_ppm`` of its backbone ``atom`` rows equals the
+    Parquet's ``total_off_<atom>_ppm``. A null row (the scorer read no value of
+    the slot, e.g. every value failed its error cut) agrees with a null or 0.0
+    in the Parquet. One atom is enough to catch a shift table of another
+    build. Skipped when either table lacks the column."""
+    import pyarrow.parquet as pq
+
+    col = total_off_ppm_col(atom)
+    if "offset_applied_ppm" not in pq.read_schema(shifts).names:
+        return
+    if col not in pq.read_schema(parquet).names:
+        return
+    table = pq.read_table(parquet, columns=["id", col])
+    want = dict(zip(table["id"].to_pylist(), table[col].to_pylist()))
+    rows = pq.read_table(
+        shifts,
+        columns=["id", "offset_applied_ppm", "is_backbone"],
+        filters=[("atom_id", "=", atom)],
+    )
+    differ = sorted(
+        {
+            cid
+            for cid, off, bb in zip(
+                rows["id"].to_pylist(),
+                rows["offset_applied_ppm"].to_pylist(),
+                rows["is_backbone"].to_pylist(),
+            )
+            if bb and not _offset_agrees(off, want.get(cid))
+        }
+    )
+    _check(
+        not differ,
+        f"{shifts}: the {atom} offset of {len(differ)} chains differs from the "
+        f"Parquet's {col}, e.g. {differ[:5]}: the shift table is of another build",
+    )
+
+
+def _arrow_doc(t) -> str:
+    """An Arrow type as the column dictionary writes it."""
+    import pyarrow as pa
+
+    if pa.types.is_list(t):
+        return f"list<{_arrow_doc(t.value_type)}>"
+    if pa.types.is_struct(t):
+        fields = ", ".join(f"{f.name}: {_arrow_doc(f.type)}" for f in t)
+        return f"struct<{fields}>"
+    return {"float": "float32", "double": "float64"}.get(str(t), str(t))
+
+
+def check_columns(columns_md: str, parquet: Path) -> None:
+    """The column dictionary lists the Parquet's columns, in their order and
+    with their Arrow types (``croissant.json`` is written from it)."""
+    import pyarrow.parquet as pq
+
+    have = [(f.name, _arrow_doc(f.type)) for f in pq.read_schema(parquet)]
+    documented = [
+        (c["name"], c["arrow_type"]) for c in croissant.read_columns(columns_md)
+    ]
+    differ = sorted({name for name, _ in set(have) ^ set(documented)})
+    _check(
+        have == documented,
+        f"{COLUMNS_DOC} does not describe the columns of {parquet} (differing: "
+        f"{differ[:10] or 'their order'}): build it with this checkout",
+    )
 
 
 #: Release columns that may postdate the Parquet the threshold framework
@@ -1209,7 +1187,21 @@ def assemble(
     ``docs/dataset/known_issues_reviewed.tsv`` of ``root``);
     ``construct_review`` the shared-construct review (default: the committed
     ``trizod/dataset/data/shared_construct_review.tsv``)."""
-    parquet, bundle, out = Path(parquet), Path(bundle), Path(out)
+    parquet, bundle, out = Path(parquet), Path(bundle), Path(out).resolve()
+    inputs = [
+        parquet,
+        bundle,
+        shifts,
+        bmrb_dir,
+        validation,
+        pkl_dir,
+        construct_caveats,
+        calibration_input,
+        reviewed,
+        ionic_drivers,
+        xref_sources,
+        construct_review,
+    ]
     root = Path(root) if root is not None else repo_paths.repo_root()
     docs = root / "docs" / "dataset"
 
@@ -1220,7 +1212,7 @@ def assemble(
         f"{parquet} has no dataset_version metadata: rebuild it with "
         "scripts/build_parquet_dataset.py from this checkout",
     )
-    calibration = cb.parse_calibration(meta.get("calibration"))
+    calibration = meta_json(meta, "calibration")
     _check(
         calibration is not None or allow_uncalibrated,
         f"{parquet} carries no calibration (build it with --calibration "
@@ -1231,25 +1223,26 @@ def assemble(
     if doi is None:
         print(
             f"  WARNING: CITATION.cff lists no version DOI for v{version} (still "
-            f"{DOI_PLACEHOLDER}): reserve it on the Zenodo draft, write it into "
-            "CITATION.cff and .zenodo.json, and re-run finalize"
+            f"{DOI_PLACEHOLDER}): reserve it on the Zenodo draft "
+            "(scripts/release/zenodo_draft.py new-version), write it into "
+            "CITATION.cff, and re-run finalize; LICENSE.md, croissant.json and "
+            "MANIFEST.json then name it"
         )
     calibration_input = check_calibration_input(
         parquet, calibration, allow_calibration_mismatch, calibration_input
     )
     bundle_manifest = json.loads((bundle / "MANIFEST.json").read_text())
     scoring = ri.scoring_block(
-        scoring_commit or bundle_manifest.get("pipeline_version"), root
+        scoring_commit or ri.bundle_scoring_version(bundle_manifest), root
     )
-    parquet_scoring = _meta_json(meta, "scoring_commit")
-    _check(
-        parquet_scoring is None
-        or scoring_commit is not None
-        or parquet_scoring.get("pipeline_version") == scoring["pipeline_version"],
-        f"{parquet} records scoring commit "
-        f"{(parquet_scoring or {}).get('pipeline_version')}, the bundle "
-        f"{scoring['pipeline_version']}: the Parquet was not built from this bundle",
-    )
+    chain = ri.chain_block(bundle_manifest.get("pipeline_version"), root)
+    if scoring["pipeline_version"] is None:
+        print(
+            "  WARNING: the bundle records no scoring stamp and no --scoring-commit "
+            "was given: the deposit names no scoring commit"
+        )
+    check_commits(parquet, meta, scoring, chain)
+    check_design_classes(rows)
     check_test_fastas(bundle / "test", rows)
     summary = summarise_rows(rows, names)
     tiers = bundle_manifest.get("tiers", {})
@@ -1261,11 +1254,15 @@ def assemble(
             f"{summary['train_reps'][t]} in the Parquet",
         )
 
-    # every input that can fail is read before the output folder is touched
+    check_shifts(shifts, meta, {r["id"] for r in rows})
+    check_shift_offsets(shifts, parquet)
+    far_outlier = far_outlier_counts(shifts)
+    columns = (docs / COLUMNS_DOC).read_text()
+    check_columns(columns, parquet)
     if crosswalk_specs is None:
         crosswalk_specs = testset_crosswalk.default_set_specs(crosswalk_root or root)
     sets = testset_crosswalk.load_sets(crosswalk_specs)
-    snapshot = _meta_json(meta, "bmrb_snapshot")
+    snapshot = meta_json(meta, "bmrb_snapshot")
     entry_files = snapshot_entry_files(bmrb_dir)
     if snapshot and "n_entries" in snapshot:
         _check(
@@ -1275,17 +1272,25 @@ def assemble(
         )
 
     constructs = read_construct_review(rows, construct_review)
+    mm.warn_mmseqs_version(bundle_manifest.get("leakage", {}).get("mmseqs_version"))
 
-    if out.exists() and any(out.iterdir()):
-        _check(force, f"{out} is not empty (pass --force to replace it)")
+    # assembled in a folder beside the output folder, which is replaced only by
+    # a complete deposit
+    final, out = out, out.with_name(out.name + ".partial")
+    inputs += [
+        spec.partition(":")[2]
+        for _, spec, _ in crosswalk_specs
+        if not spec.startswith("git:")
+    ]
+    check_replaceable(final, inputs, force)
+    if out.exists():
         shutil.rmtree(out)
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True)
 
     # 1. the tables
     _copy(parquet, out / "trizod_dataset.parquet")
     _copy(shifts, out / "trizod_shifts.parquet")
     shifts_entry = file_entry(out / "trizod_shifts.parquet")
-    far_outlier = far_outlier_counts(out / "trizod_shifts.parquet")
 
     # 2. the build record (PROVENANCE_ARCHIVE). The test chains are rows of the
     # Parquet; of the bundle's test files only the pin record and the 117
@@ -1323,8 +1328,7 @@ def assemble(
 
     # 4. provenance tables
     files_table = snapshot_files_table(entry_files, prov_out / "bmrb_files.sha256")
-    class_table = cb.compute(rows, calibration)
-    cb.write_tsv(class_table, prov_out / "class_balance.tsv")
+    cb.write_tsv(cb.compute(rows, calibration), prov_out / "class_balance.tsv")
     validation_entry = None
     if validation is not None:
         _copy(Path(validation), prov_out / "VALIDATION.json")
@@ -1334,9 +1338,8 @@ def assemble(
             "paths_rewritten": scrub_json_paths(prov_out / "VALIDATION.json", anchors),
             "decisions": f"{ri.PROVENANCE_DIR}/VALIDATION.md",
         }
-    changes, issue_rows, issues_summary = changes_and_issues(
+    issue_values, issue_rows, issues_summary = known_issues(
         rows,
-        bundle,
         root,
         pkl_dir=pkl_dir,
         bmrb_dir=bmrb_dir,
@@ -1347,42 +1350,26 @@ def assemble(
         extra_issues=residual["rows"],
     )
     ki.write_tsv(issue_rows, out / "known_issues.tsv")
-    shipped_inputs = ship_known_issue_inputs(
+    issues_summary["inputs_shipped"] = ship_known_issue_inputs(
         out,
         {
             "construct_caveats": construct_caveats,
             "ionic_drivers": ionic_drivers,
         },
     )
-    issues_summary["inputs_shipped"] = shipped_inputs
-    changes.update(residual["values"])
-    changes["provenance_contents"] = ", ".join(
-        ["`MANIFEST.json` (every file, commit and input hash)", "BMRB file hashes",
-         "class balance", "earlier test sets against this release (`crosswalk/`)",
-         "test-set similarity audits"]
-        + (["the known-issue input tables"] if shipped_inputs else [])
-        + (["the release audit (`VALIDATION.json`, `VALIDATION.md`)"] if validation is not None else [])
-    )  # fmt: skip
-    changes["known_issues_inputs_row"] = (
-        f"| `{ki.INPUTS_DIR}/` | The per-chain tables that `known_issues.tsv` "
-        "cites ("
-        + ", ".join(f"`{Path(v['file']).name}`" for v in shipped_inputs.values())
-        + "), as finalize read them |"
-        if shipped_inputs
-        else ""
-    )
+    issue_values.update(residual["values"])
 
     # 5. documents
     values = doc_values(
         meta,
         summary,
         bundle_manifest,
-        class_table,
         calibration,
-        {**shifts_entry, "far_outlier": far_outlier},
+        shifts_entry,
         snapshot,
         scoring=scoring,
-        extra=changes,
+        chain=chain,
+        extra=issue_values,
     )
     for template, name in TEMPLATES.items():
         text = (docs / template).read_text()
@@ -1392,11 +1379,8 @@ def assemble(
         (prov_out / "VALIDATION.md").write_text(
             render_template(text, values, VALIDATION_DECISIONS)
         )
-    columns = (docs / COLUMNS_DOC).read_text()
-    missing = [c for c in names if f"`{c}`" not in columns]
-    _check(not missing, f"{COLUMNS_DOC} does not document {missing}")
     (out / COLUMNS_DOC).write_text(columns)
-    (out / "LICENSE.md").write_text(license_text())
+    (out / "LICENSE.md").write_text(license_text(doi))
 
     # 6. MANIFEST (in the provenance archive): every file of the deposit with
     # its archive path, before packing
@@ -1416,7 +1400,7 @@ def assemble(
         "version_doi": doi,
         "concept_doi": ri.CONCEPT_DOI,
         "test_set": {
-            **(_meta_json(meta, "test_set") or {}),
+            **(meta_json(meta, "test_set") or {}),
             "bootstrap_unit": (
                 "the homology components of the test set under the leakage rule "
                 f"({residual['manifest']['test_components']['components']} "
@@ -1424,17 +1408,19 @@ def assemble(
                 "components, not chains or residues"
             ),
         },
-        "cuts": _meta_json(meta, "cuts"),
+        "cuts": meta_json(meta, "cuts"),
         "code": {
             "scoring": scoring,
-            "build": _meta_json(meta, "code_commit"),
-            "package_pipeline_version": bundle_manifest.get("pipeline_version"),
+            "dataset_chain": chain,
+            "build": meta_json(meta, "code_commit"),
             "finalize": ri.code_commit(root),
             "roles": (
-                "scoring: scored the entries and ran the dataset chain into the "
-                "package bundle (labels, tiers, splits, shift offsets); build: "
-                "built trizod_dataset.parquet from that bundle; finalize: "
-                "assembled this deposit and regenerated its views and documents"
+                "scoring: scored the entries (labels, offsets, tier membership); "
+                "dataset_chain: ran trizod dataset build to package into the "
+                "package bundle (exclusions, deduplication, test set, leakage "
+                "removal, clusters, splits); build: built trizod_dataset.parquet "
+                "from that bundle; finalize: assembled this deposit and "
+                "regenerated its documents"
             ),
         },
         "threshold_protocol": (
@@ -1464,7 +1450,7 @@ def assemble(
             "files_table": f"{ri.PROVENANCE_DIR}/bmrb_files.sha256",
             **files_table,
         },
-        "xref_sources": _meta_json(meta, "xref_sources"),
+        "xref_sources": meta_json(meta, "xref_sources"),
         "leakage": bundle_manifest.get("leakage"),
         "residual_similarity": residual["manifest"],
         "parquet": {
@@ -1479,6 +1465,7 @@ def assemble(
                 t: tiers.get(t, {}).get("scored_records") for t in TIER_ORDER
             },
         },
+        "shift_table": {"far_outlier": far_outlier},
         "known_issues": issues_summary,
         "validation": validation_entry,
         "croissant": {
@@ -1522,6 +1509,9 @@ def assemble(
     problems = croissant.check(croissant_path)
     _check(not problems, f"croissant.json does not match the deposit: {problems[:5]}")
     write_checksums(out)
+    if final.exists():
+        shutil.rmtree(final)
+    out.rename(final)
     return manifest
 
 
@@ -1620,8 +1610,8 @@ def main(argv=None) -> None:
     ap.add_argument(
         "--scoring-commit",
         default=None,
-        help="commit that scored the entries and wrote the bundle (default: the "
-        "bundle MANIFEST's pipeline_version)",
+        help="commit that scored the entries (default: the scoring stamp in the "
+        "bundle MANIFEST); must match the Parquet's scoring_commit",
     )
     ap.add_argument(
         "--calibration-input",

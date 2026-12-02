@@ -1,0 +1,12 @@
+# Chains kept out of training by hand: their deposited shifts are known to be wrong.
+# `trizod dataset build` drops every listed chain from every tier pool, so it lands
+# in split 'excluded' of the release and enters no training set; an identical
+# sequence of another entry can still represent the sequence. `trizod dataset
+# finalize` lists each chain in known_issues.tsv as excluded_<reason>.
+# A chain of the pinned TriZOD test set (by ID or sequence) stops the build: a
+# test-set change is deliberate (a new pin, see trizod/dataset/testset.py).
+# reason: wrong_shifts = deposited shifts known to be wrong
+# The evidence is in docs/dataset/known_issues_reviewed.tsv (deposition_13c_folded).
+chain_id	reason	evidence	date
+5179_1_1_1	wrong_shifts	13C peaks deposited folded by one spectral width (about 48 ppm) and never unfolded: most CB, all Gly CA and the aliphatic side-chain carbons are listed about 48 ppm too high; one LACS offset cannot repair this, and residues 2-13 score as ordered although the unfolded shifts score them as disordered	2026-12-02
+18951_1_1_1	wrong_shifts	13C peaks deposited folded by about 26 ppm: all non-Gly CA and the Ser/Thr CB are listed about 26 ppm too low, Ala CB and methyl carbons about 26 ppm too high; residues 2-9 score as ordered although the unfolded shifts score them as disordered	2026-12-02

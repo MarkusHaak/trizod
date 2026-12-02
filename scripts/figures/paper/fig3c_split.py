@@ -62,16 +62,16 @@ Run (code worktree root):
 Outputs: <out-dir>/fig5a_split.pdf and fig5b_disorder.pdf (each W_SINGLE x 58 mm, set
 side by side at 1:1 in Fig. 5, sections/fig5.tex); <out-dir>/fig5_data/fig5a_points.csv,
 fig5b_disorder_classes.csv and fig5ab_numbers.json. The mmseqs hits are cached in ``--work-dir``
-(default ``fig3c_split`` in the cache directory), keyed by the inputs and options.
+(default ``fig3c_split`` in the cache directory), keyed by the inputs, the options and the
+MMseqs2 version; MMseqs2 is ``paper_config.mmseqs_exe`` and must be the version the
+bundle's ``MANIFEST.json`` records (the build's), or the script stops.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -106,7 +106,6 @@ SET_STYLE = {  # label, colour, marker, marker area (pt^2)
 SCATTER_ALPHA = 0.8
 # the excluded region is a removed item: light grey hatching (style_paper.ENTITY)
 REGION_FILL = sp.patch_kw("removed")
-REGION_LINE = "#7F7F7F"
 CLASS_COLORS = ["#DADADA", "#969696", "#3B3B3B"]  # ordered -> disordered
 # share of a chain's scored residues with G >= G_DIS (the binary cut)
 CLASS_LABELS = ["≤10%", "10–90%", "≥90%"]
@@ -124,7 +123,10 @@ RULES = {
 
 
 def mmseqs_version() -> str:
-    return mm.mmseqs_version() or "missing"
+    """``mmseqs version`` of ``paper_config.mmseqs_exe``; stops unless it is the build's
+    MMseqs2 (the version the bundle's MANIFEST records for the leakage search)."""
+    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
+    return sp.pc.require_mmseqs(rec, sp.pc.mmseqs_exe(sp.ROOT))
 
 
 def leakage_rule() -> str:
@@ -143,16 +145,9 @@ def panel_search_options() -> list[str]:
     return opts
 
 
-def _digest(paths: list[Path], opts: list[str]) -> str:
-    h = hashlib.sha256()
-    for p in paths:
-        h.update(Path(p).read_bytes())
-    h.update(" ".join(opts).encode())
-    return h.hexdigest()[:16]
-
-
-def run_search(work: Path, refresh: bool) -> pd.DataFrame:
-    """Unfiltered representatives (query) vs all held-out chains (target), cached."""
+def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
+    """Unfiltered representatives (query) vs all held-out chains (target), cached; with the
+    MMseqs2 version of the search (part of the cache key)."""
     work.mkdir(parents=True, exist_ok=True)
     target = work / "test_all.fasta"
     with open(target, "w") as fh:
@@ -161,19 +156,22 @@ def run_search(work: Path, refresh: bool) -> pd.DataFrame:
                 fh.write(f">{k}\n{s}\n")
     query = sp.BUNDLE / "train" / "unfiltered" / "train_unfiltered_best.fasta"
     opts = panel_search_options()
-    out = work / f"panel_hits_{_digest([query, target], opts)}.tsv"
+    version = mmseqs_version()
+    key = sp.pc.input_key({
+        "query": sp.pc.file_sha256(query), "target": sp.pc.file_sha256(target),
+        "options": opts, "mmseqs": version,
+    })  # fmt: skip
+    out = work / f"panel_hits_{key}.tsv"
     if refresh or not out.exists():
-        if shutil.which("mmseqs") is None:
-            raise SystemExit("mmseqs not on PATH")
         tmp = work / "tmp_panel"
-        cmd = ["mmseqs", "easy-search", str(query), str(target), str(out), str(tmp),
+        cmd = ["easy-search", str(query), str(target), str(out), str(tmp),
                *opts, "--threads", "8", "-v", "1"]  # fmt: skip
-        print(" ".join(cmd), file=sys.stderr)
-        subprocess.run(cmd, check=True)
+        print("mmseqs " + " ".join(cmd), file=sys.stderr)
+        sp.pc.run_mmseqs(cmd, work / "mmseqs.log", sp.pc.mmseqs_exe(sp.ROOT))
         shutil.rmtree(tmp, ignore_errors=True)
     H = pd.DataFrame([dataclasses.asdict(h) for h in mm.parse_leakage_hits(out)])
     H["ident"] = H["pident"] / 100.0
-    return H
+    return H, version
 
 
 def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: str):
@@ -229,25 +227,27 @@ def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: 
 
 
 def disorder_strip(test_ids: dict, reps: dict):
+    """Rows of Fig. 5b: the test sets with their released labels (the Parquet's), the
+    training representatives of each tier with that tier's labels (``scores.json``)."""
     df = sp.load_main(["id", "gscores"])
-    g_unf = dict(zip(df["id"], df["gscores"]))
+    g_rel = dict(zip(df["id"], df["gscores"]))
     tier_g = {t: sp.load_tier_scores(t, fields=("gscores",)) for t in sp.TIERS}
 
     def dis_frac(g) -> float:
-        g = np.asarray(g, float)
+        g = sp.arr(g)
         g = g[np.isfinite(g)]
         return np.nan if g.size == 0 else float((g >= sp.G_DIS).mean())
 
     def res_share(gs) -> float:
-        a = np.concatenate([np.asarray(g, float) for g in gs])
+        a = np.concatenate([sp.arr(g) for g in gs])
         a = a[np.isfinite(a)]
         return float(100 * (a >= sp.G_DIS).mean())
 
     sets = [  # the order of the rows in Fig. 5b
-        ("TriZOD test", [g_unf[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
+        ("TriZOD test", [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
         (
             "CheZOD117",
-            [g_unf[i] for i in test_ids["test_chezod117"]],
+            [g_rel[i] for i in test_ids["test_chezod117"]],
             sp.CAT["chezod117"],
         ),
     ]
@@ -334,8 +334,7 @@ def draw_a(P: pd.DataFrame, rule: str):
     ax.set_xlabel("Coverage of the better-covered chain (%)" if rule == "either"
                   else "Coverage of the held-out chain (%)")  # fmt: skip
     ax.set_ylabel("Identity to the closest\ntraining representative (%)")
-    # key above the axes, top line: marker, set, chains drawn of all chains (open markers
-    # when every drawn alignment is below the bit floor, as in the plot)
+    # key above the axes, top line: marker, set, chains drawn of all chains
     y_key = (AX_Y0_AB + AX_H_AB + 5.8) / H
     t = fig.text(5.0 / W, y_key, "Shown:", ha="left", va="center", fontsize=sp.FS_BODY)
     fig.canvas.draw()
@@ -449,7 +448,7 @@ def main(argv=None) -> None:
             rep_tier[i] = t
     rule = leakage_rule()
 
-    hits = run_search(args.work_dir, args.refresh)
+    hits, mm_version = run_search(args.work_dir, args.refresh)
     H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
     n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
     print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
@@ -463,10 +462,13 @@ def main(argv=None) -> None:
     pdf = sp.save(draw_a(P, rule), "fig5a_split")
     pdf_d = sp.save(draw_b(strip), "fig5b_disorder")
 
+    # drawn = what Fig. 5a shows: a chain's best alignment at or above the bit floor (draw_a)
+    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
     plotted = {
         s: {
             "n": int((P.set == s).sum()),
-            "drawn": int(((P.set == s) & P.has_hit).sum()),
+            "drawn": int(((P.set == s) & P.drawn).sum()),
+            "has_hit": int(((P.set == s) & P.has_hit).sum()),
             "no_hit": int(((P.set == s) & ~P.has_hit).sum()),
             "in_region": int(((P.set == s) & P.in_region).sum()),
             "in_region_below_bit_floor": int(
@@ -475,15 +477,13 @@ def main(argv=None) -> None:
             "in_region_at_or_above_bit_floor": int(
                 ((P.set == s) & P.in_region & (P.bits >= BITS_MIN)).sum()
             ),
-            "drawn_at_or_above_bit_floor": int(
-                ((P.set == s) & (P.bits >= BITS_MIN)).sum()
-            ),
+            "in_region_drawn": int(((P.set == s) & P.in_region & P.drawn).sum()),
             "bits_drawn": {
-                q: float(P[(P.set == s) & P.has_hit].bits.agg(q))
+                q: float(P[(P.set == s) & P.drawn].bits.agg(q))
                 for q in ("min", "median", "max")
             },
             "max_identity_drawn": round(
-                float(P[(P.set == s) & P.has_hit].ident.max()), 3
+                float(P[(P.set == s) & P.drawn].ident.max()), 3
             ),
         }
         for s in TEST_FASTAS
@@ -494,7 +494,7 @@ def main(argv=None) -> None:
             "pipeline": sp.PIPELINE,
             "search": f"mmseqs easy-search train_unfiltered_best.fasta (query) vs TriZOD_test_set.fasta + "
             "CheZOD117_test_set.fasta (target) "
-            f"{' '.join(panel_search_options())} (mmseqs {mmseqs_version()}); "
+            f"{' '.join(panel_search_options())} (mmseqs {mm_version}); "
             "the build's stage-2 options with --min-seq-id lowered from 0.3",
             "disorder_cut": f"G >= {sp.G_DIS:.2f} (style_paper.G_DIS)",
             "leakage_rule": rule,
@@ -503,9 +503,8 @@ def main(argv=None) -> None:
             else "test-chain coverage",
             "region": f"identity >= {ID_MIN} and x >= {COV_MIN} (hatched); the build removes a training chain "
             f"only if the alignment also scores >= {BITS_MIN:g} bits",
-            "fill": f"filled marker: alignment >= {BITS_MIN:g} bits; open marker: below",
             "plotted_alignment": "per held-out chain: its alignment with the highest bit score (ties: identity x x, "
-            "then identity)",
+            f"then identity), drawn when it scores >= {BITS_MIN:g} bits (column drawn of fig5a_points.csv)",
             "cumulative": "a chain counts at tier t if an alignment to a representative of tier t satisfies the rule; "
             "one search, E-values against the held-out target database as in the build; every rule, and "
             f"reps_in_region_any_test_chain, also requires >= {BITS_MIN:g} bits",
@@ -525,7 +524,7 @@ def main(argv=None) -> None:
             f"at_or_above_{BITS_MIN:g}_bits": int(H.leak.sum()),
             "max_bits": float(H[H.in_region].bits.max()) if H.in_region.any() else None,
         },
-        "median_identity_of_plotted_alignment": float(P[P.has_hit].ident.median()),
+        "median_identity_of_plotted_alignment": float(P[P.drawn].ident.median()),
         "b_disorder_class_pct": {
             s["set"]: {
                 "n": s["n"],

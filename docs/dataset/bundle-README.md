@@ -39,5 +39,6 @@ g, mask = train.gscores.iloc[0], train["mask"].iloc[0]          # g is NaN where
   for confidence intervals resample `test_component`, not chains. Earlier TriZOD
   test sets (Trizod348, v0.2.0, v0.3.0) overlap this training data.
 
-Snapshot `{{snapshot_name}}`; scored by `{{scoring_commit}}`, built by
-`{{code_commit}}`. Issues: {{repository}}/issues
+Snapshot `{{snapshot_name}}`; scored by `{{scoring_commit}}`, split by
+`{{chain_commit}}` (the dataset chain), built by `{{code_commit}}`. Issues:
+{{repository}}/issues

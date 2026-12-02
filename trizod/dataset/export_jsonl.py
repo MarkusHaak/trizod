@@ -23,8 +23,8 @@ code)::
   ``999.0`` wherever the Parquet ``mask`` is False or G is NaN. ``999`` is
   UdonPred's mask value (``model/losses.py`` ``flatten_and_mask(...,
   mask_value=999)``; ``DataCollator(padding=999)``). G values are written as
-  the shortest decimal that round-trips the Parquet's float32, so
-  ``float32(y) == gscores`` exactly.
+  scored, to 4 decimals: the Parquet's float64 value, so ``y == gscores``
+  exactly (a float32 Parquet, up to v0.4.2, is rounded back to 4 decimals).
 * No other keys. The loader would carry an extra string key through, but a
   per-residue list (``k``, say) would be padded with 999 and reach the model's
   ``forward(**kw)``; the trainer only reads the features named in
@@ -44,11 +44,13 @@ Membership (by the Parquet's ``split`` / ``train_tier`` / ``cluster_repr``):
   representatives that meet it; a tier's components are the connected
   components of its representatives under those links (and under a shared
   ``cluster_repr``), each named after its naturally smallest member.
-  ``round(fraction * n_components)`` components are drawn with
-  ``random.Random(seed).sample`` from the naturally sorted component IDs, so
-  no training chain meets the rule against a valid chain. UdonPred v2 ships
+  Whole components are taken in a seeded random order
+  (``random.Random(seed).shuffle`` of the naturally sorted component IDs) until
+  valid holds ``round(fraction * n_chains)`` chains; a component larger than
+  what is still missing stays in train (:func:`draw_valid_components`). No
+  training chain meets the rule against a valid chain. UdonPred v2 ships
   pre-split files and states no fraction in code (v1 used 5-fold CV), so the
-  default is 10 % of the components. (Before, valid was drawn by whole
+  default is 10 % of the chains. (Before, valid was drawn by whole
   50 %/80 % clusters; every representative heads its own, so that was a random
   10 % of representatives, 235 of 488 tolerant valid chains with a training
   homolog at the rule.)
@@ -70,25 +72,23 @@ Usage
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import random
 import re
 import shutil
-import subprocess
-import tempfile
 from collections import Counter
 from pathlib import Path
 
-import numpy as np
-
-from trizod import paths
 from trizod.dataset import class_balance as cb
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import release_info as ri
-from trizod.dataset.tiers import LABEL_SOURCE_RULE, TIER_ORDER
-from trizod.io.fasta import write_fasta
+from trizod.dataset.ids import connected_components, natural_key
+from trizod.dataset.tiers import (
+    LABEL_SOURCE_RULE,
+    TIER_ORDER,
+    training_representatives,
+)
 
 #: UdonPred's per-residue mask value (``flatten_and_mask(..., mask_value=999)``).
 MASK_VALUE = 999.0
@@ -101,11 +101,9 @@ DEFAULT_SEED = 42
 #: The leakage rule that keeps valid apart from train (the release's rule).
 VALID_RULE = "either"
 
-TRAIN_SPLIT = "train"
 TEST_SPLIT = "test_trizod"
 CHEZOD_SPLIT = "test_chezod117"
 CHEZOD_FOLDER = "chezod117"
-SPLIT_FILES = ("train", "valid", "test")
 
 #: Parquet columns the view is built from (``label_tier_source`` is optional).
 READ_COLUMNS = (
@@ -133,13 +131,6 @@ _META_KEYS = re.compile(
 _G_LO, _G_HI = -1e-6, 1.0 + 1e-6
 
 
-def natural_key(rec_id: str) -> tuple:
-    """Sort key for IDs like ``15036_1_1_1`` that never compares int with str."""
-    return tuple(
-        (0, int(p), "") if p.isdigit() else (1, 0, p) for p in rec_id.split("_")
-    )
-
-
 def tier_folder(tier: str) -> str:
     return f"trizod_{tier}"
 
@@ -153,20 +144,26 @@ def label_values(gscores, mask) -> list[float]:
     """Per-residue ``y``: G where labelled, :data:`MASK_VALUE` where not.
 
     A residue is masked where ``mask`` is False, or G is None/NaN. Labelled
-    values are the shortest decimals that round-trip the float32 G.
+    values are G as scored (:func:`scored_g`).
     """
     if len(gscores) != len(mask):
         raise ValueError(f"gscores ({len(gscores)}) and mask ({len(mask)}) differ")
-    g32 = np.array([np.nan if g is None else g for g in gscores], dtype=np.float32)
     out: list[float] = []
-    for g, m in zip(g32, mask):
-        if not m or np.isnan(g):
+    for g, m in zip(gscores, mask):
+        if not m or g is None or math.isnan(g):
             out.append(MASK_VALUE)
             continue
         if not _G_LO <= g <= _G_HI:
             raise ValueError(f"G = {g} outside [0, 1]")
-        out.append(float(str(g)))  # numpy's shortest float32 round-trip repr
+        out.append(scored_g(g))
     return out
+
+
+def scored_g(g: float) -> float:
+    """G at the decimals it is scored with (:data:`~trizod.dataset.
+    class_balance.G_DECIMALS`): the float64 value of the Parquet unchanged,
+    and the scored value back from a float32 copy (Parquets up to v0.4.2)."""
+    return round(float(g), cb.G_DECIMALS)
 
 
 def to_record(row: dict) -> dict:
@@ -181,25 +178,6 @@ def to_record(row: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # membership
 # --------------------------------------------------------------------------- #
-
-
-def training_representatives(rows, tier: str) -> list[dict]:
-    """Training representatives of ``tier``: ``split == train`` with
-    ``train_tier`` at or stricter than ``tier`` (the tier sets nest)."""
-    if tier not in TIER_ORDER:
-        raise ValueError(f"tier must be one of {TIER_ORDER}: {tier!r}")
-    lo = TIER_ORDER.index(tier)
-    reps = []
-    for r in rows:
-        if r["split"] != TRAIN_SPLIT:
-            continue
-        if r.get("train_tier") not in TIER_ORDER:
-            raise ValueError(
-                f"{r['id']}: train row with train_tier {r.get('train_tier')!r}"
-            )
-        if TIER_ORDER.index(r["train_tier"]) >= lo:
-            reps.append(r)
-    return reps
 
 
 def cluster_key(row: dict) -> str:
@@ -221,56 +199,39 @@ def training_leakage_pairs(reps) -> list[tuple[str, str]]:
             "mmseqs not found in PATH: the validation split is drawn over "
             "homology components of the training representatives"
         )
-    with tempfile.TemporaryDirectory(prefix="trizod_valid_") as td:
-        work = Path(td)
-        fa = work / "representatives.fasta"
-        write_fasta(seqs, fa)
-        hits = mm.find_self_leaks(
-            fa, work / "hits.tsv", work / "tmp", work / "search.log", rule=VALID_RULE
-        )
-    return sorted(
-        {tuple(sorted((h.train_id, h.test_id), key=natural_key)) for h in hits},
-        key=lambda p: (natural_key(p[0]), natural_key(p[1])),
-    )
-
-
-def leakage_components(ids, pairs) -> dict[str, str]:
-    """``{id: component ID}``: the connected components of ``ids`` under the
-    ``pairs`` with both ends in ``ids`` (others are ignored). A component is
-    named after its naturally smallest member."""
-    parent = {i: i for i in ids}
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in pairs:
-        if a in parent and b in parent:
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                # the root of a set is its naturally smallest member
-                parent[max(ra, rb, key=natural_key)] = min(ra, rb, key=natural_key)
-    return {i: find(i) for i in parent}
+    mm.warn_mmseqs_version()
+    return mm.self_leak_pairs(seqs, rule=VALID_RULE)
 
 
 def representative_components(reps, pairs) -> dict[str, str]:
-    """:func:`leakage_components` of the training representatives ``reps``,
+    """:func:`connected_components` of the training representatives ``reps``,
     with representatives that share a ``cluster_repr`` joined as well."""
     by_cluster: dict[str, list[str]] = {}
     for r in reps:
         by_cluster.setdefault(cluster_key(r), []).append(r["id"])
     same_cluster = [(g[0], other) for g in by_cluster.values() for other in g[1:]]
-    return leakage_components([r["id"] for r in reps], [*pairs, *same_cluster])
+    return connected_components([r["id"] for r in reps], [*pairs, *same_cluster])
 
 
 def draw_valid_components(components: dict[str, str], fraction: float, seed: int):
-    """Seeded draw of ``round(fraction * n_components)`` component IDs from the
-    naturally sorted IDs of ``components`` (``{id: component ID}``)."""
-    ids = sorted(set(components.values()), key=natural_key)
-    k = round(fraction * len(ids))
-    return set(random.Random(seed).sample(ids, k))
+    """The component IDs of the valid split: whole components of
+    ``components`` (``{id: component ID}``), taken in a seeded random order of
+    their naturally sorted IDs until they hold ``round(fraction * n_chains)``
+    chains. A component larger than what is still missing is skipped, so it
+    stays in train (a giant component must not turn a 10 % split into a third
+    of the chains)."""
+    sizes = Counter(components.values())
+    order = sorted(sizes, key=natural_key)
+    random.Random(seed).shuffle(order)
+    left = round(fraction * len(components))
+    valid = set()
+    for cid in order:
+        if left <= 0:
+            break
+        if sizes[cid] <= left:
+            valid.add(cid)
+            left -= sizes[cid]
+    return valid
 
 
 def crossing_pairs(train, valid, pairs) -> list[tuple[str, str]]:
@@ -358,14 +319,6 @@ def build_views(
 # --------------------------------------------------------------------------- #
 
 
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]]:
     """Rows (as dicts) and key-value metadata of a release Parquet."""
     try:
@@ -384,6 +337,15 @@ def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]
     rows = pq.read_table(path, columns=cols).to_pylist()
     meta = {k.decode(): v.decode() for k, v in (pf.schema_arrow.metadata or {}).items()}
     return rows, meta
+
+
+def meta_json(meta: dict[str, str], key: str) -> dict | None:
+    """The JSON object a metadata key holds, None when absent or not recorded."""
+    try:
+        value = json.loads(meta.get(key, ""))
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def write_views(views, out) -> dict[str, dict[str, dict]]:
@@ -417,9 +379,9 @@ def write_views(views, out) -> dict[str, dict[str, dict]]:
                 "n_residues": n_res,
                 "n_masked": n_masked,
                 "n_labelled": n_res - n_masked,
-                "sha256": _sha256(jl),
+                "sha256": ri.sha256_file(jl),
                 "bytes": jl.stat().st_size,
-                "fasta_sha256": _sha256(fa),
+                "fasta_sha256": ri.sha256_file(fa),
             }
             if split in ("train", "valid"):
                 st["n_clusters"] = len({cluster_key(r) for r in rows})
@@ -435,7 +397,8 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
 
     Membership is re-derived from ``rows`` (not from ``views``) for every
     folder; every value is compared position by position: ``y == 999`` exactly
-    where the Parquet masks the residue, ``float32(y) == gscores`` elsewhere.
+    where the Parquet masks the residue, ``y == gscores`` (as float64, G as
+    scored: :func:`scored_g`) elsewhere.
     With ``pairs`` (the leakage-rule pairs of training representatives), a
     pair with one chain in a folder's train file and one in its valid file is
     a problem too (G37). Returns a list of problems (empty when the view is
@@ -474,7 +437,7 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
                 for i, (yi, gi, mi) in enumerate(zip(y, g, m)):
                     masked = (not mi) or gi is None or math.isnan(gi)
                     if masked != (yi == MASK_VALUE) or (
-                        not masked and np.float32(yi) != np.float32(gi)
+                        not masked and float(yi) != scored_g(gi)
                     ):
                         problems.append(
                             f"{rel}: {rid}: residue {i}: y={yi} G={gi} mask={mi}"
@@ -505,27 +468,6 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
     return problems
 
 
-def code_commit() -> dict | None:
-    """Commit of the code repository that ran the export (None outside git)."""
-    root = paths.repo_root()
-    try:
-        head = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return {"commit": head, "dirty": bool(dirty)}
-
-
 # --------------------------------------------------------------------------- #
 # summary + README
 # --------------------------------------------------------------------------- #
@@ -547,20 +489,12 @@ def _source_metadata(meta: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in meta.items() if _META_KEYS.search(k)}
 
 
-def _meta_json(meta: dict[str, str], key: str) -> dict | None:
-    try:
-        value = json.loads(meta.get(key) or "")
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
-
-
 def class_balance(rows, meta) -> list[dict] | None:
     """The F33 class-balance table of the release (None without ``k``)."""
     if not rows or any("k" not in r for r in rows):
         return None
     rows = [{**r, "length": len(r["sequence"])} for r in rows]
-    return cb.compute(rows, cb.parse_calibration(meta.get("calibration")))
+    return cb.compute(rows, meta_json(meta, "calibration"))
 
 
 def component_summary(views, components, pairs) -> tuple[dict, dict]:
@@ -629,16 +563,16 @@ def build_summary(
         },
         "label_source": LABEL_SOURCE_RULE,
         "dataset_version": meta.get("dataset_version"),
-        "test_set": _meta_json(meta, "test_set"),
-        "cuts": _meta_json(meta, "cuts") or ri.cut_block(),
+        "test_set": meta_json(meta, "test_set"),
+        "cuts": meta_json(meta, "cuts") or ri.cut_block(),
         "class_balance": class_balance(rows, meta),
         "source": {
             "path": str(Path(parquet).resolve()),
-            "sha256": _sha256(Path(parquet)),
+            "sha256": ri.sha256_file(parquet),
             "num_rows": len(rows),
             "metadata": _source_metadata(meta),
         },
-        "code_commit": code_commit(),
+        "code_commit": ri.code_commit(),
         "tiers": list(tiers),
         "seed": seed,
         "valid_fraction": fraction,
@@ -646,10 +580,12 @@ def build_summary(
         "tier's training representatives, two representatives joined when any "
         "alignment between them meets the leakage rule (valid_rule) in one "
         "all-vs-all mmseqs search, or when they share a cluster_repr; "
-        "round(fraction * n_components) components per tier, "
-        "random.Random(seed).sample over the naturally sorted component IDs (a "
-        "component's ID is its naturally smallest member)",
+        "whole components in random.Random(seed).shuffle order of the naturally "
+        "sorted component IDs (a component's ID is its naturally smallest "
+        "member) until valid holds round(fraction * n_chains) chains per tier; "
+        "a component larger than what is still missing stays in train",
         "valid_rule": mm.describe_rule(VALID_RULE),
+        "mmseqs_version": mm.mmseqs_version(),
         "components": comp_stats,
         "valid_components": comp_drawn,
         "test_definition": f"split == {TEST_SPLIT}",
@@ -726,8 +662,8 @@ def render_readme(summary: dict) -> str:
         "- `x_0`: the sequence. UdonPred embeds every key starting with `x_`.",
         "- `y`: per-residue continuous G (Parquet `gscores`), `999.0` wherever "
         "the Parquet `mask` is false (NaN in the Parquet). UdonPred drops 999 "
-        "from the loss (`flatten_and_mask`). Values are the shortest decimals that "
-        "round-trip the Parquet's float32, so `float32(y) == gscores`.",
+        "from the loss (`flatten_and_mask`). Values are G as scored, to 4 "
+        "decimals: the Parquet's float64 value, so `y == gscores`.",
         "",
         "## Splits",
         "",
@@ -735,10 +671,11 @@ def render_readme(summary: dict) -> str:
         '"train"` and `train_tier` at or stricter than the tier). Redundant '
         "cluster members are not exported. Tolerant is the default UdonPred "
         "trained on; moderate and strict are stricter, smaller subsets.",
-        f"- **valid**: about {pct} % of the tier's homology components, drawn "
-        f"with seed {summary['seed']}. An all-vs-all search of the tier's "
-        "training representatives joins two of them into one component when "
-        "any alignment between them meets the leakage rule "
+        f"- **valid**: {pct} % of the tier's training chains, as whole "
+        f"homology components drawn with seed {summary['seed']}; a component "
+        "larger than what is still missing stays in train. An all-vs-all "
+        "search of the tier's training representatives joins two of them into "
+        "one component when any alignment between them meets the leakage rule "
         f"({summary['valid_rule']}), and whole components go to valid, so no "
         "training chain meets the leakage rule against a valid chain"
         + (f" ({comp_counts})" if comp_counts else "")
@@ -869,8 +806,8 @@ def main(argv=None) -> None:
         "--valid-fraction",
         type=float,
         default=DEFAULT_VALID_FRACTION,
-        help="fraction of each tier's homology components drawn into valid "
-        "(default: %(default)s)",
+        help="share of each tier's training chains drawn into valid, as whole "
+        "homology components (default: %(default)s)",
     )
     ap.add_argument(
         "--seed", type=int, default=DEFAULT_SEED, help="(default: %(default)s)"

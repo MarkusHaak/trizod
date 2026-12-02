@@ -14,10 +14,10 @@
 All three must pass.
 
 ## Architecture
-- `trizod/cli/main.py` — Typer CLI entry point (`trizod = "trizod.cli.main:app"`): the bare `score` command (mirrors the historical argparse flag surface, tier-preset resolution) plus the `trizod dataset ...` subcommands.
+- `trizod/cli/main.py` — Typer CLI entry point (`trizod = "trizod.cli.main:app"`): the bare `score` command (keeps the argparse flag names and the tier-preset resolution; a list option takes one value per flag, repeat the flag; `""` clears a keyword/cosolvent/physical-state list; `--no-offset-correction` means `--rereference-mode none`) plus the `trizod dataset ...` subcommands.
 - `trizod/trizod.py` — scoring orchestration: `run_scoring_pipeline()`, the `filter_defaults` DataFrame, `output_dataset()`, and the DataFrame-builders that use the module-global `bmrb_entries` (`fill_row_data()`, `create_peptide_dataframe()`, `compute_scores_row()`). Re-exports `trizod.pipeline`/`trizod.cache` names for backward compatibility; `python -m trizod.trizod` delegates to the CLI.
 - `trizod/pipeline.py` — stateless pipeline functions: `find_bmrb_files()`, `load_bmrb_entries()`, `prefilter_dataframe()`, `postfilter_dataframe()`, `print_filter_losses()`, `compute_scores()`.
-- `trizod/cache.py` — POTENCI prediction cache (`load_potenci_cache()`/`save_potenci_cache()`, content-addressed by seq+T+pH+ion).
+- `trizod/cache.py` — POTENCI prediction cache (`load_potenci_cache()`/`save_potenci_cache()`, content-addressed by seq+T+pH+ion and `provenance.potenci_cache_version()`, the POTENCI code and tables).
 - `trizod/io/` — I/O helpers: `fasta.py` (FASTA read/write) and `str_writer.py` (`write_rereferenced_str()`, re-referenced NMR-STAR emission).
 - `trizod/bmrb/bmrb.py` — BMRB NMR-STAR file parsing (Entity, Assembly, SampleConditions, ShiftTable, BmrbEntry)
 - `trizod/bmrb/membrane.py` — membrane-mimetic class table (regex → class, CMC, MW) and the per-sample rule behind `membrane_mimetic_sample`
@@ -25,9 +25,9 @@ All three must pass.
 - `trizod/bmrb/xref_sources.py` — dated external sources for the cross-references (BMRB–PDB match list, wwPDB SEQRES, SIFTS), SHA-256-verified against their `MANIFEST.json`; used via `build_parquet_dataset.py --xref-sources`
 - `trizod/potenci/potenci.py` — POTENCI random coil shift predictions (public API: `get_pred_shifts()`)
 - `trizod/scoring/scoring.py` — Z-score and G-score computation, offset correction (AIC-based global + 9-residue rolling window)
-- `trizod/lacs/lacs.py` — LACS re-referencing (detect/correct NMR referencing errors using Wishart random coil tables)
+- `trizod/lacs/lacs.py` — LACS re-referencing: a port of BMRB's MATLAB program (`ord.m` for 13C/HA, `ordN.m` for N/HN); `docs/lacs.md` lists the remaining differences
 - `trizod/dataset/` — dataset-build chain (see "Dataset Build" below)
-- `trizod/figures/` — manuscript figure generators + CheZOD helpers (matplotlib is an opt-in `[figures]` extra)
+- `trizod/figures/chezod.py` — CheZOD1325 loaders and per-entry comparison (no matplotlib), used by `scripts/figures/paper` and `scripts/validation`
 - `trizod/constants.py` — shared constants (BACKBONE_ATOMS, REFINED_WEIGHTS, AA mappings)
 
 ## Pipeline Flow
@@ -41,9 +41,9 @@ All three must pass.
 
 ## Caching
 - `--cache-dir` defaults to `./tmp`
-- `tmp/bmrb_entries/` — pickled BmrbEntry objects, stamped with `provenance.bmrb_parser_version()` (a hash of `trizod/bmrb/bmrb.py`); a pickle from other parsing code is re-parsed and overwritten on load
-- `tmp/potenci/` — POTENCI predictions as JSON (content-addressed by seq+T+pH+ion hash)
-- `tmp/wSCS/` — scored weighted chemical shifts as `.npz` (keyed by entry_id + shift table IDs + rereference mode + `scoring_cache_version()` + `bmrb_parser_version()`, so a scoring or parser change misses the cache)
+- `tmp/bmrb_entries/` — pickled BmrbEntry objects, stamped with `provenance.bmrb_parser_version()` (a hash of `trizod/bmrb/bmrb.py`) and the SHA-256 of their `.str` file; a pickle from other parsing code or another file is re-parsed and overwritten on load
+- `tmp/potenci/` — POTENCI predictions as JSON (content-addressed by seq+T+pH+ion and `potenci_cache_version()`)
+- `tmp/wSCS/` — scored weighted chemical shifts as `.npz` (keyed by entry_id + shift table IDs + rereference mode + `scoring_cache_version()` (LACS, scoring, POTENCI code and tables, constants) + `bmrb_parser_version()` + a digest of the inputs (file hash, sequence, T, pH, ionic strength), so a code, parser or input change misses the cache)
 - POTENCI cache is filter-independent (depends only on sequence + conditions), so re-runs with different filter settings are mostly cache hits
 
 ## Filtering
@@ -51,17 +51,18 @@ All three must pass.
 - `filter_defaults` DataFrame in `trizod/trizod.py` defines defaults per tier
 - Individual filters overridable via CLI args
 - Condition rules (2026-11): `max-pressure-bar` (400 bar from tolerant up; unrecorded = ambient), `exclude-membrane-mimetic` (moderate + strict; class rule in `trizod/bmrb/membrane.py`, verdict in `membrane_mimetic_sample`), strict `ionic-strength-range` [0, 0.5] M, and the 273 K placeholder (`SampleConditions.get_temperature()`: exactly "273"/"273.0" K read as not deposited unless the entry text states 0 °C; flagged `temperature_placeholder`)
-- The TriZOD test set is resolved against the strict pool (`trizod/dataset/testset.py`, `RESOLVE_TIER`). The pin (`trizod/dataset/pinned/TriZOD_test_set.fasta`, 400 chains = the v0.4.0 test set) is a fixed list: the TriZOD test set has no version of its own (the dataset version identifies it; `release_info.TEST_SET_SINCE` = the version since which it is unchanged) and never shrinks silently. A pinned chain that leaves strict, meets the leakage criterion against CheZOD117, or nearly duplicates another test chain stops `trizod dataset test-set` with an error; a change to the list is deliberate (new pin + provenance, `TEST_SET_SINCE`, CHANGELOG). Nothing is set aside: no "retired" chains, no extra leakage targets
+- The TriZOD test set is resolved against the strict pool (`trizod/dataset/testset.py`, `RESOLVE_TIER`). The pin (`trizod/dataset/pinned/TriZOD_test_set.fasta`, 399 chains = the v0.4.0–v0.4.2 test set without 16887_1_1_1, dropped in v0.4.3 when it left strict) is a fixed list: the TriZOD test set has no version of its own (the dataset version identifies it; `release_info.TEST_SET_SINCE` = the version since which it is unchanged) and never shrinks silently. A pinned chain that leaves strict, meets the leakage criterion against CheZOD117, or nearly duplicates another test chain stops `trizod dataset test-set` with an error; a change to the list is deliberate (new pin + provenance, `TEST_SET_SINCE`, CHANGELOG). Nothing is set aside: no "retired" chains, no extra leakage targets
 - `print_filter_losses()` (in `trizod/pipeline.py`) reports per-filter counts (filtered + uniquely filtered)
 - See `docs/filtering.md` for full reference
 
 ## Re-Referencing and Offset Correction
 - Two complementary systems for correcting systematic NMR referencing errors:
-  1. **LACS** (`trizod/lacs/`) — uses Wishart 1995 random coil tables as reference. Works on all residues (structured + disordered). Integrated into scoring: `scoring.apply_lacs_correction()` is called from `get_offset_corrected_shifts()` and runs by default (`--rereference-mode both`, also active for `lacs`; skipped only for `potenci-only`/`none`).
+  1. **LACS** (`trizod/lacs/`) — port of BMRB's MATLAB LACS program (random-coil table of `ord.m`, pH >= 4 values at every pH). Works on all residues (structured + disordered). Integrated into scoring: `scoring.apply_lacs_correction()` is called from `get_offset_corrected_shifts()` and runs by default (`--rereference-mode both`, also active for `lacs`; skipped only for `potenci-only`/`none`).
   2. **POTENCI-based offset correction** (`scoring.py`) — uses POTENCI predictions as reference, AIC-based global offset + 9-residue rolling window. Integrated into scoring.
 - LACS is designed to run BEFORE POTENCI comparison (corrects raw observed shifts)
 - The POTENCI-based correction handles residual biases AFTER LACS
-- `REFINED_WEIGHTS` in `constants.py` are POTENCI RMSD on a 117-entry IDP reference set (Nielsen & Mulder, from CheZOD source code, not published)
+- LACS offsets are applied as fitted for C, CA, CB, HA, N and HN; HB never
+- `REFINED_WEIGHTS` in `constants.py` are the constants of the CheZOD program (Nielsen & Mulder); how they were derived is not documented
 
 ## Conventions
 - Python >=3.11, ruff for linting/formatting
@@ -81,34 +82,39 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - `trizod dataset export-jsonl` (`export_jsonl.py`) — the UdonPred v2 view of the release Parquet: `trizod_<tier>/{train,valid,test}.jsonl` (`id`, `x_0`, `y`; 999 = masked), cluster-seeded valid split, checked back against the Parquet
 - `trizod dataset test-crosswalk` (`testset_crosswalk.py`) — every earlier TriZOD test set (Trizod348, v0.2.0, the pins, v0.3.0) against the final release, by exact sequence
 - `trizod dataset finalize` (`finalize.py`) — assemble exactly the files to upload (11; Zenodo has no folders): the two Parquets (test sets = rows; resampling unit = column `test_component`), README/datasheet/CHANGELOG rendered from the `docs/dataset/` templates (keep them short), `columns.md`, `known_issues.tsv`, LICENSE, `croissant.json`, `SHA256SUMS`, and one deterministic archive `trizod_provenance_v<version>.zip` (`provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `test_set/` pin record + CheZOD117 originals, crosswalk, similarity audits, known-issue inputs). Predictor-specific views (UdonPred JSONL, deploy FASTA) are not shipped. Deterministic; refuses an uncalibrated Parquet
-- Release identity: `release_info.py` — dataset version (0.4.2), test-set name ("TriZOD test set", no own version; `TEST_SET_SINCE` 0.4.0), licences (data CC BY 4.0, code MIT), the G cuts 0.15 / 0.35 / 0.70 (G >= t; metadata only, never label columns), the k >= 10 note, snapshot/calibration readers. `CITATION.cff`, `.zenodo.json` and `pyproject.toml` must agree with it (`tests/test_release_docs.py`)
+- Release identity: `release_info.py` — dataset version (0.4.3), test-set name ("TriZOD test set", no own version; `TEST_SET_SINCE` 0.4.3), licences (data CC BY 4.0, code MIT), the G cuts 0.15 / 0.35 / 0.70 (G >= t; metadata only, never label columns), the k >= 10 note, snapshot/calibration readers. `CITATION.cff`, `.zenodo.json` and `pyproject.toml` must agree with it (`tests/test_release_docs.py`)
 - `class_balance.py` — per-split zone shares, k < 10 share, length, pi and posterior at the cuts (F33)
 - Parquet metadata + column dictionary: `scripts/build_parquet_dataset.py` (`table_metadata()`, `COLUMN_DOCS`; `--calibration <framework dir>`; `--write-column-dictionary docs/dataset/columns.md`)
 - `designed.py` — hand-curated designed-protein list (`data/designed_entities.tsv`) → the Parquet's `design_class`
 - Shared helpers: `composition.py` (bound-complex classifier), `mmseqs.py` (mmseqs wrappers; the leakage criterion: >= 30 % id over >= 80 % of either chain, >= 27 bits, searched in both directions), `chezod_overlap.py` (per-chain CheZOD117/1325/1174 overlap flags of the Parquet), `paths.py` (path resolution), `trizod/io/fasta.py`
 - Leakage targets: the TriZOD test set and CheZOD117 (released chains + the 117 original SETH sequences in `data/external/chezod/seth_github/`), nothing else. `test-set` gates the pin (not strict, CheZOD117 overlap, within-test duplicate: an error, never a quiet removal); a test chain meeting the shared-construct criterion (`shared_constructs.py`) stops `finalize`
-- Membrane-mimetic rule: `trizod/bmrb/membrane.py`; reviewed title-only entries in `trizod/dataset/data/membrane_overrides.tsv`
+- Membrane-mimetic rule: `trizod/bmrb/membrane.py`; reviewed entries in `trizod/dataset/data/membrane_overrides.tsv`
+- Curated exclusions: `trizod/dataset/data/excluded_chains.tsv` (chains with known wrong deposited shifts; `build` puts them in split `excluded` with the reason; a pinned test chain listed there is an error)
+- Score stamp: `trizod/dataset/scored.py` writes and checks `<scored>/SCORED_BY.json` (scoring code, parser, snapshot); `package` copies it into the bundle MANIFEST, and the release names its scoring commit from it
 
 ## Scripts
-- `scripts/build_dataset.sh` — run the full `trizod dataset` chain end-to-end
+- `scripts/build_dataset.sh` — build a release end to end from one commit (score the four tiers, dataset chain, both Parquets with calibration, finalize); refuses scores without a matching `SCORED_BY.json` stamp
 - `scripts/fetch_xref_sources.py` — download the dated cross-reference sources into `data/external/xref_sources/<date>/` with a SHA-256 manifest (once per release; the build never downloads)
-- `scripts/precompute_potenci_cache.py` — precompute POTENCI predictions for faster pipeline runs
 - `scripts/filter_impact_report.py` — per-filter impact analysis across all BMRB entries, outputs markdown
-- `scripts/compare_lacs_bmrb.py` — validate LACS reimplementation against BMRB pre-computed LACS reports
+- `scripts/compare_lacs_bmrb.py` — check the LACS port against BMRB's precomputed LACS reports (`scripts/download_lacs_reports.py` fetches them)
 - `scripts/fetch_panav_bmrb.py` — compute PANAV offsets locally via panav.jar (~10 min for 17k entries)
 - `scripts/benchmark_rereferencing.py` — synthetic benchmark comparing LACS vs TriZOD offset recovery
-- `scripts/figures/` — manuscript figure generators (`compare_gscores_lacs.py`, `analyze_max_offset.py`, `regenerate_manuscript_figures.py`)
-- `scripts/validation/` — CheZOD reproduction / verification (`reproduce_chezod.py`, `verify_chezod_parsing.py`, `chezod_faithful_measure.py`, `build_chezod_test_subset.py`)
+- `scripts/figures/paper/` — manuscript and supplementary figure generators (README there); `scripts/manuscript/` — the paper's number files (`make_numbers.py` and helpers)
+- `scripts/validation/` — CheZOD reproduction / verification (`reproduce_chezod.py`, `verify_chezod_parsing.py`, `chezod_faithful_measure.py`, `build_chezod_test_subset.py`), `rereferencing_ablation.py`
+- `scripts/validation/threshold_calibration/` — G-threshold calibration: labels from `xray/01_map_and_label.py` and `hetnoe/01_extract.py` -> `02_join.py` -> `03_select.py`; `framework/compute.py` writes the calibration the Parquet's metadata reads; `disprot_tiers.py`
+- `scripts/rbmrb/` — TriZOD vs rBMRB comparison (settings and run order in `rbmrb_common.py`)
 
 ## Testing
 - `tests/test_potenci.py` — POTENCI prediction accuracy and edge cases
 - `tests/test_smoke.py` — CLI entrypoints, single-entry pipeline integration
-- `tests/test_pipeline.py` / `tests/test_pipeline_regression.py` — pipeline integration + subset regression (require `data/`)
+- `tests/test_pipeline.py` / `tests/test_pipeline_regression.py` — pipeline integration + subset regression (require `data/`); after a scoring or parser change regenerate the references with `python -m tests.test_pipeline_regression`
 - `tests/test_lacs.py` / `tests/test_lacs_integration.py` — LACS module + scoring integration
 - `tests/test_rereference_modes.py` — re-referencing mode behaviour
 - `tests/test_cli_imports.py` — CLI import surface + backward-compat re-exports
 - `tests/test_fasta.py` — `trizod/io/fasta.py` helpers
-- `tests/test_figures_import.py` — figure modules import cleanly (matplotlib-optional guard)
+- `tests/test_figures_import.py` — CheZOD helpers import
+- `tests/test_scoring.py` — Z/G formulas, max-offset and the wSCS cache
+- `tests/test_threshold_thrlib.py` / `tests/test_threshold_framework_inputs.py` / `tests/test_hetnoe_join.py` / `tests/test_sidechain_coverage_cache.py` — threshold-calibration framework, hetNOE join and side-chain coverage cache (synthetic inputs, no local data)
 - `tests/test_str_writer.py` — re-referenced NMR-STAR emission
 - `tests/test_xrefs.py` — UniProt/PDB cross-reference parsing, normalisation and which accessions reach `uniprot_ids`
 - `tests/test_xref_sources.py` — dated external sources: manifest check, sequence matching, per-chain SIFTS assignment
@@ -123,7 +129,7 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - Pipeline/regression tests require BMRB data in `data/raw/bmrb_entries/`, or `TRIZOD_DATA_ROOT=<checkout holding data/>` (a worktree has no `data/`) and `TRIZOD_BMRB_DIR=<snapshot>`; `tests/test_full_dataset_regression.py` (`-m slow`) needs `TRIZOD_REGRESSION_BUILD=<build under data/interim>`
 
 ## Documentation
-- `docs/pipeline.md` / `docs/pipeline-overview.md` — pipeline walkthrough + overview
+- `docs/pipeline.md` — pipeline walkthrough
 - `docs/potenci.md` — POTENCI module: origin, API, performance, internals
 - `docs/lacs.md` — LACS module: algorithm, differences from MATLAB, API
 - `docs/filtering.md` — filter descriptions and default values per stringency level
@@ -135,7 +141,6 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - BMRB entries: `data/raw/bmrb_entries/` (not committed)
 - Per-tier scored release: `data/interim/scored/<tier>/scores.json` (not committed) — consumed by `trizod dataset build` and the CheZOD validation scripts
 - CheZOD reference: `data/external/chezod/protein_nmr_1325/` (not committed)
-- Baselines: `data/interim/baseline/` (not committed)
 - BMRB LACS reports: `data/external/bmrb_lacs/` (not committed)
 - PANAV offsets: `data/external/panav_offsets.json` (computed locally, not committed)
 - Test reference: `tests/reference/` (committed); test subset IDs: `tests/quick_subset_ids.txt` (committed)
