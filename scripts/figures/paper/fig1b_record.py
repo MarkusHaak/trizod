@@ -385,7 +385,7 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
     top, h = TRACKS["g"]
     ax = _axes(fig, top, h)
     g = res.gscore.to_numpy()
-    ax.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.6, ls=(0, (2.5, 1.5)), zorder=1)
+    ax.axhline(sp.G_DIS, zorder=1, **sp.CUT_KW)
     ax.plot(x, g, color=sp.INK, lw=1.0, zorder=3, solid_joinstyle="round")
     un = x[~res["mask"].to_numpy()]
     if len(un):

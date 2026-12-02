@@ -10,7 +10,9 @@ over sequences; 95 % intervals resample MMseqs2 50 % clusters (2,000 times, seed
 
 a, share of residues by size and direction of the change; black ticks, unbound replicates (two unbound
    chains of one sequence, same rules): which chain stands for "free" is arbitrary, so both
-   directions show the same value, the mean of the two.
+   directions show the same value, the mean of the two. Right of a, the net change (more minus
+   less) per size with its 95 % interval: bound pairs (filled) and unbound replicates (open; their
+   orientation is arbitrary, so their net change shows what no binding gives).
 b, mean Delta G per sequence, sorted.
 
 Run (code worktree root):
@@ -132,7 +134,7 @@ def draw(R: dict):
         x += step
 
     # a: one row of equal height per size of change, larger changes higher up
-    ax = ax_mm(21.0, 10.0, 58.0, 37.0)
+    ax = ax_mm(21.0, 10.0, 52.0, 37.0)
     E, F = R["bf"]["est"], R["ff"]["est"]
     for k in range(len(R["bins"])):
         mid, hgt = k, 0.68
@@ -158,16 +160,37 @@ def draw(R: dict):
     ax.set_xticklabels(["6", "3", "0", "3", "6"])
     ax.set_xlabel("Residues (%)")
     ax.set_ylabel("Size of the change in G")
+    ylim = ax.get_ylim()
+    # a, right: the net change (more minus less) per size, bound pairs against the unbound
+    # replicates, with 95 % intervals (dataviz review 2026-12: the title's claim, more gain
+    # than lose, rests on this net change, which was only in S23_bins.csv)
+    ax = ax_mm(79.0, 10.0, 24.0, 37.0)
+    top = len(R["bins"]) - 1
+    for k in range(len(R["bins"])):
+        for kind, dy, mfc, lab in (("bf", 0.14, sp.INK, "bound"), ("ff", -0.14, "white", "replicates")):  # fmt: skip
+            v, a, b = (100 * z for z in R[kind]["est"][f"diff{k}"])
+            ax.plot([a, b], [k + dy] * 2, color=sp.INK, lw=0.7, zorder=3)
+            ax.plot(v, k + dy, ls="", marker="o", ms=3.2, mfc=mfc, mec=sp.INK, mew=0.7, zorder=4)  # fmt: skip
+            if k == top:  # direct labels on the top row
+                ax.text(b + 0.25, k + dy, lab, ha="left", va="center", fontsize=sp.FS_SMALL)  # fmt: skip
+    ax.axvline(0, color=sp.INK, lw=0.6, zorder=2)
+    ax.set_xlim(-2.2, 3.8)
+    ax.set_ylim(*ylim)
+    ax.set_yticks([])
+    ax.spines["left"].set_visible(False)
+    ax.set_xticks([-2, 0, 2])
+    ax.set_title("Net change", fontsize=sp.FS_BODY, pad=2)
+    ax.set_xlabel("Residues (%)")
     # b: mean change per sequence
-    ax = ax_mm(98.0, 10.0, 60.0, 37.0)
+    ax = ax_mm(117.0, 10.0, 41.0, 37.0)
     m = np.sort(R["bf"]["seq"]["mean"].to_numpy())[::-1]
     ax.bar(
         np.arange(1, len(m) + 1), m, width=1.0, lw=0, color=np.where(m >= 0, MORE, LESS)
     )
     ax.axhline(0, color=sp.INK, lw=0.6)
     for c in (CLEAR, -CLEAR):
-        ax.axhline(c, color=sp.CAT["cut"], lw=0.6, ls=(0, (1.2, 1.2)), zorder=0)
-    ax.text(50, 0.13, f"{R['n_more']} sequences drop by at least {CLEAR:g}", va="bottom", fontsize=sp.FS_TICK)  # fmt: skip
+        ax.axhline(c, zorder=0, **sp.CUT_KW)
+    ax.text(40, 0.13, f"{R['n_more']} sequences drop\nby at least {CLEAR:g}", va="bottom", fontsize=sp.FS_TICK)  # fmt: skip
     ax.text(len(m) - 22, -0.14, f"{R['n_less']} rise by at least {CLEAR:g}", va="top", ha="right", fontsize=sp.FS_TICK)  # fmt: skip
     ax.set_xlim(0, len(m) + 1)
     ax.set_ylim(-0.55, 0.8)
@@ -177,7 +200,7 @@ def draw(R: dict):
     ax.set_xlabel(f"{len(m)} sequences, sorted")
     ax.set_ylabel("Mean drop in G on binding")
     sp.fig_label(fig, "a", 0.0, 6.0)
-    sp.fig_label(fig, "b", 84.0, 6.0)
+    sp.fig_label(fig, "b", 106.0, 6.0)
     return fig
 
 

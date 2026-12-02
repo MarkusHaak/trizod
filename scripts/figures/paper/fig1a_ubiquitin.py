@@ -401,7 +401,7 @@ Z_LIM = (-2.5, 17.5)  # native chains: Z from -1.9 (tail) to 15.8
 G_LIM = (-0.04, 1.04)
 Z_CUT = 8.0  # CheZOD convention: Z < 8 disordered (\thrDisorderZ)
 G_CUT = sp.G_DIS  # \thrDisorderG
-CUT_KW = {"color": sp.CAT["cut"], "lw": 0.6, "ls": (0, (1.0, 1.2)), "zorder": 0.5}
+CUT_KW = {**sp.CUT_KW, "zorder": 0.5}
 GREY, GREY_LW = "#DCDCDC", 0.45  # perturbed samples (S8 only): light and thin, behind
 NATIVE_LW = 0.7
 BOX_HALF = 0.32  # half width of the side-summary boxes (x units = k classes)
@@ -535,7 +535,7 @@ def plot(
             [],
             [],
             color=CUT_KW["color"],
-            lw=1.0,
+            lw=CUT_KW["lw"],
             ls=CUT_KW["ls"],
             label="disorder cut-off",
         )

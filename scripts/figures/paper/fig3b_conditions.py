@@ -119,10 +119,12 @@ BLOCKS = [
 # x of each group; the wider gap after "all" sets the two study groups apart
 BLOCK_X = {"all": 0.0, "within": 1.35, "across": 2.35}
 DODGE = 0.17  # same left (-), different right (+), in group units
-# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes
-A_AX = (14.5, AX_Y0, 61.0, 34.5)
-# y range and ticks; the range reaches past the top tick to leave room for "×1.84"
-A_YLIM, A_YT = (0.0, 0.108), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes, 2 mm clear
+A_AX = (14.5, AX_Y0, 61.0, 36.5)
+# y range and ticks; the range reaches past the top tick for the row of ratios, which sits
+# above the top gridline (dataviz review 2026-12: "×1.84" sat on it)
+A_YLIM, A_YT = (0.0, 0.112), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+A_RATIO_DY = 0.9  # mm from the top gridline to the ratios' baseline
 # baseline of the pair counts, below every CI (the lowest ends near 0.035)
 A_N_Y = 0.004
 # bracket joining the same-condition medians of the two study groups (their ratio below it);
@@ -231,10 +233,10 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
             pts[cond] = (xb + dx, d.median_absdg, d.hi)
         (xs, ys, _), (xd, yd, _) = pts["same"], pts["different"]
         ax.plot([xs, xd], [ys, yd], color=JOIN, lw=0.7, zorder=3)
-        # how many times larger the different-condition median is, above the group
-        top = max(p[2] for p in pts.values())
-        sp.direct_label(ax, xb, top, f"×{ratios[bk]['est']:.2f}", dx_mm=0, dy_mm=1.2,
-                        ha="center", va="bottom")  # fmt: skip
+        # how many times larger the different-condition median is: one row above the
+        # top gridline, over each group
+        sp.direct_label(ax, xb, A_YT[-1], f"×{ratios[bk]['est']:.2f}", dx_mm=0,
+                        dy_mm=A_RATIO_DY, ha="center", va="bottom")  # fmt: skip
     # same conditions across studies (author review 24 Nov 2026): a bracket below the two
     # same-condition medians of the study groups, labelled with their ratio (about 1)
     xa, xb_ = BLOCK_X["within"] - DODGE, BLOCK_X["across"] - DODGE

@@ -162,7 +162,7 @@ def panel_b(fig):
     d2 = (v.rb_N - v.tzr_msb_N).dropna().to_numpy()
     ax = _axes(fig, 66.0, TOP_Y, 36.0, TOP_H)
     bins = np.arange(-2.0, 1.21, 0.05)
-    for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "makeshift N table")]:
+    for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "rBMRB N table")]:
         ax.hist(
             np.clip(d, bins[0], bins[-1]),
             bins=bins,
@@ -290,8 +290,9 @@ def scatter_row(fig, top, xs, ys, xlabel, ylabel, key):
         ax.set_ylim(-L * 1.05, L * 1.05)
         ax.set_aspect("equal")
         t = np.arange(-L, L + 0.1, 4 if L <= 4 else 6)
-        ax.set_xticks(t, [f"{v:g}" for v in t])
-        ax.set_yticks(t, [f"{v:g}" for v in t])
+        lab = [f"{v:g}".replace("-", "\u2212") for v in t]  # a real minus sign
+        ax.set_xticks(t, lab)
+        ax.set_yticks(t, lab)
         ax.set_title(NUC[a], loc="left", fontsize=sp.FS_BODY, fontweight="bold", pad=2)
         rw, ra = pearson(x[~out], y[~out]), pearson(x, y)
         med = float(np.median(y - x))
