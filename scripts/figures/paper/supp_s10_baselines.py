@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S10 and Fig. 5c -- reference baselines and headroom.
 
-Fig. 5c (``draw_main``; 160 x 52 mm): pooled residue-level Spearman rho of both baselines,
-trained on each tier (rows), on each test set (two facets), against the replicate
-ceiling sqrt(rho) of the test chains themselves (``test_ceilings``: each test chain's
-label against its non-bound identical-sequence chains from other entries outside the
-test sets, its identical-data re-depositions left out
-(``fig3_replicates.redeposition_pairs``), <= 20 per test chain, seed 0). Whiskers and the ceiling band are 95 %
+Fig. 5c (``draw_main``; 160 x 36 mm; simplified on 2 Dec 2026 after the author found the
+four-tier, two-facet panel overwhelming): pooled residue-level Spearman rho of the ridge
+baseline, trained on one tier (``DRAWN_TIER``, moderate; the four tiers differ by <=
+0.01 on all test chains and <= 0.03 on the chains with replicates; all of them are in
+fig5c_rho.csv and Supplementary Table T9), on one shared rho axis. Two rows per test
+set: all test chains, and the test chains that have replicates, where the ridge rho is
+taken on exactly the residue pairs behind the replicate ceiling (each test chain
+weighted by its number of replicate pairs; ``ridge_on_replicate_rows``, the
+``\\baseRidgeRhoOnRep*`` macros) and drawn beside the ceiling sqrt(rho) of those chains
+(``test_ceilings``: each test chain's label against its non-bound identical-sequence
+chains from other entries outside the test sets, its identical-data re-depositions left
+out (``fig3_replicates.redeposition_pairs``), <= 20 per test chain, seed 0; a black tick
+on a grey CI band). A bracket gives the gap from that ridge rho to the ceiling with its
+paired CI from the same draws (``ceiling_gap_rows``, the ``\\ceilGapOnRep*`` macros; in
+fig5c_rho.csv its ``rho`` column holds the gap). Whiskers and the band are 95 %
 percentile bootstrap CIs over test chains (``--n-boot``, default 1,000, seed 0); for the
-ceiling a test chain is resampled with all its replicate pairs. Like-for-like check (drawn
-since the 12 Nov 2026 review, small open squares below each ridge marker): the ridge rho on
-exactly the residue pairs behind each ceiling (each test chain weighted by its number of
-replicate pairs; ``ridge_on_replicate_rows``, the definition of the
-``\\baseRidgeRhoOnRep*`` macros), with the ceiling's bootstrap draws. All ridge rows are
-squares in the tier colour; circles and triangles are kept for the two test sets. Under
-each facet (since 2 Dec 2026), the gap from the ceiling to that like-for-like ridge rho,
-with a paired CI from the same draws (``ceiling_gap_rows``, the ``\\ceilGapOnRep*``
-macros; in fig5c_rho.csv its ``rho`` column holds the gap).
+ceiling a test chain is resampled with all its replicate pairs. The amino-acid mean
+(floor) is in Supplementary Fig. S10 and Table T9, not in Fig. 5c.
 Outputs: <out-dir>/fig5c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
 fig5c_numbers.json.
 
@@ -419,7 +421,7 @@ def ridge_on_replicate_rows(
             lo, hi = np.nanpercentile(boot_rho(groups, n_boot, BOOT_SEED), [2.5, 97.5])
             rows.append({"test_set": name, "kind": REP_KIND, "train_tier": t, "rho": rho,
                          "lo": lo, "hi": hi, "n_chains": len(groups),
-                         "n_res": int(sum(len(g) for g in groups)),
+                         "n_res": int(sum(len(y) for g in groups for y, _ in g)),
                          "n_pairs": len(pairs[name])})  # fmt: skip
     return pd.DataFrame(rows)
 
@@ -459,137 +461,110 @@ def ceiling_gap_rows(preds: dict, pairs: dict, n_boot: int = N_BOOT) -> pd.DataF
             )
             rows.append({"test_set": name, "kind": GAP_KIND, "train_tier": t,
                          "rho": float(np.sqrt(max(rho_ceil, 0.0)) - rho_t), "lo": lo, "hi": hi,
-                         "n_chains": len(groups), "n_res": int(sum(len(g) for g in groups)),
+                         "n_chains": len(groups),
+                         "n_res": int(sum(len(y) for g in groups for y, _ in g)),
                          "n_pairs": len(pairs[name])})  # fmt: skip
     return pd.DataFrame(rows)
 
 
-# Fig. 5c layout (mm): two facets (TriZOD test | CheZOD117) on one rho axis, one row per
-# training tier; placed at 1:1 below Fig. 5a, b. Each row has two sub-rows: the amino-acid
-# mean and the ridge on all residues above, the ridge on the ceiling's residue pairs below.
-# Under each facet, on the same rho scale, the gap from that ridge to the ceiling with its
-# paired CI (dataviz review 2026-12: the title rests on this gap, which was only in the text;
-# on CheZOD117 the two separate CIs touch, the paired one does not reach 0).
-W_C, H_C = sp.W_DOUBLE, 52.0
-GAP_TOP, GAP_H = 38.0, 6.0  # the gap strip, mm from the figure top
-FACET_X0, FACET_GAP = 13.0, 9.0  # left axes edge = that of Fig. 5a
-FACET_W = (W_C - FACET_X0 - FACET_GAP - 1.0) / 2
-TITLE_TOP, LABEL_BASE = (
-    0.4,
-    9.4,
-)  # facet titles (top) and the label row (last baseline), mm
-ROW_TOP, ROW_H = 12.9, 5.4  # centre of the first row and row pitch, from the figure top
-# sub-row offset (row units): all residues above (-), the ceiling's pairs below (+)
-SUB = 0.2
-# from -0.3: on CheZOD117 the ridge on the ceiling's residue pairs is near 0, with a CI
-# down to -0.25 (\baseRidgeRhoOnRepLoCheZOD)
+# Fig. 5c layout (mm). Simplified on 2 Dec 2026 (author's note: the panel was
+# overwhelming): one rho axis, two rows per test set -- the ridge on all test chains and
+# the ridge on the chains that have replicates, beside the replicate ceiling of those
+# chains -- with the gap between the two marked by a bracket. The ridge is drawn for one
+# training tier (DRAWN_TIER); the four tiers differ by <= 0.01 on all test chains and
+# <= 0.03 on the chains with replicates (Supplementary Table T9, fig5c_rho.csv). The
+# amino-acid mean (floor) is left to Supplementary Fig. S10 and Table T9.
+W_C, H_C = sp.W_DOUBLE, 36.0
+DRAWN_TIER = "moderate"
+AX_X0, AX_X1 = 41.0, 157.0  # axes left/right edge, mm
+AX_TOP, AX_BOT = 7.5, 27.0  # axes top/bottom, mm from the figure top
+# rows (data y): TriZOD test -- all chains, with replicates; CheZOD117 -- the same
+ROWS = [0.0, 1.0, 2.5, 3.5]
+Y_LIM = (4.0, -0.5)
 X_LIM_RHO = (-0.3, 1.0)
 X_TICKS_RHO = [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1.0]
+# the amino-acid mean, in Supplementary Fig. S10 (plot)
 AA_STYLE = {"marker": "D", "mfc": "white", "mec": sp.INK_SOFT, "color": sp.INK_SOFT}
 BAND = "#E4E4E4"  # the ceiling's CI: a light neutral band (not an entity colour)
-MODEL_LABEL = {"per-amino-acid mean": "Amino-acid\nmean", "one-hot ridge": "Ridge"}
-# marker sizes (pt): ridge on all residues, ridge on the ceiling's residue pairs
-RIDGE_MS, REP_MS = 3.4, 3.0
+MS = 3.6  # marker size (pt)
+CEIL_H = 0.62  # height of the ceiling tick, rows
+BRACKET_DY = 0.42  # bracket above the row centre, rows
 
 
 def draw_main(M: pd.DataFrame):
-    """Fig. 5c: baselines per training tier against the replicate ceiling."""
+    """Fig. 5c: the ridge baseline against the replicate ceiling on both test sets."""
     from matplotlib.lines import Line2D
 
     W, H = W_C, H_C
     fig = sp.figure(W, H)
-    n_rows = len(sp.TIERS)
-    y_top = ROW_TOP - ROW_H / 2  # axes top and bottom, mm from the figure top
-    y_bot = ROW_TOP + (n_rows - 0.5) * ROW_H
-    for j, name in enumerate(TESTS.values()):
-        x0 = FACET_X0 + j * (FACET_W + FACET_GAP)
-        ax = fig.add_axes([x0 / W, 1 - y_bot / H, FACET_W / W, (y_bot - y_top) / H])
+    ax = fig.add_axes([AX_X0 / W, 1 - AX_BOT / H, (AX_X1 - AX_X0) / W,
+                       (AX_BOT - AX_TOP) / H])  # fmt: skip
+    ax.axvline(0, color=sp.CAT["light"], lw=0.5, zorder=1)  # rho = 0
+
+    def y_fig(y):  # data row -> figure fraction
+        return 1 - (AX_TOP + (y - Y_LIM[1]) / np.ptp(Y_LIM) * (AX_BOT - AX_TOP)) / H
+
+    def whisker(lo, hi, y):
+        ax.plot([lo, hi], [y, y], color=sp.INK_SOFT, lw=0.6, zorder=3,
+                solid_capstyle="butt")  # fmt: skip
+
+    for j, (key, name) in enumerate(zip(("test", "chezod117"), TESTS.values())):
         d = M[M.test_set == name]
+        y_all, y_rep = ROWS[2 * j], ROWS[2 * j + 1]
+        r_all = d[(d.kind == "one-hot ridge") & (d.train_tier == DRAWN_TIER)].iloc[0]
+        r_rep = d[(d.kind == REP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
         ceil = d[d.kind == "replicate ceiling"].iloc[0]
-        ax.axvspan(ceil.lo, ceil.hi, color=BAND, lw=0, zorder=0)
-        ax.axvline(ceil.rho, color=sp.INK, lw=1.0, zorder=2)
-        ax.axvline(0, color=sp.CAT["light"], lw=0.5, zorder=1)  # rho = 0
-        for i, t in enumerate(sp.TIERS):
-            # ridge: a square in the tier colour (filled: all residues; open: the ceiling's
-            # residue pairs); circles and triangles stay with the two test sets
-            ridge = {"marker": "s", "mfc": sp.TIER_COLORS[t], "mec": sp.TIER_COLORS[t],
-                     "color": sp.TIER_COLORS[t]}  # fmt: skip
-            ridge_rep = {**ridge, "mfc": "white"}
-            for kind, style, y, ms, mew in (
-                ("per-amino-acid mean", AA_STYLE, i - SUB, RIDGE_MS, 0.7),
-                ("one-hot ridge", ridge, i - SUB, RIDGE_MS, 0.7),
-                (REP_KIND, ridge_rep, i + SUB, REP_MS, 0.9),
-            ):
-                r = d[(d.kind == kind) & (d.train_tier == t)].iloc[0]
-                ax.plot([r.lo, r.hi], [y, y], color=sp.INK_SOFT, lw=0.6, zorder=3,
-                        solid_capstyle="butt")  # fmt: skip
-                ax.plot([r.rho], [y], ls="", ms=ms, mew=mew, zorder=4, **style)
-        ax.set_ylim(n_rows - 0.5, -0.5)
-        ax.set_xlim(*X_LIM_RHO)
-        ax.set_xticks(
-            X_TICKS_RHO, [f"{v:g}".replace("-", "\u2212") for v in X_TICKS_RHO]
+        gap = d[(d.kind == GAP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
+        for r, y in ((r_all, y_all), (r_rep, y_rep)):
+            whisker(r.lo, r.hi, y)
+            ax.plot([r.rho], [y], zorder=4, **sp.marker_kw(key, ms=MS))
+        # the ceiling: a black tick on a light band, its CI (a band, not a whisker, so it
+        # does not run into the ridge whisker where the two CIs meet, on CheZOD117)
+        ax.fill_between([ceil.lo, ceil.hi], y_rep - CEIL_H / 2, y_rep + CEIL_H / 2,
+                        color=BAND, lw=0, zorder=2)  # fmt: skip
+        ax.plot([ceil.rho, ceil.rho], [y_rep - CEIL_H / 2, y_rep + CEIL_H / 2],
+                color=sp.INK, lw=1.2, zorder=4, solid_capstyle="butt")  # fmt: skip
+        # the gap: a bracket from the ridge to the ceiling, above the row
+        yb = y_rep - BRACKET_DY
+        ax.plot([r_rep.rho, r_rep.rho, ceil.rho, ceil.rho],
+                [yb + 0.12, yb, yb, yb + 0.12], color=sp.INK, lw=0.5, zorder=3)  # fmt: skip
+        # its label over the longest stretch of the bracket that the row above leaves free
+        # (on CheZOD117 the all-chains whisker sits over the bracket's middle)
+        a, b = sorted((r_rep.rho, ceil.rho))
+        free = (
+            [(a, min(b, r_all.lo)), (max(a, r_all.hi), b)]
+            if a < r_all.hi and r_all.lo < b
+            else [(a, b)]
         )
-        ax.set_yticks(range(n_rows))
-        ax.set_yticklabels(sp.TIERS if j == 0 else [])
-        ax.tick_params(axis="y", length=0, pad=2.0)
-        ax.spines["left"].set_visible(False)
-        # direct labels in one row above the first tier: the two models, then the ceiling
-        y_lab = 1 - LABEL_BASE / H
-
-        def to_fig(xd, x0=x0):  # data rho -> figure fraction
-            return (x0 + FACET_W * (xd - X_LIM_RHO[0]) / np.ptp(X_LIM_RHO)) / W
-
-        for kind, lab in MODEL_LABEL.items():
-            xm = d[d.kind == kind].rho.mean()
-            fig.text(to_fig(xm), y_lab, lab, ha="center", va="baseline", fontsize=sp.FS_BODY,
-                     multialignment="center")  # fmt: skip
-        # beside the line, on the side with room (right unless the line is near rho = 1)
-        room_right = (X_LIM_RHO[1] - ceil.rho) * FACET_W > 20.0
-        # on the right, three short lines: two ran 0.9 mm past the canvas (CheZOD117)
-        sep = "\n" if room_right else " "
-        fig.text(to_fig(ceil.rho) + (0.8 if room_right else -0.8) / W, y_lab,
-                 f"Replicate{sep}ceiling,\n√ρ ({int(ceil.n_chains)} chains)",
-                 ha="left" if room_right else "right", va="baseline", fontsize=sp.FS_BODY,
-                 multialignment="left" if room_right else "right")  # fmt: skip
-        # facet title: the set's marker, then its name and size
-        key = "test" if name == "TriZOD test" else "chezod117"
-        n_ch = int(d[d.kind == "one-hot ridge"].n_chains.iloc[0])
-        title = ("TriZOD test" if key == "test" else "CheZOD117") + f" ({n_ch} chains)"
-        fig.text((x0 + 2.6) / W, 1 - TITLE_TOP / H, title, ha="left", va="top",
-                 fontsize=sp.FS_BODY)  # fmt: skip
-        fig.add_artist(Line2D([(x0 + 1.0) / W], [1 - (TITLE_TOP + 1.25) / H],
-                              transform=fig.transFigure, **sp.marker_kw(key, ms=3.6)))  # fmt: skip
-        # gap strip: ceiling minus the open square, one sub-row per tier (top to bottom as
-        # the rows above), on the facet's rho scale; a CI clear of 0 puts the ceiling above
-        g = d[d.kind == GAP_KIND].set_index("train_tier")
-        axg = fig.add_axes([x0 / W, 1 - (GAP_TOP + GAP_H) / H, FACET_W / W, GAP_H / H])
-        axg.axvline(0, color=sp.INK_SOFT, lw=0.6, zorder=1)  # the reference: gap 0
-        for i, t in enumerate(sp.TIERS):
-            r = g.loc[t]
-            axg.plot([r.lo, r.hi], [i, i], color=sp.INK_SOFT, lw=0.6, zorder=3,
-                     solid_capstyle="butt")  # fmt: skip
-            axg.plot([r.rho], [i], ls="", marker="s", ms=REP_MS - 0.6, mew=0.8, mfc="white",
-                     mec=sp.TIER_COLORS[t], zorder=4)  # fmt: skip
-        axg.set_ylim(n_rows - 0.4, -0.6)
-        axg.set_yticks([])
-        axg.spines["left"].set_visible(False)
-        axg.set_xlim(*X_LIM_RHO)
-        axg.set_xticks(X_TICKS_RHO, [f"{v:g}".replace("-", "−") for v in X_TICKS_RHO])
-        if j == 0:
-            fig.text((FACET_X0 - 0.7) / W, 1 - (GAP_TOP + GAP_H / 2) / H,
-                     "Gap to\nceiling", ha="right", va="center", fontsize=sp.FS_BODY,
-                     linespacing=1.1)  # fmt: skip
-    fig.text(0.6 / W, 1 - LABEL_BASE / H, "Training tier", ha="left", va="baseline",
-             fontsize=sp.FS_BODY)  # fmt: skip
-    fig.text((FACET_X0 + FACET_W + FACET_GAP / 2) / W, 0.9 / H,
-             "Spearman ρ with the test chains' G-scores",
-             ha="center", va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
-    # key of the open squares, at the left end of the x-title row
-    y_k = (0.9 + 1.25) / H
-    fig.add_artist(Line2D([1.6 / W], [y_k], transform=fig.transFigure, ls="", marker="s",
-                          ms=REP_MS, mew=0.9, mfc="white", mec=sp.INK_SOFT))  # fmt: skip
-    fig.text(3.0 / W, y_k, "Ridge on the ceiling's residue pairs", ha="left", va="center",
-             fontsize=sp.FS_BODY)  # fmt: skip
+        fa, fb = max(free, key=lambda p: p[1] - p[0])
+        sp.direct_label(ax, (fa + fb) / 2, yb, f"gap {gap.rho:.2f} ({gap.lo:.2f}–{gap.hi:.2f})",
+                        dx_mm=0, dy_mm=0.4, ha="center", va="bottom")  # fmt: skip
+        # row labels: the test set (with its marker) and which chains
+        n_all, n_rep = int(r_all.n_chains), int(ceil.n_chains)
+        fig.add_artist(Line2D([2.0 / W], [y_fig(y_all)], transform=fig.transFigure,
+                              **sp.marker_kw(key, ms=MS)))  # fmt: skip
+        fig.text(3.6 / W, y_fig(y_all), "TriZOD test" if key == "test" else "CheZOD117",
+                 ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
+        for y, lab in (
+            (y_all, f"all {n_all} chains"),
+            (y_rep, f"{n_rep} chains with replicates"),
+        ):
+            fig.text((AX_X0 - 1.5) / W, y_fig(y), lab, ha="right", va="center",
+                     fontsize=sp.FS_BODY)  # fmt: skip
+        if j == 0:  # direct labels above the first group
+            for x, lab in (
+                (r_all.rho, "Ridge baseline"),
+                (ceil.rho, "Replicate ceiling, √ρ"),
+            ):
+                sp.direct_label(ax, x, Y_LIM[1], lab, dx_mm=0, dy_mm=1.0, ha="center",
+                                va="bottom")  # fmt: skip
+    ax.set_ylim(*Y_LIM)
+    ax.set_yticks([])
+    ax.spines["left"].set_visible(False)
+    ax.set_xlim(*X_LIM_RHO)
+    ax.set_xticks(X_TICKS_RHO, [f"{v:g}".replace("-", "−") for v in X_TICKS_RHO])
+    ax.set_xlabel("Spearman ρ with the test chains' G-scores", fontsize=sp.FS_BODY,
+                  labelpad=1.5)  # fmt: skip
     sp.fig_label(fig, "c", 0.0, 0.0)
     return fig
 
