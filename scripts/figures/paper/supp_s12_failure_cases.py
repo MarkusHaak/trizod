@@ -249,7 +249,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     early = myo[(myo.id != MYO_CHAIN) & (myo.physical_state != "molten globule")]
     axc.plot([], [], color=ink, lw=0, marker="|", ms=3, mew=0.6,
              label=f"{len(early)} early holo-myoglobin entries")  # fmt: skip
-    axc.axhline(sp.G_DIS, color=sp.CAT["light"], lw=0.5, ls=":")
+    axc.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.5, ls=":")
     axc.set_xlim(0, len(np.asarray(myo.gscores.iloc[0])) + 1)
     axc.set_ylim(-0.03, 1.36)
     axc.set_yticks(*G_TICKS)
@@ -272,7 +272,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
         r = um.loc[cid]
         g = np.asarray(r.gscores, float)
         ax.plot(np.arange(1, len(g) + 1), g, color="black", lw=0.9, zorder=3)
-        ax.axhline(sp.G_DIS, color=sp.CAT["light"], lw=0.5, ls=":")
+        ax.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.5, ls=":")
         ax.set_xlim(0, 77)
         ax.set_ylim(-0.04, 1.04)
         ax.set_yticks(*G_TICKS)

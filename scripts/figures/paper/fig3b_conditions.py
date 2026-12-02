@@ -19,7 +19,7 @@ title or DOI ("one study") and pairs from different studies
 definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
 class's different-condition pairs re-weighted to its own same-condition |dk| profile, the
 across-study same-condition pairs to the within-study ones). In each group the
-same-condition median (black, left) and the different-condition median (green, right),
+same-condition median (black, left) and the different-condition median (open, right),
 joined by a light line, and above them the ratio of the two ("×1.61"). The pair counts and
 the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
 95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
@@ -106,8 +106,8 @@ AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of the Fig. 4 panels sit on 
 XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # Fig. 4a groups, left to right: (key, group label under the axis, same style, different
 # style). Since 23 Nov 2026 (author review: "convoluted to read") a grouped dot plot: in each
-# group the same-condition median (black, left) beside the different-condition median (green,
-# right), a light line joining them and, above, how many times larger the green one is. The
+# group the same-condition median (black, left) beside the different-condition median (open,
+# right), a light line joining them and, above, how many times larger the open one is. The
 # pair counts and the CIs of the ratios moved to the caption. The "without state
 # differences" block left the figure on 19 Nov 2026; condition_rows() still computes it for
 # fig3b_numbers.json, and its r stays in Supplementary Fig. 7g (supp_s7_replicates).
@@ -207,8 +207,8 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     counts and a ratio column read as convoluted). y, the median |dG| of replicate pairs
     from 0; one group per set of pairs (all pairs; then the same pairs split into pairs from
     one study and from different studies), in each the same-condition median (black, left)
-    and the different-condition median (green, right) with their 95 % CIs, joined by a light
-    line. Above each group, how many times larger the green median is ("×1.61"); the CIs of
+    and the different-condition median (open, right) with their 95 % CIs, joined by a light
+    line. Above each group, how many times larger the open median is ("×1.61"); the CIs of
     these ratios and the pair counts are in the caption. Key above the axes."""
     from matplotlib.lines import Line2D
 

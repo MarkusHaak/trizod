@@ -81,7 +81,7 @@ SHADE = (
     0.0,
     0.09,
 )  # crossing residues: ink at 9 % (a highlight, not an entity)
-REF = sp.CAT["light"]  # guides at G = CROSS_LO / CROSS_HI (G_DIS / G_CONF)
+REF = sp.CAT["cut"]  # guides at G = CROSS_LO / CROSS_HI (G_DIS / G_CONF)
 LINE = {"a": {"ls": "-", "lw": 1.0}, "b": {"ls": (0, (2.6, 1.3)), "lw": 1.0}}
 JITTER_SEED = 0
 
