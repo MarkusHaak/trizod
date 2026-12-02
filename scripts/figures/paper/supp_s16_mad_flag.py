@@ -160,7 +160,7 @@ def main():
         keep = bins[:-1] < K[a]
         ax.stairs(np.where(keep, h, 0), bins, fill=True, color=C_KEPT, lw=0)
         ax.stairs(np.where(~keep, h, 0), bins, fill=True, color=C_FLAG, lw=0)
-        ax.axvline(K[a], color="#222222", lw=0.6, ls=(0, (2, 1.5)))
+        ax.axvline(K[a], **sp.CUT_KW)
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_xlim(1e-1, 2000)

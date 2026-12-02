@@ -72,7 +72,7 @@ REF = {
 CONS = sp.INK
 # 23 Nov 2026 (author review, "significantly improve"): lighter cut lines and zones, so the
 # curves, bands and histograms carry the ink; the key of a moved to its empty top-left corner.
-CUT_LINE = "#A6A6A6"
+# Since 2 Dec 2026 the cut lines take the shared dotted style (sp.CUT_KW).
 GRID = "#D0D0D0"  # hairline guides at the posterior levels
 HIST = "#6B6B6B"  # bootstrap histograms
 OTHER = "#8A8A8A"  # the comparison set of c and d (all unbound / all chains)
@@ -104,7 +104,7 @@ def shade(ax, cuts, line_top: float = 1.0) -> None:
         if col.upper() != "#FFFFFF":
             ax.axvspan(e[i], e[i + 1], color=col, lw=0, zorder=0)
     for v in cuts:
-        ax.axvline(v, ymax=line_top, color=CUT_LINE, lw=0.5, zorder=1)
+        ax.axvline(v, ymax=line_top, zorder=1, **sp.CUT_KW)
     ax.set_xlim(0, 1)
     ax.set_xticks([0, *cuts, 1])
     ax.set_xticklabels(["0", *(f"{v:.2f}" for v in cuts), "1"])

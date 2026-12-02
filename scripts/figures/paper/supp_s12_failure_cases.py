@@ -157,7 +157,9 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
 
-    W, H = sp.W_DOUBLE, 140.0
+    # placed at 1:1: 6 mm less than before (dataviz review 2026-12: at 140 mm it was placed
+    # at 96 %, so its 6 pt text printed at 5.8 pt)
+    W, H = sp.W_DOUBLE, 134.0
     fig = sp.figure(W, H)
 
     def ax_mm(left, top, w, h):
@@ -228,7 +230,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     # c ---------------------------------------------------------------
     # training chain in bluish green, excluded chain in dashed light grey (the removed
     # entity of style_paper.ENTITY; vermillion is CheZOD117)
-    axc = ax_mm(13, 84, 66, 44)
+    axc = ax_mm(13, 81, 66, 41)
     myo = myo.copy()
     myo["meanG"] = [np.nanmean(np.asarray(g, float)) for g in myo.gscores]
     split_word = {"train": "training", "excluded": "excluded", "redundant": "redundant"}
@@ -249,14 +251,14 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     early = myo[(myo.id != MYO_CHAIN) & (myo.physical_state != "molten globule")]
     axc.plot([], [], color=ink, lw=0, marker="|", ms=3, mew=0.6,
              label=f"{len(early)} early holo-myoglobin entries")  # fmt: skip
-    axc.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.5, ls=":")
+    axc.axhline(sp.G_DIS, **sp.CUT_KW)
     axc.set_xlim(0, len(np.asarray(myo.gscores.iloc[0])) + 1)
     axc.set_ylim(-0.03, 1.36)
     axc.set_yticks(*G_TICKS)
     axc.set_xlabel("Residue (myoglobin)")
     axc.set_ylabel("G-score")
     axc.legend(loc="upper left", borderaxespad=0.1, handlelength=1.4, ncol=1)
-    sp.fig_label(fig, "c", 0, 79)
+    sp.fig_label(fig, "c", 0, 76)
 
     # d ---------------------------------------------------------------
     # small multiples: one perturbed ubiquitin chain per row, each against the native
@@ -264,7 +266,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     um = ubq.set_index("id")
     rows = [(UBQ_HP[0], None), (UBQ_HP[1], None), (UBQ_CHAIN, "methanol")]
     x = np.arange(1, q.shape[1] + 1)
-    dl, dw, dh, dgap, dtop = 95.0, 63.0, 12.0, 4.0, 84.0
+    dl, dw, dh, dgap, dtop = 95.0, 63.0, 11.0, 4.0, 81.0
     for i, (cid, what) in enumerate(rows):
         ax = ax_mm(dl, dtop + i * (dh + dgap), dw, dh)
         ax.fill_between(x, q[0], q[2], color="#D9D9D9", lw=0)
@@ -272,7 +274,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
         r = um.loc[cid]
         g = np.asarray(r.gscores, float)
         ax.plot(np.arange(1, len(g) + 1), g, color="black", lw=0.9, zorder=3)
-        ax.axhline(sp.G_DIS, color=sp.CAT["cut"], lw=0.5, ls=":")
+        ax.axhline(sp.G_DIS, **sp.CUT_KW)
         ax.set_xlim(0, 77)
         ax.set_ylim(-0.04, 1.04)
         ax.set_yticks(*G_TICKS)
@@ -293,7 +295,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
                handler_map={tuple: _tuple_handler()}, loc="lower right",
                bbox_to_anchor=((dl + dw) / W, 1 - (dtop - 0.3) / H), ncol=2, borderaxespad=0,
                handlelength=1.6, columnspacing=1.2, fontsize=sp.FS_TICK)  # fmt: skip
-    sp.fig_label(fig, "d", 84, 79)
+    sp.fig_label(fig, "d", 84, 76)
     return fig
 
 

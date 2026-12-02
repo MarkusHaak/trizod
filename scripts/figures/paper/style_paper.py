@@ -281,6 +281,11 @@ CAT = _Palette(
     }
 )
 
+# One style for every cut-off line (the G and Z cuts, the shift-count cut, the
+# far-outlier flag): thin, dotted, CAT["cut"]. Callers add zorder / ymax as needed.
+# (dataviz review 2026-12: the cuts were dashed, dotted or solid depending on the figure)
+CUT_KW = {"color": CAT["cut"], "lw": 0.6, "ls": (0, (1.2, 1.2))}
+
 # The second cue of each entity, so a figure stays readable in grey scale and for
 # colour-blind readers. Keys are those of CAT; use marker_kw(), line_kw(), patch_kw().
 ENTITY = {
@@ -510,6 +515,11 @@ RC = {
     "savefig.dpi": 600,
     "figure.dpi": 150,
     "mathtext.default": "regular",
+    # italic symbols (k, G, r) in the text face, in every figure (mathtext's own default is
+    # DejaVu; dataviz review 2026-12: Fig. 1b and Supp. Fig. 8 set k in DejaVu Oblique)
+    "mathtext.fontset": "custom",
+    "mathtext.it": "Arial:italic",
+    "mathtext.rm": "Arial",
 }
 
 
@@ -700,6 +710,38 @@ class NoExponentFormatter(mticker.Formatter):
         return self.inner.format_data_short(value)
 
 
+_TRAILING_ZEROS = re.compile(r"^([\N{MINUS SIGN}-]?\d+)(?:\.0+|(\.\d*?[1-9])0+)$")
+
+
+def trim_zeros(s: str) -> str:
+    """A plain number without trailing zeros: 0.0 -> 0, 1.0 -> 1, 0.50 -> 0.5."""
+    m = _TRAILING_ZEROS.match(s)
+    return s if not m else m[1] + (m[2] or "")
+
+
+class TrimZeroFormatter(NoExponentFormatter):
+    """Wrap a linear axis's default formatter so ticks read 0, 0.2, ..., 1 (not 0.0 and
+    1.0). Labels that are not plain numbers pass through unchanged."""
+
+    def __call__(self, x, pos=None):
+        return trim_zeros(self.inner(x, pos))
+
+    def format_ticks(self, values):
+        return [trim_zeros(s) for s in self.inner.format_ticks(values)]
+
+
+def _trim_zero_labels(fig) -> int:
+    """Wrap every default (ScalarFormatter) major formatter in :class:`TrimZeroFormatter`."""
+    n = 0
+    for ax in _all_axes(fig):
+        for axis in (ax.xaxis, ax.yaxis):
+            fmt = axis.get_major_formatter()
+            if type(fmt) is mticker.ScalarFormatter:
+                axis.set_major_formatter(TrimZeroFormatter(fmt))
+                n += 1
+    return n
+
+
 def _all_axes(fig) -> list:
     """Every axes of ``fig``, inset axes and colour bars of insets included."""
     from matplotlib.axes import Axes
@@ -854,6 +896,7 @@ def save(fig, name: str, preview: bool = True, min_text: bool = True) -> Path:
     Text that reaches beyond the canvas is reported on stderr (:func:`text_outside`).
     """
     fig_dir = out_dir()  # fail before the (slow) text-floor pass
+    _trim_zero_labels(fig)  # 0 and 1, not 0.0 and 1.0 (default tick labels only)
     if min_text:
         n = enforce_min_text(fig)
         if n:
