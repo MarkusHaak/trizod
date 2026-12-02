@@ -298,7 +298,7 @@ def main():
         for ax, y in ((axa, a[-1, 1]), (axb, a[-1, 4])):
             window_label(ax, KS[-1], y, n_ord, c)
     for ax in (axa, axb):
-        ax.set_xlabel("Shifts in the window, $k$")
+        ax.set_xlabel(r"Shifts in the window, $\mathit{k}$")
         ax.set_xlim(2, KS[-1] + 1)
         ax.set_xticks(KS)
         ax.spines["bottom"].set_bounds(KS[0], KS[-1])
@@ -306,10 +306,10 @@ def main():
     axa.set_ylim(-3, 17)
     axa.set_yticks([0, 5, 10, 15])
     # disorder cut-offs (Z = 8; the binary cut G = G_DIS), drawn over the data range only
-    axa.hlines(8, 2, KS[-1], color=sp.INK_SOFT, lw=0.5, ls=":", zorder=0)
+    axa.hlines(8, 2, KS[-1], zorder=0, **sp.CUT_KW)
     axb.set_ylabel("G-score (synthetic)")
     axb.set_ylim(0, 1)
-    axb.hlines(sp.G_DIS, 2, KS[-1], color=sp.INK_SOFT, lw=0.5, ls=":", zorder=0)
+    axb.hlines(sp.G_DIS, 2, KS[-1], zorder=0, **sp.CUT_KW)
     sp.direct_label(axa, 2.2, 8, "Z = 8", dx_mm=0, dy_mm=0.4, va="bottom")
     sp.direct_label(
         axb, 2.2, sp.G_DIS, f"G = {sp.G_DIS:.2f}", dx_mm=0, dy_mm=0.4, va="bottom"
@@ -329,7 +329,7 @@ def main():
     sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
     cax = axc.inset_axes([0.70, 0.56, 0.035, 0.38])
     cb = fig.colorbar(sm, cax=cax, ticks=[1, 11, 21])
-    cb.set_label("$k$", fontsize=sp.FS_TICK, labelpad=2)
+    cb.set_label(r"$\mathit{k}$", fontsize=sp.FS_TICK, labelpad=2)
     cb.ax.tick_params(labelsize=sp.FS_TICK, length=1.5, pad=1)
     cb.outline.set_linewidth(0.4)
 
@@ -360,7 +360,9 @@ def main():
                               (int(KS_MAP[-1]), 1.5, "left", "bottom")):  # fmt: skip
             z, g = analytic_curve(k)
             z0 = float(np.interp(g_lab, g[::-1], z[::-1]))  # g falls as z rises
-            sp.direct_label(ax, z0, g_lab, f"$k$ = {k}", dx_mm=dx, ha=ha, va=va)
+            sp.direct_label(
+                ax, z0, g_lab, rf"$\mathit{{k}}$ = {k}", dx_mm=dx, ha=ha, va=va
+            )
         ax.set_xlabel("Z-score")
         ax.set_ylabel("G-score")
         ax.set_xlim(*zr)

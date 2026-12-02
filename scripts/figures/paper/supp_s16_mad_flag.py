@@ -163,7 +163,7 @@ def main():
         hist[f"{a}_kept"], hist[f"{a}_flagged"] = h_keep.tolist(), h_flag.tolist()
         ax.stairs(h_keep, bins, fill=True, color=C_KEPT, lw=0)
         ax.stairs(h_flag, bins, fill=True, color=C_FLAG, lw=0)
-        ax.axvline(K[a], color="#222222", lw=0.6, ls=(0, (2, 1.5)))
+        ax.axvline(K[a], **sp.CUT_KW)
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_xlim(1e-1, 2000)

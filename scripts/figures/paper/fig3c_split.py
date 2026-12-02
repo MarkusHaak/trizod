@@ -106,7 +106,10 @@ SET_STYLE = {  # label, colour, marker, marker area (pt^2)
 SCATTER_ALPHA = 0.8
 # the excluded region is a removed item: light grey hatching (style_paper.ENTITY)
 REGION_FILL = sp.patch_kw("removed")
-CLASS_COLORS = ["#DADADA", "#969696", "#3B3B3B"]  # ordered -> disordered
+REGION_LINE = "#7F7F7F"
+# ordered -> disordered; lightest 2.1:1 on white, white text on the middle one 5.0:1 (dataviz
+# review 2026-12: #DADADA was 1.4:1 and white on #969696 3.0:1)
+CLASS_COLORS = ["#B4B4B4", "#707070", "#333333"]
 # share of a chain's scored residues with G >= G_DIS (the binary cut)
 CLASS_LABELS = ["≤10%", "10–90%", "≥90%"]
 DIS_KEY = f"pct_residues_G_ge_{sp.G_DIS:.2f}"  # key in fig5ab_numbers.json

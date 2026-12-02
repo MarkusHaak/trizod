@@ -444,8 +444,10 @@ def ablation_table(abl: dict) -> pd.DataFrame:
 # --------------------------------------------------------------------------------
 # plot
 # --------------------------------------------------------------------------------
-FIG_W, FIG_H = sp.W_DOUBLE, 141.0
-FIG_H_D = 189.0  # with panel d
+# Placed at 1:1 (dataviz review 2026-12: at 189 mm it was placed at 86 %, so its 6 pt text
+# printed at 5.2 pt); rows closed up so figure and caption fit one page.
+FIG_W, FIG_H = sp.W_DOUBLE, 127.0
+FIG_H_D = 161.0  # with panel d
 
 
 def plot_ablation(fig, abl: dict, top: float) -> None:
@@ -463,7 +465,7 @@ def plot_ablation(fig, abl: dict, top: float) -> None:
         "rest": f"Below {thr:g} ppm",
     }
     ticklabels = [f"{names[g]}\n{int(n[g]):,} pairs" for g in ABL_GROUPS]
-    h = 26.0
+    h = 21.5
 
     def mark(ax, x, y, lo, hi, mode):
         col, mfc, _ = ABL_STYLE[mode]
@@ -515,7 +517,7 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     c_lacs, c_res = C_LACS, C_POTENCI
 
     # ---- a: offset distributions (five 24 mm panels across the 160 mm width) -----
-    w, gap, top, h = 24.0, 6.2, 11.0, 24.0
+    w, gap, top, h = 24.0, 6.2, 11.0, 22.0
     for j, (a, L, lab) in enumerate(DIST):
         ax = sp.axes_mm(fig, 12.5 + j * (w + gap), top, w, h)
         bins = np.linspace(-L, L, 41)
@@ -564,11 +566,11 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     )
     sp.fig_label(fig, "a", 0.5, 1.0)
 
-    # ---- b: LACS vs BMRB reports (three 34 mm squares) ---------------------------
+    # ---- b: LACS vs BMRB reports (three 30 mm squares) ---------------------------
     L_info = LC.set_index("nucleus")
-    top_b = 54.0
+    top_b = 48.0
     for j, (a, L, labc) in enumerate(LACS_CMP):
-        ax = sp.axes_mm(fig, 14.0 + j * 48.0, top_b, 34.0, 34.0)
+        ax = sp.axes_mm(fig, 14.0 + j * 48.0, top_b, 30.0, 30.0)
         x = -pd.to_numeric(M_lacs[f"bmrb_{a}"], errors="coerce").to_numpy(float)
         y = sp.widen(M_lacs[lacs_off_ppm_col(a)].to_numpy())
         m = np.isfinite(x) & np.isfinite(y)
@@ -605,9 +607,9 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     # offset is added to N. The caption says so; the titles name the nucleus read.
     panels = [("13C", "CA", "Cα"), ("13C", "C", "C′"), ("15N", "N", "N")]
     nz = [d for d in REC_DELTAS if d != 0.0]
-    top_c = 107.0
+    top_c = 94.0
     for j, (pert, a, labd) in enumerate(panels):
-        ax = sp.axes_mm(fig, 14.0 + j * 40.0, top_c, 32.0, 24.0)
+        ax = sp.axes_mm(fig, 14.0 + j * 40.0, top_c, 32.0, 20.0)
         for mode in REC_MODES:
             col, _ = MODE_STYLE[mode]
             g = S_rec[
@@ -636,7 +638,7 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
                fontsize=sp.FS_TICK, handlelength=2.2, labelspacing=0.6, borderaxespad=0)  # fmt: skip
     sp.fig_label(fig, "c", 0.5, top_c - 7.0)
     if abl is not None:
-        plot_ablation(fig, abl, top=153.0)
+        plot_ablation(fig, abl, top=130.0)
     sp.save(fig, "S6")
 
 

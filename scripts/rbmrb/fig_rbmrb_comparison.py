@@ -49,7 +49,9 @@ ATOMS = ["CA", "CB", "C", "N"]
 LIMS = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0}
 NUC = {"CA": "Cα", "CB": "Cβ", "C": "C′", "N": "N"}
 INK, POINT = "#1A1A1A", "#4D4D4D"
-C_LACS, C_PANAV, C_RAW = sp.OKABE_ITO["blue"], sp.OKABE_ITO["vermillion"], "0.55"
+# LACS in the paper's LACS sky blue (Supplementary Figs. 1, 4), PANAV in ink: blue and
+# vermillion mean the TriZOD and CheZOD117 test sets everywhere else (dataviz review 2026-12)
+C_LACS, C_PANAV, C_RAW = sp.CAT["lacs"], sp.INK, "0.55"
 
 FIG_W, FIG_H = sp.W_DOUBLE, 128.0
 TOP_Y, TOP_H = 6.0, 30.0
@@ -110,7 +112,7 @@ def panel_a(fig):
         )
         col = "0.30" if yi >= len(GROUPS) - 2 else "0.65"
         ax.barh(yi, n / 1000, height=0.66, color=col, lw=0)
-        if n >= 3000:  # long bars: count inside, in white
+        if n >= 3000:  # long bars: count inside, white on dark grey, ink on light grey
             ax.text(
                 n / 1000 - 0.15,
                 yi,
@@ -118,7 +120,7 @@ def panel_a(fig):
                 va="center",
                 ha="right",
                 fontsize=sp.FS_SMALL,
-                color="white",
+                color="white" if col == "0.30" else INK,
             )
         else:
             ax.text(
@@ -160,7 +162,7 @@ def panel_b(fig):
     d2 = (v.rb_N - v.tzr_msb_N).dropna().to_numpy()
     ax = _axes(fig, 66.0, TOP_Y, 36.0, TOP_H)
     bins = np.arange(-2.0, 1.21, 0.05)
-    for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "makeshift N table")]:
+    for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "rBMRB N table")]:
         ax.hist(
             np.clip(d, bins[0], bins[-1]),
             bins=bins,
@@ -170,7 +172,8 @@ def panel_b(fig):
             label=f"{lab}, median {np.median(d):+.2f}".replace("-", "\u2212"),
         )
         ax.axvline(np.median(d), ymax=0.7, color=col, lw=0.5, ls=(0, (2, 1.5)))
-    ax.axvline(0, color="0.8", lw=0.4, zorder=0)
+    # zero line below the legend, as the median lines (it ran through the legend text)
+    ax.axvline(0, ymax=0.7, color="0.8", lw=0.4, zorder=0)
     ax.set_xlim(bins[0], bins[-1])
     ax.set_ylim(0, ax.get_ylim()[1] * 1.4)
     ax.set_xticks([-2, -1, 0, 1])
@@ -292,8 +295,9 @@ def scatter_row(fig, top, xs, ys, xlabel, ylabel, key):
         ax.set_ylim(-L * 1.05, L * 1.05)
         ax.set_aspect("equal")
         t = np.arange(-L, L + 0.1, 4 if L <= 4 else 6)
-        ax.set_xticks(t, [f"{v:g}" for v in t])
-        ax.set_yticks(t, [f"{v:g}" for v in t])
+        lab = [f"{v:g}".replace("-", "\u2212") for v in t]  # a real minus sign
+        ax.set_xticks(t, lab)
+        ax.set_yticks(t, lab)
         ax.set_title(NUC[a], loc="left", fontsize=sp.FS_BODY, fontweight="bold", pad=2)
         rw, ra = pearson(x[~out], y[~out]), pearson(x, y)
         med = float(np.median(y - x))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S10 and Fig. 5c -- reference baselines and headroom.
 
-Fig. 5c (``draw_main``; 160 x 40 mm): pooled residue-level Spearman rho of both baselines,
+Fig. 5c (``draw_main``; 160 x 52 mm): pooled residue-level Spearman rho of both baselines,
 trained on each tier (rows), on each test set (two facets), against the replicate
 ceiling sqrt(rho) of the test chains themselves (``test_ceilings``: each test chain's
 label against its non-bound identical-sequence chains from other entries outside the
@@ -16,7 +16,10 @@ since the 12 Nov 2026 review, small open squares below each ridge marker): the r
 exactly the residue pairs behind each ceiling (each test chain weighted by its number of
 replicate pairs; ``ridge_on_replicate_rows``, the definition of the
 ``\\baseRidgeRhoOnRep*`` macros), with the ceiling's bootstrap draws. All ridge rows are
-squares in the tier colour; circles and triangles are kept for the two test sets.
+squares in the tier colour; circles and triangles are kept for the two test sets. Under
+each facet (since 2 Dec 2026), the gap from the ceiling to that like-for-like ridge rho,
+with a paired CI from the same draws (``ceiling_gap_rows``, the ``\\ceilGapOnRep*``
+macros; in fig5c_rho.csv its ``rho`` column holds the gap).
 Outputs: <out-dir>/fig5c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
 fig5c_numbers.json.
 
@@ -504,10 +507,67 @@ def ridge_on_replicate_rows(
     return pd.DataFrame(rows)
 
 
+GAP_KIND = "ceiling minus ridge, ceiling's residue pairs"  # kind of the paired-gap rows
+
+
+def ceiling_gap_rows(
+    preds: dict, pairs: dict, n_boot: int = N_BOOT, units: dict | None = None
+) -> pd.DataFrame:
+    """Fig. 5c gap strip: per test set and tier, the replicate ceiling sqrt(rho) minus the
+    ridge rho on the same residue pairs (column ``rho`` holds the gap), with a paired 95 % CI
+    from the same bootstrap draws for both (``units`` resampled with all their test chains'
+    pairs, as :func:`main_panel_data`; the ceiling's seed). The definition of the
+    ``\\ceilGapOnRep*`` macros (make_numbers.sec_review_science)."""
+    rows = []
+    for name in TESTS.values():
+        by_test: dict = {}
+        for tid, _, y, p, pos in pairs[name]:
+            by_test.setdefault(tid, []).append((y, p, pos))
+        tids = list(by_test)
+
+        def by_unit(per_test: list, tids: list = tids) -> list:
+            # one group per resampling unit, holding the pairs of all its test chains
+            return [
+                [x for g in grp for x in g]
+                for grp in unit_groups(tids, per_test, units)
+            ]
+
+        ceil_groups = by_unit([[(y, p) for y, p, _ in by_test[t]] for t in tids])
+        rho_ceil = _pooled_rho([y for g in ceil_groups for y, _ in g], [p for g in ceil_groups for _, p in g])  # fmt: skip
+        ceil_bs = np.sqrt(np.clip(boot_rho(ceil_groups, n_boot, BOOT_SEED), 0, None))
+        for t in sp.TIERS:
+            v = preds[(t, "one-hot ridge", name)]
+            at = {i: (c, pos) for i, c, pos in zip(v["ids"], v["chains"], v["scored"])}
+            per_test = []
+            for tid in tids:
+                (y_all, p_all), scored = at[tid]
+                grp = []
+                for y, _, pos in by_test[tid]:
+                    k = np.searchsorted(scored, pos)
+                    assert np.array_equal(scored[k], pos) and np.allclose(y_all[k], y)
+                    grp.append((y, p_all[k]))
+                per_test.append(grp)
+            groups = by_unit(per_test)
+            rho_t = _pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
+            lo, hi = np.nanpercentile(
+                ceil_bs - boot_rho(groups, n_boot, BOOT_SEED), [2.5, 97.5]
+            )
+            rows.append({"test_set": name, "kind": GAP_KIND, "train_tier": t,
+                         "rho": float(np.sqrt(max(rho_ceil, 0.0)) - rho_t), "lo": lo, "hi": hi,
+                         "n_chains": len(tids), "n_units": len(groups),
+                         "n_res": int(sum(len(g) for g in groups)),
+                         "n_pairs": len(pairs[name])})  # fmt: skip
+    return pd.DataFrame(rows)
+
+
 # Fig. 5c layout (mm): two facets (TriZOD test | CheZOD117) on one rho axis, one row per
 # training tier; placed at 1:1 below Fig. 5a, b. Each row has two sub-rows: the amino-acid
 # mean and the ridge on all residues above, the ridge on the ceiling's residue pairs below.
-W_C, H_C = sp.W_DOUBLE, 40.0
+# Under each facet, on the same rho scale, the gap from that ridge to the ceiling with its
+# paired CI (dataviz review 2026-12: the title rests on this gap, which was only in the text;
+# on CheZOD117 the two separate CIs touch, the paired one does not reach 0).
+W_C, H_C = sp.W_DOUBLE, 52.0
+GAP_TOP, GAP_H = 38.0, 6.0  # the gap strip, mm from the figure top
 FACET_X0, FACET_GAP = 13.0, 9.0  # left axes edge = that of Fig. 5a
 FACET_W = (W_C - FACET_X0 - FACET_GAP - 1.0) / 2
 TITLE_TOP, LABEL_BASE = (
@@ -581,8 +641,10 @@ def draw_main(M: pd.DataFrame):
                      multialignment="center")  # fmt: skip
         # beside the line, on the side with room (right unless the line is near rho = 1)
         room_right = (X_LIM_RHO[1] - ceil.rho) * FACET_W > 20.0
+        # on the right, three short lines: two ran 0.9 mm past the canvas (CheZOD117)
+        sep = "\n" if room_right else " "
         fig.text(to_fig(ceil.rho) + (0.8 if room_right else -0.8) / W, y_lab,
-                 f"Replicate ceiling,\n√ρ ({int(ceil.n_chains)} chains)",
+                 f"Replicate{sep}ceiling,\n√ρ ({int(ceil.n_chains)} chains)",
                  ha="left" if room_right else "right", va="baseline", fontsize=sp.FS_BODY,
                  multialignment="left" if room_right else "right")  # fmt: skip
         # facet title: the set's marker, then its name and size
@@ -593,6 +655,26 @@ def draw_main(M: pd.DataFrame):
                  fontsize=sp.FS_BODY)  # fmt: skip
         fig.add_artist(Line2D([(x0 + 1.0) / W], [1 - (TITLE_TOP + 1.25) / H],
                               transform=fig.transFigure, **sp.marker_kw(key, ms=3.6)))  # fmt: skip
+        # gap strip: ceiling minus the open square, one sub-row per tier (top to bottom as
+        # the rows above), on the facet's rho scale; a CI clear of 0 puts the ceiling above
+        g = d[d.kind == GAP_KIND].set_index("train_tier")
+        axg = fig.add_axes([x0 / W, 1 - (GAP_TOP + GAP_H) / H, FACET_W / W, GAP_H / H])
+        axg.axvline(0, color=sp.INK_SOFT, lw=0.6, zorder=1)  # the reference: gap 0
+        for i, t in enumerate(sp.TIERS):
+            r = g.loc[t]
+            axg.plot([r.lo, r.hi], [i, i], color=sp.INK_SOFT, lw=0.6, zorder=3,
+                     solid_capstyle="butt")  # fmt: skip
+            axg.plot([r.rho], [i], ls="", marker="s", ms=REP_MS - 0.6, mew=0.8, mfc="white",
+                     mec=sp.TIER_COLORS[t], zorder=4)  # fmt: skip
+        axg.set_ylim(n_rows - 0.4, -0.6)
+        axg.set_yticks([])
+        axg.spines["left"].set_visible(False)
+        axg.set_xlim(*X_LIM_RHO)
+        axg.set_xticks(X_TICKS_RHO, [f"{v:g}".replace("-", "−") for v in X_TICKS_RHO])
+        if j == 0:
+            fig.text((FACET_X0 - 0.7) / W, 1 - (GAP_TOP + GAP_H / 2) / H,
+                     "Gap to\nceiling", ha="right", va="center", fontsize=sp.FS_BODY,
+                     linespacing=1.1)  # fmt: skip
     fig.text(0.6 / W, 1 - LABEL_BASE / H, "Training tier", ha="left", va="baseline",
              fontsize=sp.FS_BODY)  # fmt: skip
     fig.text((FACET_X0 + FACET_W + FACET_GAP / 2) / W, 0.9 / H,
@@ -728,7 +810,8 @@ def main():
     # Fig. 5c and its source data
     units = resample_units(df)
     M = pd.concat([main_panel_data(preds, pairs, args.n_boot, units),
-                   ridge_on_replicate_rows(preds, pairs, args.n_boot, units)], ignore_index=True)  # fmt: skip
+                   ridge_on_replicate_rows(preds, pairs, args.n_boot, units),
+                   ceiling_gap_rows(preds, pairs, args.n_boot, units)], ignore_index=True)  # fmt: skip
     fig5 = sp.out_dir(FIG5_SUBDIR)
     fig5.mkdir(parents=True, exist_ok=True)
     M.to_csv(fig5 / "fig5c_rho.csv", index=False)

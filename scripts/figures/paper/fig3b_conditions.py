@@ -19,7 +19,7 @@ title or DOI ("one study") and pairs from different studies
 definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
 class's different-condition pairs re-weighted to its own same-condition |dk| profile, the
 across-study same-condition pairs to the within-study ones). In each group the
-same-condition median (black, left) and the different-condition median (green, right),
+same-condition median (black, left) and the different-condition median (open, right),
 joined by a light line, and above them the ratio of the two ("×1.61"). The pair counts and
 the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
 95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
@@ -106,8 +106,8 @@ AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of the Fig. 4 panels sit on 
 XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # Fig. 4a groups, left to right: (key, group label under the axis, same style, different
 # style). Since 23 Nov 2026 (author review: "convoluted to read") a grouped dot plot: in each
-# group the same-condition median (black, left) beside the different-condition median (green,
-# right), a light line joining them and, above, how many times larger the green one is. The
+# group the same-condition median (black, left) beside the different-condition median (open,
+# right), a light line joining them and, above, how many times larger the open one is. The
 # pair counts and the CIs of the ratios moved to the caption. The "without state
 # differences" block left the figure on 19 Nov 2026; condition_rows() still computes it for
 # fig3b_numbers.json, and its r stays in Supplementary Fig. 7g (supp_s7_replicates).
@@ -119,10 +119,12 @@ BLOCKS = [
 # x of each group; the wider gap after "all" sets the two study groups apart
 BLOCK_X = {"all": 0.0, "within": 1.35, "across": 2.35}
 DODGE = 0.17  # same left (-), different right (+), in group units
-# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes
-A_AX = (14.5, AX_Y0, 61.0, 34.5)
-# y range and ticks; the range reaches past the top tick to leave room for "×1.84"
-A_YLIM, A_YT = (0.0, 0.108), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes, 2 mm clear
+A_AX = (14.5, AX_Y0, 61.0, 36.5)
+# y range and ticks; the range reaches past the top tick for the row of ratios, which sits
+# above the top gridline (dataviz review 2026-12: "×1.84" sat on it)
+A_YLIM, A_YT = (0.0, 0.112), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+A_RATIO_DY = 0.9  # mm from the top gridline to the ratios' baseline
 # baseline of the pair counts, below every CI (the lowest ends near 0.035)
 A_N_Y = 0.004
 # bracket joining the same-condition medians of the two study groups (their ratio below it);
@@ -207,8 +209,8 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     counts and a ratio column read as convoluted). y, the median |dG| of replicate pairs
     from 0; one group per set of pairs (all pairs; then the same pairs split into pairs from
     one study and from different studies), in each the same-condition median (black, left)
-    and the different-condition median (green, right) with their 95 % CIs, joined by a light
-    line. Above each group, how many times larger the green median is ("×1.61"); the CIs of
+    and the different-condition median (open, right) with their 95 % CIs, joined by a light
+    line. Above each group, how many times larger the open median is ("×1.61"); the CIs of
     these ratios and the pair counts are in the caption. Key above the axes."""
     from matplotlib.lines import Line2D
 
@@ -231,10 +233,10 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
             pts[cond] = (xb + dx, d.median_absdg, d.hi)
         (xs, ys, _), (xd, yd, _) = pts["same"], pts["different"]
         ax.plot([xs, xd], [ys, yd], color=JOIN, lw=0.7, zorder=3)
-        # how many times larger the different-condition median is, above the group
-        top = max(p[2] for p in pts.values())
-        sp.direct_label(ax, xb, top, f"×{ratios[bk]['est']:.2f}", dx_mm=0, dy_mm=1.2,
-                        ha="center", va="bottom")  # fmt: skip
+        # how many times larger the different-condition median is: one row above the
+        # top gridline, over each group
+        sp.direct_label(ax, xb, A_YT[-1], f"×{ratios[bk]['est']:.2f}", dx_mm=0,
+                        dy_mm=A_RATIO_DY, ha="center", va="bottom")  # fmt: skip
     # same conditions across studies (author review 24 Nov 2026): a bracket below the two
     # same-condition medians of the study groups, labelled with their ratio (about 1)
     xa, xb_ = BLOCK_X["within"] - DODGE, BLOCK_X["across"] - DODGE

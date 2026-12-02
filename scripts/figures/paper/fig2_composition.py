@@ -89,8 +89,13 @@ MASS_NUMBER = {"H": "1", "C": "13", "N": "15"}
 # grey density: Greys sampled from light to mid-dark, so the darkest strict outline stays
 # visible on the densest hexagon
 DENSITY_CMAP = mcolors.LinearSegmentedColormap.from_list(
-    "density", [mcolors.to_hex(sp.plt.get_cmap("Greys")(v)) for v in (0.12, 0.45, 0.85)]
-)
+    "density", [mcolors.to_hex(sp.plt.get_cmap("Greys")(v)) for v in (0.40, 0.62, 0.85)]
+)  # light end #b5b5b5, 2.05:1 on white: a one-chain hexagon stays visible (was #f1f1f1)
+# tier windows of panel a: thin outlines (they hid the hexagons along their edges at 1.7 pt
+# with a white halo), the strict window inset so it no longer covers moderate's left edge
+# (both start at 273 K)
+FRAME_LW = 0.8
+FRAME_INSET = {"tolerant": 0.0, "moderate": 0.0, "strict": 0.55}  # mm
 # layout (mm): two rows of 52 mm; in every panel the plot's bottom edge sits AX_BOTTOM
 # below the row top, so the x axes of a and b (and of c and d) line up
 ROW_H, ROW_GAP, AX_BOTTOM = 52.0, 2.0, 42.0
@@ -215,18 +220,20 @@ def draw_a(fig, box, df, summ):
     ax.yaxis.set_major_locator(ticker.FixedLocator([2, 4, 6, 8, 10, 12]))
 
     # tier windows, outermost first; labels above each window's top-left corner
+    k_t = (T_LIM[1] - T_LIM[0]) / main_w  # K per mm
+    k_p = (PH_LIM[1] - PH_LIM[0]) / main_h  # pH units per mm
     for t in ("tolerant", "moderate", "strict"):
         (plo, phi), (tlo, thi) = s4.RANGES["ph"][t], s4.RANGES["temperature"][t]
+        dt, dp = FRAME_INSET[t] * k_t, FRAME_INSET[t] * k_p
         ax.add_patch(
             Rectangle(
-                (tlo, plo),
-                thi - tlo,
-                phi - plo,
+                (tlo + dt, plo + dp),
+                thi - tlo - 2 * dt,
+                phi - plo - 2 * dp,
                 fill=False,
                 ec=sp.TIER_COLORS[t],
-                lw=1.7,
+                lw=FRAME_LW,
                 zorder=4,
-                path_effects=[pe.withStroke(linewidth=2.7, foreground="white")],
             )
         )
         txt = ax.text(

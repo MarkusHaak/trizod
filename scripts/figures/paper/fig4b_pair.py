@@ -81,7 +81,6 @@ SHADE = (
     0.0,
     0.09,
 )  # crossing residues: ink at 9 % (a highlight, not an entity)
-REF = sp.CAT["light"]  # guides at G = CROSS_LO / CROSS_HI (G_DIS / G_CONF)
 LINE = {"a": {"ls": "-", "lw": 1.0}, "b": {"ls": (0, (2.6, 1.3)), "lw": 1.0}}
 JITTER_SEED = 0
 
@@ -190,7 +189,7 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     ax = _ax(fig, *PROF)
     _shade(ax, cross)
     for yref in (fr.CROSS_LO, fr.CROSS_HI):
-        ax.axhline(yref, color=REF, lw=0.5, ls=(0, (1.5, 1.5)), zorder=1)
+        ax.axhline(yref, zorder=1, **sp.CUT_KW)
     ax.plot(x, ga, color=sp.INK, zorder=3, **LINE["a"])
     ax.plot(x, gb, color=sp.INK, zorder=3, **LINE["b"])
     ax.set_xlim(0.5, n + 0.5)

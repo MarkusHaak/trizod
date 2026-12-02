@@ -119,12 +119,15 @@ def test_bound_trend_bootstrap_and_drawing():
     assert (lo == lo2).all() and (hi == hi2).all()
     assert (lo < v.mean(0)).all() and (v.mean(0) < hi).all()
     bins = list(zip(s23.EDGES[:-1], s23.EDGES[1:]))
-    est = {f"{side}{k}": (0.02, 0.01, 0.03) for side in ("more", "less") for k in range(len(bins))}  # fmt: skip
+    est = {f"{side}{k}": (0.02, 0.01, 0.03) for side in ("more", "less", "diff") for k in range(len(bins))}  # fmt: skip
     seq = s23.pd.DataFrame({"mean": rng.normal(0.02, 0.1, 60)})
     part = {"est": est, "seq": seq}
     fig = s23.draw({"bins": bins, "bf": part, "ff": part, "n_more": 3, "n_less": 1})
-    assert len(fig.axes) == 2
+    assert len(fig.axes) == 3  # a, its net-change strip, b
     assert len(fig.axes[0].patches) == 2 * len(bins)
+    # the net change of every bin, bound pairs and replicates, as one marker each
+    dots = [ln for ln in fig.axes[1].lines if ln.get_marker() == "o"]
+    assert len(dots) == 2 * len(bins)
 
 
 @pytest.fixture(scope="module")

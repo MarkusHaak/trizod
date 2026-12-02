@@ -9,11 +9,12 @@ Panels
   a  Chain length (residues), empirical cumulative distribution on a log axis; the
      dotted line marks the median (values in S5_summary.json).
   b  Deposition year of the chain's BMRB entry, from the raw ``_Entry.Submission_date``
-     (``paper_raw_scan.py``), in six bins, the last one open (2021 and later). Early BMRB
-     entries carry the placeholder date 1995-07-31; they fall in the first bin. Chains
-     whose entry has no date ('.') are left out of the shares (one in this build; the
-     caption says so); the row labels give each set's full size. Every dated chain is in
-     a bin (checked).
+     (``paper_raw_scan.py``), as a cumulative distribution in the style of a (since 2 Dec
+     2026, dataviz review: the stacked bars needed six greys, the palest 1.1:1 on white);
+     guides at the edges of the six bins the text uses (S5_summary.json keeps the bin
+     counts). Early BMRB entries carry the placeholder date 1995-07-31. Chains whose entry
+     has no date ('.') are left out (one in this build; the caption says so); the column
+     headers of c give each set's full size.
   c  Source organism: the raw ``_Entity_natural_src.Organism_name_scientific`` of the
      chain's entity, parsed with pynmrstar (``paper_raw_scan``; "baker's yeast" is one
      value), compared as exact strings (strain names and synonyms are not merged). Share of each set's chains; the ten most
@@ -33,7 +34,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import paper_raw_scan as rs  # noqa: E402
@@ -50,7 +50,6 @@ YEAR_BINS = [
     (2016, 2020, "2016–20"),
     (2021, None, "≥2021"),  # open: every later deposition is in it
 ]
-YEAR_COLORS = ["#F0F0F0", "#D4D4D4", "#ABABAB", "#828282", "#585858", "#2E2E2E"]
 SET_COLORS = {
     **sp.TIER_COLORS,
     "TriZOD test set": sp.CAT["test"],
@@ -230,59 +229,30 @@ def main():
     )
     sp.fig_label(fig, "a", 0.5, 3)
 
-    # b year bins
+    # b deposition year, cumulative (sets styled as in a); guides at the bin edges
     ax = sp.axes_mm(fig, 97, 9, 59, 34)
-    ys = np.arange(len(names))[::-1]
-    for y, k in zip(ys, names):
-        tot = sum(yb[k].values())
-        left = 0.0
-        for (_lo, _hi, lab), c in zip(YEAR_BINS, YEAR_COLORS):
-            share = yb[k][lab] / tot
-            ax.barh(y, share, left=left, height=0.7, color=c, lw=0.3, edgecolor="white")
-            if share >= 0.07:
-                ax.text(
-                    left + share / 2,
-                    y,
-                    f"{100 * share:.0f}",
-                    ha="center",
-                    va="center",
-                    fontsize=sp.FS_SMALL,
-                    color="white" if c in YEAR_COLORS[3:] else "#222222",
-                )
-            left += share
-        # full set size: the shares leave out chains without a submission date
-        ax.text(
-            -0.02,
-            y,
-            f"{k} ({fmt(len(sets[k]))})",
-            transform=ax.get_yaxis_transform(),
-            ha="right",
-            va="center",
-            fontsize=sp.FS_TICK,
+    y0, y1 = 1995, max(int(v.year.max()) for v in sets.values())
+    years = np.arange(y0, y1 + 1)
+    for k, v in sets.items():
+        yrs = np.sort(v.year.dropna().to_numpy())
+        cum = np.searchsorted(yrs, years, side="right") / len(yrs)
+        test = k in ("TriZOD test set", "CheZOD117")
+        ax.step(
+            np.r_[y0 - 1, years, y1 + 1],
+            np.r_[0.0, cum, 1.0],
+            where="post",
+            color=SET_COLORS[k],
+            lw=1.0 if test else 0.8,
+            ls=(0, (3, 1)) if k == "CheZOD117" else "-",
         )
-    ax.set_xlim(0, 1)
-    ax.set_ylim(-0.5, len(names) - 0.5)
-    ax.set_yticks([])
-    ax.spines["left"].set_visible(False)
-    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{100 * x:.0f}"))
-    ax.set_xlabel("Chains by deposition year (%)")
-    from matplotlib.patches import Patch
-
-    ax.legend(
-        handles=[
-            Patch(facecolor=c, edgecolor="#BBBBBB", lw=0.3, label=b[2])
-            for b, c in zip(YEAR_BINS, YEAR_COLORS)
-        ],
-        loc="lower center",
-        bbox_to_anchor=(0.5, 1.0),
-        ncol=3,
-        fontsize=sp.FS_TICK,
-        handlelength=0.9,
-        columnspacing=1.0,
-        handletextpad=0.3,
-        labelspacing=0.2,
-        borderaxespad=0.2,
-    )
+    for _lo, hi, _ in YEAR_BINS[:-1]:
+        ax.axvline(hi, color="#E6E6E6", lw=0.4, zorder=0)
+    ax.set_xlim(y0 - 1, y1 + 1)
+    ax.set_ylim(0, 1.0)
+    ax.set_xticks([1995, 2000, 2005, 2010, 2015, 2020, 2025])
+    ax.minorticks_off()
+    ax.set_xlabel("Deposition year")
+    ax.set_ylabel("Cumulative share of chains")
     sp.fig_label(fig, "b", 65, 3)
 
     # c organisms heatmap (rows = organism categories, columns = sets)
@@ -324,8 +294,9 @@ def main():
             lab.set_fontstyle("italic")
     ax.xaxis.tick_top()
     ax.set_xticks(range(len(names)))
-    ax.set_xticklabels([n.replace("TriZOD test set", "TriZOD\ntest set") for n in names],
-                       fontsize=sp.FS_TICK, linespacing=1.05)  # fmt: skip
+    # each set's full size under its name (it was in the row labels of the old bar panel b)
+    ax.set_xticklabels([f"{n.replace('TriZOD test set', 'TriZOD test')}\n({fmt(len(sets[n]))})"
+                        for n in names], fontsize=sp.FS_TICK, linespacing=1.05)  # fmt: skip
     ax.tick_params(axis="both", length=0, pad=1.5)
     for sp_ in ax.spines.values():
         sp_.set_visible(False)

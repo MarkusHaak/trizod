@@ -113,8 +113,9 @@ MMSEQS = sp.pc.mmseqs_exe(sp.ROOT)
 
 INK, INK_SOFT = "#000000", "#4D4D4D"
 REGION = "#DADADA"  # the area between the free and the bound profile
-BAR = "#7F7F7F"  # one neutral fill: line style, not colour, tells free from bound
-REF = sp.CAT["light"]
+# switch counts in ink (dataviz review 2026-12: #7F7F7F read as the CheZOD1325 grey);
+# line style, not colour, tells free from bound
+BAR = sp.INK
 LINE = {"free": {"ls": "-", "lw": 0.9}, "bound": {"ls": (0, (2.6, 1.3)), "lw": 0.9}}
 W, H = sp.W_DOUBLE, 41.0  # mm
 
@@ -1178,7 +1179,7 @@ def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
         x = p.uniprot_pos.to_numpy()
         # the area between the curves IS the quantity compared; its signed mean is Delta G
         ax.fill_between(x, p.G_bound, p.G_free, color=REGION, lw=0, zorder=1)
-        ax.axhline(G_BIN, color=REF, lw=0.6, ls=(0, (1.2, 1.2)), zorder=2)
+        ax.axhline(G_BIN, zorder=2, **sp.CUT_KW)
         ax.plot(x, p.G_free, color=INK, zorder=3, **LINE["free"])
         ax.plot(x, p.G_bound, color=INK, zorder=3, **LINE["bound"])
         ax.set_xlim(x.min() - 0.5, x.max() + 0.5)
