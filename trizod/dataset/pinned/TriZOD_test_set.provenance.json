@@ -1,8 +1,8 @@
 {
-  "count": 399,
+  "count": 397,
   "seed": 42,
   "sample_fraction": 0.25,
-  "written": "2026-12-02",
+  "written": "2026-12-03",
   "mode": "trim",
   "test_set_since": "0.4.3",
   "trimmed_from": {
@@ -141,12 +141,16 @@
     "reason": "Dataset release 0.4.1: TriZOD-test v1.0 is exactly the 400 chains of the v0.4.0 test set (split test_trizod of trizod_dataset.parquet, DOI 10.5281/zenodo.24346183), matched by sequence. The 52 pinned sequences that were no test chains in v0.4.0 are no longer pinned: they are ordinary chains and no leakage targets. Pinned IDs are kept as they were; 52545_1_1_1 resolves to 52546_1_1_1 (same sequence), as in v0.4.0."
   },
   "dropped": [
-    "16887_1_1_1"
+    "16887_1_1_1",
+    "30185_1_1_1",
+    "50862_1_1_1"
   ],
   "dropped_reason": {
     "not_strict": [
-      "16887_1_1_1"
+      "16887_1_1_1",
+      "30185_1_1_1",
+      "50862_1_1_1"
     ]
   },
-  "reason": "Dataset release 0.4.3: the TriZOD test set drops 16887_1_1_1 (399 chains; the v0.4.0 to v0.4.2 test set had 400). With the exact port of BMRB's LACS program its residual POTENCI/AIC H offset is 2.25 sigma (v0.4.2: 1.95), above the strict limit of 2.0, so it is no longer in the strict pool and the test-set gate refuses it. Decided by the author on 2026-12-02; 16887_1_1_1 is an ordinary chain now, no leakage target. The other 399 pinned IDs are kept as they were."
+  "reason": "Dataset release 0.4.3: the TriZOD test set drops 16887_1_1_1, 30185_1_1_1 and 50862_1_1_1 (397 chains; the v0.4.0 to v0.4.2 test set had 400). With the exact port of BMRB's LACS program, all fitted offsets applied, a residual POTENCI/AIC offset of each exceeds the strict limit of 2.0 sigma: 16887_1_1_1 H 2.10 (v0.4.2: 1.95), 30185_1_1_1 CB -2.32 (v0.4.2: 0), 50862_1_1_1 H 2.36 (v0.4.2: 1.92). They are no longer in the strict pool and the test-set gate refuses them. Decided by the author on 2026-12-02 (16887_1_1_1) and 2026-12-03 (the other two); the three are ordinary chains now, no leakage targets. The other 397 pinned IDs are kept as they were."
 }

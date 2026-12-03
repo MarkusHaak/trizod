@@ -10,15 +10,15 @@ it short. A change to the TriZOD test set list must be stated here. -->
 Changes since v{{previous_version}} ({{previous_version_date}}). G-scores, offsets,
 tiers and splits change, so retrain models trained on v{{previous_version}}.
 
-- **{{test_set_name}}** drops `16887_1_1_1` (not strict after the LACS port).
+- **{{test_set_name}}** drops `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`
+  (not strict after the LACS port).
 - **Re-referencing:** LACS ports BMRB's MATLAB program, differing only in the
   pH ≥ 4 table at every pH and no fixed N/HN constant.
-- **G-scores** are float64, exact at G ≥ {{cut_disordered}} and G ≥
-  {{cut_confident}}.
+- **G-scores** are float64, exact at the G cuts.
 - **Tiers:** 'NMR, 1 STRUCTURE' passes the method rule; entries without an
   experiment list are read; chains with known wrong 13C shifts leave training.
 - **Parsing:** unitless ionic strength 0 is not deposited; the sequence follows
-  the comp index where the one-letter code disagrees.
+  the comp index.
 - **Shift table:** `val_corrected_ppm` is null where no offset is known.
 - **UniProt:** linked accessions aligned to the chain, unlinked chains
   searched; per-residue `uniprot_positions`.

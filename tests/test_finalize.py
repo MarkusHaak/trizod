@@ -337,7 +337,7 @@ def test_rendered_docs_carry_this_builds_identity(release):
     flat = " ".join(changelog.split())
     assert "retrain models trained on v" + ri.PREVIOUS_VERSION in flat
     assert "float64" in flat and "Markley" not in flat
-    assert "drops `16887_1_1_1`" in flat
+    assert "drops `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`" in flat
 
 
 def test_the_documents_are_short():

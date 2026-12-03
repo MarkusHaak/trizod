@@ -24,7 +24,7 @@ def test_pinned_testset_path_and_file_present():
     # Count must match the committed provenance (FASTA + provenance are written
     # together by _write_pin), so an intentional redraw can't leave this stale.
     prov = json.loads(paths.pinned_testset.with_suffix(".provenance.json").read_text())
-    assert count_fasta(paths.pinned_testset) == prov["count"] == 399
+    assert count_fasta(paths.pinned_testset) == prov["count"] == 397
 
 
 def test_pinned_exact_match():
@@ -411,15 +411,15 @@ def test_write_pin_writes_fasta_and_provenance(tmp_path):
     assert prov["seed"] == testset.SEED
 
 
-#: The chain the v0.4.3 pin dropped from the v0.4.0-v0.4.2 test set.
-DROPPED_V043 = "16887_1_1_1"
+#: The chains the v0.4.3 pin dropped from the v0.4.0-v0.4.2 test set.
+DROPPED_V043 = ("16887_1_1_1", "30185_1_1_1", "50862_1_1_1")
 
 
-def test_the_pin_is_the_v040_test_set_without_the_dropped_chain():
+def test_the_pin_is_the_v040_test_set_without_the_dropped_chains():
     """The TriZOD test set is the 400 chains that form ``test_trizod`` in the
     published v0.4.0 Parquet (unchanged in v0.4.1 and v0.4.2), matched by
-    sequence, minus 16887_1_1_1 (dataset release 0.4.3); skipped where the
-    v0.4.0 deposit is not on disk."""
+    sequence, minus the three chains dropped in dataset release 0.4.3;
+    skipped where the v0.4.0 deposit is not on disk."""
     parquet = (
         tpaths.layout(tpaths.data_root()).release
         / "trizod-dataset-v0.4.0"
@@ -432,8 +432,10 @@ def test_the_pin_is_the_v040_test_set_without_the_dropped_chain():
     v040 = {r["id"]: r["sequence"] for r in rows if r["split"] == "test_trizod"}
     pinned = read_fasta(resolve_paths().pinned_testset)
     assert len(set(v040.values())) == 400
-    assert set(pinned.values()) == set(v040.values()) - {v040[DROPPED_V043]}
-    assert len(pinned) == 399
+    assert set(pinned.values()) == set(v040.values()) - {
+        v040[cid] for cid in DROPPED_V043
+    }
+    assert len(pinned) == 397
 
 
 def _git_blob(blob: str) -> str | None:
@@ -449,21 +451,22 @@ def _git_blob(blob: str) -> str | None:
 
 def test_the_v043_pin_change_is_recorded():
     """A change to the list is deliberate: the provenance names the dropped
-    chain, why, and the pin it was trimmed from (count, SHA-256, git blob);
+    chains, why, and the pin they were trimmed from (count, SHA-256, git blob);
     TEST_SET_SINCE is the version that made the change."""
     pin = resolve_paths().pinned_testset
     prov = json.loads(pin.with_suffix(".provenance.json").read_text())
-    assert prov["written"] == "2026-12-02"
+    assert prov["written"] == "2026-12-03"
     assert prov["mode"] == "trim"
-    assert prov["dropped"] == [DROPPED_V043]
-    assert prov["dropped_reason"] == {"not_strict": [DROPPED_V043]}
-    assert DROPPED_V043 in prov["reason"] and "LACS" in prov["reason"]
+    assert prov["dropped"] == list(DROPPED_V043)
+    assert prov["dropped_reason"] == {"not_strict": list(DROPPED_V043)}
+    assert all(cid in prov["reason"] for cid in DROPPED_V043)
+    assert "LACS" in prov["reason"]
     assert prov["test_set_since"] == ri.TEST_SET_SINCE == "0.4.3"
     before = prov["trimmed_from"]
     assert before["count"] == 400 and before["test_set_since"] == "0.4.0"
     assert before["dropped"] and before["written"] == "2026-11-23"  # its own record
     pinned = read_fasta(pin)
-    assert DROPPED_V043 not in pinned
+    assert not set(DROPPED_V043) & set(pinned)
 
     text = _git_blob(before["git_blob"])
     if text is None:
