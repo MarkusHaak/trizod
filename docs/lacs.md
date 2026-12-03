@@ -1,6 +1,6 @@
 # LACS — Linear Analysis of Chemical Shifts
 
-A Python port of the BMRB's [LACS](https://github.com/bmrb-io/LACS) MATLAB program (Wang et al. 2005; Wang & Markley 2009), which detects and measures chemical shift referencing errors. Located in `trizod/lacs/`. It follows `ord.m` (13C and Hα) and `ordN.m` (15N and HN) step by step, with MATLAB's `robustfit` and `mahal`. It departs from them in two points only, the pH < 4 table and a post-fit constant; both are listed, with reasons, under [Differences from the MATLAB program](#differences-from-the-matlab-program).
+A Python port of the BMRB's [LACS](https://github.com/bmrb-io/LACS) MATLAB program (Wang et al. 2005; Wang & Markley 2009), which detects and measures chemical shift referencing errors. Located in `trizod/lacs/`. It follows `ord.m` (13C and Hα) and `ordN.m` (15N and HN) step by step, with MATLAB's `robustfit` and `mahal`. It departs from them in three points: the pH < 4 table, a post-fit constant and the points of the constrained 15N/HN refit; all are listed, with reasons, under [Differences from the MATLAB program](#differences-from-the-matlab-program).
 
 The port is used from dataset v0.4.3 on. The reimplementation used up to v0.4.2 differed in more ways, one of them a bug; see [Up to v0.4.2](#up-to-v042).
 
@@ -89,7 +89,7 @@ Y_i = target_obs,i - target_rc,aa(i) - Ncorr_aa(i-1)
 1. Mahalanobis passes: each pass removes the points whose squared distance exceeds 0.99 of the largest, with mean and covariance recomputed from the points left. Passes repeat until more than 2% of the points are gone (for 100 pairs: three points, one per pass as a rule).
 2. Low weights: the robust line is fitted; while its lowest weight is below 0.2, that point goes and the line is refitted. The last robust fit gives the offset, unless the slope rule below applies. If fewer than three points would remain, there is no offset (MATLAB's `robustfit` would fail).
 
-**Slope rule.** The expected slopes are −0.4 (N) and −0.07 (HN). If the fitted slope is off by more than 0.1 (N) or 0.02 (HN), **and** fewer than 66 points remain or fewer than 15% of them lie on either side (X < −2 or X > 2), the line is refitted by least squares with the slope held in [−0.45, −0.35] (N) or [−0.08, −0.06] (HN) and the intercept in [−10, 10] ppm. This is `ordN.m`'s `lsqcurvefit`, solved exactly. Whether to constrain is decided on the points left after both phases. The refit itself runs, as in `ordN.m`, on the points at the start of the last Mahalanobis pass: the points that pass removed and the low-weight points are still in. `ordN.m` copies its points to `X, Y` at the start of each pass and hands that copy to `lsqcurvefit`. The choice matters: on 3,042 chains of the 2026-11-11 snapshot, a refit on the points left at the end would change 837 of 1,845 N offsets (median 0.10 ppm, up to 1.22 ppm) and 618 of 1,830 HN offsets (median 0.02 ppm). The intercept bound means that a constrained N or HN offset is never larger than 10 ppm; in the v0.4.2 data this concerns three excluded chains (25176_1_1_1, 25176_1_3_3 and 25442_1_2_2, published with N offsets of −74.6, −71.9 and +300.6 ppm, now −10, −10 and +10).
+**Slope rule.** The expected slopes are −0.4 (N) and −0.07 (HN). If the fitted slope is off by more than 0.1 (N) or 0.02 (HN), **and** fewer than 66 points remain or fewer than 15% of them lie on either side (X < −2 or X > 2), the line is refitted by least squares with the slope held in [−0.45, −0.35] (N) or [−0.08, −0.06] (HN) and the intercept in [−10, 10] ppm. This is `ordN.m`'s `lsqcurvefit`, solved exactly. Whether to constrain is decided on the points left after both phases, and the refit runs on the same points. `ordN.m` instead copies its points to `X, Y` at the start of each Mahalanobis pass and hands the copy of the last pass to `lsqcurvefit`, so the points that pass removed and the low-weight points are back in (see the differences below). The intercept bound means that a constrained N or HN offset is never larger than 10 ppm; in the v0.4.2 data three excluded chains had larger N offsets (25176_1_1_1, 25176_1_3_3 and 25442_1_2_2: −74.6, −71.9 and +300.6 ppm).
 
 **Offset.** The intercept of the final line, rounded as for 13C. `ordN.m` adds a fixed +0.465 ppm (N) and +0.049 ppm (HN) after the fit; TriZOD does not (see the differences below).
 
@@ -120,11 +120,12 @@ The pH ≥ 4 random-coil table is used at every pH (see below).
 
 ## Differences from the MATLAB program
 
-The offsets differ from MATLAB's in two points only:
+The offsets differ from MATLAB's in three points:
 
 | Aspect | MATLAB (`ord.m`, `ordN.m`) | TriZOD | Why |
 |--------|---------------------------|--------|-----|
 | pH < 4 | a second random-coil set | the pH ≥ 4 set at every pH | see below |
+| Constrained N/HN refit | on `X, Y` from the start of the last Mahalanobis pass: the removed points are back in | on the points left after outlier removal | With up to 50 pairs the first removal ends the passes, so `ordN.m`'s copy holds every point and the bounded refit has no outlier protection. In the first v0.4.3 build (December 2026), which followed `ordN.m`, one wrong Gly N shift moved the free NTAIL chain 6566_1_1_1 from 0.47 to 1.32 ppm (and the POTENCI/AIC step then dropped its CA, CB and N), and one point 116 ppm off the line moved 18132_1_1_1 from +0.57 to −2.14 ppm; of 5,220 constrained N fits, 532 moved by at least 0.3 ppm. On BMRB's 2m07 reference the N line moves by 0.066 ppm. |
 | Post-fit constant, N/HN | +0.465 / +0.049 ppm added | none (issue #20) | It appears in no LACS publication; Wang & Markley (2009) define the offset as the negative intercept. On 2,000 BMRB entries the aligned N offset against PANAV was −0.489 ppm with the constant and −0.024 ppm without it. PANAV gives no HN reference, so HN follows N by analogy. |
 
 The rest is convention or error handling, not a different result:
@@ -203,7 +204,7 @@ Dataset versions up to v0.4.2 used a reimplementation that departed from `ord.m`
 - Robust fit: leverage from the weighted normal matrix, recomputed in every iteration, and the median of all absolute residuals as scale. It converged slowly; after issue #22 it allowed 200 iterations instead of 50.
 - Constrained N/HN fit by grid search over the slope range; offsets rounded with Python's `round` (halves to even).
 
-The port changes the v0.4.2 offsets as follows (17,403 chains): CA/CB change by at least 0.01 ppm in 65% of the chains that have one and by more than 0.1 ppm in 4.0%; C' in 74% and 9.3%; HA in 39% and 0.1%; HN in 88% and 0.8%; N in 97% and 37%. The N changes come from the repeated Mahalanobis passes, from `ordN.m`'s CA−CB column and from its bounded refit on the points of the last Mahalanobis pass. 91 chains gain a CA/CB offset and 5 lose one. Chains with an N offset of at least 0.5 ppm fall from 31.3% to 31.2% of all chains, and chains with an offset of at least 1 ppm in some atom from 3,058 to 3,038.
+The port changes the v0.4.2 offsets as follows (17,403 chains): CA/CB change by at least 0.01 ppm in 65% of the chains that have one and by more than 0.1 ppm in 4.0%; C' in 74% and 9.3%; HA in 39% and 0.1%; HN in 88% and 0.8%; N in 97% and 37%. The N changes come from the repeated Mahalanobis passes and from `ordN.m`'s CA−CB column. (These shares are those of the first v0.4.3 build, whose bounded N/HN refit still followed `ordN.m`; the refit on the points kept changes N and HN only.) 91 chains gain a CA/CB offset and 5 lose one. In the v0.4.3 release, chains with an N offset of at least 0.5 ppm fall from 31.3% to 31.0% of all chains, and chains with an offset of at least 1 ppm in some atom from 3,058 to 2,972 (first build: 31.2% and 3,038).
 
 ## References
 

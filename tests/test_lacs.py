@@ -522,15 +522,26 @@ class TestMatlabReference:
     def test_n_line(self, ref):
         """MATLAB holds the N slope at its bound and refits on the points it
         had before its last Mahalanobis pass, low-weight points still in. The
-        port does the same and gives MATLAB's line."""
+        port refits on the points it kept instead (a documented departure):
+        on those last-pass points it gives MATLAB's line, and its own line
+        stays within 0.1 ppm of it."""
         seq, nums, obs, _, ends, matlab = ref
         fit = lacs._fit_n(seq, nums, obs["CA"], obs["CB"], obs["N"], "N")
         assert fit.constrained
-        intercept, slope = fit.lines[0]
+        bounds = lacs._N_SLOPE["N"][2]
+        _, last_pass = lacs._trim_ordn(fit.x, fit.y)
+        a_m, b_m = lacs._bounded_line_fit(fit.x[last_pass], fit.y[last_pass], bounds)
         for xe, ye in ends["N"][2]:
-            assert intercept + slope * xe == pytest.approx(ye, abs=0.01)
+            assert a_m + b_m * xe == pytest.approx(ye, abs=0.01)
         # MATLAB's printed offset is -intercept - 0.465 (dropped here, issue #20)
-        assert -intercept - 0.465 == pytest.approx(matlab["N"], abs=0.005 + 1e-9)
+        assert -a_m - 0.465 == pytest.approx(matlab["N"], abs=0.005 + 1e-9)
+        intercept, slope = fit.lines[0]
+        kept = ~fit.outlier
+        assert (intercept, slope) == pytest.approx(
+            lacs._bounded_line_fit(fit.x[kept], fit.y[kept], bounds), abs=1e-12
+        )
+        for xe, ye in ends["N"][2]:
+            assert intercept + slope * xe == pytest.approx(ye, abs=0.1)
 
 
 class TestRobustfitMatlab:
@@ -722,12 +733,14 @@ class TestNFit:
         assert sorted(np.where(~keep)[0]) == [53, 71, 97]
         assert sorted(np.where(~last_pass)[0]) == [71, 97]
 
-    def test_constrained_refit_uses_ordn_points(self):
+    def test_constrained_refit_uses_the_points_kept(self):
         """With 21 pairs, one goes in the Mahalanobis pass and one by its
         weight; the robust line is fitted on the 19 left. Its slope, far
-        outside the band, is then held there. ordN.m runs that bounded refit
-        on its X, Y from the start of the last Mahalanobis pass: here all 21
-        points, the two removed ones included."""
+        outside the band, is then held there, and the bounded refit runs on
+        the same 19 points. ordN.m runs it on its X, Y from the start of the
+        last Mahalanobis pass, here all 21: the point 25 ppm off the line
+        would be back in (the free NTAIL chain 6566_1_1_1: N 0.47 -> 1.32 ppm
+        from one wrong Gly N shift)."""
         rng = np.random.default_rng(5)
         x = np.linspace(-4, 4, 21)
         y = 0.5 - 1.5 * x + rng.normal(0, 0.05, 21)
@@ -738,9 +751,11 @@ class TestNFit:
 
         assert keep.sum() == 19 and not keep[0] and not keep[10]
         assert constrained
-        a, b = lacs._bounded_line_fit(x, y, (-0.45, -0.35))
+        a, b = lacs._bounded_line_fit(x[keep], y[keep], (-0.45, -0.35))
         assert (intercept, slope) == pytest.approx((a, b), abs=1e-12)
         assert slope == pytest.approx(-0.45, abs=1e-12)
+        a_all, _ = lacs._bounded_line_fit(x, y, (-0.45, -0.35))
+        assert a_all - intercept > 1.0  # what the far point would add
 
     def test_unconstrained_line_is_the_robust_fit_on_the_points_left(self):
         rng = np.random.default_rng(8)
