@@ -89,7 +89,14 @@ GROUPS = [
     ),
     (
         "Other filters",
-        ["solid_state", "denatured", "too_long", "no_backbone", "noref_empty"],
+        [
+            "solid_state",
+            "denatured",
+            "too_long",
+            "no_backbone",
+            "noref_empty",
+            "noref_mismatch",
+        ],
     ),
 ]
 

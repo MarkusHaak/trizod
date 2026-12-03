@@ -22,6 +22,15 @@ re-runs on one and the same input (the rBMRB raw ``noref`` arrays of each list):
               makeshift uses (N: Wishart 1995 Table 8 relative to Gly 124.0 ppm; HN: none).
               The swap is done on the imported module at run time; no library file changes.
 
+and two re-runs of TriZOD's LACS on TriZOD's values of the matched lists:
+
+* ``tzs``     the scorer's input: the list's chain read from the snapshot (SNAP) the way
+              the scorer read it (:func:`run_scorer_reruns`). Reproduces the release.
+* ``tzt``     the chain's deposited values on rBMRB's residue frame, without the
+              scorer's filters (Val_err above 1.3 ppm, ambiguity codes other than 1, 2 or
+              none). A diagnostic of the input only: a single dropped value moves an offset
+              (11149_1, one CB with Val_err 4.7 ppm: C by 0.04 ppm).
+
 Also triangulates N against two PANAV runs: the makeshift PANAV in rBMRB and BMRB's
 panav.jar run of TriZOD (rbmrb_common.JAR, loops mapped to st_id on the release's
 snapshot by rbmrb_common.panav_loop_map, the traversal of fig2b_panav.py).
@@ -30,12 +39,13 @@ A list where TriZOD's LACS was not fitted carries lacs_off_<A>_ppm = 0.0 in the
 release; pairs.parquet holds NaN there (tz_<A>; rbmrb_common.tz_lacs_fitted), as for
 rBMRB's unfitted lists, so neither enters a comparison as an offset of zero. Every
 other released value is the fit: TriZOD applies every fitted offset, N and HN included.
-That reading needs the release built by this checkout's LACS code: the script stops when
-the release and the re-run of TriZOD's LACS on the release's own values (tzt_<A>) disagree
-on a matched list (:func:`fit_disagreements`). Paths and release: rbmrb_common.py.
+That reading needs the release built by this checkout's LACS code from SNAP: the script
+stops when the release and ``tzs_<A>`` disagree on a matched list, or a matched chain
+cannot be read (:func:`fit_disagreements`). Paths and release: rbmrb_common.py.
 
 Run (worktree root, serial; about 10 min the first time; the re-runs are cached and
-redone when the match tables, TriZOD's LACS code or this code change):
+redone when the match tables, the snapshot, TriZOD's LACS or parser code or this code
+change):
     uv run --with pyarrow --with scipy --with scikit-learn --with matplotlib \
         python scripts/rbmrb/analyse_lacs.py [--force]
 Outputs: data/interim/rbmrb-compare-2026-11-27/lacs/
@@ -46,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 import time
 import warnings
@@ -63,13 +74,14 @@ from rbmrb_common import (
     cached,
     code_digest,
     panav_loop_map,
+    snapshot_digest,
     stamp,
     tz_lacs_fitted,
 )
 from scipy import stats
 from scipy.optimize import minimize_scalar
 
-from trizod.provenance import file_sha256, scoring_cache_version
+from trizod.provenance import bmrb_parser_version, file_sha256, scoring_cache_version
 
 OUT = BASE / "lacs"
 ATOMS = ["CA", "CB", "C", "N", "H"]
@@ -357,7 +369,8 @@ def run_reruns(inputs: dict) -> pd.DataFrame:
             seq, nums, {a: obs[a] for a in ("CA", "CB", "N", "H")}
         )
         tl._NCORR = orig
-        # TriZOD algorithm on TriZOD's own (pooled representative-chain) values
+        # TriZOD algorithm on the representative chain's deposited values, unfiltered
+        # (the scorer's input: run_scorer_reruns)
         r3 = (
             tl.compute_lacs_offsets(seq, nums, {a: tzv[a] for a in ATOMS})
             if np.isfinite(tzv["CA"]).any()
@@ -381,6 +394,55 @@ def run_reruns(inputs: dict) -> pd.DataFrame:
                 flush=True,
             )
     tl._NCORR = orig
+    return pd.DataFrame(rows)
+
+
+def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
+    """TriZOD's LACS on each matched list's chain as the scorer read it: ``tzs_<A>`` (NaN
+    where LACS fitted no offset) and ``scorer_input_read`` (False: the chain could not be
+    read).
+
+    The chain (``entry_id``, ``st_id``, ``tz_entity_assem_id``, ``tz_entity_id``) is read
+    from SNAP by TriZOD's parser and taken through the steps of
+    ``trizod.pipeline.compute_scores`` up to LACS: ``BmrbEntry.get_peptide_shifts``,
+    ``bmrb.get_valid_bbshifts`` on the entity's sequence (drops Val_err above 1.3 ppm and
+    ambiguity codes other than 1, 2 or none, averages degenerate partners), then
+    ``scoring.apply_lacs_correction``. The shift Parquet cannot stand in for it: it
+    stores an invalid ambiguity code (27967_1_1_1, C of Lys 120: '11') as null, which
+    the scorer drops."""
+    from trizod.bmrb import bmrb
+    from trizod.scoring import scoring
+
+    log = logging.getLogger("trizod")
+    level = log.level
+    log.setLevel(logging.CRITICAL)  # per-chain parser notes; an unread chain is counted
+    rows = []
+    t0 = time.time()
+    M = L[L.match_status == "matched"]
+    try:
+        for i, (entry_id, g) in enumerate(M.groupby("entry_id", sort=False)):
+            try:
+                entry = bmrb.BmrbEntry(str(entry_id), SNAP / f"bmr{entry_id}")
+                chains = entry.get_peptide_shifts()
+            except Exception:  # noqa: BLE001 - reported by fit_disagreements
+                entry, chains = None, {}
+            for r in g.itertuples():
+                row = {"key": r.key, "scorer_input_read": False}
+                row.update({f"tzs_{a}": np.nan for a in ATOMS})
+                ids = (str(r.st_id), str(r.tz_entity_assem_id), str(r.tz_entity_id))
+                bb = None
+                if ids in chains:
+                    seq = entry.entities[ids[2]].seq
+                    bb = bmrb.get_valid_bbshifts(chains[ids][0], seq)
+                if bb is not None:
+                    _, offsets, fitted = scoring.apply_lacs_correction(*bb, seq)
+                    row["scorer_input_read"] = True
+                    row.update({f"tzs_{a}": offsets[a] for a in ATOMS if a in fitted})
+                rows.append(row)
+            if (i + 1) % 1000 == 0:
+                print(f"  scorer-input re-runs, entries {i + 1:,}  {time.time() - t0:.0f}s", flush=True)  # fmt: skip
+    finally:
+        log.setLevel(level)
     return pd.DataFrame(rows)
 
 
@@ -412,16 +474,20 @@ def load_jar(L: pd.DataFrame) -> pd.DataFrame:
 
 def fit_disagreements(X: pd.DataFrame) -> dict:
     """``{atom: [key, ...]}`` of the lists in ``X`` where the release (``tz_lacs_off_<A>_ppm``)
-    and the re-run of TriZOD's LACS on the release's own values (``tzt_<A>``) disagree: a
-    released 0.0 (not fitted) beside a re-run offset beyond FIT_TOL, or a released offset
-    that the re-run does not reproduce within FIT_TOL (or does not fit). Lists without a
-    released value are skipped."""
+    and the re-run of TriZOD's LACS on the scorer's input (``tzs_<A>``,
+    :func:`run_scorer_reruns`) disagree: a released 0.0 (not fitted) beside a re-run
+    offset beyond FIT_TOL, or a released offset that the re-run does not reproduce within
+    FIT_TOL (or does not fit); ``"unread"``: the lists whose chain could not be read.
+    Lists without a released value are skipped."""
     out = {}
+    unread = ~X.scorer_input_read.astype("boolean").fillna(False).astype(bool)
+    if unread.any():
+        out["unread"] = sorted(X.loc[unread, "key"])
     for a in ATOMS:
         rel = X[f"tz_lacs_off_{a}_ppm"].astype(float)
-        tzt = X[f"tzt_{a}"].astype(float)
-        bad = ((rel == 0) & (tzt.abs() > FIT_TOL)) | (
-            (rel != 0) & rel.notna() & ~((rel - tzt).abs() <= FIT_TOL)
+        tzs = X[f"tzs_{a}"].astype(float)
+        bad = ((rel == 0) & (tzs.abs() > FIT_TOL)) | (
+            (rel != 0) & rel.notna() & ~((rel - tzs).abs() <= FIT_TOL)
         )
         if bad.any():
             out[a] = sorted(X.loc[bad, "key"])
@@ -495,9 +561,17 @@ def main():
     rr_key = cache_key(
         lists=file_sha256(MATCH / "lists.parquet"),
         residues=file_sha256(MATCH / "residues.parquet"),
+        snapshot=str(SNAP),
+        snapshot_digest=snapshot_digest(SNAP),
         trizod_lacs=scoring_cache_version(),
+        bmrb_parser=bmrb_parser_version(),
         code=code_digest(
-            run_reruns, build_inputs, ms_lacs, _huber, load_residue_arrays
+            run_reruns,
+            run_scorer_reruns,
+            build_inputs,
+            ms_lacs,
+            _huber,
+            load_residue_arrays,
         ),
     )
     if cached(rr_path, rr_key) and not args.force:
@@ -508,6 +582,10 @@ def main():
             f"re-running makeshift-LACS and TriZOD-LACS on {len(inputs):,} lists (serial)"
         )
         RR = run_reruns(inputs)
+        print(
+            f"re-running TriZOD-LACS on the scorer's input of the matched lists ({SNAP})"
+        )
+        RR = RR.merge(run_scorer_reruns(L), on="key", how="left")
         RR.to_parquet(rr_path, index=False)
         stamp(rr_path, rr_key)
     D = L.merge(RR, on="key", how="left")
@@ -521,10 +599,11 @@ def main():
     bad = fit_disagreements(D[D.match_status == "matched"])
     if bad:
         raise SystemExit(
-            f"the release ({REL}) and the re-run of this checkout's LACS on its values "
-            "disagree on fitted lists, so a released 0.0 cannot be read as 'not fitted' "
-            "(was the release built by other LACS code? set RBMRB_RELEASE to one built by "
-            "this checkout): "
+            f"the release ({REL}) and the re-run of this checkout's LACS on the chains as "
+            f"the scorer read them ({SNAP}) disagree, so a released 0.0 cannot be read as "
+            "'not fitted' (was the release built by other LACS code or from another "
+            "snapshot? set RBMRB_RELEASE to one built by this checkout, RBMRB_SNAPSHOT to "
+            "its snapshot): "
             + "; ".join(f"{a} {len(k)} ({', '.join(k[:5])})" for a, k in bad.items())
         )
     J = load_jar(L)
@@ -612,15 +691,16 @@ def main():
         ct2 = pd.crosstab(
             pd.Series(rbcat, name="rb"), pd.Series(tzdb, name="tz_deadbanded")
         )
-        # TriZOD zero split by whether the TriZOD algorithm fits on the TriZOD values
-        tzr_none = X[f"tzt_{a}"].isna()
+        # TriZOD zero split by whether TriZOD's LACS fits on the scorer's input (tzs);
+        # how many released offsets the unfiltered deposited values (tzt) reproduce
+        tzs_none = X[f"tzs_{a}"].isna()
         z = tzrel == 0
         cont[a] = {
             "rb_x_tz": {r: {c: int(ct.loc[r, c]) for c in ct.columns} for r in ct.index},
             "rb_x_tz_after_makeshift_deadband": {r: {c: int(ct2.loc[r, c]) for c in ct2.columns} for r in ct2.index},
-            "tz_zero_and_trizod_alg_on_tz_values_returns_none": int((z & tzr_none).sum()),
-            "tz_zero_and_trizod_alg_on_tz_values_returns_value": int((z & ~tzr_none).sum()),
-            "tz_nonzero_vs_recomputed_tzt_frac_equal(|d|<=0.005)": float(
+            "tz_zero_not_fitted(tzs none)": int((z & tzs_none).sum()),
+            "tz_zero_fitted_as_zero(tzs value)": int((z & ~tzs_none).sum()),
+            "tz_nonzero_reproduced_by_unfiltered_values_frac(tzt,|d|<=0.005)": float(
                 ((tzrel - X[f"tzt_{a}"]).abs() <= 0.005)[~z & X[f"tzt_{a}"].notna()].mean()),
         }  # fmt: skip
         # decision agreement after applying makeshift's dead band to TriZOD
@@ -662,9 +742,9 @@ def main():
         dec[a]["input_effect:tz_release_vs_tzr(TriZOD alg, rBMRB input)"] = agree_sets(
             Xm[f"tz_{a}"], Xm[f"tzr_{a}"], a
         )
-        dec[a]["input_effect:tz_release_vs_tzt(TriZOD alg, pooled TriZOD values)"] = (
-            agree_sets(Xm[f"tz_{a}"], Xm[f"tzt_{a}"], a)
-        )
+        dec[a][
+            "input_effect:tz_release_vs_tzt(TriZOD alg, TriZOD values unfiltered)"
+        ] = agree_sets(Xm[f"tz_{a}"], Xm[f"tzt_{a}"], a)
         if a in ("N", "H"):
             dec[a]["fit_only:tzr_msbaseline_vs_ms_raw"] = agree_sets(
                 X[f"tzr_msb_{a}"], X[f"ms_raw_{a}"], a
@@ -766,7 +846,7 @@ def main():
             ol.append({"atom": a, "key": r.key, "trizod_id": r.trizod_id, "rb_lacs": r[f"rb_{a}"],
                        "tz_lacs": r[f"tz_{a}"], "tz_total": r[f"tztot_{a}"], "rb_panav": r[f"rbp_{a}"],
                        "panav_jar": r.get(f"jar_{a}", np.nan), "ms_reimpl_raw": r[f"ms_raw_{a}"],
-                       "tz_alg_on_rb_input": r[f"tzr_{a}"], "tz_alg_on_tz_values": r[f"tzt_{a}"],
+                       "tz_alg_on_rb_input": r[f"tzr_{a}"], "tz_alg_on_tz_values_unfiltered": r[f"tzt_{a}"],
                        "n_cacb_noGCP_rb": r.n_cacb_noGCP_rb, "n_cacb_noGCP_tz": r.n_cacb_noGCP_tz,
                        "n_rb_noref": r[f"n_rb_noref_{a}"], "tz_mean_g": r.tz_mean_g,
                        "content_flag": r.content_flag, "cause": cause})  # fmt: skip
@@ -791,6 +871,7 @@ def main():
             f"tztot_{a}",
             f"tzr_{a}",
             f"tzt_{a}",
+            f"tzs_{a}",
             f"rbp_{a}",
         ]
         keep += [f"jar_{a}"] if a != "H" else []

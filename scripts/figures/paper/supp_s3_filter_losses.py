@@ -138,6 +138,9 @@ PRE_ROWS = [
     (
         "Sample and method",
         [
+            # the gate of a value the filters need (method, T, ionic strength, pH,
+            # sequence, backbone-shift count): its own row since v0.4.3
+            ("missing values", "Required value missing"),
             ("method (sub-)type", "Method subtype (solid-state veto)"),
             ("temperature", "Temperature"),
             ("ionic strength", "Ionic strength"),
@@ -709,7 +712,7 @@ def main():
             x_mid / W, 1 - y_mm / H, text, fontsize=sp.FS_BODY, ha="center", va="top"
         )
 
-    xmax_b = 7500  # the strict ionic-strength bar (7,099) ran past 7,000
+    xmax_b = 8000  # the strict missing-values bar (7,548 in v0.4.3) ran past 7,500
     y_b = top_a + h_a + gap_b
     draw_grid(fig, pre_rows, vals, 2, y_b, row_h, col_w, label_w, xmax_b)
     sp.fig_label(fig, "b", 1, y_b - 9.5)
