@@ -353,6 +353,43 @@ def test_an_older_tracking_link_is_searched_and_not_repeated(ext):
     assert [x.accession for x in links if x.db == xr.UNIPROT] == ["P0CG47"]
 
 
+def test_load_for_reads_the_structures_the_snapshot_links_name(sources):
+    """The snapshot's own (exact, author, tracking) PDB entries are read too:
+    5XYZ is in no match-file row."""
+    entry = xr.EntryXrefs(entity={"1": [_snapshot_exact("5XYZ")]})
+    ext = xs.ExternalSources.load_for(sources, {"18000": entry}, ["18000"])
+    assert set(ext.seqres) == {"5XYZ"} and set(ext.sifts) == {"5XYZ"}
+    blast = xr.Xref(
+        xr.PDB, "5XYZ", "blast", 100.0, 100.0, "Entity_db_link", "PDB", "5XYZ"
+    )
+    entry = xr.EntryXrefs(entity={"1": [blast]})
+    assert (
+        xs.ExternalSources.load_for(sources, {"18000": entry}, ["18000"]).seqres == {}
+    )
+
+
+def test_chain_links_add_the_external_links_to_the_snapshots(ext):
+    entry = xr.EntryXrefs(entity={"1": [_snapshot_exact("5XYZ")]})
+    own = entry.for_entity("1")
+    assert xs.chain_links(entry, "1", "18000", UBQ) == own
+    links = xs.chain_links(entry, "1", "18000", UBQ, ext)
+    assert links == xr.rank_links(own + ext.links("18000", UBQ, own))
+    assert [x.accession for x in links if x.db == xr.UNIPROT] == ["P62988"]
+
+
+def test_each_sequence_pair_is_aligned_once(ext, monkeypatch):
+    calls, align = [], xs._alignment
+
+    def counted(query, subject):
+        calls.append((query, subject))
+        return align(query, subject)
+
+    monkeypatch.setattr(xs, "_alignment", counted)
+    first = ext.links("16000", UBQ, [])
+    assert ext.links("16000", UBQ, []) == first  # a second chain of one sequence
+    assert len(calls) == len(set(calls)) == 3  # 1D3Z A and B, 2ABC A
+
+
 def test_manifest_summary_names_every_file(ext):
     summary = ext.provenance()
     assert set(summary["files"]) == {xs.BMRB_PDB_MATCH, xs.SEQRES, xs.SIFTS}

@@ -28,7 +28,6 @@ key differs is recomputed, never reused.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -37,10 +36,14 @@ from pathlib import Path
 import numpy as np
 
 from trizod import paths
-from trizod.provenance import file_sha256
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
-from paper_config import code_digest, read_keyed, write_keyed  # noqa: E402
+from paper_config import (  # noqa: E402
+    code_digest,
+    read_keyed,
+    snapshot_digest,
+    write_keyed,
+)
 
 ROOT = paths.data_root()
 
@@ -66,34 +69,6 @@ def log(msg: str) -> None:
 
 
 # ---------------------------------------------------------------------------- caches
-_DIGESTS: dict = {}
-
-
-def file_digest(path: Path) -> str:
-    """SHA-256 of a file (once per run)."""
-    path = Path(path)
-    if path not in _DIGESTS:
-        _DIGESTS[path] = file_sha256(path)
-    return _DIGESTS[path]
-
-
-def snapshot_digest(snap: Path = SNAP) -> str:
-    """Digest of a BMRB snapshot: its BMRB_SNAPSHOT.json, else the sorted listing of
-    its entry folders with the size and time of each entry's NMR-STAR file."""
-    snap = Path(snap)
-    rec = snap / "BMRB_SNAPSHOT.json"
-    if rec.is_file():
-        return file_digest(rec)
-    h = hashlib.sha256()
-    for d in sorted(p for p in snap.iterdir() if p.name.startswith("bmr")):
-        f = d / f"{d.name}_3.str"
-        st = f.stat() if f.exists() else None
-        h.update(
-            f"{d.name}:{st.st_size if st else -1}:{st.st_mtime_ns if st else -1}\n".encode()
-        )
-    return h.hexdigest()
-
-
 def cache_key(**parts) -> dict:
     """A cache key: named digests or settings (JSON values)."""
     return json.loads(json.dumps(parts, sort_keys=True, default=str))

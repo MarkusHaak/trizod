@@ -92,6 +92,24 @@ def test_snapshot_digest_follows_snapshot_record(tmp_path):
     assert pc.snapshot_digest(raw2) != d0
 
 
+def test_filter_defaults_reads_the_pipeline_table():
+    """The child-process reader gives ``trizod.trizod.filter_defaults`` per tier: lists for
+    ranges and token lists, an infinite float for an open bound."""
+    from trizod.trizod import filter_defaults as f
+
+    cols = [
+        "pH-range",
+        "min-backbone-shift-types",
+        "max-offset",
+        "perturbing-cosolvents",
+    ]
+    fd = pc.filter_defaults(cols)
+    assert list(fd) == list(f.index)
+    for t in f.index:
+        assert fd[t] == {c: f.loc[t, c] for c in cols}
+    assert fd["unfiltered"]["max-offset"] == float("inf")
+
+
 def test_code_digest_tracks_source():
     def f():
         return 1

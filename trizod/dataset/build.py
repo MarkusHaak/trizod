@@ -73,7 +73,7 @@ from pathlib import Path
 import pandas as pd
 
 from trizod.dataset.composition import declared_partners, detect_bound
-from trizod.dataset.curated import EXCLUDED_TSV, load_excluded
+from trizod.dataset.excluded import EXCLUDED_TSV, load_excluded
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.tiers import TIER_ORDER
 from trizod.dataset.withdrawn import WITHDRAWN_TSV, load_withdrawn

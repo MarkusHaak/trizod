@@ -23,21 +23,21 @@ def _fill(entry, keywords):
 
 def test_citation_keywords_matched_whole():
     entry = _Entry(citation_keywords=["Protein misfolding"])
-    assert _fill(entry, ["misfold"])["misfold"] is True
+    assert _fill(entry, ["misfold"])["keyword:misfold"] is True
 
 
 def test_struct_keywords_matched_whole():
     entry = _Entry(struct_keywords=["protein-protein interaction"])
-    assert _fill(entry, ["interacti"])["interacti"] is True
+    assert _fill(entry, ["interacti"])["keyword:interacti"] is True
 
 
 def test_scalar_keyword_string_appended_not_exploded():
     # Every corpus entry carries lists today, but the scalar branch must not
     # explode its string either.
     entry = _Entry(citation_keywords="Protein misfolding")
-    assert _fill(entry, ["misfold"])["misfold"] is True
+    assert _fill(entry, ["misfold"])["keyword:misfold"] is True
     entry = _Entry(struct_keywords="protein-protein interaction")
-    assert _fill(entry, ["interacti"])["interacti"] is True
+    assert _fill(entry, ["interacti"])["keyword:interacti"] is True
 
 
 def test_single_character_keyword_still_matches():
@@ -45,23 +45,27 @@ def test_single_character_keyword_still_matches():
     # whole-string matching must keep them working.
     entry = _Entry(citation_keywords=["Z"], struct_keywords=["E"])
     row = _fill(entry, ["z", "e"])
-    assert row["z"] is True
-    assert row["e"] is True
+    assert row["keyword:z"] is True
+    assert row["keyword:e"] is True
 
 
 def test_absent_keyword_stays_false():
     entry = _Entry(citation_keywords=["Protein misfolding"])
-    assert _fill(entry, ["denatur"])["denatur"] is False
+    assert _fill(entry, ["denatur"])["keyword:denatur"] is False
 
 
 def test_none_keyword_fields_are_tolerated():
     entry = _Entry(citation_keywords=None, struct_keywords=None)
-    assert _fill(entry, ["misfold"])["misfold"] is False
+    assert _fill(entry, ["misfold"])["keyword:misfold"] is False
 
 
 def test_sample_descriptive_fields_still_searched():
     # Guard: this change must not alter WHICH fields are searched.
-    assert _fill(_Entry(title="Denatured ubiquitin"), ["denatur"])["denatur"] is True
     assert (
-        _fill(_Entry(details="in 8 M urea, denatured"), ["denatur"])["denatur"] is True
+        _fill(_Entry(title="Denatured ubiquitin"), ["denatur"])["keyword:denatur"]
+        is True
+    )
+    assert (
+        _fill(_Entry(details="in 8 M urea, denatured"), ["denatur"])["keyword:denatur"]
+        is True
     )

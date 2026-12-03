@@ -58,8 +58,8 @@ drops the ~0.14 % of deposited values sitting on a non-canonical residue).
 It joins on ``id`` with the main table,
 ships ``val_ppm`` exactly as deposited, and adds ``val_corrected_ppm`` wherever
 a referencing offset is known and transfers (``trizod.shifts.annotate_offsets``,
-which re-reads what the scorer read of each chain to tell an estimate of zero
-from a default); that column is NULL, never a copy of the raw value, where
+which reads from the scores record which offsets are estimates and which
+defaults); that column is NULL, never a copy of the raw value, where
 none does. Every C,
 CA, CB and N row also carries the far-outlier flag ``mad_z`` / ``is_far_outlier``
 against the frozen median/MAD reference (``trizod.shifts.outliers``).
@@ -115,7 +115,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import dataclasses
 import hashlib
 import json
 import logging
@@ -139,7 +138,6 @@ from trizod.bmrb.bmrb import (
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
-from trizod.dataset import uniprot_search as usr
 from trizod.dataset.designed import (
     DESIGN_SEMANTICS,
     DesignedEntity,
@@ -151,7 +149,6 @@ from trizod.dataset.mmseqs import (
     LEAKAGE_MIN_SEQ_ID,
     LEAKAGE_MIN_TEST_COV,
     describe_rule,
-    mmseqs_version,
     warn_mmseqs_version,
 )
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
@@ -161,6 +158,8 @@ from trizod.dataset.tiers import (
     label_source_tier,
     strictest_tier,
 )
+from trizod.dataset.uniprot_search import MappingReport, UniProtMapping
+from trizod.io.atomic import atomic_write
 from trizod.io.fasta import fasta_ids
 from trizod.offsets import (
     lacs_off_ppm_col,
@@ -832,6 +831,10 @@ SCORES_JSON_NOT_CARRIED = frozenset(BACKBONE + BB_EXTRA_ATOM_IDS) | {
     # constant in the release (NMR, in two spellings): the experimental-method
     # filter of the pipeline already selected it (v0.4.1 schema revision)
     "exp_method",
+    # which offsets are estimates, not defaults: the shift table's
+    # offset_source and NULL corrected values state it per row
+    "bbshift_atoms",
+    "lacs_fitted_atoms",
 }
 
 # --------------------------------------------------------------------------- #
@@ -1359,136 +1362,6 @@ def arrow_schema(pa):
     return pa.schema([(c.name, ARROW_TYPES[c.arrow](pa)) for c in COLUMNS])
 
 
-#: Tiers of one chain: ``[(source, accessions), ...]``, best evidence first.
-Tiers = list[tuple[str, list[str]]]
-
-
-class UniProtMapping:
-    """The chain-to-UniProt mapping of one build (``--uniprot-source``).
-
-    :meth:`choose_all` aligns every candidate accession of a chain's evidence
-    tiers (``xrefs.uniprot_tiers``) to the chain and keeps the first tier with
-    one that matches (``uniprot_map.choose``); then searches the chains left
-    without one against the same UniProt file, ONCE for the whole build
-    (``uniprot_search.search``, the ``mmseqs`` on PATH; the release pins
-    MMseqs2 18-8cc5c), and aligns their hits. ``search`` stands in for that
-    search (tests). After a run: ``missing`` lists the candidate accessions
-    the file lacks (add them with ``scripts/fetch_uniprot_sequences.py
-    --accessions`` to a new fetch), ``searched`` / ``with_hits`` count the
-    distinct sequences searched / given a candidate, ``mmseqs_version`` names
-    the MMseqs2 that searched (None when nothing was searched).
-    """
-
-    def __init__(
-        self,
-        seqs: us.UniProtSequences,
-        search: Callable | None = None,
-        threads: int | None = None,
-    ):
-        self.seqs = seqs
-        self._search = search
-        self.threads = threads
-        self.missing: list[str] = []
-        self.searched = 0
-        self.with_hits = 0
-        self.mmseqs_version: str | None = None
-
-    @classmethod
-    def load(cls, directory: Path, **kwargs) -> UniProtMapping:
-        """The mapping against the dated folder ``directory`` (SHA-256 checked)."""
-        return cls(us.UniProtSequences.load(directory), **kwargs)
-
-    def choose_all(self, chains: dict[str, tuple[str, Tiers]]) -> dict[str, um.Choice]:
-        """``id -> Choice`` for ``chains`` (``id -> (sequence, tiers)``)."""
-        self.missing = sorted(
-            {
-                acc
-                for _, tiers in chains.values()
-                for _, accessions in tiers
-                for acc in accessions
-                if acc not in self.seqs.entries
-            }
-        )
-        cache: dict = {}  # alignments, shared by every chain and both passes
-        choices = {
-            rid: um.choose(seq, tiers, self.seqs, cache=cache)
-            for rid, (seq, tiers) in chains.items()
-        }
-        linked = sum(bool(c.accessions) for c in choices.values())
-        print(
-            f"UniProt mapping: {linked}/{len(chains)} chains keep a linked "
-            f"accession; {len(self.missing)} candidate accessions are not in the "
-            "UniProt file"
-        )
-        unmapped = sorted(
-            {
-                seq.upper()
-                for rid, (seq, _) in chains.items()
-                if not choices[rid].accessions
-            }
-        )
-        hits = self._run_search(unmapped)
-        for rid, (seq, _) in chains.items():
-            if not choices[rid].accessions:
-                choices[rid] = um.choose(
-                    seq, [], self.seqs, hits.get(seq.upper(), ()), cache=cache
-                )
-        found = sum(c.source == um.SEARCH_SOURCE for c in choices.values())
-        print(
-            f"  searched {self.searched} sequences ({self.with_hits} with a "
-            f"candidate): {found} more chains keep a search hit"
-        )
-        return choices
-
-    def _run_search(self, queries: list[str]) -> dict[str, list[str]]:
-        self.searched = len(queries)
-        if not queries:
-            return {}
-        self.mmseqs_version = mmseqs_version()
-        warn_mmseqs_version(found=self.mmseqs_version)
-        search = self._search or usr.search
-        with tempfile.TemporaryDirectory(prefix="trizod_uniprot_") as td:
-            hits = search(queries, self.seqs, Path(td), threads=self.threads)
-        self.with_hits = sum(bool(hits.get(q)) for q in queries)
-        return hits
-
-    def sequences_record(self) -> dict:
-        """The ``uniprot_sequences`` metadata: the file's provenance."""
-        return {
-            **self.seqs.provenance(),
-            "accessions": len(self.seqs.entries),
-            "missing_accessions": len(self.missing),
-        }
-
-    def search_record(self) -> dict:
-        """The ``uniprot_search`` metadata: the search and the acceptance rule."""
-        return {
-            "tool": "mmseqs easy-search (trizod.dataset.uniprot_search)",
-            "mmseqs_version": self.mmseqs_version,
-            "options": list(usr.SEARCH_OPTIONS),
-            "max_candidates": usr.MAX_CANDIDATES,
-            "sequences_searched": self.searched,
-            "sequences_with_candidates": self.with_hits,
-            "accept": {
-                "aligner": "local Smith-Waterman, BLOSUM62, gap open "
-                f"{-al.GAP_OPEN:g} / extend {-al.GAP_EXTEND:g}, ends trimmed",
-                "linked_min_identity": um.MIN_IDENTITY,
-                "min_coverage": um.MIN_COVERAGE,
-                "linked_min_aligned": um.MIN_ALIGNED,
-                "search_min_identity": um.SEARCH_MIN_IDENTITY,
-                "max_search_ids": um.MAX_SEARCH_IDS,
-            },
-        }
-
-    def write_missing(self, path: Path) -> None:
-        """One missing accession per line (the ``--accessions`` format of
-        ``scripts/fetch_uniprot_sequences.py``)."""
-        path.write_text("".join(f"{acc}\n" for acc in self.missing))
-        print(
-            f"  {len(self.missing)} candidate accessions not in the UniProt file: {path}"
-        )
-
-
 def missing_accessions_path(out_path: Path) -> Path:
     """Where a build lists the accessions its UniProt file lacks."""
     return out_path.with_name(out_path.stem + ".uniprot_missing.txt")
@@ -1504,7 +1377,32 @@ def collect_columns(
     designed: dict[tuple[str, str], DesignedEntity] | None = None,
     uniprot: UniProtMapping | None = None,
 ) -> dict:
-    """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict.
+    """The columns of :func:`collect`, without the UniProt mapping's report."""
+    cols, _ = collect(
+        in_bundle,
+        composition_csv,
+        labelled,
+        xrefs,
+        external,
+        chezod_overlaps,
+        designed,
+        uniprot,
+    )
+    return cols
+
+
+def collect(
+    in_bundle: Path,
+    composition_csv: Path | None = None,
+    labelled: dict[str, tuple[str, dict]] | None = None,
+    xrefs: dict[str, xr.EntryXrefs] | None = None,
+    external: xs.ExternalSources | None = None,
+    chezod_overlaps: dict[str, set[str]] | None = None,
+    designed: dict[tuple[str, str], DesignedEntity] | None = None,
+    uniprot: UniProtMapping | None = None,
+) -> tuple[dict, MappingReport | None]:
+    """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict;
+    with ``uniprot``, also return the report of its run (else None).
 
     Pure Python, no pyarrow: the join/null behaviour is the part worth testing,
     and pyarrow is an optional extra. ``labelled`` is
@@ -1565,32 +1463,24 @@ def collect_columns(
         entry_xrefs = (xrefs or {}).get(entry_id)
         chain_links = None
         if entry_xrefs is not None:
-            chain_links = entry_xrefs.for_entity(clean_str(rec.get("entityID")))
-            if external is not None:
-                chain_links = xr.rank_links(
-                    chain_links + external.links(entry_id, rec["seq"], chain_links)
-                )
+            chain_links = xs.chain_links(
+                entry_xrefs,
+                clean_str(rec.get("entityID")),
+                entry_id,
+                rec["seq"],
+                external,
+            )
         links_of[rid] = (entry_xrefs, chain_links)
     choices: dict[str, um.Choice] = {}
+    report = None
     if uniprot is not None:
-        choices = uniprot.choose_all(
+        choices, report = uniprot.choose_all(
             {
-                rid: (labelled[rid][1]["seq"], entry_xrefs.uniprot_tiers(links))
+                rid: (labelled[rid][1]["seq"], entry_xrefs, links)
                 for rid, (entry_xrefs, links) in links_of.items()
                 if links is not None
             }
         )
-        # tier 1 can list the best SIFTS accession beside the author's: name
-        # the source of the accessions the sequence check kept
-        choices = {
-            rid: dataclasses.replace(
-                c,
-                source=xr.kept_source(
-                    c.source, c.accessions, links_of[rid][1], uniprot.seqs.resolve
-                ),
-            )
-            for rid, c in choices.items()
-        }
 
     cols: dict[str, list] = {c.name: [] for c in COLUMNS}
     n_comp_hits = 0
@@ -1679,7 +1569,7 @@ def collect_columns(
         print_xref_coverage(cols)
     if uniprot is not None:
         print_uniprot_positions(cols)
-    return cols
+    return cols, report
 
 
 def print_uniprot_positions(cols: dict) -> None:
@@ -1833,7 +1723,7 @@ def table_metadata(
     commit: dict | None = None,
     scoring: dict | None = None,
     chain: dict | None = None,
-    uniprot: UniProtMapping | None = None,
+    uniprot: MappingReport | None = None,
 ) -> dict[bytes, bytes]:
     """The Parquet key-value metadata for the collected ``cols``.
 
@@ -1845,7 +1735,8 @@ def table_metadata(
     looked up), ``scoring`` :func:`~trizod.dataset.release_info.
     scoring_block` of the commit that scored the entries and ``chain``
     :func:`~trizod.dataset.release_info.chain_block` of the commit that ran the
-    dataset chain; ``uniprot`` the mapping that ran (:class:`UniProtMapping`).
+    dataset chain; ``uniprot`` the report of the UniProt mapping that ran
+    (:class:`~trizod.dataset.uniprot_search.MappingReport`).
     A missing snapshot, calibration or commit is recorded as such, never left
     out silently.
     """
@@ -1960,7 +1851,7 @@ def build(
         scoring = ri.scoring_block(ri.bundle_scoring_version(in_bundle))
     if chain is None:
         chain = ri.chain_block(ri.bundle_pipeline_version(in_bundle))
-    cols = collect_columns(
+    cols, uniprot_report = collect(
         in_bundle,
         composition_csv,
         labelled,
@@ -1994,29 +1885,25 @@ def build(
         commit=commit,
         scoring=scoring,
         chain=chain,
-        uniprot=uniprot,
+        uniprot=uniprot_report,
     )
     table = table.replace_schema_metadata(metadata)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    # beside the output and promoted only when complete: an interrupted write
-    # must not replace an earlier file with a broken one
-    tmp_path = out_path.with_name(out_path.name + ".partial")
-    try:
+    # promoted only when complete: an interrupted write must not replace an
+    # earlier file with a broken one
+    with atomic_write(out_path, "wb") as fh:
         pq.write_table(
             table,
-            tmp_path,
+            fh,
             compression="zstd",
             compression_level=19,
             row_group_size=row_group_size,
             write_statistics=True,
             sorting_columns=pq.SortingColumn.from_ordering(table.schema, SORT_KEYS),
         )
-        tmp_path.replace(out_path)
-    finally:
-        tmp_path.unlink(missing_ok=True)
-    if uniprot is not None:
-        uniprot.write_missing(missing_accessions_path(out_path))
+    if uniprot_report is not None:
+        uniprot_report.write_missing(missing_accessions_path(out_path))
     else:  # an earlier build's list does not describe this file
         missing_accessions_path(out_path).unlink(missing_ok=True)
 
@@ -2100,11 +1987,9 @@ def build_shifts(
     the build, so the two join on ``id`` with no orphans on either side.
     ``labelled`` is ``label_records(in_bundle)``, when already loaded.
 
-    Each chain's deposited shifts are also re-read the way the scorer reads
-    them (:func:`trizod.shifts.scorer_input`), to tell an offset estimate of
-    zero from a default; a record whose LACS carbon offset the shifts do not
-    give stops the build. ``bmrb_dir`` is the snapshot an entry is parsed
-    from when its pickle in ``pkl_dir`` is absent or stale.
+    The record's ``bbshift_atoms`` and ``lacs_fitted_atoms`` tell an offset
+    estimate of zero from a default. ``bmrb_dir`` is the snapshot an entry is
+    parsed from when its pickle in ``pkl_dir`` is absent or stale.
 
     The table is streamed out with a fast codec while its counts accumulate
     (:class:`trizod.shifts.ShiftTableStats`), then restamped at zstd-19 into
@@ -2142,10 +2027,9 @@ def build_shifts(
 
     def frames():
         chains = iter_shift_frames(list(records), pkl_dir, bmrb_dir, stats=stats)
-        for cid, df, read in chains:
+        for cid, df in chains:
             written.append(cid)
-            offsets = chain_offsets(records[cid], read)
-            yield cid, annotate_mad(annotate_offsets(df, offsets), reference)
+            yield cid, annotate_mad(annotate_offsets(df, records[cid]), reference)
 
     level1 = out_path.with_name(out_path.name + ".level1")
     try:
@@ -2266,6 +2150,88 @@ def snapshot_label(bmrb_dir: Path) -> str:
         retrieved = None
     resolved = Path(bmrb_dir).resolve().name
     return f"{resolved} (retrieved {retrieved})" if retrieved else resolved
+
+
+def build_main_table(
+    args: argparse.Namespace,
+    labelled: dict[str, tuple[str, dict]],
+    composition_csv: Path | None,
+    snapshot: dict | None,
+    scoring: dict,
+    chain: dict,
+) -> None:
+    """Read the main table's inputs named by the command line ``args`` and
+    write it (:func:`build`)."""
+    xrefs = xrefs_snapshot = None
+    if not args.skip_xrefs:
+        entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
+        print(f"reading cross-references for {len(entry_ids)} entries ...")
+        xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
+        xrefs_snapshot = snapshot_label(args.bmrb_dir)
+    external = None
+    if xrefs is not None and args.xref_sources is not None:
+        print(f"reading dated cross-reference sources from {args.xref_sources}")
+        external = xs.ExternalSources.load_for(args.xref_sources, xrefs, entry_ids)
+    uniprot = None
+    if args.uniprot_source is not None:
+        print(f"reading the UniProt sequences from {args.uniprot_source}")
+        uniprot = UniProtMapping.load(args.uniprot_source)
+        print(
+            f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
+            f"{len(uniprot.seqs.entries)} accessions"
+        )
+    else:
+        print(
+            "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
+            "against the sequences and the alignment columns are null"
+        )
+    leakage = ri.bundle_manifest(args.in_bundle).get("leakage", {})
+    warn_mmseqs_version(leakage.get("mmseqs_version"))
+    overlaps = None
+    if args.skip_chezod_overlap:
+        print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
+    else:
+        chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
+        sets = co.load_chezod_sets(root=args.root)
+        print(
+            "searching CheZOD overlaps: "
+            + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
+        )
+        with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
+            overlaps = co.chezod_overlaps(chains, sets, Path(td))
+        for name, ids in overlaps.items():
+            print(f"  {co.overlap_column(name)}: {len(ids)} chains")
+    calibration = None
+    if args.calibration is not None:
+        fw_commit = (
+            {"commit": args.calibration_commit, "dirty": None}
+            if args.calibration_commit
+            else None
+        )
+        calibration = ri.read_calibration(args.calibration, fw_commit)
+        print(
+            f"calibration: pi {calibration['prevalence']['value']} "
+            f"{calibration['prevalence']['ci95']}, results.json "
+            f"{calibration['results_json_sha256'][:12]}"
+        )
+    else:
+        print("  WARNING: no --calibration -- the calibration metadata is empty")
+    build(
+        args.in_bundle,
+        args.out,
+        composition_csv,
+        labelled=labelled,
+        xrefs=xrefs,
+        xrefs_snapshot=xrefs_snapshot,
+        external=external,
+        chezod_overlaps=overlaps,
+        version=args.version,
+        snapshot=snapshot,
+        calibration=calibration,
+        scoring=scoring,
+        chain=chain,
+        uniprot=uniprot,
+    )
 
 
 def main(argv=None) -> None:
@@ -2491,84 +2457,9 @@ def main(argv=None) -> None:
                     f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
                     "pass the dated folder of scripts/fetch_uniprot_sequences.py"
                 )
-        xrefs = xrefs_snapshot = None
-        if not args.skip_xrefs:
-            entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
-            print(f"reading cross-references for {len(entry_ids)} entries ...")
-            xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
-            xrefs_snapshot = snapshot_label(args.bmrb_dir)
-        external = None
-        if xrefs is not None and args.xref_sources is not None:
-            confident_pdb = {
-                p
-                for e in xrefs.values()
-                for links in [e.entry, *e.entity.values()]
-                for p in xr.confident_pdb_ids(links)
-            }
-            print(f"reading dated cross-reference sources from {args.xref_sources}")
-            external = xs.ExternalSources.load(
-                args.xref_sources, entry_ids, extra_pdb_ids=confident_pdb
-            )
-        uniprot = None
-        if args.uniprot_source is not None:
-            print(f"reading the UniProt sequences from {args.uniprot_source}")
-            uniprot = UniProtMapping.load(args.uniprot_source)
-            print(
-                f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
-                f"{len(uniprot.seqs.entries)} accessions"
-            )
-        else:
-            print(
-                "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
-                "against the sequences and the alignment columns are null"
-            )
-        leakage = ri.bundle_manifest(args.in_bundle).get("leakage", {})
-        warn_mmseqs_version(leakage.get("mmseqs_version"))
-        overlaps = None
-        if args.skip_chezod_overlap:
-            print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
-        else:
-            chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
-            sets = co.load_chezod_sets(root=args.root)
-            print(
-                "searching CheZOD overlaps: "
-                + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
-            )
-            with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
-                overlaps = co.chezod_overlaps(chains, sets, Path(td))
-            for name, ids in overlaps.items():
-                print(f"  {co.overlap_column(name)}: {len(ids)} chains")
-        calibration = None
-        if args.calibration is not None:
-            fw_commit = (
-                {"commit": args.calibration_commit, "dirty": None}
-                if args.calibration_commit
-                else None
-            )
-            calibration = ri.read_calibration(args.calibration, fw_commit)
-            print(
-                f"calibration: pi {calibration['prevalence']['value']} "
-                f"{calibration['prevalence']['ci95']}, results.json "
-                f"{calibration['results_json_sha256'][:12]}"
-            )
-        else:
-            print("  WARNING: no --calibration -- the calibration metadata is empty")
-        build(
-            args.in_bundle,
-            args.out,
-            composition_csv,
-            labelled=labelled,
-            xrefs=xrefs,
-            xrefs_snapshot=xrefs_snapshot,
-            external=external,
-            chezod_overlaps=overlaps,
-            version=args.version,
-            snapshot=snapshot,
-            calibration=calibration,
-            scoring=scoring,
-            chain=chain,
-            uniprot=uniprot,
-        )
+        # its cross-references, sources and UniProt file are freed on return,
+        # before the shift table is built
+        build_main_table(args, labelled, composition_csv, snapshot, scoring, chain)
     if args.shifts_out and not args.restamp_shifts:
         build_shifts(
             args.in_bundle,

@@ -162,10 +162,14 @@ def classify_conditions(cond) -> list[tuple[str, str]]:
     return out
 
 
-def condition_issues(rows: list[dict], pkl_dir, bmrb_dir=None) -> list[tuple]:
+def condition_issues(
+    rows: list[dict], pkl_dir, bmrb_dir=None, source_sha256=None
+) -> list[tuple]:
     """``(chain_id, issue, evidence)`` of :func:`classify_conditions` for every
     release row, from the build's pickle cache (``bmrb_dir`` parses a missing
-    pickle). A chain whose entry cannot be read is reported as such."""
+    or stale pickle; ``source_sha256`` maps an entry ID to the SHA-256 of its
+    file where the caller has hashed it already). A chain whose entry cannot
+    be read is reported as such."""
     from trizod.shifts.extract import load_entry
 
     by_entry = defaultdict(list)
@@ -174,7 +178,9 @@ def condition_issues(rows: list[dict], pkl_dir, bmrb_dir=None) -> list[tuple]:
     out = []
     for eid in sorted(by_entry, key=natural_key):
         try:
-            entry = load_entry(eid, Path(pkl_dir), bmrb_dir)
+            entry = load_entry(
+                eid, Path(pkl_dir), bmrb_dir, (source_sha256 or {}).get(eid)
+            )
         except Exception as exc:  # noqa: BLE001 - recorded, never fatal
             for r in by_entry[eid]:
                 out.append((r["id"], "conditions_unread", f"{type(exc).__name__}"))
@@ -357,10 +363,10 @@ EXCLUDED_SOURCE = "trizod/dataset/data/excluded_chains.tsv of the code repositor
 
 def excluded_chains(path, rows_by_id: dict) -> list[tuple[str, str, str]]:
     """One ``excluded_<reason>`` row per chain of the exclusion table
-    (:func:`trizod.dataset.curated.load_excluded`) that is in the release. A
+    (:func:`trizod.dataset.excluded.load_excluded`) that is in the release. A
     listed chain outside split ``excluded`` means the release was built without
     the table: an error. A listed chain absent from the release is skipped."""
-    from trizod.dataset.curated import load_excluded
+    from trizod.dataset.excluded import load_excluded
 
     out, wrong = [], []
     for cid, e in sorted(

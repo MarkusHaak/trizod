@@ -79,6 +79,19 @@ COLUMN_DICTIONARY = (
 PROVENANCE_DIR = "provenance"
 PROVENANCE_ARCHIVE = f"trizod_provenance_v{DATASET_VERSION}.zip"
 
+#: The release's dated inputs, relative to the data root (the checkout holding
+#: data/), as scripts/build_dataset.sh, the threshold framework and the X-ray
+#: label script default to them: the UniProt sequences of the chain-to-UniProt
+#: mapping (release 2026_04, scripts/fetch_uniprot_sequences.py) and the
+#: calibration labels of the fixed label scripts (xray/01_map_and_label.py,
+#: hetnoe/03_select.py), all of 2 Dec 2026.
+UNIPROT_SOURCE = Path("data/external/uniprot/2026-12-02")
+XRAY_LABELS = Path("data/interim/threshold-calibration-2026-12-02/out/residues.parquet")
+HETNOE_LABELS = Path(
+    "data/interim/threshold-calibration-hetnoe-2026-12-02/out/"
+    "noe_residues_primary.parquet"
+)
+
 # --------------------------------------------------------------------------- #
 # G-score cuts
 # --------------------------------------------------------------------------- #

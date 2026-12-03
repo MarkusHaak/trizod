@@ -1,5 +1,7 @@
 """Smoke tests to verify basic functionality before any refactoring."""
 
+import argparse
+import importlib
 import subprocess
 import sys
 
@@ -117,35 +119,78 @@ class TestOffsetCorrection:
         assert code != 0 and args is None
 
 
-@pytest.mark.parametrize(
-    ("command", "module", "argv"),
-    [
-        (
-            "build",
-            "build",
-            ["--excluded-list", "my.tsv", "--max-unknown-fraction", "1"],
-        ),
-        ("test-set", "testset", ["--pin", "other.fasta", "--resolve-tier", "strict"]),
-    ],
-)
-def test_dataset_wrappers_forward_the_module_options(
-    monkeypatch, command, module, argv
-):
-    """Every option of the module's argparse is reachable through the CLI."""
-    import importlib
+#: ``trizod dataset <command>`` -> the trizod.dataset module whose main() it runs
+DATASET_COMMANDS = {
+    "build": "build",
+    "test-set": "testset",
+    "redundancy": "redundancy",
+    "representatives": "representatives",
+    "package": "package_release",
+    "deploy": "deploy_fasta",
+    "export-jsonl": "export_jsonl",
+    "test-crosswalk": "testset_crosswalk",
+    "finalize": "finalize",
+}
 
-    seen = {}
+
+class _Parser(Exception):
+    """Raised by a module's main() in place of parsing; carries its parser."""
+
+    def __init__(self, parser):
+        self.parser = parser
+
+
+def _module_parser(monkeypatch, mod) -> argparse.ArgumentParser:
+    def stop(self, args=None, namespace=None):
+        raise _Parser(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(argparse.ArgumentParser, "parse_args", stop)
+        with pytest.raises(_Parser) as caught:
+            mod.main([])
+    return caught.value.parser
+
+
+def test_every_dataset_command_is_tested():
+    from trizod.cli.main import dataset_app
+
+    assert {c.name for c in dataset_app.registered_commands} == set(DATASET_COMMANDS)
+
+
+@pytest.mark.parametrize(("command", "module"), DATASET_COMMANDS.items())
+def test_a_dataset_command_prints_the_module_help(capsys, command, module):
     mod = importlib.import_module(f"trizod.dataset.{module}")
+    with pytest.raises(SystemExit):
+        mod.main(["--help"])
+    expected = capsys.readouterr().out
+    result = CliRunner().invoke(app, ["dataset", command, "--help"])
+    assert result.exit_code == 0
+    assert result.output == expected
+
+
+@pytest.mark.parametrize(("command", "module"), DATASET_COMMANDS.items())
+def test_every_module_option_reaches_the_module(monkeypatch, command, module):
+    """The command defines no option of its own: every option of the module's
+    argparse reaches its main() as given."""
+    mod = importlib.import_module(f"trizod.dataset.{module}")
+    argv = []
+    for action in _module_parser(monkeypatch, mod)._actions:
+        if not isinstance(action, argparse._HelpAction):
+            for opt in action.option_strings:
+                argv += [opt] if action.nargs == 0 else [opt, "x"]
+    assert argv
+    seen = {}
     monkeypatch.setattr(mod, "main", lambda a: seen.setdefault("argv", a))
-    result = CliRunner().invoke(app, ["dataset", command, "--root", "r", *argv])
+    result = CliRunner().invoke(app, ["dataset", command, *argv])
     assert result.exit_code == 0, result.output
-    assert seen["argv"] == ["--root", "r", *argv]
+    assert seen["argv"] == argv
 
 
-@pytest.mark.parametrize("command", ["build", "test-set"])
+@pytest.mark.parametrize("command", DATASET_COMMANDS)
 def test_an_option_no_module_defines_is_refused(command):
     result = CliRunner().invoke(app, ["dataset", command, "--no-such-option"])
     assert result.exit_code == 2
+    assert "error:" in result.output
 
 
 @requires_bmrb_data
@@ -199,6 +244,8 @@ class TestPipelineSingleEntry:
                 outlier_mask_initial,
                 offsets_initial,
                 lacs_offsets,
+                kept_atoms,
+                lacs_fitted,
             ) = ret
             assert cmp_mask.any(), "No comparable backbone shifts found"
             break  # only test first peptide

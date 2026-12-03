@@ -91,6 +91,22 @@ def test_condition_issues_read_the_build_pickles(tmp_path):
     assert [i for c, i, _ in got if c == "9002_1_1_1"] == ["conditions_unread"]
 
 
+def test_condition_issues_check_the_pickles_against_given_digests(tmp_path):
+    """With the snapshot, a pickle is read only if parsed from the file as it
+    is; a digest the caller has computed is used, not computed again."""
+    entry = FakeEntry(sample_conditions(("pD", "7.0", ""), T298))
+    entry.source_sha256 = "a" * 64
+    with open(tmp_path / "9001.pkl", "wb") as fh:
+        pickle.dump(entry, fh)
+    rows = [{"id": "9001_1_1_1", "entry_id": "9001", "st_id": "1",
+             "entity_assem_id": "1", "entity_id": "1"}]  # fmt: skip
+    bmrb_dir = tmp_path / "bmrb"  # holds no file: only the digests are read
+    got = ki.condition_issues(rows, tmp_path, bmrb_dir, {"9001": "a" * 64})
+    assert [i for _, i, _ in got] == ["ph_scale_pd"]
+    got = ki.condition_issues(rows, tmp_path, bmrb_dir, {"9001": "b" * 64})
+    assert [i for _, i, _ in got] == ["conditions_unread"]
+
+
 def _row(cid, split, seq, mask, train_tier=None):
     return {"id": cid, "split": split, "sequence": seq, "mask": mask,
             "train_tier": train_tier}  # fmt: skip

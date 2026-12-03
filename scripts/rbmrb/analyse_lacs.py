@@ -62,7 +62,6 @@ from rbmrb_common import (
     cache_key,
     cached,
     code_digest,
-    file_digest,
     panav_loop_map,
     stamp,
     tz_lacs_fitted,
@@ -70,7 +69,7 @@ from rbmrb_common import (
 from scipy import stats
 from scipy.optimize import minimize_scalar
 
-from trizod.provenance import scoring_cache_version
+from trizod.provenance import file_sha256, scoring_cache_version
 
 OUT = BASE / "lacs"
 ATOMS = ["CA", "CB", "C", "N", "H"]
@@ -494,8 +493,8 @@ def main():
     # ---------------- 2. re-runs on the rBMRB input ---------------------------------------
     rr_path = OUT / "reruns.parquet"
     rr_key = cache_key(
-        lists=file_digest(MATCH / "lists.parquet"),
-        residues=file_digest(MATCH / "residues.parquet"),
+        lists=file_sha256(MATCH / "lists.parquet"),
+        residues=file_sha256(MATCH / "residues.parquet"),
         trizod_lacs=scoring_cache_version(),
         code=code_digest(
             run_reruns, build_inputs, ms_lacs, _huber, load_residue_arrays

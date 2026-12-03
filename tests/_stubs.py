@@ -314,6 +314,8 @@ SCORED_ROW = {
     "temperature": 298.0,
     "temperature_placeholder": False,
     "pressure_bar": 1.01325,
+    "bbshift_atoms": ["CA", "N"],
+    "lacs_fitted_atoms": [],
     "bbshift_positions_post": 5,
     "bbshift_types_post": 3,
     "total_bbshifts": 15,

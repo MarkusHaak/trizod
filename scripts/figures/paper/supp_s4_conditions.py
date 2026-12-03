@@ -40,7 +40,6 @@ Outputs: <out-dir>/S4.pdf and <out-dir>/suppfigs_a_data/S4_chains.csv / S4_summa
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -56,20 +55,12 @@ DATA_SUBDIR = "suppfigs_a_data"  # under --out-dir
 
 
 def tier_ranges() -> dict:
-    """Accepted pH and temperature ranges per tier, read from ``trizod.trizod.filter_defaults``
-    in a child process (it imports the scoring pipeline; as ``make_numbers`` reads it)."""
-    code = (
-        "import json; from trizod.trizod import filter_defaults as f; "
-        "print(json.dumps({c: {t: [float(x) for x in f.loc[t, k]] for t in "
-        "('tolerant', 'moderate', 'strict')} for c, k in (('ph', 'pH-range'), "
-        "('temperature', 'temperature-range'))}))"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, cwd=sp.REPO
-    )
-    if out.returncode != 0:
-        raise SystemExit(f"could not read filter_defaults: {out.stderr[-500:]}")
-    return {c: {t: tuple(v) for t, v in d.items()} for c, d in json.loads(out.stdout).items()}  # fmt: skip
+    """Accepted pH and temperature ranges per tier (``paper_config.filter_defaults``)."""
+    fd = sp.pc.filter_defaults(["pH-range", "temperature-range"])
+    return {
+        c: {t: tuple(map(float, fd[t][k])) for t in ("tolerant", "moderate", "strict")}
+        for c, k in (("ph", "pH-range"), ("temperature", "temperature-range"))
+    }
 
 
 # accepted ranges per tier (filter_defaults; numbers.tex \thr* macros), drawn in Fig. 2a

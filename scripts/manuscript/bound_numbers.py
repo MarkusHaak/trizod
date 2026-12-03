@@ -234,15 +234,9 @@ def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
     bound_fa.write_text(fb_)
     test_fa.write_text(ft)
     out_tsv = w / "bt.tsv"
-    rev_tsv = mmseqs.reverse_hits_path(out_tsv)
-    if (
-        out_tsv.exists() and rev_tsv.exists()
-    ):  # the keyed folder: same inputs and options
-        mmseqs.check_evalue_headroom(out_tsv, bound_fa)
-        mmseqs.check_evalue_headroom(rev_tsv, test_fa)
-        hits = mmseqs.parse_leakage_hits(out_tsv) + mmseqs.parse_leakage_hits(
-            rev_tsv, reverse=True
-        )
+    # the keyed folder: same inputs and options
+    if out_tsv.exists() and mmseqs.reverse_hits_path(out_tsv).exists():
+        hits = mmseqs.read_both_directions(out_tsv, bound_fa, test_fa)
     else:
         with paper("paper_config").mmseqs_on_path(fb.MMSEQS, version):
             hits = mmseqs.search_both_directions(

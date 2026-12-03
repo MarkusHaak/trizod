@@ -8,7 +8,7 @@ import pandas as pd
 import pynmrstar
 
 from trizod.constants import AA3TO1, BACKBONE_ATOMS
-from trizod.provenance import bmrb_parser_version
+from trizod.provenance import bmrb_parser_version, file_sha256
 
 # One ``_Entity_assembly`` record, with the tags that describe *how* an entity
 # appears in an assembly. ``Assembly.entities`` keeps its historical 4-tuple
@@ -882,6 +882,8 @@ class BmrbEntry:
                 raise ValueError(f"file not found: {fn3}")
 
         self.source = str(fn3)
+        # the contents parsed: part of the keys of the pickle and wSCS caches
+        self.source_sha256 = file_sha256(fn3)
         entry = pynmrstar.Entry.from_file(str(fn3))
         # entry info
         entry_information = entry.get_saveframes_by_category("entry_information")

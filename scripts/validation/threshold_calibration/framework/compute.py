@@ -34,13 +34,13 @@ Scheme
               0.05 inside the interval as the rule value. Posteriors are quoted only at the stated
               prevalence; the LR at each cut is prevalence-free.
 
-Inputs (CLI flag > environment variable > default under the data root, $TRIZOD_ROOT or the first
-ancestor of this file holding data/interim):
+Inputs (CLI flag > environment variable > default under the data root, $TRIZOD_DATA_ROOT or the
+first ancestor of this file holding data/interim):
   --scored-dir     $TRIZOD_SCORED_DIR       <root>/data/interim/scored  (<tier>/scores.json)
   --release        $TRIZOD_RELEASE_PARQUET  <root>/data/processed/trizod_dataset.parquet
-  --xray-labels    $TRIZOD_XRAY_LABELS      <root>/data/interim/threshold-calibration-2026-12-02/out/residues.parquet
+  --xray-labels    $TRIZOD_XRAY_LABELS      <root>/XRAY_LABELS of trizod.dataset.release_info (the dated labels)
   --xray-chains    $TRIZOD_XRAY_CHAINS      chains_filtered.parquet next to --xray-labels (label-time sequences)
-  --hetnoe-labels  $TRIZOD_HETNOE_LABELS    <root>/data/interim/threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet
+  --hetnoe-labels  $TRIZOD_HETNOE_LABELS    <root>/HETNOE_LABELS of trizod.dataset.release_info
   --shifts         $TRIZOD_SHIFTS_PARQUET   trizod_shifts.parquet next to --release (identical-data
                                             re-depositions of the replicate validation)
   --build-dir      $TRIZOD_THRESHOLD_BUILD_DIR  build work dir of the same build (final_dataset/,
@@ -95,7 +95,7 @@ import inputs as inp  # noqa: E402
 import thrlib as tl  # noqa: E402
 from _common import data_root, optional_sha256  # noqa: E402
 
-from trizod.dataset.paths import resolve_paths  # noqa: E402
+from trizod.dataset import release_info as ri  # noqa: E402
 
 PAPER = (
     0.15,
@@ -790,17 +790,6 @@ def replicate_validation(
 
 
 # ----------------------------------------------------------------------------- main
-def leakage_files(build_dir: Path | None) -> dict:
-    """The two FASTA files of the build that define the near-test chains (Build.set_near_test)."""
-    if build_dir is None:
-        return {}
-    p = resolve_paths(work_dir=build_dir)
-    return {
-        "leakage_pool_fasta": p.final_dataset / "unfiltered" / "unfiltered.fasta",
-        "leakage_kept_fasta": p.mmseqs / "unfiltered_no_testset.fasta",
-    }
-
-
 def input_digests(a) -> dict:
     """SHA-256 of every input file (provenance of a run)."""
     d = {
@@ -813,18 +802,10 @@ def input_digests(a) -> dict:
             for t in inp.TIERS
         }
     )
-    d.update({k: optional_sha256(v) for k, v in leakage_files(a.build_dir).items()})
+    d.update({k: optional_sha256(v) for k, v in inp.leakage_files(a.build_dir).items()})
     if getattr(a, "bmrb_dir", None) is not None:
         d["bmrb_snapshot"] = optional_sha256(Path(a.bmrb_dir) / "BMRB_SNAPSHOT.json")
     return d
-
-
-#: The label files of the calibration, under <data root>/data/interim
-#: (xray/01_map_and_label.py, hetnoe/03_select.py).
-XRAY_LABELS = Path("threshold-calibration-2026-12-02/out/residues.parquet")
-HETNOE_LABELS = Path(
-    "threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet"
-)
 
 
 def resolve_inputs(a) -> None:
@@ -838,14 +819,14 @@ def resolve_inputs(a) -> None:
         "TRIZOD_RELEASE_PARQUET",
         root / "data" / "processed" / "trizod_dataset.parquet",
     )
-    a.xray_labels = _path(a.xray_labels, "TRIZOD_XRAY_LABELS", lab / XRAY_LABELS)
+    a.xray_labels = _path(a.xray_labels, "TRIZOD_XRAY_LABELS", root / ri.XRAY_LABELS)
     a.xray_chains = _path(
         a.xray_chains,
         "TRIZOD_XRAY_CHAINS",
         a.xray_labels.parent / "chains_filtered.parquet",
     )
     a.hetnoe_labels = _path(
-        a.hetnoe_labels, "TRIZOD_HETNOE_LABELS", lab / HETNOE_LABELS
+        a.hetnoe_labels, "TRIZOD_HETNOE_LABELS", root / ri.HETNOE_LABELS
     )
 
 

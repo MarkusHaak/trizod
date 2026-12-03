@@ -475,7 +475,7 @@ Finalize refuses a Parquet without calibration, test FASTAs that disagree with
 the Parquet, a Parquet whose scoring or dataset-chain commit differs from the
 one the deposit would name (the bundle's, or `--scoring-commit`), identical
 sequences with different `design_class` values (apart from the chains in
-`designed.DESIGN_CLASS_EXCEPTIONS`), a chain of the exclusion table outside
+`trizod/dataset/data/design_class_exceptions.tsv`), a chain of the exclusion table outside
 split `excluded`, a
 snapshot whose file count differs from the one the Parquet names, and any
 shipped file that still names an absolute path of the build machine (the

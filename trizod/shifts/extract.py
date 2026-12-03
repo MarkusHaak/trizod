@@ -16,7 +16,6 @@ from pathlib import Path
 from trizod.bmrb.bmrb import BmrbEntry, get_deposited_shifts
 from trizod.bmrb.xrefs import entry_file
 from trizod.pipeline import load_cached_entry
-from trizod.shifts.correct import scorer_input
 
 SHIFTS_PARQUET_NAME = "trizod_shifts.parquet"
 
@@ -40,13 +39,19 @@ def entry_chains(entry, keep_ids=None):
         yield cid, seq, shifts
 
 
-def load_entry(entry_id: str, pkl_dir: Path, bmrb_dir: Path | None = None):
+def load_entry(
+    entry_id: str,
+    pkl_dir: Path,
+    bmrb_dir: Path | None = None,
+    source_sha256: str | None = None,
+):
     """Load one ``BmrbEntry`` from the pickle cache, parsing ``bmrb_dir`` when
     the pickle is absent, was written by other parsing code or, given
-    ``bmrb_dir``, was parsed from other contents of the entry's file."""
+    ``bmrb_dir``, was parsed from other contents of the entry's file (whose
+    SHA-256 ``source_sha256`` is, when the caller has it)."""
     pkl = Path(pkl_dir) / f"{entry_id}.pkl"
     source = None if bmrb_dir is None else entry_file(bmrb_dir, entry_id)
-    entry = load_cached_entry(pkl, source)
+    entry = load_cached_entry(pkl, source, source_sha256)
     if entry is not None:
         return entry
     if bmrb_dir is None:
@@ -83,9 +88,8 @@ def iter_chains(ids, pkl_dir, bmrb_dir=None, progress_every=2000):
 
 
 def iter_shift_frames(ids, pkl_dir, bmrb_dir=None, progress_every=2000, stats=None):
-    """Yield ``(chain_id, DataFrame, ScorerInput)`` for ``ids``, in sorted ``id``
-    order: the chain's deposited shifts and what the scorer read of them
-    (:func:`trizod.shifts.correct.scorer_input`).
+    """Yield ``(chain_id, DataFrame)`` for ``ids``, in sorted ``id`` order: the
+    chain's deposited shifts.
 
     Chains whose table fails a sequence-consistency guard are skipped, so the
     released table has no empty groups; a release build checks that none of
@@ -99,4 +103,4 @@ def iter_shift_frames(ids, pkl_dir, bmrb_dir=None, progress_every=2000, stats=No
             continue
         if stats is not None:
             stats.add_raw(cid, shifts)
-        yield cid, df, scorer_input(shifts, seq)
+        yield cid, df

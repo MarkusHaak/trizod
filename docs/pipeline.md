@@ -63,10 +63,10 @@ Columns populated at this stage:
   atom types are present), `bbshift_positions` (residues with at least one shift)
 - **Metadata**: `entity_name`, `exp_method`, `exp_method_subtype`,
   `citation_title`, `citation_DOI`
-- **Flags**: `paramagnetic`, keyword booleans, perturbing-cosolvent booleans
-  (one per token, named after the chemical: `urea`, `TFE`, `DMSO`, …). A keyword
-  or token spelled like another column or filter is refused
-  (`pipeline.check_filter_names`).
+- **Flags**: `paramagnetic`, keyword booleans (`keyword:<kw>`) and
+  perturbing-cosolvent booleans (`cosolvent:<token>`, e.g. `cosolvent:urea`),
+  each in a column of its own (`pipeline.flag_column`), so no keyword or token
+  can replace another column or filter.
 - **Placeholders** (filled in Stage 4): `scores`, `k`, the 21 offset columns
   `off_<atom>_sigma` / `lacs_off_<atom>_ppm` / `total_off_<atom>_ppm` for the
   seven backbone atoms (`trizod.offsets.OFFSET_COLUMNS`),
@@ -234,6 +234,11 @@ metadata `offset_columns` states the largest); that is what
 the third column exists to prevent. The conversion is written down once, in
 `trizod.offsets.total_offset_ppm()`.
 
+`bbshift_atoms` (the backbone atom types the scorer kept a value of) and
+`lacs_fitted_atoms` (those LACS fitted an offset for) say which of these offsets
+are estimates; the offset of any other atom is 0.0 by default, and the shift
+table publishes no corrected value for it.
+
 ### 4d. Z-score and G-score
 
 Both scores are computed over a **3-residue window** (`convert_to_triplet_data()`):
@@ -295,5 +300,6 @@ After scoring, a row is rejected if:
 
 Only rows that pass all filters are written, as CSV (the default: one line per
 residue with `k`, Z-score and G-score) or with `--output-format json` as one JSON
-record per row: sequence, sample conditions, metadata, the per-residue scores and
-the offsets applied. The dataset build reads the JSON.
+record per row: sequence, sample conditions, metadata, the per-residue scores,
+the offsets applied, and which atoms were kept (`bbshift_atoms`) and LACS-fitted
+(`lacs_fitted_atoms`). The dataset build reads the JSON.

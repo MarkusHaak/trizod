@@ -184,6 +184,16 @@ def default_set_specs(root) -> list[tuple[str, str, str]]:
     ]
 
 
+def local_files(specs) -> list[Path]:
+    """The files the ``fasta:`` and ``parquet:`` sources of ``specs`` (``(name,
+    spec, description)``) name; a ``git:`` source is read from the repository."""
+    return [
+        Path(spec.partition(":")[2])
+        for _, spec, _ in specs
+        if not spec.startswith("git:")
+    ]
+
+
 def release_status(splits) -> str:
     """The crosswalk status of a sequence held by release rows of ``splits``."""
     found = set()

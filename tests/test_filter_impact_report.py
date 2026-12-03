@@ -22,7 +22,7 @@ import pandas as pd
 import pytest
 
 from trizod import paths
-from trizod.pipeline import prefilter_dataframe
+from trizod.pipeline import flag_column, prefilter_dataframe
 from trizod.trizod import create_peptide_dataframe, filter_defaults
 
 SCRIPT = paths.ROOT / "scripts" / "filter_impact_report.py"
@@ -181,9 +181,9 @@ def _frame(tier, rows):
         "sample_state_evidence": "unknown",
     }
     for keyword in defaults["keywords-blacklist"]:
-        base[keyword] = False
+        base[flag_column("keyword", keyword)] = False
     for token in defaults["perturbing-cosolvents"]:
-        base[token] = False
+        base[flag_column("cosolvent", token)] = False
     df = pd.DataFrame([{**base, **row} for row in rows])
     # same dtypes create_peptide_dataframe() ends on: an object column of None
     # breaks ~str.contains(), the nullable "string" dtype yields pd.NA

@@ -103,8 +103,8 @@ from trizod.dataset import mmseqs as mm
 from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
-from trizod.dataset.curated import EXCLUDED_TSV
 from trizod.dataset.designed import design_class_problem
+from trizod.dataset.excluded import EXCLUDED_TSV
 from trizod.dataset.export_jsonl import meta_json
 from trizod.dataset.mmseqs import describe_rule
 from trizod.dataset.tiers import TIER_ORDER, training_representatives
@@ -244,10 +244,11 @@ def snapshot_entry_files(bmrb_dir: Path) -> list[tuple[int, Path]]:
     return sorted(files)
 
 
-def snapshot_files_table(files, out: Path) -> dict:
+def snapshot_files_table(files, out: Path) -> tuple[dict, dict[str, str]]:
     """Write ``sha256sum -c``-format hashes of the snapshot's entry files
-    (:func:`snapshot_entry_files`; paths relative to the snapshot root) and
-    return their count and the table's own SHA-256."""
+    (:func:`snapshot_entry_files`; paths relative to the snapshot root); return
+    their count and the table's own SHA-256, and each file's SHA-256 by entry
+    ID."""
 
     def digest(item):
         return ri.sha256_file(item[1])
@@ -257,7 +258,8 @@ def snapshot_files_table(files, out: Path) -> dict:
     with out.open("w") as fh:
         for (eid, _), sha in zip(files, hashes):
             fh.write(f"{sha}  bmr{eid}/bmr{eid}_3.str\n")
-    return {"n_files": len(files), "files_table_sha256": ri.sha256_file(out)}
+    summary = {"n_files": len(files), "files_table_sha256": ri.sha256_file(out)}
+    return summary, {str(eid): sha for (eid, _), sha in zip(files, hashes)}
 
 
 # --------------------------------------------------------------------------- #
@@ -466,6 +468,7 @@ def known_issues(
     xref_sources: Path | None = None,
     extra_issues: list[tuple[str, str, str]] | None = None,
     excluded: Path | None = None,
+    source_sha256: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[tuple[str, str, str]], dict]:
     """The document values of the known issues, the rows of
     ``known_issues.tsv`` and a summary for MANIFEST (:mod:`known_issues`):
@@ -474,14 +477,15 @@ def known_issues(
     level (:mod:`trizod.dataset.construct_span`); ``extra_issues`` are rows
     computed elsewhere (the residual-similarity rows), counted with the
     rest; ``excluded`` is the exclusion table (default: the committed
-    ``trizod/dataset/data/excluded_chains.tsv``)."""
+    ``trizod/dataset/data/excluded_chains.tsv``); ``source_sha256`` the SHA-256
+    of each snapshot file by entry ID, where hashed already."""
     rows_by_id = {r["id"]: r for r in rows}
     issues: list[tuple[str, str, str]] = list(extra_issues or [])
     assessed = {}
     not_assessed = []
     issues += ki.temperature_placeholder_rows(rows)
     if pkl_dir is not None:
-        cond_rows = ki.condition_issues(rows, pkl_dir, bmrb_dir)
+        cond_rows = ki.condition_issues(rows, pkl_dir, bmrb_dir, source_sha256)
         issues += cond_rows
         unread = {cid for cid, issue, _ in cond_rows if issue == "conditions_unread"}
         assessed["conditions"] = f"BmrbEntry pickles, {len(unread)} chains unread"
@@ -846,7 +850,7 @@ def check_commits(parquet: Path, meta: dict, scoring: dict, chain: dict) -> None
 def check_design_classes(rows: list[dict]) -> None:
     """Identical sequences carry one ``design_class`` (the curated list is per
     entity, so a designed peptide deposited again can be missed), apart from
-    :data:`~trizod.dataset.designed.DESIGN_CLASS_EXCEPTIONS`."""
+    the chains of ``trizod/dataset/data/design_class_exceptions.tsv``."""
     problem = design_class_problem(rows)
     _check(problem is None, problem)
 
@@ -901,16 +905,16 @@ def _offset_agrees(applied, stated) -> bool:
     return not null(stated) and abs(applied - stated) <= 1e-9
 
 
-def check_shift_offsets(shifts: Path, parquet: Path, atom: str = "CA") -> None:
+def check_shift_offsets(shifts: Path, parquet: Path) -> None:
     """The shift table subtracted the offsets the Parquet states: for every
-    chain, the ``offset_applied_ppm`` of its backbone ``atom`` rows equals the
-    Parquet's ``total_off_<atom>_ppm``. A null row (the scorer read no value of
+    chain, the ``offset_applied_ppm`` of its backbone CA rows equals the
+    Parquet's ``total_off_CA_ppm``. A null row (the scorer read no value of
     the slot, e.g. every value failed its error cut) agrees with a null or 0.0
     in the Parquet. One atom is enough to catch a shift table of another
     build. Skipped when either table lacks the column."""
     import pyarrow.parquet as pq
 
-    col = total_off_ppm_col(atom)
+    col = total_off_ppm_col("CA")
     if "offset_applied_ppm" not in pq.read_schema(shifts).names:
         return
     if col not in pq.read_schema(parquet).names:
@@ -920,7 +924,7 @@ def check_shift_offsets(shifts: Path, parquet: Path, atom: str = "CA") -> None:
     rows = pq.read_table(
         shifts,
         columns=["id", "offset_applied_ppm", "is_backbone"],
-        filters=[("atom_id", "=", atom)],
+        filters=[("atom_id", "=", "CA")],
     )
     differ = sorted(
         {
@@ -935,7 +939,7 @@ def check_shift_offsets(shifts: Path, parquet: Path, atom: str = "CA") -> None:
     )
     _check(
         not differ,
-        f"{shifts}: the {atom} offset of {len(differ)} chains differs from the "
+        f"{shifts}: the CA offset of {len(differ)} chains differs from the "
         f"Parquet's {col}, e.g. {differ[:5]}: the shift table is of another build",
     )
 
@@ -1272,11 +1276,7 @@ def assemble(
     # assembled in a folder beside the output folder, which is replaced only by
     # a complete deposit
     final, out = out, out.with_name(out.name + ".partial")
-    inputs += [
-        spec.partition(":")[2]
-        for _, spec, _ in crosswalk_specs
-        if not spec.startswith("git:")
-    ]
+    inputs += testset_crosswalk.local_files(crosswalk_specs)
     inputs += [root, repo_paths.data_root(), crosswalk_root]
     check_replaceable(final, inputs, force)
     if out.exists():
@@ -1323,7 +1323,9 @@ def assemble(
             scrub_json_paths(out / rel, anchors)
 
     # 4. provenance tables
-    files_table = snapshot_files_table(entry_files, prov_out / "bmrb_files.sha256")
+    files_table, entry_sha256 = snapshot_files_table(
+        entry_files, prov_out / "bmrb_files.sha256"
+    )
     cb.write_tsv(cb.compute(rows, calibration), prov_out / "class_balance.tsv")
     validation_entry = None
     if validation is not None:
@@ -1344,6 +1346,7 @@ def assemble(
         ionic_drivers=ionic_drivers,
         xref_sources=xref_sources,
         extra_issues=residual["rows"],
+        source_sha256=entry_sha256,
     )
     ki.write_tsv(issue_rows, out / "known_issues.tsv")
     issues_summary["inputs_shipped"] = ship_known_issue_inputs(

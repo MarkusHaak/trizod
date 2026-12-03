@@ -222,7 +222,7 @@ _LACS_ATOMS = ["C", "CA", "CB", "HA", "H", "N"]
 
 
 def apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq):
-    """Run LACS on observed shifts; return (corrected_arr, offsets_dict).
+    """Run LACS on observed shifts; return (corrected_arr, offsets_dict, fitted).
 
     Args:
         bbshifts_arr: (N, 7) observed shift array, columns = BACKBONE_ATOMS.
@@ -230,7 +230,7 @@ def apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq):
         seq: 1-letter amino-acid sequence of length N.
 
     Returns:
-        (corrected_arr, offsets_dict):
+        (corrected_arr, offsets_dict, fitted):
           corrected_arr is a copy of bbshifts_arr with per-atom LACS offsets
           subtracted (corrected_arr[:, j] = bbshifts_arr[:, j] - offsets[atom]).
           Atoms not covered by LACS (HB) are unchanged.
@@ -238,6 +238,8 @@ def apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq):
           offset in ppm as fitted and applied (no size limit, N and HN
           included), or 0.0 if LACS returned None (no offset detected) or the
           atom is outside _LACS_ATOMS.
+          fitted names the atoms LACS fitted an offset for, in BACKBONE_ATOMS
+          order: their 0.0 is an estimate, that of the others a default.
     """
     n = len(seq)
     seq_nums = np.arange(1, n + 1)
@@ -256,30 +258,44 @@ def apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq):
 
     corrected_arr = bbshifts_arr.copy()
     offsets_dict = dict.fromkeys(BACKBONE_ATOMS, 0.0)
-    for atom, offset in raw_offsets.items():
-        if offset is None or atom not in _LACS_ATOMS:
-            continue
+    fitted = tuple(
+        atom
+        for atom in BACKBONE_ATOMS
+        if atom in _LACS_ATOMS and raw_offsets.get(atom) is not None
+    )
+    for atom in fitted:
         col = atom_col[atom]
         valid = bbshifts_mask[:, col]
-        corrected_arr[valid, col] -= offset
-        offsets_dict[atom] = float(offset)
+        corrected_arr[valid, col] -= raw_offsets[atom]
+        offsets_dict[atom] = float(raw_offsets[atom])
 
-    return corrected_arr, offsets_dict
+    return corrected_arr, offsets_dict, fitted
 
 
 def get_offset_corrected_shifts(seq, shifts, predshiftdct, rereference_mode="both"):
+    """The weighted differences of one chain and the offsets that corrected
+    them (the twelve values of the return statement), or None where no
+    backbone shift can be read or compared.
+
+    The last two values name the backbone atom types the scorer kept a value
+    of and those LACS fitted an offset for (BACKBONE_ATOMS order): the offsets
+    of the other atoms are 0.0 by default, not estimates.
+    """
     ret = bmrb.get_valid_bbshifts(shifts, seq)
     if ret is None:
         logging.getLogger("trizod.scoring").error("retrieving backbone shifts failed")
         return
     bbshifts_arr, bbshifts_mask = ret
+    kept_atoms = tuple(
+        atom for atom, kept in zip(BACKBONE_ATOMS, bbshifts_mask.any(axis=0)) if kept
+    )
 
     if rereference_mode in ("lacs", "both"):
-        bbshifts_arr, lacs_offsets = apply_lacs_correction(
+        bbshifts_arr, lacs_offsets, lacs_fitted = apply_lacs_correction(
             bbshifts_arr, bbshifts_mask, seq
         )
     else:
-        lacs_offsets = dict.fromkeys(BACKBONE_ATOMS, 0.0)
+        lacs_offsets, lacs_fitted = dict.fromkeys(BACKBONE_ATOMS, 0.0), ()
 
     diff_arr, _, cmp_mask = compare_to_predicted(
         predshiftdct, bbshifts_arr, bbshifts_mask
@@ -374,6 +390,8 @@ def get_offset_corrected_shifts(seq, shifts, predshiftdct, rereference_mode="bot
         outlier_mask_initial,
         offsets_initial,
         lacs_offsets,
+        kept_atoms,
+        lacs_fitted,
     )
 
 
@@ -393,7 +411,7 @@ def get_offset_corrected_wSCS(
 
     Not a plain alias. The old function had no LACS step and returned nine
     values; the new one runs LACS by default (``"both"``) and appends the LACS
-    offsets as a tenth value, so a caller that unpacks nine would raise. This
+    offsets and what was measured, so a caller that unpacks nine would raise. This
     keeps both halves of the old contract -- POTENCI/AIC offset correction only
     (``"potenci-only"``) and nine values, or None on failure. Pass
     ``rereference_mode="both"`` for the current TriZOD default.

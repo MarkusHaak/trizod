@@ -6,7 +6,8 @@ and docs/260623/scripts/) into importable, work-dir-parameterized modules:
     scored        -- the SCORED_BY.json stamp of the scored tiers (which code
                      and snapshot scored them)
     composition   -- bound-complex detection, copy counts, declared partners
-    curated       -- the hand-curated tables, incl. the exclusion table
+    curated       -- the reader of the hand-curated tables
+    excluded      -- the chains kept out of training by hand (excluded_chains.tsv)
     withdrawn     -- the withdrawn/unlisted BMRB entries build drops
     build         -- build_final_dataset (bound removal, exclusion table,
                      dedup, ranking)
@@ -29,7 +30,8 @@ and docs/260623/scripts/) into importable, work-dir-parameterized modules:
     testset_crosswalk -- every earlier TriZOD test set against the release
     release_info  -- version, licences, test-set name, G cuts, provenance blocks
     class_balance -- per-split label distribution (zones, k < 10, pi)
-    uniprot_search -- MMseqs2 search for UniProt candidates of unmapped chains
+    uniprot_search -- MMseqs2 search for UniProt candidates of unmapped chains,
+                     and the build's UniProtMapping
     export_jsonl  -- UdonPred v2 JSONL view of the release Parquet
     deploy_fasta  -- UdonPred-handoff FASTA builder
     tiers         -- release tiers, training representatives, label-source rule

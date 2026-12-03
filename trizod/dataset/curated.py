@@ -1,9 +1,7 @@
-"""Reader of the hand-curated, committed TSVs of ``trizod/dataset/data``, and
-the table of chains kept out of training by hand (:func:`load_excluded`)."""
+"""Reader of the hand-curated, committed TSVs of ``trizod/dataset/data``."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -41,38 +39,3 @@ def load_curated(path: Path, cls, columns, key, noun: str, field: str, allowed) 
     if header is None:
         raise ValueError(f"{path}: no header row")
     return out
-
-
-# --------------------------------------------------------------------------- #
-# chains kept out of training by hand
-# --------------------------------------------------------------------------- #
-
-#: Chains whose deposited shifts are known to be wrong. ``trizod dataset build``
-#: keeps them out of every tier pool (split ``excluded``, no training set);
-#: ``trizod dataset finalize`` lists each in ``known_issues.tsv`` with its reason.
-EXCLUDED_TSV = Path(__file__).parent / "data" / "excluded_chains.tsv"
-EXCLUDED_COLUMNS = ("chain_id", "reason", "evidence", "date")
-#: Why a chain is excluded; the known issue is ``excluded_<reason>``.
-EXCLUSION_REASONS = ("wrong_shifts",)
-
-
-@dataclass(frozen=True)
-class ExcludedChain:
-    chain_id: str
-    reason: str
-    evidence: str
-    date: str
-
-
-def load_excluded(path: Path | None = None) -> dict[str, ExcludedChain]:
-    """Read the exclusion table (default: the committed one) as
-    ``{chain_id: ExcludedChain}``."""
-    return load_curated(
-        EXCLUDED_TSV if path is None else Path(path),
-        ExcludedChain,
-        EXCLUDED_COLUMNS,
-        key=lambda e: e.chain_id,
-        noun="chain",
-        field="reason",
-        allowed=EXCLUSION_REASONS,
-    )

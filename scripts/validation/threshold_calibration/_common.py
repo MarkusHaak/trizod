@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from trizod.paths import DATA_ROOT_ENV
 from trizod.provenance import file_sha256
 
 #: The release Parquet the labels are made on (the label build), under the data root.
@@ -15,12 +16,13 @@ LABEL_RELEASE = Path("data/interim/rebuild-2026-11-11/release/trizod_dataset.par
 
 
 def data_root() -> Path:
-    """$TRIZOD_ROOT, else the first ancestor of this file that holds data/interim
-    (worktrees live inside the main checkout, which holds the data), else the code
-    checkout."""
-    env = os.environ.get("TRIZOD_ROOT")
-    if env:
-        return Path(env).expanduser()
+    """$TRIZOD_DATA_ROOT (as in trizod.paths; $TRIZOD_ROOT is read too), else the
+    first ancestor of this file that holds data/interim (worktrees live inside the
+    main checkout, which holds the data), else the code checkout."""
+    for name in (DATA_ROOT_ENV, "TRIZOD_ROOT"):
+        env = os.environ.get(name)
+        if env:
+            return Path(env).expanduser()
     here = Path(__file__).resolve()
     for p in here.parents:
         if (p / "data" / "interim").is_dir():

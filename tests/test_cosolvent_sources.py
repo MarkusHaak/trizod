@@ -113,7 +113,7 @@ def _fill(entry, cosolvents=STRICT_TOKENS):
 
 
 def _flagged(row, tokens=STRICT_TOKENS):
-    return sorted(token for token in tokens if row[token])
+    return sorted(token for token in tokens if row[f"cosolvent:{token}"])
 
 
 def _one_sample(**kwargs):
@@ -128,7 +128,7 @@ def _one_sample(**kwargs):
 def test_solvent_system_is_searched():
     # bmr34568 (pinned test): no non-polymer component at all
     row = _fill(_one_sample(solvent_system="trifluoroethanol/water"))
-    assert row["trifluoroethanol"] is True
+    assert row["cosolvent:trifluoroethanol"] is True
 
 
 def test_details_are_searched():
@@ -267,7 +267,7 @@ def test_shift_table_without_sample_references_falls_back_to_every_sample():
 )
 def test_every_trifluoroethanol_spelling_is_matched(name):
     row = _fill(_one_sample(components=[_component(name)]))
-    assert row["trifluoroethanol"] is True
+    assert row["cosolvent:trifluoroethanol"] is True
 
 
 @pytest.mark.parametrize(
@@ -283,7 +283,7 @@ def test_every_trifluoroethanol_spelling_is_matched(name):
 )
 def test_fuzzy_trifluoroethanol_is_not_overbroad(name):
     row = _fill(_one_sample(components=[_component(name)]))
-    assert row["trifluoroethanol"] is False
+    assert row["cosolvent:trifluoroethanol"] is False
 
 
 def test_spaced_trifluoro_ethanol_token_is_subsumed():
@@ -336,7 +336,9 @@ def test_alcohols_are_word_boundary_tokens():
     ],
 )
 def test_alcohol_spellings_are_matched(name, token):
-    assert _fill(_one_sample(components=[_component(name)]))[token] is True
+    assert (
+        _fill(_one_sample(components=[_component(name)]))[f"cosolvent:{token}"] is True
+    )
 
 
 @pytest.mark.parametrize(
@@ -361,21 +363,21 @@ def test_alcohol_spellings_are_matched(name, token):
 )
 def test_substituted_names_are_not_ethanol_or_methanol(name):
     row = _fill(_one_sample(components=[_component(name)]))
-    assert row["ethanol"] is False
-    assert row["methanol"] is False
+    assert row["cosolvent:ethanol"] is False
+    assert row["cosolvent:methanol"] is False
 
 
 def test_etoh_is_a_whole_word():
     # 'acetohydroxamic acid' (bmr15361) contains e-t-o-h
     row = _fill(_one_sample(components=[_component("acetohydroxamic acid")]))
-    assert row["EtOH"] is False
-    assert _fill(_one_sample(details="5 % EtOH"))["EtOH"] is True
+    assert row["cosolvent:EtOH"] is False
+    assert _fill(_one_sample(details="5 % EtOH"))["cosolvent:EtOH"] is True
 
 
 def test_methanol_is_not_ethanol():
     row = _fill(_one_sample(components=[_component("methanol")]))
-    assert row["methanol"] is True
-    assert row["ethanol"] is False
+    assert row["cosolvent:methanol"] is True
+    assert row["cosolvent:ethanol"] is False
 
 
 def test_mercaptoethanol_sample_is_not_flagged_at_all():
@@ -436,7 +438,7 @@ def test_methanol_sample_now_carries_cosolvent_evidence():
         )
     )
     assert row["cosolvent_evidence"] is True
-    assert row["methanol"] is True
+    assert row["cosolvent:methanol"] is True
 
 
 # --------------------------------------------------------------------------- #
@@ -477,18 +479,20 @@ def test_refolding_guard_never_hides_a_component():
             details="refolded protein, then measured in 6 M guanidine hydrochloride",
         )
     )
-    assert row["guanidin"] is True
+    assert row["cosolvent:guanidin"] is True
 
 
 def test_refolding_guard_is_limited_to_denaturants():
     # A helix inducer is not part of a refolding protocol; a TFE sample whose
     # Details also mention refolding is still a TFE sample.
     row = _fill(_one_sample(details="refolded by dilution; NMR in 30% TFE"))
-    assert row["TFE"] is True
+    assert row["cosolvent:TFE"] is True
 
 
 def test_denaturant_in_details_without_a_protocol_is_flagged():
-    assert _fill(_one_sample(details="Im7 mutant in 6 M UREA"))["urea"] is True
+    assert (
+        _fill(_one_sample(details="Im7 mutant in 6 M UREA"))["cosolvent:urea"] is True
+    )
 
 
 @pytest.mark.parametrize(
@@ -504,7 +508,7 @@ def test_negated_mention_is_not_a_component(details):
 
 
 def test_negation_only_strips_the_negated_word():
-    assert _fill(_one_sample(details="no salt added, 30% TFE"))["TFE"] is True
+    assert _fill(_one_sample(details="no salt added, 30% TFE"))["cosolvent:TFE"] is True
 
 
 # --------------------------------------------------------------------------- #

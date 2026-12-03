@@ -11,8 +11,9 @@ import pytest
 
 from trizod.bmrb import uniprot_map as um
 from trizod.bmrb import uniprot_source as us
+from trizod.bmrb import xrefs as xr
 
-from ._uniprot_fixtures import ASYN, CAM, mutate, seqs_of
+from ._uniprot_fixtures import ASYN, CAM, mutate, seqs_of, uniprot_link
 
 # The alignment itself (BLOSUM62, affine gaps, Biopython's choice among
 # equals, the exact-substring shortcut, the end trimming): tests/test_align.py.
@@ -199,3 +200,20 @@ def test_search_ties_are_capped(seqs, monkeypatch):
 
 def test_no_link_and_no_hit_gives_nothing(seqs):
     assert um.choose(ASYN, [], seqs) == um.Choice([], None, None)
+
+
+def test_the_chosen_source_names_where_the_kept_accessions_come_from(seqs):
+    """Tier 1 lists the best SIFTS accession beside an author accession SIFTS
+    does not name; when only the SIFTS one matches, the chain's source is sifts."""
+    links = [
+        uniprot_link("P0DP23"),  # a partner's accession on the entity
+        uniprot_link("P37840", "sifts", "sifts", 100.0, 100.0),
+    ]
+    entry = xr.EntryXrefs(entity={"1": links}, polypeptide_entities={"1"})
+    assert entry.uniprot_tiers(links)[0] == ("author", ["P0DP23", "P37840"])
+    assert um.choose(ASYN, entry.uniprot_tiers(links), seqs).source == "author"
+    choice = um.choose_chain(ASYN, entry, links, seqs)
+    assert (choice.accessions, choice.source) == (["P37840"], "sifts")
+    # a search hit keeps its own source
+    choice = um.choose_chain(CAM, entry, [], seqs, search_hits=["P0DP23"])
+    assert (choice.accessions, choice.source) == (["P0DP23"], um.SEARCH_SOURCE)

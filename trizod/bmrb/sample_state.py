@@ -120,6 +120,26 @@ _COSOLVENT_PREFIX_TOKENS = (
     "hexafluoroisopropanol",
     "hexafluoro-2-propanol",
 )
+#: The denaturant (guanidinium, urea) and helix-inducer (TFE, HFIP, DMSO)
+#: spellings both cosolvent lists hold, in the tier filter's spelling and order:
+#: the first entries of ``trizod.trizod.COSOLVENT_TOKENS`` (its comments give
+#: the deposits behind each), and prefixes, words or patterns of the
+#: ``cosolvent_evidence`` annotation (``_COSOLVENT_WORD_TOKENS``). Each list
+#: keeps its own match rule.
+COSOLVENT_SPELLINGS = (
+    "guanidin",
+    "GdmCl",
+    "Gdn-Hcl",
+    "urea",
+    "TFE",
+    "trifluoroethanol",
+    "hexafluoroisopropanol",
+    "hexafluoro-2-propanol",
+    "HFIP",
+    "DMSO",
+    "dimethyl sulfoxide",
+    "dimethylsulfoxide",
+)
 #: Alcohols and organic solvents, in the tier filter's spelling and order (they
 #: are the last entries of ``trizod.trizod.COSOLVENT_TOKENS`` and name its
 #: columns) and shared with the ``cosolvent_evidence`` annotation, so the two
@@ -286,20 +306,20 @@ ORGANIC_SOLVENT_WORD_TOKENS = tuple(
 )
 
 #: Whole words -- ``urea`` must NOT fire on ``urease``, and ``hfip`` must not be
-#: reachable from inside a longer token. ``hexafluoro`` is deliberately absent:
-#: it would fire on bmr7375's copper(I) hexafluorophosphate. ``trifluoroethanol``
-#: is not here: its spelling-tolerant pattern (``COSOLVENT_PATTERNS``) matches
-#: wherever the whole word would.
+#: reachable from inside a longer token: the ``COSOLVENT_SPELLINGS`` no prefix
+#: above reaches (``GdmCl``) and no ``COSOLVENT_PATTERNS`` entry matches
+#: (``trifluoroethanol``: its spelling-tolerant pattern matches wherever the
+#: whole word would), so also the filter's long DMSO spellings (bmr5627:
+#: 'dimethyl sulfoxide' 5 %); plus ``sds`` and ``gdncl``. ``hexafluoro`` is
+#: deliberately absent: it would fire on bmr7375's copper(I) hexafluorophosphate.
 _COSOLVENT_WORD_TOKENS = (
-    "urea",
-    "tfe",
-    "hfip",
-    "dmso",
-    # the tier filter's long spellings too (bmr5627: 'dimethyl sulfoxide' 5 %)
-    "dimethyl sulfoxide",
-    "dimethylsulfoxide",
+    *(
+        token.lower()
+        for token in COSOLVENT_SPELLINGS
+        if not token.lower().startswith(_COSOLVENT_PREFIX_TOKENS)
+        and token.lower() not in COSOLVENT_PATTERNS
+    ),
     "sds",
-    "gdn-hcl",
     "gdncl",
     *ORGANIC_SOLVENT_WORD_TOKENS,
 )

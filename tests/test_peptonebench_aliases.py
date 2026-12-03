@@ -122,7 +122,7 @@ def test_wscs_wrapper_is_the_potenci_only_mode_of_the_new_function(inputs):
     new = get_offset_corrected_shifts(
         SEQ, shifts, predshifts, rereference_mode="potenci-only"
     )
-    assert len(new) == 10
+    assert len(new) == 12
     for got, want in zip(old, new[:9]):
         if isinstance(want, dict):
             assert got == want

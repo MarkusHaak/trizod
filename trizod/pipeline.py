@@ -28,7 +28,7 @@ from trizod.bmrb.sample_state import (
 from trizod.cache import load_potenci_cache, save_potenci_cache
 from trizod.constants import BACKBONE_ATOMS, CANONICAL_AA_MASK
 from trizod.io.atomic import atomic_write
-from trizod.offsets import OFFSET_COLUMNS, off_sigma_col
+from trizod.offsets import off_sigma_col
 from trizod.provenance import (
     bmrb_parser_version,
     file_sha256,
@@ -42,31 +42,15 @@ class ZscoreComputationError(Exception):
 
 #: The loss report's name for the gate of :func:`prefilter_dataframe` that
 #: rejects a row missing a required value (method, temperature, ionic strength,
-#: pH, sequence or backbone-shift count). Reserved: no keyword or cosolvent may
-#: take it (:func:`check_filter_names`).
+#: pH, sequence or backbone-shift count).
 MISSING_VALUES = "missing values"
 
 
-#: Every column of the peptide frame besides the keyword and cosolvent ones:
-#: written by ``trizod.trizod.fill_row_data``, ``compute_scores_row``, the two
-#: filters and ``output_dataset`` (the shift columns of ``--include-shifts``),
-#: and the ``entry`` a row carries to a worker. A keyword or cosolvent token may
-#: not be spelled like one of them (:func:`check_filter_names`).
-PEPTIDE_FRAME_COLUMNS = (
-    *("ID", "entryID", "stID", "entity_assemID", "entityID", "entry"),
-    *("citation_title", "citation_DOI", "exp_method", "exp_method_subtype"),
-    *("entity_name", "ionic_strength", "pH", "temperature"),
-    *("temperature_placeholder", "pressure_bar", "seq"),
-    *("total_bbshifts", "bbshift_types", "bbshift_positions", "bbshifts"),
-    *("paramagnetic", "physical_state", "cosolvent_evidence"),
-    *("sample_state_evidence", "membrane_mimetic", "membrane_mimetic_sample"),
-    *("scores", "k", "zscores", "gscores"),
-    *("total_bbshifts_post", "bbshift_types_post", "bbshift_positions_post"),
-    *OFFSET_COLUMNS,
-    *("tpotenci", "ttrizod", "tscores", "ttotal", "pass_pre", "pass_post"),
-    *BACKBONE_ATOMS,
-    *bmrb.BB_EXTRA_ATOM_IDS,
-)
+def flag_column(kind, name):
+    """The peptide-frame column of keyword or cosolvent ``name`` (``kind``
+    ``"keyword"`` or ``"cosolvent"``): ``<kind>:<name>``, which no other column
+    is spelled like."""
+    return f"{kind}:{name}"
 
 
 def find_bmrb_files(input_dir, pattern=r"bmr(\d+)_3\.str", exclude_withdrawn=True):
@@ -124,7 +108,7 @@ def _find_bmrb_files(input_dir, pattern):
 
 def parse_bmrb_file(row, cache_dir=None):
     """Parse BMRB entry ``row.name`` from ``row.dir``; with ``cache_dir`` also
-    pickle it to ``row.cache_fp``, stamped with the SHA-256 of its file.
+    pickle it to ``row.cache_fp``.
 
     Returns the ``BmrbEntry``, or on failure a string giving the reason (the
     exception), which :func:`load_bmrb_entries` reports.
@@ -133,23 +117,22 @@ def parse_bmrb_file(row, cache_dir=None):
         entry = bmrb.BmrbEntry(row.name, row.dir)
     except Exception as err:
         return f"{type(err).__name__}: {err}"
-    entry.source_sha256 = file_sha256(entry.source)
     if cache_dir:
         with atomic_write(Path(row.cache_fp)) as f:
             pickle.dump(entry, f)
     return entry
 
 
-def load_cached_entry(cache_fp, source=None):
+def load_cached_entry(cache_fp, source=None, source_sha256=None):
     """Unpickle a cached ``BmrbEntry``, or ``None`` if absent, corrupt or stale.
 
     Stale means stamped by other parsing code (or by none: pickles written
     before the stamp existed). Such an entry may lack a field the parser has
     since learned -- ``_Sample.Solvent_system``, which the cosolvent filter
     reads -- so it is a cache miss and gets re-parsed (and re-pickled). With
-    ``source`` (the entry's ``.str`` file) so is an entry parsed from a file
-    with other contents, e.g. after the snapshot was refreshed in place, and
-    one that does not record the contents of its file.
+    ``source`` (the entry's ``.str`` file), or its ``source_sha256`` where the
+    caller has hashed it already, so is an entry parsed from a file with other
+    contents, e.g. after the snapshot was refreshed in place.
     """
     cache_fp = Path(cache_fp)
     if not cache_fp.exists():
@@ -167,17 +150,16 @@ def load_cached_entry(cache_fp, source=None):
             f"cache file {cache_fp} written by other parsing code, re-parsing"
         )
         return None
-    if source is not None:
-        recorded = getattr(entry, "source_sha256", None)
+    if source_sha256 is None and source is not None:
         try:
-            current = recorded and file_sha256(source)
+            source_sha256 = file_sha256(source)
         except OSError:
-            current = None
-        if recorded is None or recorded != current:
-            logging.getLogger("trizod.bmrb").debug(
-                f"cache file {cache_fp} not parsed from {source} as it is, re-parsing"
-            )
             return None
+    if source_sha256 is not None and entry.source_sha256 != source_sha256:
+        logging.getLogger("trizod.bmrb").debug(
+            f"cache file {cache_fp} not parsed from the file as it is, re-parsing"
+        )
+        return None
     return entry
 
 
@@ -204,9 +186,9 @@ def wscs_cache_path(
 
 
 def wscs_inputs_digest(entry, seq, ion, pH, temperature):
-    """Digest of the contents of the entry's file (``source_sha256``, stamped by
-    :func:`parse_bmrb_file`), the sequence and the conditions."""
-    raw = f"{getattr(entry, 'source_sha256', None)}|{seq}|{ion}|{pH}|{temperature}"
+    """Digest of the contents of the entry's file (``source_sha256``), the
+    sequence and the conditions."""
+    raw = f"{entry.source_sha256}|{seq}|{ion}|{pH}|{temperature}"
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
@@ -434,21 +416,30 @@ def prefilter_dataframe(
             )
         mimetic = df.membrane_mimetic_sample.astype("boolean").fillna(False)
         sels_pre[("membrane mimetic", "")] = ~mimetic.astype(bool)
-    check_filter_names(keywords, perturbing_cosolvents, [k[0] for k in sels_pre])
-    sels_kws = {keyword: ~df[keyword] for keyword in keywords}
-    sels_cosolvent = {token: ~df[token] for token in perturbing_cosolvents}
+    sels_kws = {kw: ~df[flag_column("keyword", kw)] for kw in keywords}
+    sels_cosolvent = {
+        token: ~df[flag_column("cosolvent", token)] for token in perturbing_cosolvents
+    }
     sels_paramag = {}
     if exclude_paramagnetic:
         sels_paramag = {"paramagnetic": ~df["paramagnetic"].astype(bool)}
-    sels_all_pre = (
-        {k[0]: v for k, v in sels_pre.items()}
-        | sels_kws
-        | sels_cosolvent
-        | sels_paramag
-    )
+    # One bool Series per criterion; one the row cannot be judged on (NA, e.g.
+    # no method recorded) rejects it. All of them, keyed apart by kind.
+    missing_vals = passes(missing_vals, df.index)
+    sels_pre = {k: passes(v, df.index) for k, v in sels_pre.items()}
+    sels_kws = {k: passes(v, df.index) for k, v in sels_kws.items()}
+    sels_cosolvent = {k: passes(v, df.index) for k, v in sels_cosolvent.items()}
+    sels_paramag = {k: passes(v, df.index) for k, v in sels_paramag.items()}
+    sels_all_pre = {
+        (MISSING_VALUES, ""): missing_vals,
+        **sels_pre,
+        **{("keyword", k): v for k, v in sels_kws.items()},
+        **{("cosolvent", k): v for k, v in sels_cosolvent.items()},
+        **{(k, ""): v for k, v in sels_paramag.items()},
+    }
 
-    passing = missing_vals.copy()
-    for _filter, sel in sels_all_pre.items():
+    passing = pd.Series(True, index=df.index)
+    for sel in sels_all_pre.values():
         passing &= sel  # passes all filters
 
     df["pass_pre"] = False
@@ -462,30 +453,6 @@ def prefilter_dataframe(
         sels_paramag,
         sels_all_pre,
     )
-
-
-def check_filter_names(keywords, perturbing_cosolvents, filter_names=()):
-    """Raise ``ValueError`` if a keyword or cosolvent token cannot be a filter
-    of its own.
-
-    Each keyword and token is a column of the peptide frame and a key of the
-    prefilter's merged selection dict, so one spelled like another, like a
-    filter (``pressure``) or like a column the frame already has (``pH``,
-    ``paramagnetic``) would replace it and silently loosen the dataset.
-    """
-    taken = {name.lower() for name in (*filter_names, "paramagnetic", MISSING_VALUES)}
-    taken |= {name.lower() for name in PEPTIDE_FRAME_COLUMNS}
-    seen = set()
-    for kind, names in (("keyword", keywords), ("cosolvent", perturbing_cosolvents)):
-        for name in names:
-            if not name:
-                raise ValueError(f"empty {kind}: it would match every text")
-            if name.lower() in taken or name.lower() in seen:
-                raise ValueError(
-                    f"{kind} {name!r} is spelled like a filter, a column or "
-                    "another keyword or cosolvent; choose another spelling"
-                )
-            seen.add(name.lower())
 
 
 def postfilter_dataframe(
@@ -525,6 +492,7 @@ def postfilter_dataframe(
             # change what the filter means.
             any_offsets_too_large |= pd.isna(df[off_sigma_col(atom_type)])
         sels_post.update({("rejected due to any offset", ""): ~any_offsets_too_large})
+    sels_post = {k: passes(v, df.index) for k, v in sels_post.items()}
 
     sels_off = {
         off_sigma_col(atom_type): ~pd.isna(df[off_sigma_col(atom_type)])
@@ -571,22 +539,11 @@ def print_filter_losses(
     sels_off,
     sels_all_post,
 ):
-    # sels_pre / sels_post are keyed by (filter, criterion); the keyword,
-    # cosolvent and paramagnetic dicts by a bare name, which `.*<name>.*` frames.
-    # 'unique' counts the rows that pass once that one criterion is dropped, so
-    # the missing-value gate is one more criterion, and NA fails (passes).
-    index = df.index
-    missing_vals = passes(missing_vals, index)
-    sels_pre = {k: passes(v, index) for k, v in sels_pre.items()}
-    sels_kws = {k: passes(v, index) for k, v in sels_kws.items()}
-    sels_cosolvent = {k: passes(v, index) for k, v in sels_cosolvent.items()}
-    sels_paramag = {k: passes(v, index) for k, v in sels_paramag.items()}
-    sels_all_pre = {MISSING_VALUES: missing_vals} | {
-        k: passes(v, index) for k, v in sels_all_pre.items()
-    }
-    sels_post = {k: passes(v, index) for k, v in sels_post.items()}
-    sels_off = {k: passes(v, index) for k, v in sels_off.items()}
-    sels_all_post = {k: passes(v, index) for k, v in sels_all_post.items()}
+    # The selections of prefilter_dataframe and postfilter_dataframe: bool
+    # Series, sels_all_pre keyed by (filter, criterion) or (kind, name), the
+    # missing-value gate included. The keyword, cosolvent and paramagnetic dicts
+    # are keyed by a bare name, which `.*<name>.*` frames. 'unique' counts the
+    # rows that pass once that one criterion is dropped.
     names = [*sels_kws, *sels_cosolvent, *sels_paramag]
     w_str, w_num = (
         max(
@@ -602,14 +559,14 @@ def print_filter_losses(
     print("=" * total_width)
     print(f"{'criterium':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}")
     for (filter, crit), sel in {(MISSING_VALUES, ""): missing_vals, **sels_pre}.items():
-        uniq = uniquely_filtered(filter, sel, sels_all_pre)
+        uniq = uniquely_filtered((filter, crit), sel, sels_all_pre)
         s = f"{filter}{'':<{w_str - (len(filter) + len(crit))}}{crit}"
         print(f"{s} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}")
     if sels_kws:
         print()
         print(f"{'keyword':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}")
         for filter, sel in sels_kws.items():
-            uniq = uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered(("keyword", filter), sel, sels_all_pre)
             print(
                 f"{'.*' + filter + '.*':<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}"
             )
@@ -619,7 +576,7 @@ def print_filter_losses(
             f"{'perturbing cosolvent':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}"
         )
         for filter, sel in sels_cosolvent.items():
-            uniq = uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered(("cosolvent", filter), sel, sels_all_pre)
             print(
                 f"{'.*' + filter + '.*':<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}"
             )
@@ -627,7 +584,7 @@ def print_filter_losses(
     if sels_paramag:
         print()
         for filter, sel in sels_paramag.items():
-            uniq = uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered((filter, ""), sel, sels_all_pre)
             print(f"{filter:<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}")
     print("-" * total_width)
     passing_pre = df["pass_pre"].copy()
@@ -691,7 +648,9 @@ def compute_scores(
     rereference_mode="both",
 ):
     """Scores of one chain: ``(scores, k, cmp_mask, offsets, exe_times,
-    lacs_offsets)``, one score array per ``score_types``.
+    lacs_offsets, kept_atoms, lacs_fitted)``, one score array per
+    ``score_types``; the last two as ``scoring.get_offset_corrected_shifts``
+    returns them.
 
     ``rereference_mode`` chooses LACS and the POTENCI/AIC offset (see
     ``scoring.get_offset_corrected_shifts``). ``offset_correction=False`` drops
@@ -726,6 +685,8 @@ def compute_scores(
                 offsets_final = dict(zip(BACKBONE_ATOMS, cached["offf"]))
                 offsets_initial = dict(zip(BACKBONE_ATOMS, cached["off0"]))
                 lacs_offsets = dict(zip(BACKBONE_ATOMS, cached["lacs"]))
+                kept_atoms = tuple(cached["kept"].tolist())
+                lacs_fitted = tuple(cached["lacs_fitted"].tolist())
         except Exception:
             logging.getLogger("trizod").debug(
                 f"cache file {shifts_cache_path} corrupt, delete and repeat computation"
@@ -782,6 +743,8 @@ def compute_scores(
             _,
             offsets_initial,
             lacs_offsets,
+            kept_atoms,
+            lacs_fitted,
         ) = ret
         if cache_dir:
             with atomic_write(shifts_cache_path, "wb") as _cache_fh:
@@ -790,6 +753,8 @@ def compute_scores(
                     ashwi=abs_weighted_diffs_final,
                     ashwi0=abs_weighted_diffs_initial,
                     cmp_mask=cmp_mask,
+                    kept=np.array(kept_atoms, dtype=str),
+                    lacs_fitted=np.array(lacs_fitted, dtype=str),
                     **{
                         key: np.array([offsets[atom] for atom in BACKBONE_ATOMS])
                         for key, offsets in (
@@ -835,4 +800,13 @@ def compute_scores(
             [np.full((cmp_mask.shape[0],), np.nan) for i in range(len(score_types))],
             np.full((cmp_mask.shape[0],), np.nan),
         )
-    return scores, k, cmp_mask, offsets, exe_times, lacs_offsets
+    return (
+        scores,
+        k,
+        cmp_mask,
+        offsets,
+        exe_times,
+        lacs_offsets,
+        kept_atoms,
+        lacs_fitted,
+    )

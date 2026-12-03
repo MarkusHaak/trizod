@@ -45,7 +45,7 @@ from trizod.offsets import (
     total_off_ppm_col,
     total_offset_ppm,
 )
-from trizod.shifts import ScorerInput, backbone_slot, chain_offsets
+from trizod.shifts import backbone_slot, chain_offsets
 
 from ._release_fixtures import load_builder
 
@@ -278,6 +278,9 @@ def _record(cid, gscores, sigma, types_post=7):
         "k": [None if g is None else 3 for g in gscores],
         "bbshift_types_post": types_post,
         "bbshift_positions_post": sum(g is not None for g in gscores),
+        # every toy chain: a C and a CA value, and a LACS carbon offset
+        "bbshift_atoms": ["C", "CA"],
+        "lacs_fitted_atoms": ["C", "CA"],
     }
     for atom in BACKBONE_ATOMS:
         total = total_offset_ppm(atom, LACS[atom], sigma[atom])
@@ -500,11 +503,6 @@ TOY_SHIFTS = [
 ]
 
 
-#: What the scorer read of every toy chain: both slots, and the LACS carbon
-#: offset the records carry.
-TOY_READ = ScorerInput(frozenset({"C", "CA"}), LACS["CA"])
-
-
 @pytest.fixture
 def toy_shift_frames(monkeypatch):
     """Replace the pickle reader with a toy frame per requested chain."""
@@ -513,7 +511,7 @@ def toy_shift_frames(monkeypatch):
 
     def fake(ids, pkl_dir, *args, **kwargs):
         for cid in sorted(ids):
-            yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ), TOY_READ
+            yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ)
 
     monkeypatch.setattr(builder, "iter_shift_frames", fake)
 
@@ -604,7 +602,7 @@ def test_a_released_chain_without_shift_rows_stops_the_build(
     def short(ids, pkl_dir, *args, **kwargs):
         for cid in sorted(ids):
             if cid != TEST:
-                yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ), TOY_READ
+                yield cid, get_deposited_shifts(TOY_SHIFTS, SEQ)
 
     monkeypatch.setattr(builder, "iter_shift_frames", short)
     out = tmp_path / "trizod_shifts.parquet"

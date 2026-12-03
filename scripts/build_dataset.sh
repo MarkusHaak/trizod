@@ -6,9 +6,10 @@
 #               (python -m trizod.dataset.scored write)
 #   1. chain    trizod dataset build -> test-set -> redundancy -> representatives
 #               -> package (leakage rule 'either', MMseqs2 18-8cc5c)
-#   2. parquet  both Parquets without calibration (scripts/build_parquet_dataset.py;
-#               UniProt accessions checked against the dated UniProt sequences,
-#               unlinked chains searched with MMseqs2)
+#   2. parquet  both Parquets without calibration, side by side
+#               (scripts/build_parquet_dataset.py; UniProt accessions checked
+#               against the dated UniProt sequences, unlinked chains searched
+#               with MMseqs2)
 #   3. calibrate the G cuts on that Parquet (threshold framework, on this
 #               build's work dir and snapshot; its caches go to root/tmp)
 #   4. parquet  trizod_dataset.parquet again, with the calibration
@@ -41,14 +42,14 @@
 #                        data/release (earlier test sets) and the calibration
 #                        labels (default: $TRIZOD_DATA_ROOT, else this checkout)
 #   --uniprot-source DIR the dated UniProt sequences of
-#                        scripts/fetch_uniprot_sequences.py, passed to both
-#                        Parquet builds (default: <data root>/data/external/
-#                        uniprot/2026-12-02)
+#                        scripts/fetch_uniprot_sequences.py, passed to every
+#                        Parquet build (default: <data root>/UNIPROT_SOURCE of
+#                        trizod/dataset/release_info.py)
 #   --xray-labels FILE   X-ray calibration labels; chains_filtered.parquet must lie
-#                        next to it (default: <data root>/data/interim/
-#                        threshold-calibration-2026-12-02/out/residues.parquet)
-#   --hetnoe-labels FILE hetNOE calibration labels (default: <data root>/data/interim/
-#                        threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet)
+#                        next to it (default: <data root>/XRAY_LABELS of
+#                        release_info.py)
+#   --hetnoe-labels FILE hetNOE calibration labels (default: <data root>/
+#                        HETNOE_LABELS of release_info.py)
 #   --construct-caveats TSV, --ionic-drivers TSV
 #                        known-issue inputs of finalize (else "not assessed")
 #   --seed-cache DIR     a tmp/ of an earlier build: its POTENCI cache (keyed by
@@ -116,24 +117,36 @@ absf() { case "$1" in ""|/*) echo "$1" ;; *) echo "$CALLER/$1" ;; esac; }
 BMRB="$(abs "$BMRB")" || die "no snapshot directory $BMRB"
 XREF="$(abs "$XREF")" || die "no xref-source directory $XREF"
 DATA="$(abs "$DATA")" || die "no data root $DATA"
-# the dated UniProt sequences of the chain-to-UniProt mapping (release 2026_04)
-UNIPROT_DEFAULT="$DATA/data/external/uniprot/2026-12-02"
+XRAY="$(absf "$XRAY")"; HETNOE="$(absf "$HETNOE")"
+CAVEATS="$(absf "$CAVEATS")"; IONIC="$(absf "$IONIC")"
+SEED_CACHE="$(absf "$SEED_CACHE")"; OUT="$(absf "$OUT")"
+cd "$CODE"
+command -v uv >/dev/null || die "uv not found in PATH"
+# The release's dated inputs under the data root (trizod.dataset.release_info:
+# the UniProt sequences, the X-ray and hetNOE labels) and the first earlier test
+# set finalize crosswalks (testset_crosswalk.default_set_specs) that is missing.
+DATED="$(uv run -q python -c '
+import sys
+from pathlib import Path
+from trizod.dataset import release_info as ri
+from trizod.dataset import testset_crosswalk as cw
+root = Path(sys.argv[1])
+for p in (ri.UNIPROT_SOURCE, ri.XRAY_LABELS, ri.HETNOE_LABELS):
+    print(root / p)
+print(next((f for f in cw.local_files(cw.default_set_specs(root)) if not f.is_file()), ""))
+' "$DATA")" || die "cannot read the release's dated inputs (above)"
+{ read -r UNIPROT_DEFAULT; read -r XRAY_DEFAULT; read -r HETNOE_DEFAULT
+  read -r MISSING_EARLIER || true; } <<< "$DATED"
 if [ -z "$UNIPROT" ]; then
   [ -d "$UNIPROT_DEFAULT" ] || die "no UniProt sequences at $UNIPROT_DEFAULT: pass --uniprot-source DIR (a dated folder of scripts/fetch_uniprot_sequences.py)"
   UNIPROT="$UNIPROT_DEFAULT"
 fi
 UNIPROT="$(abs "$UNIPROT")" || die "no UniProt source directory $UNIPROT"
-XRAY="$(absf "$XRAY")"; HETNOE="$(absf "$HETNOE")"
-CAVEATS="$(absf "$CAVEATS")"; IONIC="$(absf "$IONIC")"
-SEED_CACHE="$(absf "$SEED_CACHE")"; OUT="$(absf "$OUT")"
-cd "$CODE"
 [ -f "$BMRB/BMRB_SNAPSHOT.json" ] || die "$BMRB has no BMRB_SNAPSHOT.json: not a dated snapshot"
 [ -f "$XREF/MANIFEST.json" ] || die "$XREF has no MANIFEST.json"
 [ -f "$UNIPROT/MANIFEST.json" ] || die "$UNIPROT has no MANIFEST.json: not a dated UniProt source"
-# hetNOE and X-ray: the labels of the fixed label scripts (bug122, bug129; the
-# X-ray labels with the fixed UniProt rule), both made on 2 Dec 2026.
-XRAY="${XRAY:-$DATA/data/interim/threshold-calibration-2026-12-02/out/residues.parquet}"
-HETNOE="${HETNOE:-$DATA/data/interim/threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet}"
+XRAY="${XRAY:-$XRAY_DEFAULT}"
+HETNOE="${HETNOE:-$HETNOE_DEFAULT}"
 XRAY_CHAINS="$(dirname "$XRAY")/chains_filtered.parquet"  # label-time sequences
 for f in "$XRAY" "$XRAY_CHAINS" "$HETNOE"; do
   [ -f "$f" ] || die "missing calibration labels: $f"
@@ -141,14 +154,9 @@ done
 for d in chezod chezod117; do
   [ -d "$DATA/data/external/$d" ] || die "missing $DATA/data/external/$d (pass --data-root)"
 done
-# the earlier test sets finalize crosswalks (testset_crosswalk.default_set_specs)
-for f in data/external/chezod117/TriZOD_test_set.fasta \
-  data/release/trizod-dataset-v0.{2,3,4}.0/trizod_dataset.parquet; do
-  [ -f "$DATA/$f" ] || die "missing $DATA/$f, an earlier test set (pass --data-root)"
-done
+[ -z "$MISSING_EARLIER" ] || die "missing $MISSING_EARLIER, an earlier test set (pass --data-root)"
 for f in "$CAVEATS" "$IONIC"; do [ -z "$f" ] || [ -f "$f" ] || die "missing $f"; done
 
-command -v uv >/dev/null || die "uv not found in PATH"
 command -v mmseqs >/dev/null || die "mmseqs not found in PATH"
 # the MMseqs2 on PATH, read once: fails unless it is the release build
 if ! MMSEQS="$(uv run -q python -c '
@@ -232,10 +240,18 @@ PARQUET_ARGS=(--in-bundle "$BUN" --composition-csv "$WD/final_dataset/_compositi
   --pkl-dir "$R/tmp/bmrb_entries" --bmrb-dir "$BMRB" --xref-sources "$XREF"
   --uniprot-source "$UNIPROT" --root "$R")
 
-# ---- 2. both Parquets, uncalibrated ----
+# ---- 2. both Parquets, uncalibrated, side by side ----
 echo "== 2. Parquets without calibration ($(elapsed))"
 uv run --with pyarrow python scripts/build_parquet_dataset.py "${PARQUET_ARGS[@]}" \
-  --out "$U/trizod_dataset.parquet" --shifts-out "$U/trizod_shifts.parquet"
+  --out "$U/trizod_dataset.parquet" &
+MAIN_PID=$!
+uv run --with pyarrow python scripts/build_parquet_dataset.py "${PARQUET_ARGS[@]}" \
+  --shifts-out "$U/trizod_shifts.parquet" &
+SHIFTS_PID=$!
+failed=""
+wait "$MAIN_PID" || failed="the main table"
+wait "$SHIFTS_PID" || failed="${failed:+$failed and }the shift table"
+[ -z "$failed" ] || die "step 2: $failed failed (output above)"
 
 # ---- 3. calibrate the cuts on it ----
 # Every input is passed, so no TRIZOD_* variable of the caller selects another

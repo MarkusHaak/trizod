@@ -40,8 +40,8 @@ def test_lacs_correction_changes_alphasyn_offsets():
     )
 
     assert ret_none is not None and ret_both is not None
-    lacs_none = ret_none[-1]
-    lacs_both = ret_both[-1]
+    lacs_none = ret_none[9]
+    lacs_both = ret_both[9]
 
     # mode='none' should have no LACS offset (all zeros).
     assert all(v == 0.0 for v in lacs_none.values()), (

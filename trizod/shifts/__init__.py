@@ -22,11 +22,9 @@ from .correct import (
     SIDECHAIN_CORRECTED_NUCLEI,
     SIDECHAIN_MAX_ABS_LACS_PPM,
     ChainOffsets,
-    ScorerInput,
     annotate_offsets,
     backbone_slot,
     chain_offsets,
-    scorer_input,
 )
 from .extract import (
     SHIFTS_PARQUET_NAME,
@@ -56,7 +54,6 @@ __all__ = [
     "SIDECHAIN_CORRECTED_NUCLEI",
     "SIDECHAIN_MAX_ABS_LACS_PPM",
     "ChainOffsets",
-    "ScorerInput",
     "ShiftTableStats",
     "annotate_mad",
     "annotate_offsets",
@@ -69,7 +66,6 @@ __all__ = [
     "iter_shift_frames",
     "load_mad_reference",
     "restamp_shift_parquet",
-    "scorer_input",
     "shift_schema",
     "write_shift_parquet",
 ]

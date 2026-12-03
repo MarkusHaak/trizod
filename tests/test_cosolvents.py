@@ -34,6 +34,7 @@ from tests._stubs import fill, fill_real
 from tests.conftest import requires_bmrb_data
 from trizod.bmrb.membrane import classify_component
 from trizod.cli.main import app
+from trizod.pipeline import flag_column
 from trizod.trizod import filter_defaults
 
 TIERS = ["unfiltered", "tolerant", "moderate", "strict"]
@@ -45,6 +46,11 @@ def _component(name, entity_id=""):
 
 def _fill(entry, cosolvents):
     return fill(entry, cosolvents)
+
+
+def _flag(token):
+    """The column of cosolvent ``token`` in a filled row."""
+    return flag_column("cosolvent", token)
 
 
 def _entry_with(*names, referenced=("1",)):
@@ -139,14 +145,14 @@ def test_membrane_mimetics_are_not_cosolvents(tier):
 
 
 def test_tfe_matches_deuterated_spelling():
-    assert _fill(_entry_with("TFE-d2"), ["TFE"])["TFE"] is True
+    assert _fill(_entry_with("TFE-d2"), ["TFE"])[_flag("TFE")] is True
 
 
 def test_trifluoroethanol_is_not_reachable_through_tfe():
     # 'trifluoroethanol'.lower() does not contain 'tfe' -- both tokens are needed.
     row = _fill(_entry_with("trifluoroethanol"), ["TFE", "trifluoroethanol"])
-    assert row["TFE"] is False
-    assert row["trifluoroethanol"] is True
+    assert row[_flag("TFE")] is False
+    assert row[_flag("trifluoroethanol")] is True
 
 
 @pytest.mark.parametrize(
@@ -163,7 +169,7 @@ def test_trifluoroethanol_is_not_reachable_through_tfe():
 def test_every_deposited_hfip_spelling_is_matched(name):
     tokens = list(filter_defaults.loc["tolerant", "perturbing-cosolvents"])
     row = _fill(_entry_with(name), tokens)
-    assert any(row[token] for token in tokens)
+    assert any(row[_flag(token)] for token in tokens)
 
 
 def test_hexafluorophosphate_is_not_hfip():
@@ -171,7 +177,7 @@ def test_hexafluorophosphate_is_not_hfip():
     row = _fill(
         _entry_with("tetrakis(acetonitrile)copper(I) hexafluorophosphate"), tokens
     )
-    assert not any(row[token] for token in tokens)
+    assert not any(row[_flag(token)] for token in tokens)
 
 
 def test_hfip_is_matched_on_word_boundaries():
@@ -182,11 +188,11 @@ def test_hfip_is_matched_on_word_boundaries():
     assert (
         _fill(
             _entry_with("40% hexafluoroisopropanol (HFIP) aqueous solution"), ["HFIP"]
-        )["HFIP"]
+        )[_flag("HFIP")]
         is True
     )
-    assert _fill(_entry_with("HFIP-d2"), ["HFIP"])["HFIP"] is True
-    assert _fill(_entry_with("xhfipy"), ["HFIP"])["HFIP"] is False
+    assert _fill(_entry_with("HFIP-d2"), ["HFIP"])[_flag("HFIP")] is True
+    assert _fill(_entry_with("xhfipy"), ["HFIP"])[_flag("HFIP")] is False
 
 
 @pytest.mark.parametrize(
@@ -203,7 +209,7 @@ def test_hfip_is_matched_on_word_boundaries():
     ],
 )
 def test_urea_is_matched_on_word_boundaries(name, expected):
-    assert _fill(_entry_with(name), ["urea"])["urea"] is expected
+    assert _fill(_entry_with(name), ["urea"])[_flag("urea")] is expected
 
 
 def test_trifluoro_ethanol_with_a_space_is_reached_by_the_fuzzy_token():
@@ -212,8 +218,8 @@ def test_trifluoro_ethanol_with_a_space_is_reached_by_the_fuzzy_token():
     # 'trifluoroethanol' token now reaches it (and 'Triflouroethanol', bmr50683).
     tokens = ["TFE", "trifluoroethanol"]
     row = _fill(_entry_with("Trifluoro Ethanol D2OH"), tokens)
-    assert row["TFE"] is False
-    assert row["trifluoroethanol"] is True
+    assert row[_flag("TFE")] is False
+    assert row[_flag("trifluoroethanol")] is True
 
 
 @pytest.mark.parametrize(
@@ -227,8 +233,8 @@ def test_trifluoro_ethanol_with_a_space_is_reached_by_the_fuzzy_token():
 def test_spelled_out_dmso_needs_its_own_tokens(name, token):
     tokens = ["DMSO", "dimethyl sulfoxide", "dimethylsulfoxide"]
     row = _fill(_entry_with(name), tokens)
-    assert row["DMSO"] is False
-    assert row[token] is True
+    assert row[_flag("DMSO")] is False
+    assert row[_flag(token)] is True
 
 
 @pytest.mark.parametrize(
@@ -244,14 +250,14 @@ def test_spelled_out_dmso_needs_its_own_tokens(name, token):
 def test_dss_is_never_flagged_by_any_tier_token(tier, name):
     tokens = list(filter_defaults.loc[tier, "perturbing-cosolvents"])
     row = _fill(_entry_with(name), tokens)
-    assert not any(row[token] for token in tokens)
+    assert not any(row[_flag(token)] for token in tokens)
 
 
 def test_matching_is_case_insensitive():
-    assert _fill(_entry_with("Urea"), ["urea"])["urea"] is True
+    assert _fill(_entry_with("Urea"), ["urea"])[_flag("urea")] is True
     assert (
         _fill(_entry_with("potassium pyrophosphate"), ["Potassium Pyrophosphate"])[
-            "Potassium Pyrophosphate"
+            _flag("Potassium Pyrophosphate")
         ]
         is True
     )
@@ -267,11 +273,11 @@ def test_entity_id_guard_blocks_polymer_components():
             )
         }
     )
-    assert _fill(entry, ["guanidin"])["guanidin"] is False
+    assert _fill(entry, ["guanidin"])[_flag("guanidin")] is False
 
 
 def test_absent_cosolvent_stays_false():
-    assert _fill(_entry_with("sodium phosphate"), ["urea"])["urea"] is False
+    assert _fill(_entry_with("sodium phosphate"), ["urea"])[_flag("urea")] is False
 
 
 # --------------------------------------------------------------------------- #
@@ -285,8 +291,8 @@ def test_sample_fallback_applies_to_every_cosolvent():
     # iteration of the loop that used to assign the fallback.
     entry = _Entry({"1": _Sample([_component("urea")])}, referenced=())
     row = _fill(entry, ["urea", "guanidin", "DMSO"])
-    assert row["urea"] is True
-    assert row["guanidin"] is False
+    assert row[_flag("urea")] is True
+    assert row[_flag("guanidin")] is False
 
 
 def test_sample_fallback_applies_with_an_empty_cosolvent_list():
@@ -298,7 +304,7 @@ def test_unknown_sample_id_does_not_raise():
     # bmrb.py strips sample IDs only AFTER the membership test, so a
     # whitespace-padded ID can name a sample that is not in entry.samples.
     entry = _Entry({"1": _Sample([_component("urea")])}, referenced=("2",))
-    assert _fill(entry, ["urea"])["urea"] is False
+    assert _fill(entry, ["urea"])[_flag("urea")] is False
 
 
 # --------------------------------------------------------------------------- #
@@ -370,7 +376,7 @@ def _fill_real(entry_id, stID, cosolvents):
     ],
 )
 def test_real_entry_component_flags(entry_id, stID, token, expected):
-    assert _fill_real(entry_id, stID, [token])[token] is expected
+    assert _fill_real(entry_id, stID, [token])[_flag(token)] is expected
 
 
 @requires_bmrb_data
@@ -383,7 +389,7 @@ def test_gp41_mper_peptides_in_25_percent_hfip_are_excluded_at_strict(entry_id):
     """
     tokens = list(filter_defaults.loc["strict", "perturbing-cosolvents"])
     row = _fill_real(entry_id, "1", tokens)
-    assert any(row[token] for token in tokens)
+    assert any(row[_flag(token)] for token in tokens)
 
 
 @requires_bmrb_data
@@ -392,7 +398,7 @@ def test_word_boundary_urea_readmits_the_two_false_positives(entry_id):
     """bmr26598 (a pyridylurea inhibitor) and bmr50434 (laureate) carry no urea."""
     tokens = list(filter_defaults.loc["tolerant", "perturbing-cosolvents"])
     row = _fill_real(entry_id, "1", tokens)
-    assert not any(row[token] for token in tokens)
+    assert not any(row[_flag(token)] for token in tokens)
 
 
 @requires_bmrb_data
@@ -401,7 +407,7 @@ def test_real_membrane_entry_is_a_mimetic_not_a_cosolvent():
     filled = _fill_real("11002", "1", strict_tokens)
     assert "SDS" in filled["membrane_mimetic"]
     assert filled["membrane_mimetic_sample"] is True
-    assert not any(filled[token] for token in strict_tokens)
+    assert not any(filled[_flag(token)] for token in strict_tokens)
 
 
 # --------------------------------------------------------------------------- #

@@ -23,7 +23,8 @@ import pytest
 from tests._mmseqs_helpers import write_chezod117
 from tests._stubs import run_build as _run_build
 from tests._stubs import scored_record
-from trizod.dataset import build, curated, withdrawn
+from trizod.dataset import build, withdrawn
+from trizod.dataset import excluded as excl
 from trizod.dataset.testset import load_tier_pools, resolve_pinned_testset
 from trizod.io.fasta import read_fasta
 
@@ -239,24 +240,24 @@ def _excluded_list(path: Path, *chains: str) -> Path:
 
 
 def test_committed_exclusion_table_holds_the_folded_13c_chains():
-    excluded = curated.load_excluded()
-    assert set(excluded) == {"5179_1_1_1", "18951_1_1_1"}
-    assert {e.reason for e in excluded.values()} == {"wrong_shifts"}
-    assert curated.EXCLUDED_TSV.parent == Path(curated.__file__).parent / "data"
+    table = excl.load_excluded()
+    assert set(table) == {"5179_1_1_1", "18951_1_1_1"}
+    assert {e.reason for e in table.values()} == {"wrong_shifts"}
+    assert excl.EXCLUDED_TSV.parent == Path(excl.__file__).parent / "data"
 
 
 def test_no_excluded_chain_is_a_pinned_test_chain():
     from trizod.dataset.paths import resolve_paths
 
     pinned = read_fasta(resolve_paths().pinned_testset)
-    assert not set(curated.load_excluded()) & set(pinned)
+    assert not set(excl.load_excluded()) & set(pinned)
 
 
 def test_unknown_exclusion_reason_is_rejected(tmp_path):
     path = tmp_path / "x.tsv"
     path.write_text("chain_id\treason\tevidence\tdate\n1_1_1_1\tugly\t-\t2030\n")
     with pytest.raises(ValueError, match="ugly"):
-        curated.load_excluded(path)
+        excl.load_excluded(path)
 
 
 def test_an_excluded_chain_enters_no_pool_and_is_summarised(tmp_path, capsys):

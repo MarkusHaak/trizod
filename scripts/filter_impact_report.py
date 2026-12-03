@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pandarallel import pandarallel
 
 from trizod import paths
-from trizod.pipeline import MISSING_VALUES, passes, uniquely_filtered
+from trizod.pipeline import uniquely_filtered
 from trizod.trizod import (
     create_peptide_dataframe,
     filter_defaults,
@@ -160,40 +160,24 @@ def build_dataframes(input_dir, cache_dir, tiers):
 def analyse_tier(df, tier):
     """Run prefilter for a given tier and return per-filter impact stats."""
     _result = prefilter_dataframe(df.copy(), **tier_prefilter_kwargs(tier))
-    (
-        df_filtered,
-        missing_vals,
-        sels_pre,
-        sels_kws,
-        sels_cosolvent,
-        sels_paramag,
-        sels_all,
-    ) = _result
-
-    # Collect all filter selections into one dict. prefilter_dataframe also rejects a
-    # row with a missing required value; that gate is a row of its own, and it counts
-    # against every other filter's "unique".
-    all_filters = {MISSING_VALUES: missing_vals}
-    for (name, crit), sel in sels_pre.items():
-        label = f"{name} {crit}".strip()
-        all_filters[label] = sel
-    for name, sel in sels_kws.items():
-        all_filters[f"keyword: {name}"] = sel
-    for name, sel in sels_cosolvent.items():
-        all_filters[f"cosolvent: {name}"] = sel
-    for name, sel in sels_paramag.items():
-        all_filters[name] = sel
-    # an NA selection (e.g. no exp_method) fails, as in prefilter_dataframe
-    all_filters = {k: passes(v, df_filtered.index) for k, v in all_filters.items()}
+    # every criterion of prefilter_dataframe, the missing-value gate included,
+    # which counts against every other filter's "unique"
+    df_filtered, all_filters = _result[0], _result[6]
 
     # Compute per-filter: total filtered, uniquely filtered
     results = []
-    for name, sel in all_filters.items():
+    for (kind, name), sel in all_filters.items():
+        label = (
+            f"{kind}: {name}"
+            if kind in ("keyword", "cosolvent")
+            else f"{kind} {name}".strip()
+        )
+        unique = uniquely_filtered((kind, name), sel, all_filters)
         results.append(
             {
-                "filter": name,
+                "filter": label,
                 "filtered": int((~sel).sum()),
-                "unique": int(uniquely_filtered(name, sel, all_filters).sum()),
+                "unique": int(unique.sum()),
             }
         )
 

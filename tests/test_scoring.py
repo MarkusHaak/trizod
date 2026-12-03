@@ -44,6 +44,7 @@ PREDICTED = {
 
 class _Entry:
     id = "1"
+    source_sha256 = "deposited"
 
     def __init__(self, seq, diffs):
         shifts = [
@@ -75,7 +76,7 @@ def score(monkeypatch, seq, diffs, pH=7.0, **kwargs):
         lambda seq, *args: {(i + 1, aa): dict(PREDICTED) for i, aa in enumerate(seq)},
     )
     kwargs = {"score_types": ["zscores", "gscores"], **kwargs}
-    (z, g), k, cmp_mask, offsets, _, lacs = compute_scores(
+    (z, g), k, cmp_mask, offsets, _, lacs, _, _ = compute_scores(
         _Entry(seq, diffs), "1", "1", "1", seq, 0.1, pH, 298.0, **kwargs
     )
     return z, g, k, cmp_mask, offsets, lacs
@@ -256,6 +257,12 @@ def test_cached_shifts_are_reused_for_the_same_inputs_only(monkeypatch, tmp_path
         np.testing.assert_array_equal(a, b)
     assert first[4:] == cached[4:]
 
+    # what was measured survives the cache: CA and N, too few residues for LACS
+    entry = _Entry(LONG, OFFSET_DIFFS)
+    args = (entry, "1", "1", "1", LONG, 0.1, 7.0, 298.0)
+    assert compute_scores(*args, cache_dir=tmp_path)[6:] == (("CA", "N"), ())
+    assert len(computed) == 1
+
     run(pH=6.0)  # the same chain under other conditions
     assert len(computed) == 2
     run(pH=6.0)
@@ -370,12 +377,15 @@ def test_a_shift_without_a_prediction_changes_nothing():
     cmp_mask = without_h[2]
     np.testing.assert_array_equal(with_h[2], cmp_mask)
     assert not with_h[7][pro].any()  # not an outlier
-    for got, want in zip(with_h, without_h, strict=True):
+    for got, want in zip(with_h[:10], without_h[:10], strict=True):
         if isinstance(want, dict):
             assert got == want
         elif want.dtype == bool:
             np.testing.assert_array_equal(got, want)
         else:
             np.testing.assert_array_equal(got[cmp_mask], want[cmp_mask])
+    # the Pro H is read, only not compared
+    assert set(with_h[10]) - set(without_h[10]) == {"H"}
+    assert with_h[11] == without_h[11]
     # the absolute differences that are scored are 0 where nothing is compared
     assert not with_h[1][~cmp_mask].any() and not with_h[6][~cmp_mask].any()

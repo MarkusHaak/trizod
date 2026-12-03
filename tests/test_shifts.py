@@ -33,13 +33,10 @@ from trizod.offsets import total_offset_ppm
 from trizod.shifts import (
     OFFSET_SOURCES,
     SIDECHAIN_MAX_ABS_LACS_PPM,
-    ScorerInput,
     annotate_mad,
     annotate_offsets,
     backbone_slot,
-    chain_offsets,
     load_mad_reference,
-    scorer_input,
 )
 
 # 4-residue toy chain (ALA-LEU-PHE-GLY). Tuple layout mirrors ShiftTable.shifts:
@@ -69,7 +66,10 @@ TOY_SHIFTS = [
     ("1", "1", "2", "LEU", "ND2", "N", "112.30", "0.30", "1"),
 ]
 
-#: A scores.json record's offset block, in the post-rename spelling.
+#: A scores.json record's offset block, in the post-rename spelling, of a
+#: chain whose every slot has a value and on which LACS fitted the record's
+#: offsets (the toy chain is too short for LACS: the record states what a real
+#: chain would give).
 TOY_RECORD = {
     "lacs_off_C_ppm": 0.0,
     "lacs_off_CA_ppm": 0.16,
@@ -85,6 +85,8 @@ TOY_RECORD = {
     "off_HA_sigma": 0.0,
     "off_HB_sigma": -1.4204271123,
     "off_N_sigma": -0.6955098727,
+    "bbshift_atoms": list(BACKBONE_ATOMS),
+    "lacs_fitted_atoms": [a for a in BACKBONE_ATOMS if a != "HB"],
 }
 
 
@@ -92,17 +94,9 @@ TOY_RECORD = {
 MAD_REFERENCE = load_mad_reference()
 
 
-def _read(record, slots=BACKBONE_ATOMS):
-    """What the scorer read of a chain whose every slot has a value and on which
-    LACS fitted the record's carbon offset (the toy chain is too short for
-    LACS: the tests state what a real chain would give)."""
-    return ScorerInput(frozenset(slots), record["lacs_off_CA_ppm"])
-
-
-def _toy_table(record=TOY_RECORD, read=None):
+def _toy_table(record=TOY_RECORD):
     df = get_deposited_shifts(TOY_SHIFTS, TOY_SEQ)
-    offsets = chain_offsets(record, _read(record) if read is None else read)
-    return annotate_mad(annotate_offsets(df, offsets), MAD_REFERENCE)
+    return annotate_mad(annotate_offsets(df, record), MAD_REFERENCE)
 
 
 def _row(df, seq_id, atom_id):
@@ -189,7 +183,8 @@ def test_malformed_metadata_survives_extraction():
     assert int(df["val_err_ppm"].isna().sum()) == 2
     assert int(df["ambiguity_code"].isna().sum()) == 2
     assert _row(df, 1, "HB2")["ambiguity_code"] == 0
-    assert "HB" not in scorer_input(shifts, "L").slots
+    _, mask = get_valid_bbshifts(shifts, "L")
+    assert not mask[:, BACKBONE_ATOMS.index("HB")].any()
 
 
 def test_sequence_mismatch_rejects_the_table():
@@ -365,8 +360,10 @@ def test_side_chain_carbons_are_null_where_lacs_fitted_nothing():
     """The record holds 0.0 both when LACS fitted zero and when it could not fit
     at all (too few residues with CA and CB). Only the first is a measured
     no-op; without a fit no carbon offset is known, so nothing is published."""
-    record = dict(TOY_RECORD, lacs_off_CA_ppm=0.0, lacs_off_CB_ppm=0.0)
-    df = _toy_table(record, ScorerInput(frozenset(BACKBONE_ATOMS), None))
+    record = dict(
+        TOY_RECORD, lacs_off_CA_ppm=0.0, lacs_off_CB_ppm=0.0, lacs_fitted_atoms=[]
+    )
+    df = _toy_table(record)
     sc = df[~df["is_backbone"] & (df["atom_type"] == "C")]
 
     assert len(sc) == 3
@@ -383,8 +380,8 @@ def test_a_slot_the_scorer_read_no_value_of_is_null():
     """A backbone atom type of which the scorer kept no value (all dropped by
     Val_err > 1.3 ppm or the ambiguity code) has no offset: its 0.0 in the
     record is a default, not an estimate, so its rows are NULL."""
-    slots = set(BACKBONE_ATOMS) - {"CB"}
-    df = _toy_table(TOY_RECORD, _read(TOY_RECORD, slots))
+    slots = [a for a in BACKBONE_ATOMS if a != "CB"]
+    df = _toy_table(dict(TOY_RECORD, bbshift_atoms=slots))
 
     cb = _row(df, 1, "CB")
     assert cb["offset_source"] == "none"
@@ -394,33 +391,28 @@ def test_a_slot_the_scorer_read_no_value_of_is_null():
     )
 
 
-def test_scorer_input_is_what_get_valid_bbshifts_keeps():
+def test_the_scorer_records_what_it_measured():
     """The slots come from the scorer's own read, filters included; LACS needs
     far more than four residues, so it fits nothing on the toy chain."""
-    read = scorer_input(TOY_SHIFTS, TOY_SEQ)
-    assert read == ScorerInput(frozenset(BACKBONE_ATOMS), None)
+    from trizod.scoring.scoring import get_offset_corrected_shifts
+
+    predicted = {
+        (i + 1, aa): dict.fromkeys(BACKBONE_ATOMS, 50.0) for i, aa in enumerate(TOY_SEQ)
+    }
+    ret = get_offset_corrected_shifts(TOY_SEQ, TOY_SHIFTS, predicted)
+    assert ret[10:] == (tuple(BACKBONE_ATOMS), ())
 
     no_cb = [t[:7] + ("9.90",) + t[8:] if t[4] == "CB" else t for t in TOY_SHIFTS]
-    assert scorer_input(no_cb, TOY_SEQ).slots == frozenset(BACKBONE_ATOMS) - {"CB"}
-    assert scorer_input(TOY_SHIFTS, "AAFG") == ScorerInput(frozenset(), None)
+    ret = get_offset_corrected_shifts(TOY_SEQ, no_cb, predicted)
+    assert ret[10] == tuple(a for a in BACKBONE_ATOMS if a != "CB")
 
 
-def test_a_record_the_deposited_shifts_cannot_give_is_an_error():
-    """The record's LACS carbon offset must be what LACS fits from the chain's
-    shifts; otherwise the bundle was scored from other shifts or other code."""
-    with pytest.raises(ValueError, match="lacs_off_CA_ppm"):
-        chain_offsets(TOY_RECORD, ScorerInput(frozenset(BACKBONE_ATOMS), None))
-    with pytest.raises(ValueError, match="lacs_off_CA_ppm"):
-        chain_offsets(TOY_RECORD, ScorerInput(frozenset(BACKBONE_ATOMS), 0.5))
-    zero = dict(TOY_RECORD, lacs_off_CA_ppm=0.0)
-    assert chain_offsets(zero, ScorerInput(frozenset(), None)).read.lacs_ca_ppm is None
-
-
-def test_offsets_without_the_scorer_input_are_refused():
-    """Without it a 0.0 cannot be told from a default: annotate_offsets needs it."""
+def test_a_record_that_does_not_say_what_was_measured_is_refused():
+    """Without ``bbshift_atoms`` a 0.0 cannot be told from a default."""
     df = get_deposited_shifts(TOY_SHIFTS, TOY_SEQ)
-    with pytest.raises(ValueError, match="scorer"):
-        annotate_offsets(df, chain_offsets(TOY_RECORD))
+    old = {k: v for k, v in TOY_RECORD.items() if k != "bbshift_atoms"}
+    with pytest.raises(KeyError, match="bbshift_atoms"):
+        annotate_offsets(df, old)
 
 
 def test_corrected_column_is_never_a_silent_copy():
@@ -428,13 +420,14 @@ def test_corrected_column_is_never_a_silent_copy():
     offset stated, or both are NULL. There is no third case where a raw value
     is passed off as corrected."""
     zero = dict(TOY_RECORD, lacs_off_CA_ppm=0.0)
-    for record, read in (
-        (TOY_RECORD, None),
-        (dict(TOY_RECORD, lacs_off_CA_ppm=9.9), None),
-        (zero, None),
-        (zero, ScorerInput(frozenset(BACKBONE_ATOMS) - {"N"}, None)),
+    no_n = [a for a in BACKBONE_ATOMS if a != "N"]
+    for record in (
+        TOY_RECORD,
+        dict(TOY_RECORD, lacs_off_CA_ppm=9.9),
+        zero,
+        dict(zero, bbshift_atoms=no_n, lacs_fitted_atoms=[]),
     ):
-        df = _toy_table(record, read)
+        df = _toy_table(record)
         withheld = df["val_corrected_ppm"].isna()
         assert (df.loc[withheld, "offset_applied_ppm"].isna()).all()
         assert (
@@ -533,10 +526,7 @@ def test_a_frame_without_the_outlier_columns_is_refused(tmp_path):
 
     from trizod.shifts import write_shift_parquet
 
-    bare = annotate_offsets(
-        get_deposited_shifts(TOY_SHIFTS, TOY_SEQ),
-        chain_offsets(TOY_RECORD, _read(TOY_RECORD)),
-    )
+    bare = annotate_offsets(get_deposited_shifts(TOY_SHIFTS, TOY_SEQ), TOY_RECORD)
     with pytest.raises(ValueError, match="is_far_outlier.*mad_z"):
         write_shift_parquet(
             [("1_1_1_1", bare)], tmp_path / "s.parquet", mad_reference=MAD_REFERENCE
@@ -616,16 +606,13 @@ def test_corrected_column_reproduces_the_scored_shift(entry_id, two_offsets):
         weighted, abs_corrected, cmp_mask = ret[:3]
         offsets, lacs = ret[4], ret[9]
 
-        record = {}
+        record = {"bbshift_atoms": ret[10], "lacs_fitted_atoms": ret[11]}
         for atom in BACKBONE_ATOMS:
             record[f"lacs_off_{atom}_ppm"] = lacs[atom]
             record[f"off_{atom}_sigma"] = offsets[atom]
             if lacs[atom] and offsets[atom]:
                 both.add(atom)
-        read = scorer_input(shifts, seq)
-        df = annotate_offsets(
-            get_deposited_shifts(shifts, seq), chain_offsets(record, read)
-        )
+        df = annotate_offsets(get_deposited_shifts(shifts, seq), record)
         # the values the scorer reads: backbone, error <= 1.3 ppm, unambiguous
         read = df[
             df["is_backbone"]
@@ -655,10 +642,10 @@ def test_corrected_column_reproduces_the_scored_shift(entry_id, two_offsets):
 
 @requires_bmrb_data
 @pytest.mark.parametrize("entry_id", ["17665", "16663", "25501"])
-def test_scorer_input_matches_the_scoring_path(entry_id):
-    """``scorer_input`` re-reads what the scorer read: the slots it kept a value
-    of, and the carbon offset LACS fitted -- None where LACS could not fit,
-    where the scorer records 0.0 (16663: two chains of 21 and 30 residues)."""
+def test_the_scorer_names_the_slots_it_read_and_the_offsets_lacs_fitted(entry_id):
+    """The scorer states the slots it kept a value of, and the atoms LACS
+    fitted: CA is not among them where LACS could not fit, and its 0.0 is a
+    default (16663: two chains of 21 and 30 residues)."""
     import trizod.bmrb.bmrb as bmrb
     import trizod.potenci.potenci as potenci
     from trizod.scoring.scoring import get_offset_corrected_shifts
@@ -684,16 +671,13 @@ def test_scorer_input_matches_the_scoring_path(entry_id):
         ret = get_offset_corrected_shifts(seq, shifts, predshiftdct)
         if ret is None:
             continue
-        read = scorer_input(shifts, seq)
         mask = valid[1]
-        assert read.slots == {
+        assert ret[10] == tuple(
             a for j, a in enumerate(BACKBONE_ATOMS) if mask[:, j].any()
-        }
-        if read.lacs_ca_ppm is None:
+        )
+        if "CA" not in ret[11]:
             assert ret[9]["CA"] == 0.0
-        else:
-            assert read.lacs_ca_ppm == pytest.approx(ret[9]["CA"], abs=1e-9)
-        fitted.append(read.lacs_ca_ppm is not None)
+        fitted.append("CA" in ret[11])
     assert fitted and all(fitted) == (entry_id != "16663"), fitted
 
 
@@ -798,10 +782,7 @@ def test_shift_stats_count_exclusions_and_repeated_keys():
     stats = ShiftTableStats()
     stats.add_raw("1_1_1_1", TOY_SHIFTS_EXTRA)
     df = annotate_mad(
-        annotate_offsets(
-            get_deposited_shifts(TOY_SHIFTS_EXTRA, TOY_SEQ),
-            chain_offsets(TOY_RECORD, _read(TOY_RECORD)),
-        ),
+        annotate_offsets(get_deposited_shifts(TOY_SHIFTS_EXTRA, TOY_SEQ), TOY_RECORD),
         MAD_REFERENCE,
     )
     stats.add_frame("1_1_1_1", df)
@@ -833,7 +814,9 @@ def test_shift_stats_count_the_side_chain_carbons_by_rule():
     gated = dict(TOY_RECORD, lacs_off_CA_ppm=9.9)
     stats.add_frame("1_1_1_1", _toy_table())
     stats.add_frame("2_1_1_1", _toy_table(gated))
-    stats.add_frame("3_1_1_1", _toy_table(zero, ScorerInput(frozenset(), None)))
+    stats.add_frame(
+        "3_1_1_1", _toy_table(dict(zero, bbshift_atoms=[], lacs_fitted_atoms=[]))
+    )
     assert stats.counts()["sidechain_carbon"] == {
         "rows": 9,
         "corrected": 3,
@@ -935,6 +918,9 @@ def test_load_entry_reparses_a_pickle_of_another_file(tmp_path, monkeypatch):
     # a pickle of the file as it is now is reused
     cached(file_sha256(source))
     assert extract.load_entry("1", pkl_dir, tmp_path / "bmrb").source_sha256
+    # ... also checked against a digest the caller has computed
+    sha = file_sha256(source)
+    assert extract.load_entry("1", pkl_dir, tmp_path / "bmrb", sha).source_sha256
     # one parsed from the file as first deposited is not
     cached(hashlib.sha256(b"as first deposited").hexdigest())
     assert extract.load_entry("1", pkl_dir, tmp_path / "bmrb") == (

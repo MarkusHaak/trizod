@@ -23,7 +23,7 @@ from tests._stubs import (
     prefilter_tier,
 )
 from trizod.offsets import off_sigma_col
-from trizod.pipeline import postfilter_dataframe
+from trizod.pipeline import flag_column, postfilter_dataframe
 
 METHOD_KEY = ("method (sub-)type", "")
 
@@ -138,35 +138,31 @@ def test_noncanonical_fraction_equal_to_the_maximum_passes():
 
 
 # --------------------------------------------------------------------------- #
-# a keyword or cosolvent cannot replace another filter or column
+# a keyword or cosolvent is a filter of its own, whatever its spelling
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize(
-    ("keywords", "cosolvents"),
-    [
-        (["pressure"], []),  # a filter
-        (["paramagnetic"], []),  # a filter and a column
-        (["pH"], []),  # a column
-        (["missing values"], []),  # the loss report's missing-value row
-        ([], ["temperature"]),
-        (["urea"], ["urea"]),  # both lists
-        (["denatur", "DENATUR"], []),
-        ([""], []),  # would match every text
-    ],
-)
-def test_a_name_that_would_replace_another_is_refused(keywords, cosolvents):
-    df = condition_frame()
-    for name in keywords + cosolvents:
-        df[name] = False
-    with pytest.raises(ValueError):
-        prefilter_tier(
-            df,
-            "tolerant",
-            keywords=keywords,
-            perturbing_cosolvents=cosolvents,
-            exclude_paramagnetic=True,
-        )
+def test_a_keyword_spelled_like_a_column_or_filter_replaces_nothing():
+    """The flags live in their own columns (``keyword:<kw>``,
+    ``cosolvent:<token>``) and criteria (``("keyword", kw)``), so a keyword
+    named like a column, a filter or a cosolvent token filters on its own."""
+    names = ["pH", "pressure", "paramagnetic", "missing values", "urea"]
+    df = condition_frame(pH=[7.0, 7.0])
+    for name in names:
+        df[flag_column("keyword", name)] = [False, True]
+    df[flag_column("cosolvent", "urea")] = [False, False]
+    out, _, sels_pre, sels_kws, sels_cos, sels_para, sels_all = prefilter_tier(
+        df,
+        "tolerant",
+        item=None,
+        keywords=names,
+        perturbing_cosolvents=["urea"],
+        exclude_paramagnetic=True,
+    )
+    assert out["pass_pre"].tolist() == [True, False]
+    assert out["pH"].tolist() == [7.0, 7.0]
+    assert list(sels_kws) == names and list(sels_cos) == ["urea"]
+    assert len(sels_all) == 1 + len(sels_pre) + len(names) + 1 + len(sels_para)
 
 
 @pytest.mark.parametrize("tier", ["unfiltered", "tolerant", "moderate", "strict"])
@@ -176,21 +172,21 @@ def test_the_shipped_lists_are_accepted(tier):
     keywords = list(filter_defaults.loc[tier, "keywords-blacklist"])
     cosolvents = list(filter_defaults.loc[tier, "perturbing-cosolvents"])
     df = condition_frame()
-    for name in keywords + cosolvents:
-        df[name] = False
+    for name in keywords:
+        df[flag_column("keyword", name)] = False
+    for name in cosolvents:
+        df[flag_column("cosolvent", name)] = False
     out = prefilter_tier(
         df, tier, item=0, keywords=keywords, perturbing_cosolvents=cosolvents
     )
     assert out["pass_pre"].all()
 
 
-def test_every_column_of_the_peptide_frame_is_reserved():
-    """fill_row_data writes no column PEPTIDE_FRAME_COLUMNS does not name, so
-    check_filter_names knows every name a keyword could overwrite."""
-    from trizod.pipeline import PEPTIDE_FRAME_COLUMNS
-
-    row = fill(Entry({"1": Sample()}), ["urea"], ["denatur"])
-    assert set(row.index) - {"urea", "denatur"} <= set(PEPTIDE_FRAME_COLUMNS)
+def test_fill_row_data_writes_the_flags_in_their_own_columns():
+    row = fill(Entry({"1": Sample()}), ["urea"], ["denatur", "pH"])
+    assert {"cosolvent:urea", "keyword:denatur", "keyword:pH"} <= set(row.index)
+    assert "urea" not in row.index and "denatur" not in row.index
+    assert row["pH"] == 7.0  # the condition, not the keyword's flag
 
 
 def test_loss_report_takes_a_one_letter_keyword(capsys):
@@ -198,7 +194,7 @@ def test_loss_report_takes_a_one_letter_keyword(capsys):
     from trizod.pipeline import print_filter_losses
 
     df = condition_frame()
-    df["x"] = [True]
+    df[flag_column("keyword", "x")] = [True]
     pre = prefilter_tier(df, "tolerant", item=None, keywords=["x"])
     for column, value in post_frame(1).items():
         if column not in df:

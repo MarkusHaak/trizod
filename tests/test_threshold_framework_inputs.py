@@ -19,7 +19,9 @@ On a synthetic release and build:
   float32) count, as in the paper's figures;
 * the chains of trizod/dataset/data/excluded_chains.tsv leave every analysis
   set, in a step of their own;
-* disprot_tiers.py takes its input defaults from compute.py.
+* disprot_tiers.py takes its input defaults from compute.py, the label files
+  from trizod.dataset.release_info;
+* the data root is ``TRIZOD_DATA_ROOT``, else ``TRIZOD_ROOT``.
 """
 
 import json
@@ -30,6 +32,7 @@ import pandas as pd
 import pytest
 
 from trizod import paths
+from trizod.dataset import release_info as ri
 
 pytest.importorskip("pyarrow")
 
@@ -41,6 +44,7 @@ import compute as cp  # noqa: E402
 import inputs as inp  # noqa: E402
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "validation" / "threshold_calibration"))
+import _common  # noqa: E402
 import disprot_tiers as dt  # noqa: E402
 
 CHAINS = [
@@ -215,7 +219,7 @@ def test_a_missing_snapshot_stops_before_the_calibration(build, tmp_path, monkey
 
 
 def test_disprot_tiers_takes_the_framework_input_defaults(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRIZOD_ROOT", str(tmp_path))
+    monkeypatch.setenv(paths.DATA_ROOT_ENV, str(tmp_path))
     for v in (
         "TRIZOD_SCORED_DIR",
         "TRIZOD_RELEASE_PARQUET",
@@ -228,7 +232,16 @@ def test_disprot_tiers_takes_the_framework_input_defaults(tmp_path, monkeypatch)
     f = cp.parse_args(["--out", str(tmp_path / "f")])
     keys = ("scored_dir", "release", "xray_labels", "xray_chains", "hetnoe_labels")
     assert {k: getattr(a, k) for k in keys} == {k: getattr(f, k) for k in keys}
-    assert a.xray_labels == tmp_path / "data" / "interim" / cp.XRAY_LABELS
+    assert a.xray_labels == tmp_path / ri.XRAY_LABELS
+    assert a.hetnoe_labels == tmp_path / ri.HETNOE_LABELS
+
+
+def test_the_data_root_is_trizod_data_root_else_trizod_root(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.DATA_ROOT_ENV, str(tmp_path / "a"))
+    monkeypatch.setenv("TRIZOD_ROOT", str(tmp_path / "b"))
+    assert _common.data_root() == tmp_path / "a"
+    monkeypatch.delenv(paths.DATA_ROOT_ENV)
+    assert _common.data_root() == tmp_path / "b"
 
 
 def _recorded_run(tmp_path, core_only=False):

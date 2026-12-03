@@ -118,8 +118,9 @@ def test_every_identical_run_is_tested_not_only_the_longest():
 
 def test_identical_runs_are_the_maximal_shared_runs():
     a, b = "XXABCDEYYKLMNQ", "ABCDEZZKLMNQW"
-    assert sc.identical_runs(a, b, 4) == [(5, 2, 0), (5, 9, 7)]
-    assert sc.identical_runs(a, b, 6) == []
+    long_runs = [r for r in sc.identical_runs(a, b) if r[0] >= 4]
+    assert long_runs == [(5, 2, 0), (5, 9, 7)]
+    assert max(r[0] for r in sc.identical_runs(a, b)) == 5
 
 
 def test_the_scan_finds_every_run_hidden_behind_tags():

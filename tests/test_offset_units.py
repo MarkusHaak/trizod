@@ -204,6 +204,8 @@ def test_compute_scores_row_stores_the_unconverted_sigma_offset(monkeypatch):
             offsets,
             [0.0, 0.0, 0.0],
             lacs_offsets,
+            tuple(BACKBONE_ATOMS),
+            ("CA",),
         )
 
     monkeypatch.setattr("trizod.trizod.compute_scores", fake_compute_scores)
@@ -231,6 +233,9 @@ def test_compute_scores_row_stores_the_unconverted_sigma_offset(monkeypatch):
     )
     for legacy in LEGACY_NAMES:
         assert legacy not in out.index
+    # which offsets are estimates, beside them
+    assert out["bbshift_atoms"] == BACKBONE_ATOMS
+    assert out["lacs_fitted_atoms"] == ["CA"]
 
 
 # --------------------------------------------------------------------------- #

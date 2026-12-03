@@ -2,12 +2,13 @@
 version, and a cache from other parsing code is refused (bug141)."""
 
 import importlib.util
-import json
 
 import numpy as np
 import pytest
 
 from trizod import paths
+
+from ._release_fixtures import scored_dir
 
 _spec = importlib.util.spec_from_file_location(
     "sidechain_coverage", paths.ROOT / "scripts" / "sidechain_coverage.py"
@@ -16,18 +17,9 @@ scc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(scc)
 
 
-def _scored(tmp_path, ids):
-    for tier in scc.TIERS:
-        (tmp_path / "scored" / tier).mkdir(parents=True)
-        (tmp_path / "scored" / tier / "scores.json").write_text(
-            "".join(json.dumps({"ID": i}) + "\n" for i in ids)
-        )
-    return tmp_path / "scored"
-
-
 def test_cache_from_another_parser_is_refused(tmp_path):
     ids = ["1_1_1_1"]
-    scored = _scored(tmp_path, ids)
+    scored = scored_dir(tmp_path / "scored", ids)
     cache = tmp_path / "c.npz"
     np.savez_compressed(
         cache,

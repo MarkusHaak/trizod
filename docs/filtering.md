@@ -10,9 +10,8 @@ A list option takes one value per flag; repeat the flag for several values
 (`--keywords-blacklist denatur --keywords-blacklist unfold`). An empty value
 (`--keywords-blacklist ""`) clears a keyword, cosolvent or physical-state list;
 for the two experiment-method lists `""` is a sentinel (see their rows below).
-A keyword or cosolvent token may not be spelled like a filter, a column of the
-peptide frame (`pH`, `paramagnetic`, ...) or another keyword or token: each
-becomes a column and a filter of its own, so the run stops with an error.
+Each keyword and cosolvent token is a filter of its own, with its own column
+(`keyword:<kw>`, `cosolvent:<token>`), whatever its spelling.
 
 ## Filter Descriptions
 

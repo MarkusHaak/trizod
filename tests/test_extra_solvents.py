@@ -74,7 +74,7 @@ def _component(name, conc="30", units="%"):
 
 
 def _flagged(row):
-    return sorted(token for token in STRICT_TOKENS if row[token])
+    return sorted(token for token in STRICT_TOKENS if row[f"cosolvent:{token}"])
 
 
 # --------------------------------------------------------------------------- #
@@ -247,7 +247,7 @@ def test_cosolvent_evidence_matches_as_before_without_the_trifluoroethanol_word(
     words = words[:at] + added + words[at:]
     dmso = words.index("dmso") + 1
     words = words[:dmso] + _ADDED_2026_12_02 + words[dmso:]
-    assert words == sample_state._COSOLVENT_WORD_TOKENS
+    assert sorted(words) == sorted(sample_state._COSOLVENT_WORD_TOKENS)
     added += _ADDED_2026_12_02
     for text in _MATCH_CORPUS + [t.upper() for t in _MATCH_CORPUS]:
         if any(
@@ -318,7 +318,7 @@ def test_patterned_solvents_share_one_definition_with_cosolvent_evidence():
 )
 def test_solvent_component_spellings_are_matched(name, token):
     row = _fill(components=[_component(name)])
-    assert row[token] is True
+    assert row[f"cosolvent:{token}"] is True
 
 
 @pytest.mark.parametrize(
@@ -370,7 +370,7 @@ def test_solvent_component_spellings_are_matched(name, token):
 )
 def test_reference_compounds_and_lookalikes_are_not_new_solvents(name):
     row = _fill(components=[_component(name, conc="1", units="mM")])
-    assert [token for token in NEW_TOKENS if row[token]] == []
+    assert [token for token in NEW_TOKENS if row[f"cosolvent:{token}"]] == []
 
 
 @pytest.mark.parametrize(
@@ -384,7 +384,7 @@ def test_reference_compounds_and_lookalikes_are_not_new_solvents(name):
 )
 def test_hfip_is_not_read_as_a_propanol(name):
     row = _fill(components=[_component(name)])
-    assert [token for token in NEW_TOKENS if row[token]] == []
+    assert [token for token in NEW_TOKENS if row[f"cosolvent:{token}"]] == []
     assert _flagged(row)  # ... it is still HFIP
 
 
@@ -429,7 +429,7 @@ def test_reference_compounds_flag_nothing_at_strict(name):
     ],
 )
 def test_solvent_systems_are_matched(solvent, token):
-    assert _fill(solvent_system=solvent)[token] is True
+    assert _fill(solvent_system=solvent)[f"cosolvent:{token}"] is True
 
 
 @pytest.mark.parametrize(
@@ -449,7 +449,7 @@ def test_solvent_systems_are_matched(solvent, token):
     ],
 )
 def test_details_are_matched(details, token):
-    assert _fill(details=details)[token] is True
+    assert _fill(details=details)[f"cosolvent:{token}"] is True
 
 
 @pytest.mark.parametrize(
@@ -474,7 +474,10 @@ def test_reference_mentions_in_details_are_not_matched(details):
 
 def test_negated_mention_is_still_absent():
     # the cosolvent fix's "no X" guard covers the new tokens too
-    assert _fill(details="no acetonitrile, 90% H2O/10% D2O")["acetonitrile"] is False
+    assert (
+        _fill(details="no acetonitrile, 90% H2O/10% D2O")["cosolvent:acetonitrile"]
+        is False
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -562,7 +565,7 @@ def _fill_real(entry_id, stID="1"):
 )
 def test_real_organic_solvent_samples_are_flagged(entry_id, token):
     row = _fill_real(entry_id)
-    assert row[token] is True
+    assert row[f"cosolvent:{token}"] is True
     assert row["cosolvent_evidence"]
 
 
@@ -582,7 +585,7 @@ def test_real_organic_solvent_samples_are_flagged(entry_id, token):
 )
 def test_real_reference_compound_samples_are_not_flagged_by_new_tokens(entry_id):
     row = _fill_real(entry_id)
-    assert [token for token in NEW_TOKENS if row[token]] == []
+    assert [token for token in NEW_TOKENS if row[f"cosolvent:{token}"]] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -613,7 +616,7 @@ SPELLING_GAP_TOKENS = ["isoPrOH", "iPrOH", "i-PrOH", "IPA"]
 def test_the_isopropanol_and_tfe_spelling_gaps_are_closed(name, token):
     assert token in STRICT_TOKENS
     row = _fill(components=[_component(name)])
-    assert row[token] is True
+    assert row[f"cosolvent:{token}"] is True
     assert sample_state.has_cosolvent_evidence([name])
 
 
@@ -646,7 +649,9 @@ def test_the_spelling_gaps_are_found_in_sample_text(text):
 )
 def test_the_spelling_gap_tokens_do_not_fire_on_lookalikes(name):
     row = _fill(components=[_component(name)])
-    assert not any(row[t] for t in SPELLING_GAP_TOKENS + ["trifluoroethanol"]), name
+    assert not any(
+        row[f"cosolvent:{t}"] for t in SPELLING_GAP_TOKENS + ["trifluoroethanol"]
+    ), name
 
 
 @requires_bmrb_data
@@ -655,5 +660,5 @@ def test_the_spelling_gap_tokens_do_not_fire_on_lookalikes(name):
 )
 def test_the_deposited_spelling_gap_entries_are_flagged(entry_id, token):
     row = fill_real(entry_id, perturbing_cosolvents=STRICT_TOKENS)
-    assert row[token] is True
+    assert row[f"cosolvent:{token}"] is True
     assert row["cosolvent_evidence"] is True

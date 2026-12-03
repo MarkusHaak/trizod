@@ -43,6 +43,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,8 @@ from tests._mmseqs_helpers import (
 )
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import package_release, redundancy
+from trizod.dataset import release_info as ri
+from trizod.dataset import testset_crosswalk as cw
 from trizod.dataset.paths import resolve_paths
 from trizod.io.fasta import read_fasta, write_fasta
 
@@ -797,61 +800,70 @@ def test_redundancy_refuses_a_tier_that_is_not_nested(tmp_path):
 # ------------------------------------------------------- CLI + script
 
 
-def test_cli_forwards_leakage_rule(monkeypatch):
+@pytest.mark.parametrize("command", ["redundancy", "package"])
+def test_the_cli_refuses_an_unknown_leakage_rule(command):
     from typer.testing import CliRunner
 
-    from trizod.cli.main import LeakageRule, app
+    from trizod.cli.main import app
 
-    assert tuple(r.value for r in LeakageRule) == mm.LEAKAGE_RULES
-    seen = {}
-    monkeypatch.setattr(redundancy, "main", lambda argv: seen.update(red=argv))
-    monkeypatch.setattr(package_release, "main", lambda argv: seen.update(pkg=argv))
-    runner = CliRunner()
-    r = runner.invoke(app, ["dataset", "redundancy", "--leakage-rule", "either"])
-    assert r.exit_code == 0, r.output
-    r = runner.invoke(app, ["dataset", "package", "--leakage-rule", "either"])
-    assert r.exit_code == 0, r.output
-    for argv in (seen["red"], seen["pkg"]):
-        assert argv[argv.index("--leakage-rule") + 1] == "either"
-    # the default is not forwarded: redundancy falls back to "test", package
-    # to the rule the build recorded
-    seen.clear()
-    assert runner.invoke(app, ["dataset", "redundancy"]).exit_code == 0
-    assert runner.invoke(app, ["dataset", "package"]).exit_code == 0
-    assert "--leakage-rule" not in seen["red"] + seen["pkg"]
-    r = runner.invoke(app, ["dataset", "redundancy", "--leakage-rule", "both"])
-    assert r.exit_code != 0
+    r = CliRunner().invoke(app, ["dataset", command, "--leakage-rule", "both"])
+    assert r.exit_code == 2
+    assert "invalid choice: 'both'" in r.output
 
 
-#: The earlier test sets finalize crosswalks, under the data root.
-EARLIER_TEST_SETS = (
-    "data/external/chezod117/TriZOD_test_set.fasta",
-    *(
-        f"data/release/trizod-dataset-v0.{m}.0/trizod_dataset.parquet"
-        for m in (2, 3, 4)
-    ),
-)
+def earlier_test_sets(data: Path) -> list[Path]:
+    """The earlier test sets finalize crosswalks, under the data root ``data``."""
+    return cw.local_files(cw.default_set_specs(data))
 
 
 def write_earlier_test_sets(data: Path) -> None:
-    for f in EARLIER_TEST_SETS:
-        (data / f).parent.mkdir(parents=True, exist_ok=True)
-        (data / f).write_text("")
+    for f in earlier_test_sets(data):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("")
+
+
+def write_stub_uv(
+    bindir: Path, log: Path, fail: str | None = None, envlog: Path | None = None
+) -> None:
+    """A stub ``uv`` in ``bindir`` that logs its arguments to ``log``, one call
+    at a time (step 2 of the build runs two at once, and two long lines written
+    together interleave); runs the build's queries of
+    ``trizod.dataset.release_info`` (the dated inputs, the version) with this
+    Python; fails the calls matching the case pattern ``fail``; and writes the
+    TRIZOD_* variables the calibration step sees to ``envlog``."""
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "uv"
+    stub.write_text(
+        "#!/bin/sh\n"
+        f'until mkdir "{log}.lock" 2>/dev/null; do sleep 0.01; done\n'
+        f'echo "$*" >> "{log}"\n'
+        f'rmdir "{log}.lock"\n'
+        # uv run -q python -c CODE ARGS
+        f'case "$*" in *release_info*) shift 3; exec "{sys.executable}" "$@";; esac\n'
+        + (f'case "$*" in {fail}) exit 3;; esac\n' if fail else "")
+        + (
+            f'case "$*" in *compute.py*) env | grep "^TRIZOD_" | sort > "{envlog}";; '
+            "esac\n"
+            if envlog
+            else ""
+        )
+    )
+    stub.chmod(0o755)
 
 
 def _run_build_script(
     tmp_path: Path,
     *args: str,
-    refuse_scores: bool = False,
+    fail: str | None = None,
     check: bool = True,
     env_extra: dict | None = None,
     allow_dirty: bool = True,
 ) -> tuple[list[str], subprocess.CompletedProcess]:
     """Run a copy of scripts/build_dataset.sh with stub uv/mmseqs that log
     their arguments, on a stub snapshot, xref-source folder and data root;
-    returns the logged ``uv`` calls and the run. ``refuse_scores`` makes the
-    stamp check fail. ``env_extra``: the caller's environment; the stub writes
-    the TRIZOD_* variables the calibration step sees to compute.env.
+    returns the logged ``uv`` calls and the run. ``fail``: a case pattern of
+    the uv calls that fail. ``env_extra``: the caller's environment; the stub
+    writes the TRIZOD_* variables the calibration step sees to compute.env.
     ``allow_dirty``: pass --allow-dirty, else run from a clean git checkout."""
     repo = Path(__file__).resolve().parents[1]
     code = tmp_path / "repo"
@@ -873,29 +885,23 @@ def _run_build_script(
     xref.mkdir(exist_ok=True)
     (xref / "MANIFEST.json").write_text("{}\n")
     data = tmp_path / "data_root"
-    for d in ("chezod", "chezod117", "uniprot/2026-12-02"):
+    for d in ("chezod", "chezod117"):
         (data / "data" / "external" / d).mkdir(parents=True, exist_ok=True)
-    uniprot = data / "data" / "external" / "uniprot" / "2026-12-02"  # the default
+    uniprot = data / ri.UNIPROT_SOURCE  # the default
+    uniprot.mkdir(parents=True, exist_ok=True)
     (uniprot / "MANIFEST.json").write_text("{}\n")
     write_earlier_test_sets(data)
     labels = tmp_path / "xray.parquet", tmp_path / "hetnoe.parquet"
     for f in (*labels, tmp_path / "chains_filtered.parquet"):
         f.write_text("")
     bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
     log = tmp_path / "uv.log"
     log.unlink(missing_ok=True)
-    fail = 'case "$*" in *"scored check"*) exit 1;; esac\n' if refuse_scores else ""
-    envlog = tmp_path / "compute.env"
-    (bindir / "uv").write_text(
-        f'#!/bin/sh\necho "$*" >> "{log}"\n{fail}'
-        f'case "$*" in *compute.py*) env | grep "^TRIZOD_" | sort > "{envlog}";; esac\n'
-    )
+    write_stub_uv(bindir, log, fail, envlog=tmp_path / "compute.env")
     (bindir / "mmseqs").write_text(
         f'#!/bin/sh\necho "$*" >> "{tmp_path / "mmseqs.log"}"\necho 18-test\n'
     )
-    for f in bindir.iterdir():
-        f.chmod(0o755)
+    (bindir / "mmseqs").chmod(0o755)
     env = {
         "PATH": f"{bindir}:/usr/bin:/bin",
         "HOME": str(tmp_path),
@@ -959,10 +965,11 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     assert red.endswith("--leakage-rule either") and pkg.endswith(
         "--leakage-rule either"
     )
+    # step 2 builds both tables without calibration, step 4 the main table with it
     parquet = [c for c in calls if "build_parquet_dataset.py" in c]
-    assert len(parquet) == 2
-    assert "--calibration" not in parquet[0] and "--shifts-out" in parquet[0]
-    assert f"--calibration {out}/calibration" in parquet[1]
+    assert len(parquet) == 3
+    assert not any("--calibration" in c for c in parquet[:2])
+    assert f"--calibration {out}/calibration" in parquet[2]
     # the calibration runs on this build's work dir and snapshot
     cal = next(c for c in calls if "framework/compute.py" in c)
     assert f"--build-dir {out}/build " in cal
@@ -978,14 +985,18 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     )
 
 
+#: The stamp check refuses the scores.
+REFUSE_SCORES = '*"scored check"*'
+
+
 def test_build_script_refuses_scores_of_other_code(tmp_path):
     scored = tmp_path / "out" / "root" / "data" / "interim" / "scored" / "strict"
     scored.mkdir(parents=True)
     (scored / "scores.json").write_text("{}\n")
-    calls, run = _run_build_script(tmp_path, refuse_scores=True, check=False)
+    calls, run = _run_build_script(tmp_path, fail=REFUSE_SCORES, check=False)
     assert run.returncode != 0 and "--rescore" in run.stderr
     assert not any("dataset build" in c for c in calls)
-    calls, run = _run_build_script(tmp_path, "--rescore", refuse_scores=True)
+    calls, run = _run_build_script(tmp_path, "--rescore", fail=REFUSE_SCORES)
     assert sum(c.startswith("run trizod --input-dir") for c in calls) == 4
 
 

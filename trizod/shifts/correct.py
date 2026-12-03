@@ -13,10 +13,10 @@ in a release). Nothing here re-derives that arithmetic — the conversion lives
 once, in :func:`trizod.offsets.total_offset_ppm`.
 
 **Where no offset is known** the corrected value is NULL, never a copy of the
-raw one. The scores record cannot say so itself: it holds 0.0 both for an
-estimate of zero and for an atom the estimator never saw. So the build re-reads
-what the scorer read of the chain (:func:`scorer_input`): the backbone slots it
-kept a value of, and whether LACS fitted a carbon offset.
+raw one. The scores record holds 0.0 both for an estimate of zero and for an
+atom the estimator never saw; its ``bbshift_atoms`` (the backbone slots the
+scorer kept a value of) and ``lacs_fitted_atoms`` (the atoms LACS fitted an
+offset for) tell the two apart.
 
 **Which offset applies to which row** is a measured question, not an assumption.
 A backbone row carries the offset of the slot the scorer averaged it into. A
@@ -113,10 +113,6 @@ SIDECHAIN_CARBON_LACS_ATOM = "CA"
 #: A build counts the withheld chains (``counts.sidechain_carbon``).
 SIDECHAIN_MAX_ABS_LACS_PPM = 5.0
 
-#: Largest difference between the record's LACS carbon offset and the one
-#: :func:`scorer_input` fits again from the deposited shifts.
-LACS_RECHECK_TOL_PPM = 1e-6
-
 #: Nuclei whose side-chain shifts carry a correction. Everything else (1H, 15N,
 #: and the handful of 31P values) is published raw.
 SIDECHAIN_CORRECTED_NUCLEI = frozenset({"C"})
@@ -154,58 +150,17 @@ def _finite(value):
 
 
 @dataclass(frozen=True)
-class ScorerInput:
-    """What the scoring path read of one chain.
-
-    ``slots``: the ``BACKBONE_ATOMS`` slots with at least one value the scorer
-    kept (``get_valid_bbshifts``: Val_err <= 1.3 ppm, ambiguity code 1, 2 or
-    none). ``lacs_ca_ppm``: the carbon offset LACS fits from those values, or
-    None where LACS fits none (too few residues with CA and CB).
-    """
-
-    slots: frozenset
-    lacs_ca_ppm: float | None
-
-
-def scorer_input(shifts, seq) -> ScorerInput:
-    """Re-read one chain the way the scorer does (``ShiftTable.shifts`` tuples).
-
-    Runs the scorer's own backbone read and LACS, on CA and CB only: the carbon
-    offset needs nothing else. Empty where the read rejects the chain.
-    """
-    from trizod.bmrb.bmrb import get_valid_bbshifts
-    from trizod.lacs import compute_lacs_offsets
-
-    ret = get_valid_bbshifts(shifts, seq)
-    if ret is None:
-        return ScorerInput(frozenset(), None)
-    arr, mask = ret
-    col = {atom: j for j, atom in enumerate(BACKBONE_ATOMS)}
-    slots = frozenset(atom for atom, j in col.items() if mask[:, j].any())
-    obs = {
-        atom: np.where(mask[:, col[atom]], arr[:, col[atom]], np.nan)
-        for atom in ("CA", "CB")
-    }
-    lacs = compute_lacs_offsets(seq, np.arange(1, len(seq) + 1), obs)
-    ca = lacs[SIDECHAIN_CARBON_LACS_ATOM]
-    return ScorerInput(slots, None if ca is None else float(ca))
-
-
-@dataclass(frozen=True)
 class ChainOffsets:
     """One chain's per-atom referencing offsets, in their stated units.
 
     ``lacs_ppm`` and ``sigma`` are the two raw estimates; ``total_ppm`` is what
     the scorer effectively subtracted from a deposited ppm shift. A value is
-    ``None`` where the chain has no estimate for that atom. ``read`` is what the
-    scorer read of the chain (:func:`scorer_input`), which tells a 0.0 estimate
-    from a default; :func:`annotate_offsets` needs it.
+    ``None`` where the chain has no estimate for that atom.
     """
 
     lacs_ppm: dict
     sigma: dict
     total_ppm: dict
-    read: ScorerInput | None = None
 
     @property
     def sidechain_carbon_ppm(self):
@@ -216,7 +171,7 @@ class ChainOffsets:
         return lacs
 
 
-def chain_offsets(record, read: ScorerInput | None = None):
+def chain_offsets(record):
     """Read one ``scores.json`` record's offset block into a :class:`ChainOffsets`.
 
     Accepts both the current column spelling (``off_CA_sigma`` /
@@ -225,11 +180,6 @@ def chain_offsets(record, read: ScorerInput | None = None):
     so a bundle staged before the rename still builds. ``total_off_<atom>_ppm``
     is used when present and otherwise computed with the shared helper — never
     by re-deriving the sigma->ppm conversion here.
-
-    ``read`` (:func:`scorer_input` of the chain's deposited shifts) is checked
-    against the record: its LACS carbon offset must be the record's, 0.0 where
-    LACS fits none. A difference means the record was scored from other
-    shifts or other code, and raises ``ValueError``.
     """
     record = record or {}
     lacs, sigma, total = {}, {}, {}
@@ -244,19 +194,7 @@ def chain_offsets(record, read: ScorerInput | None = None):
         if total_ppm is None and lacs_ppm is not None and off_sigma is not None:
             total_ppm = _finite(total_offset_ppm(atom, lacs_ppm, off_sigma))
         lacs[atom], sigma[atom], total[atom] = lacs_ppm, off_sigma, total_ppm
-    if read is not None:
-        stated = lacs[SIDECHAIN_CARBON_LACS_ATOM]
-        fitted = read.lacs_ca_ppm
-        if (fitted is None and stated) or (
-            fitted is not None
-            and (stated is None or abs(fitted - stated) > LACS_RECHECK_TOL_PPM)
-        ):
-            raise ValueError(
-                f"{record.get('ID', 'record')}: lacs_off_CA_ppm {stated} is not "
-                f"what LACS fits from the deposited shifts ({fitted}); the "
-                "record was scored from other shifts or other code"
-            )
-    return ChainOffsets(lacs_ppm=lacs, sigma=sigma, total_ppm=total, read=read)
+    return ChainOffsets(lacs_ppm=lacs, sigma=sigma, total_ppm=total)
 
 
 def largest_unit_error(sigmas):
@@ -292,10 +230,11 @@ def unit_error_text(bound) -> str:
     )
 
 
-def _backbone_offset(offsets, comp_id, atom_id):
-    """``(offset_ppm, offset_source)`` for one backbone row."""
+def _backbone_offset(offsets, kept, comp_id, atom_id):
+    """``(offset_ppm, offset_source)`` for one backbone row; ``kept``: the slots
+    the scorer kept a value of."""
     slot = backbone_slot(comp_id, atom_id)
-    if slot is None or slot not in offsets.read.slots:
+    if slot is None or slot not in kept:
         return None, "none"
     total = offsets.total_ppm.get(slot)
     if total is None:
@@ -311,11 +250,12 @@ def _backbone_offset(offsets, comp_id, atom_id):
     return total, "none"
 
 
-def _sidechain_offset(offsets, atom_type):
-    """``(offset_ppm, offset_source)`` for one side-chain row."""
+def _sidechain_offset(offsets, lacs_fitted, atom_type):
+    """``(offset_ppm, offset_source)`` for one side-chain row; ``lacs_fitted``:
+    the atoms LACS fitted an offset for."""
     if atom_type not in SIDECHAIN_CORRECTED_NUCLEI:
         return None, "not_transferable"
-    if offsets.read.lacs_ca_ppm is None:
+    if SIDECHAIN_CARBON_LACS_ATOM not in lacs_fitted:
         return None, "none"
     ppm = offsets.sidechain_carbon_ppm
     if ppm is None:
@@ -323,14 +263,15 @@ def _sidechain_offset(offsets, atom_type):
     return ppm, ("lacs_only" if ppm != 0.0 else "none")
 
 
-def annotate_offsets(df, offsets):
+def annotate_offsets(df, record):
     """Add ``val_corrected_ppm`` / ``offset_applied_ppm`` / ``offset_source``.
 
     Args:
         df: a :func:`trizod.bmrb.bmrb.get_deposited_shifts` frame for one chain.
-        offsets: that chain's :class:`ChainOffsets`, with what the scorer read
-            (``chain_offsets(record, scorer_input(shifts, seq))``); None for a
-            chain without a record, whose rows then carry no offset.
+        record: that chain's ``scores.json`` record: its offsets
+            (:func:`chain_offsets`), and its ``bbshift_atoms`` and
+            ``lacs_fitted_atoms``, which tell an estimate of zero from a
+            default.
 
     Returns:
         A copy of ``df`` with the three columns appended.
@@ -340,22 +281,20 @@ def annotate_offsets(df, offsets):
         consumer most needs to identify.
     """
     df = df.copy()
-    if offsets is None:
-        offsets = ChainOffsets({}, {}, {}, ScorerInput(frozenset(), None))
-    if offsets.read is None:
-        raise ValueError(
-            "annotate_offsets needs what the scorer read of the chain: "
-            "chain_offsets(record, scorer_input(shifts, seq))"
-        )
+    offsets = chain_offsets(record)
+    kept = frozenset(record["bbshift_atoms"])
+    lacs_fitted = frozenset(record["lacs_fitted_atoms"])
 
     applied, source = [], []
     for comp_id, atom_id, atom_type, is_bb in zip(
         df["comp_id"], df["atom_id"], df["atom_type"], df["is_backbone"]
     ):
         if is_bb:
-            ppm, src = _backbone_offset(offsets, comp_id, atom_id)
+            ppm, src = _backbone_offset(offsets, kept, comp_id, atom_id)
         else:
-            ppm, src = _sidechain_offset(offsets, str(atom_type).strip().upper())
+            ppm, src = _sidechain_offset(
+                offsets, lacs_fitted, str(atom_type).strip().upper()
+            )
         applied.append(np.nan if ppm is None else ppm)
         source.append(src)
 

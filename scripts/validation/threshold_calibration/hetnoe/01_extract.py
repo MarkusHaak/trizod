@@ -3,7 +3,7 @@ snapshot (no downloads).
 
 Writes <base>/out/hetnoe_raw.parquet, out/lists_meta.parquet, out/counts_extract.json.
 
-Run (TRIZOD_ROOT = the checkout that holds data/):
+Run (TRIZOD_DATA_ROOT = the checkout that holds data/):
   uv run --with pyarrow python <this file> --base <new dated label folder> [--bmrb-dir <snapshot>]
 then 02_join.py and 03_select.py with the same --base. Each run gets its own dated folder
 (data/interim/threshold-calibration-hetnoe-<date>); there is no default, so a run never
@@ -24,7 +24,7 @@ import pynmrstar
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import data_root, optional_sha256  # noqa: E402
 
-# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
+# Data root: the checkout that holds data/ (_common.data_root).
 ROOT = data_root()
 BMRB_DIR = ROOT / "data" / "raw" / "bmrb_entries_2026-11-11"
 
@@ -97,7 +97,6 @@ def parse(entry_dir):
         c = conds.get(scid, {"pH": float("nan"), "T": float("nan")})
         meta = {
             "entry_id": eid,
-            "kind": "noe",
             "list_id": lid,
             "sf": sf.name,
             "cond_id": scid,

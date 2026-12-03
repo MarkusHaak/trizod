@@ -1377,7 +1377,7 @@ def test_an_interrupted_write_keeps_the_earlier_table(tmp_path, monkeypatch):
 
         @staticmethod
         def write_table(table, where, **kwargs):
-            open(where, "wb").write(b"half")
+            where.write(b"half")
             raise OSError("disk full")
 
     monkeypatch.setattr(builder, "import_pyarrow", lambda: (pa, FailingParquet))

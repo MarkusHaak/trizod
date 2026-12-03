@@ -163,10 +163,10 @@ def strip_expression_tags(seq: str) -> Stripped:
     return Stripped(s, tuple(pos), tuple(tags))
 
 
-def identical_runs(a: str, b: str, min_len: int) -> list[tuple[int, int, int]]:
+def identical_runs(a: str, b: str) -> list[tuple[int, int, int]]:
     """``(length, start in a, start in b)`` of every maximal common run of
-    ``a`` and ``b`` (it cannot be extended at either end) of at least
-    ``min_len`` residues, ordered by their start in ``a``, then in ``b``."""
+    ``a`` and ``b`` (it cannot be extended at either end), ordered by their
+    start in ``a``, then in ``b``."""
     runs = []
     prev = [0] * (len(b) + 1)
     for i in range(1, len(a) + 1):
@@ -175,8 +175,7 @@ def identical_runs(a: str, b: str, min_len: int) -> list[tuple[int, int, int]]:
         for j in range(1, len(b) + 1):
             if ai == b[j - 1]:
                 v = cur[j] = prev[j - 1] + 1
-                ends = i == len(a) or j == len(b) or a[i] != b[j]
-                if v >= min_len and ends:
+                if i == len(a) or j == len(b) or a[i] != b[j]:
                     runs.append((v, i - v, j - v))
         prev = cur
     return sorted(runs, key=lambda r: (r[1], r[2]))
@@ -190,7 +189,7 @@ def longest_identical_run(a: str, b: str) -> tuple[int, int, int]:
     """``(length, start in a, start in b)`` of the longest common substring of
     ``a`` and ``b`` (0 when they share no residue; the leftmost run in ``a``,
     then in ``b``, on a tie)."""
-    return _longest(identical_runs(a, b, 1))
+    return _longest(identical_runs(a, b))
 
 
 @dataclass(frozen=True)
@@ -249,7 +248,7 @@ def review_pair(
 
     # every identical run long enough counts, not only the longest: a shorter
     # run can hold more scored residues; below RUN_MIN the longest is reported
-    runs = identical_runs(ts.seq, rs.seq, 1)
+    runs = identical_runs(ts.seq, rs.seq)
     candidates = [(n, i) for n, i, _ in runs if n >= RUN_MIN]
     if not candidates:
         candidates = [_longest(runs)[:2]]

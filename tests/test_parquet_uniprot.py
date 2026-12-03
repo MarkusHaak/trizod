@@ -3,13 +3,15 @@
 Every candidate accession of a chain's evidence tiers (``xrefs.uniprot_tiers``)
 is aligned to the chain (``uniprot_map.choose``); the chains left without one
 are searched against the same dated UniProt file, ONCE for the whole build
-(``uniprot_search.search``), and their hits aligned under a stricter identity.
+(``uniprot_search.UniProtMapping``), and their hits aligned under a stricter
+identity.
 ``uniprot_ids`` / ``uniprot_source`` come from that choice, and three columns
 say how well the chain matches ``uniprot_ids[0]`` and where each residue sits
 in it. Without ``--uniprot-source`` the build is what it was: the first tier,
 unchecked, and the three columns null.
 """
 
+import functools
 import json
 import shutil
 
@@ -18,9 +20,10 @@ import pytest
 from trizod.bmrb import uniprot_map as um
 from trizod.bmrb import uniprot_source as us
 from trizod.bmrb import xrefs as xr
+from trizod.dataset import uniprot_search as usr
 
 from ._release_fixtures import load_builder
-from ._uniprot_fixtures import ASYN, CAM, LYSO, mutate, seqs_of
+from ._uniprot_fixtures import ASYN, CAM, LYSO, asyn_cam_seqs, mutate, uniprot_link
 from .test_parquet_columns import _XREF_ENTRY, _record, _write_bundle
 
 builder = load_builder()
@@ -38,10 +41,6 @@ CONSTRUCT = "GSHM" + ASYN[:100]  # a tag, then alpha-synuclein 1-100
 VARIANT = mutate(mutate(ASYN, 30, "P"), 53, "T")  # A30P / A53T
 
 
-def _uni(acc, source="author", origin="Entity_db_link", identity=None, coverage=None):
-    return xr.Xref(xr.UNIPROT, acc, source, identity, coverage, origin, "UNP", acc)
-
-
 def _chain(entry_id, seq):
     n = len(seq)
     return _record(
@@ -56,11 +55,7 @@ def _chain(entry_id, seq):
 
 @pytest.fixture
 def seqs():
-    return seqs_of(
-        us.Entry("P37840", "reviewed", (), 9606, 1, ASYN),
-        us.Entry("P0DP23", "reviewed", (), 9606, 1, CAM),
-        us.Entry("P99OLD", "merged", ("P37840",), None, None, ""),
-    )
+    return asyn_cam_seqs()
 
 
 class FakeSearch:
@@ -71,7 +66,7 @@ class FakeSearch:
         self.hits = hits or {}
         self.calls = []
 
-    def __call__(self, chains, seqs, workdir, mmseqs="mmseqs", threads=None):
+    def __call__(self, chains, seqs, workdir):
         queries = list(dict.fromkeys(s.upper() for s in chains))
         self.calls.append(queries)
         return {q: self.hits[q] for q in queries if q in self.hits}
@@ -104,10 +99,10 @@ def mapped(tmp_path):
         return xr.EntryXrefs(entity={"1": list(links)}, polypeptide_entities={"1"})
 
     xrefs = {
-        "10001": entry(_uni("P37840")),
-        "10002": entry(_uni("P37840")),
+        "10001": entry(uniprot_link("P37840")),
+        "10002": entry(uniprot_link("P37840")),
         "10003": entry(),
-        "10004": entry(_uni("Q00000"), _uni("P99OLD")),
+        "10004": entry(uniprot_link("Q00000"), uniprot_link("P99OLD")),
     }
     return bundle, xrefs
 
@@ -152,7 +147,7 @@ def test_the_xrefs_doc_states_the_alignment_check_and_the_search():
 def test_linked_accessions_are_checked_and_unlinked_chains_searched(mapped, seqs):
     bundle, xrefs = mapped
     search = FakeSearch({CAM: ["P0DP23", "P37840"], LYSO.upper(): []})
-    mapping = builder.UniProtMapping(seqs, search=search)
+    mapping = usr.UniProtMapping(seqs, search=search)
     cols = builder.collect_columns(bundle, None, xrefs=xrefs, uniprot=mapping)
 
     construct = _row(cols, "10001_1_1_1")
@@ -192,18 +187,19 @@ def test_linked_accessions_are_checked_and_unlinked_chains_searched(mapped, seqs
 def test_the_search_runs_once_over_the_chains_without_a_kept_accession(mapped, seqs):
     bundle, xrefs = mapped
     search = FakeSearch()
-    mapping = builder.UniProtMapping(seqs, search=search)
-    builder.collect_columns(bundle, None, xrefs=xrefs, uniprot=mapping)
+    mapping = usr.UniProtMapping(seqs, search=search)
+    _, report = builder.collect(bundle, None, xrefs=xrefs, uniprot=mapping)
     assert len(search.calls) == 1
     assert sorted(search.calls[0]) == sorted([CAM, LYSO])
-    assert mapping.searched == 2
+    assert (report.searched, report.with_hits) == (2, 0)
 
 
 def test_a_linked_accession_missing_from_the_file_is_reported(mapped, seqs):
     bundle, xrefs = mapped
-    mapping = builder.UniProtMapping(seqs, search=FakeSearch())
-    builder.collect_columns(bundle, None, xrefs=xrefs, uniprot=mapping)
-    assert mapping.missing == ["Q00000"]
+    mapping = usr.UniProtMapping(seqs, search=FakeSearch())
+    _, report = builder.collect(bundle, None, xrefs=xrefs, uniprot=mapping)
+    assert report.missing == ("Q00000",)
+    assert report.sequences_record()["missing_accessions"] == 1
 
 
 def test_without_a_uniprot_file_the_first_tier_is_kept_unchecked(mapped):
@@ -220,9 +216,9 @@ def test_the_first_tier_with_a_matching_accession_wins(tmp_path, seqs):
     accession of its structure instead (tier 2), not a search hit."""
     bundle = _write_bundle(tmp_path / "bundle", records=[_chain("10005", ASYN)])
     links = [
-        _uni("P0DP23"),
-        _uni("P0DP23", "sifts", "sifts", 50.0, 100.0),  # SIFTS names it too
-        _uni("P37840", "sifts", "sifts", 100.0, 100.0),
+        uniprot_link("P0DP23"),
+        uniprot_link("P0DP23", "sifts", "sifts", 50.0, 100.0),  # SIFTS names it too
+        uniprot_link("P37840", "sifts", "sifts", 100.0, 100.0),
     ]
     entry = xr.EntryXrefs(entity={"1": links}, polypeptide_entities={"1"})
     assert entry.uniprot_tiers(links) == [
@@ -230,14 +226,14 @@ def test_the_first_tier_with_a_matching_accession_wins(tmp_path, seqs):
         ("sifts", ["P37840"]),
     ]
     search = FakeSearch()
-    mapping = builder.UniProtMapping(seqs, search=search)
-    cols = builder.collect_columns(
+    mapping = usr.UniProtMapping(seqs, search=search)
+    cols, report = builder.collect(
         bundle, None, xrefs={"10005": entry}, uniprot=mapping
     )
     assert cols["uniprot_ids"] == [["P37840"]]
     assert cols["uniprot_source"] == ["sifts"]
     assert search.calls == []
-    assert mapping.mmseqs_version is None  # nothing searched
+    assert report.mmseqs_version is None  # nothing searched
 
 
 # --------------------------------------------------------------------------- #
@@ -250,7 +246,7 @@ def test_the_mapping_round_trips_and_is_recorded(mapped, seqs, tmp_path):
     pq = pytest.importorskip("pyarrow.parquet")
     bundle, xrefs = mapped
     seqs.manifest = {"release": "2099_01", "retrieved": "2099-01-01T00:00:00Z"}
-    mapping = builder.UniProtMapping(seqs, search=FakeSearch({CAM: ["P0DP23"]}))
+    mapping = usr.UniProtMapping(seqs, search=FakeSearch({CAM: ["P0DP23"]}))
     out = tmp_path / "trizod_dataset.parquet"
     builder.build(bundle, out, None, xrefs=xrefs, uniprot=mapping)
 
@@ -326,7 +322,7 @@ def test_the_cli_maps_with_the_dated_uniprot_folder(cli_inputs, monkeypatch):
     pq = pytest.importorskip("pyarrow.parquet")
     base, source, tmp_path = cli_inputs
     search = FakeSearch({CAM: ["P0DP23"]})
-    monkeypatch.setattr(builder.usr, "search", search)
+    monkeypatch.setattr(usr, "search", search)
     out = tmp_path / "out" / "trizod_dataset.parquet"
     builder.main([*base, "--out", str(out), "--uniprot-source", str(source)])
     rows = {r["id"]: r for r in pq.read_table(out).to_pylist()}
@@ -365,9 +361,9 @@ def test_the_real_search_maps_an_unlinked_construct(tmp_path, seqs):
         tmp_path / "bundle", records=[_chain("10006", "GSHM" + CAM[10:140])]
     )
     xrefs = {"10006": xr.EntryXrefs(entity={"1": []}, polypeptide_entities={"1"})}
-    mapping = builder.UniProtMapping(seqs, threads=1)
-    cols = builder.collect_columns(bundle, None, xrefs=xrefs, uniprot=mapping)
+    mapping = usr.UniProtMapping(seqs, functools.partial(usr.search, threads=1))
+    cols, report = builder.collect(bundle, None, xrefs=xrefs, uniprot=mapping)
     assert cols["uniprot_ids"] == [["P0DP23"]]
     assert cols["uniprot_source"] == ["sequence"]
     assert cols["uniprot_positions"][0] == [None] * 4 + list(range(11, 141))
-    assert mapping.mmseqs_version
+    assert report.mmseqs_version

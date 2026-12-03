@@ -58,7 +58,6 @@ def test_enhancement_list_without_value_type_is_dropped():
     lists = pd.DataFrame(
         {
             "entry_id": ["5131", "51334", "100"],
-            "kind": "noe",
             "list_id": "1",
             "pH": 7.0,
             "T": 298.0,

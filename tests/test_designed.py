@@ -67,7 +67,7 @@ def test_the_build_and_finalize_name_one_remedy_for_a_class_split():
     problem = dz.design_class_problem(rows)
     assert problem.startswith("1 sequences carry different design_class values")
     assert "designed_entities.tsv" in problem
-    assert "DESIGN_CLASS_EXCEPTIONS" in problem
+    assert "design_class_exceptions.tsv" in problem
     assert dz.design_class_problem(rows[:1]) is None
 
 
@@ -78,7 +78,9 @@ def test_the_committed_list_classes_the_redeposited_designed_peptides():
     for key in [("6886", "1"), ("16333", "1"), ("36044", "1"), ("36265", "1"),
                 ("36266", "1"), ("52993", "1"), ("52579", "1"), ("36724", "1")]:  # fmt: skip
         assert key in got, key
-    assert set(dz.DESIGN_CLASS_EXCEPTIONS) == {"16877_1_2_2", "18506_1_1_1"}
+    exceptions = dz.load_exceptions()
+    assert set(exceptions) == {"16877_1_2_2", "18506_1_1_1"}
+    assert {e.reason for e in exceptions.values()} == {"class_undecided"}
 
 
 def test_the_v042_release_has_no_other_inconsistent_sequence():
@@ -99,3 +101,10 @@ def test_the_v042_release_has_no_other_inconsistent_sequence():
         d = designed.get((str(r["entry_id"]), str(r["entity_id"])))
         rows.append({**r, "design_class": d.design_class if d else None})
     assert dz.inconsistent_sequences(rows) == {}
+
+
+def test_an_unknown_exception_reason_is_rejected(tmp_path):
+    path = tmp_path / "x.tsv"
+    path.write_text("chain_id\treason\tnote\tdate\n1_1_1_1\tugly\t-\t2030\n")
+    with pytest.raises(ValueError, match="ugly"):
+        dz.load_exceptions(path)

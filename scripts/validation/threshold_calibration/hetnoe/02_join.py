@@ -20,7 +20,7 @@ of xray/01_map_and_label.py, --chains-filtered), applied to all splits. The
 release Parquet (--release) is the label build: its chain ids, sequences and
 scored residues.
 
-Run (TRIZOD_ROOT = the checkout that holds data/):
+Run (TRIZOD_DATA_ROOT = the checkout that holds data/):
   uv run --with pyarrow python <this file> --base <label folder of 01_extract.py>
       --chains-filtered <chains_filtered.parquet> [--release <label-build Parquet>]
 Writes <base>/out/noe_residues_all.parquet, noe_list_join_status.csv and
@@ -64,8 +64,7 @@ def enhancement_lists(st, lists):
     says ratio; such lists are returned second, kept, for review). ``st``: per (entry_id, list_id)
     median ``med`` and maximum ``max``. Returns (dropped, kept) lists of (entry_id, list_id)."""
     vt = (
-        lists[lists.kind == "noe"]
-        .set_index(["entry_id", "list_id"])
+        lists.set_index(["entry_id", "list_id"])
         .val_type.astype(str)
         .str.strip()
         .str.lower()
@@ -117,7 +116,7 @@ def qc(raw, lists, counts):
     c["entries_after_qc"] = raw.entry_id.nunique()
     counts["qc"] = c
     return raw.merge(
-        lists[lists.kind == "noe"][["entry_id", "list_id", "pH", "T", "field_1H_MHz"]],
+        lists[["entry_id", "list_id", "pH", "T", "field_1H_MHz"]],
         on=["entry_id", "list_id"],
         how="left",
     )
@@ -356,7 +355,6 @@ def main(argv=None):
         split=res.chain.map(gmap.split),
         cluster=res.chain.map(gmap.cluster),
         sequence=res.chain.map(gmap.sequence),
-        source="same_entry",
     )
     res.to_parquet(out / "noe_residues_all.parquet")
     c2 = {}

@@ -54,8 +54,7 @@ def main(argv=None) -> None:
     )
     out = ap.parse_args(argv).base / "out"
     noe = prep(out / "noe_residues_all.parquet")
-    same = noe[noe.source == "same_entry"]
-    prim = pick_one_list(same[same.status == "ok"])
+    prim = pick_one_list(noe[noe.status == "ok"])
     prim.to_parquet(out / "noe_residues_primary.parquet")
     counts = {
         "chains": int(prim.chain.nunique()),

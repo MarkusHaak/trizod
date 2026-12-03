@@ -10,7 +10,7 @@
 #               redesigned = natural protein substantially re-engineered by design
 # Not designed: point mutants, fusions/tags, synthetic peptides of natural sequence,
 # library/phage-selected binders (affibodies, beta-wrapins, anticalins), CS-Rosetta models.
-# See trizod/dataset/designed.py. The build reads only this file.
+# See trizod/dataset/designed.py. The build reads only this file and design_class_exceptions.tsv.
 entry_id	entity_id	design_class	signals	note
 1445	1	de_novo	text	Synthetic designed helical model peptide
 1446	1	de_novo	text	Synthetic designed helical model peptide

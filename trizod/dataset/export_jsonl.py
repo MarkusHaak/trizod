@@ -144,26 +144,19 @@ def label_values(gscores, mask) -> list[float]:
     """Per-residue ``y``: G where labelled, :data:`MASK_VALUE` where not.
 
     A residue is masked where ``mask`` is False, or G is None/NaN. Labelled
-    values are G as scored (:func:`scored_g`).
+    values are G as scored (:func:`~trizod.dataset.class_balance.scored_g`).
     """
     if len(gscores) != len(mask):
         raise ValueError(f"gscores ({len(gscores)}) and mask ({len(mask)}) differ")
     out: list[float] = []
-    for g, m in zip(gscores, mask):
+    for g, m, s in zip(gscores, mask, cb.scored_g(gscores).tolist()):
         if not m or g is None or math.isnan(g):
             out.append(MASK_VALUE)
             continue
         if not _G_LO <= g <= _G_HI:
             raise ValueError(f"G = {g} outside [0, 1]")
-        out.append(scored_g(g))
+        out.append(s)
     return out
-
-
-def scored_g(g: float) -> float:
-    """G at the decimals it is scored with (:data:`~trizod.dataset.
-    class_balance.G_DECIMALS`): the float64 value of the Parquet unchanged,
-    and the scored value back from a float32 copy (Parquets up to v0.4.2)."""
-    return round(float(g), cb.G_DECIMALS)
 
 
 def to_record(row: dict) -> dict:
@@ -398,7 +391,7 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
     Membership is re-derived from ``rows`` (not from ``views``) for every
     folder; every value is compared position by position: ``y == 999`` exactly
     where the Parquet masks the residue, ``y == gscores`` (as float64, G as
-    scored: :func:`scored_g`) elsewhere.
+    scored: :func:`~trizod.dataset.class_balance.scored_g`) elsewhere.
     With ``pairs`` (the leakage-rule pairs of training representatives), a
     pair with one chain in a folder's train file and one in its valid file is
     a problem too (G37). Returns a list of problems (empty when the view is
@@ -434,11 +427,10 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
                 if not len(y) == len(g) == len(m) == len(src["sequence"]):
                     problems.append(f"{rel}: {rid}: length mismatch")
                     continue
-                for i, (yi, gi, mi) in enumerate(zip(y, g, m)):
+                gs = cb.scored_g(g).tolist()
+                for i, (yi, gi, mi, si) in enumerate(zip(y, g, m, gs)):
                     masked = (not mi) or gi is None or math.isnan(gi)
-                    if masked != (yi == MASK_VALUE) or (
-                        not masked and float(yi) != scored_g(gi)
-                    ):
+                    if masked != (yi == MASK_VALUE) or (not masked and float(yi) != si):
                         problems.append(
                             f"{rel}: {rid}: residue {i}: y={yi} G={gi} mask={mi}"
                         )

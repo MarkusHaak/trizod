@@ -15,7 +15,7 @@ from trizod import paths
 from trizod.bmrb import uniprot_source as us
 from trizod.bmrb import xrefs as xr
 
-from ._uniprot_fixtures import ASYN, CAM, seqs_of
+from ._uniprot_fixtures import ASYN, CAM, seqs_of, uniprot_link
 
 _spec = importlib.util.spec_from_file_location(
     "xray_map_and_label",
@@ -30,10 +30,6 @@ ml = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ml)
 
 
-def _uni(acc, origin):
-    return xr.Xref(xr.UNIPROT, acc, "author", None, None, origin, "UNP", acc)
-
-
 def test_a_partner_accession_falls_through_to_the_next_tier():
     uni = seqs_of(
         us.Entry("P37840", "reviewed", (), 9606, 1, ASYN),
@@ -42,8 +38,8 @@ def test_a_partner_accession_falls_through_to_the_next_tier():
     xrefs = {
         # the entity names the partner (alpha-synuclein); the entry names calmodulin
         "6023": xr.EntryXrefs(
-            entity={"1": [_uni("P37840", xr.ENTITY_ORIGIN)]},
-            entry=[_uni("P0DP23", "Assembly_db_link")],
+            entity={"1": [uniprot_link("P37840")]},
+            entry=[uniprot_link("P0DP23", origin="Assembly_db_link")],
             polypeptide_entities={"1"},
         ),
     }

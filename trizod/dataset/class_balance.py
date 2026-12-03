@@ -16,7 +16,8 @@ and CheZOD117 -- this computes, from the release Parquet:
 
 Used by :mod:`trizod.dataset.finalize` (``class_balance.tsv`` and the tables in
 the README and the datasheet) and by :mod:`trizod.dataset.export_jsonl` (the
-UdonPred README).
+UdonPred README). G as scored (:func:`scored_g`) and its bins (:func:`g_bins`)
+also serve the UdonPred labels and the threshold framework.
 """
 
 from __future__ import annotations
@@ -36,14 +37,28 @@ from trizod.dataset.release_info import (
 )
 from trizod.dataset.tiers import TIER_ORDER, training_representatives
 
-#: Decimals G is scored with (``trizod score --precision 4``). A float32 copy
-#: (the Parquets up to v0.4.2) differs from that value by up to about 3e-8, so
-#: G is rounded back on read: G = 0.35 and 0.70 then stay on their cut.
+#: Decimals G is scored with (``trizod score --precision 4``).
 G_DECIMALS = 4
 
 #: Parquet columns the table is computed from.
 READ_COLUMNS = ("split", "train_tier", "gscores", "mask", "k", "length")
 TEST_SPLITS = ("test_trizod", "test_chezod117")
+
+
+def scored_g(g) -> np.ndarray:
+    """G as scored: float64 at :data:`G_DECIMALS` decimals, None read as NaN.
+    The float64 G of a Parquet stays as it is; a float32 copy (the Parquets up
+    to v0.4.2) differs by up to about 3e-8 and is rounded back, so G = 0.35 and
+    0.70 stay on their cut."""
+    return np.round(np.asarray(g, dtype=float), G_DECIMALS)
+
+
+def g_bins(g, bin_width: float, n_bins: int) -> np.ndarray:
+    """The ``bin_width`` bin of each G, clipped to ``[0, n_bins - 1]``. The
+    guard keeps a multiple of the bin width in the bin it names; G from a
+    float32 copy needs :func:`scored_g` first (0.70 reads 69.99999 bins)."""
+    bins = np.floor(np.asarray(g, dtype=float) / bin_width + 1e-6).astype(int)
+    return np.clip(bins, 0, n_bins - 1)
 
 
 def split_names() -> list[str]:
@@ -62,7 +77,7 @@ def _scored(rows) -> tuple[np.ndarray, np.ndarray]:
     """Finite G and their k over ``rows``' scored residues (mask true)."""
     gs, ks = [], []
     for r in rows:
-        g = np.round(np.asarray(r["gscores"], dtype=float), G_DECIMALS)
+        g = scored_g(r["gscores"])
         m = np.asarray(r["mask"], dtype=bool) & np.isfinite(g)
         gs.append(g[m])
         ks.append(np.asarray(r["k"], dtype=float)[m])
@@ -90,9 +105,7 @@ def em_prevalence(g: np.ndarray, log_lr, bin_width: float = 0.01) -> float:
     threshold framework's prior-shift EM on its per-bin likelihood ratios:
     iterate pi <- mean over residues of P(disordered | G, pi)."""
     lr = np.exp(np.asarray(log_lr, dtype=float))
-    g = np.round(np.asarray(g, dtype=float), G_DECIMALS)
-    # the guard keeps a multiple of the bin width in the bin it names
-    bins = np.clip(np.floor(g / bin_width + 1e-6).astype(int), 0, len(lr) - 1)
+    bins = g_bins(scored_g(g), bin_width, len(lr))
     h = np.bincount(bins, minlength=len(lr)) / len(bins)
     p = 0.2
     for _ in range(20000):

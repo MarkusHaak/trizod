@@ -29,10 +29,13 @@ class _Stale:
 
 
 class _Current:
+    """An entry of parser ``version``, parsed from ``source``."""
+
     id = "1"
 
-    def __init__(self, version):
+    def __init__(self, version, source=None):
         self.parser_version = version
+        self.source_sha256 = None if source is None else file_sha256(source)
 
 
 def _pickle(path, obj):
@@ -73,15 +76,18 @@ def test_missing_or_corrupt_pickle_is_a_miss(tmp_path):
 def test_pickle_of_another_version_of_the_file_is_a_miss(tmp_path):
     source = tmp_path / "bmr1_3.str"
     source.write_text("as deposited")
-    entry = _Current(bmrb_parser_version())
-    unrecorded = _pickle(tmp_path / "unrecorded.pkl", entry)
-    entry.source_sha256 = file_sha256(source)
-    recorded = _pickle(tmp_path / "recorded.pkl", entry)
+    digest = file_sha256(source)
+    recorded = _pickle(
+        tmp_path / "recorded.pkl", _Current(bmrb_parser_version(), source)
+    )
     assert pipeline.load_cached_entry(recorded, source) is not None
-    # a pickle that does not name its file's contents could be from any
-    assert pipeline.load_cached_entry(unrecorded, source) is None
+    # a digest the caller has computed already is not computed again
+    assert pipeline.load_cached_entry(recorded, source_sha256=digest) is not None
     source.write_text("revised")
     assert pipeline.load_cached_entry(recorded, source) is None
+    assert (
+        pipeline.load_cached_entry(recorded, source_sha256=file_sha256(source)) is None
+    )
     source.unlink()
     assert pipeline.load_cached_entry(recorded, source) is None
 
@@ -98,8 +104,7 @@ def test_load_bmrb_entries_reparses_a_stale_pickle(tmp_path, monkeypatch):
     for fp in bmrb_files.values():
         fp.write_text(fp.name)
     _pickle(cache / "bmrb_entries" / "1.pkl", _Stale())
-    current = _Current(bmrb_parser_version())
-    current.source_sha256 = file_sha256(bmrb_files["2"])
+    current = _Current(bmrb_parser_version(), bmrb_files["2"])
     _pickle(cache / "bmrb_entries" / "2.pkl", current)
 
     parsed = []
@@ -151,6 +156,7 @@ def test_parse_failure_returns_the_reason(tmp_path):
 def test_parsed_entry_carries_the_parser_version():
     entry = bmrb.BmrbEntry("34568", paths.RAW_BMRB / "bmr34568")
     assert entry.parser_version == bmrb_parser_version()
+    assert entry.source_sha256 == file_sha256(entry.source)
     assert entry.samples["1"].solvent_system == "trifluoroethanol/water"
 
 

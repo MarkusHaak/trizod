@@ -27,8 +27,10 @@ NOT designed. A chain absent from the list was screened and not flagged, or
 flagged and judged not designed; its recall is bounded by the four signals.
 
 ``scripts/build_parquet_dataset.py`` joins this list on ``(entry_id,
-entity_id)`` into the ``design_class`` column. The build reads
-only the committed file and never calls the network.
+entity_id)`` into the ``design_class`` column, and it and finalize refuse a
+sequence whose chains carry different classes unless the chain is listed in
+``design_class_exceptions.tsv``. The build reads only the committed files and
+never calls the network.
 """
 
 from __future__ import annotations
@@ -85,24 +87,45 @@ def load_designed(path: Path | None = None) -> dict[tuple[str, str], DesignedEnt
 
 
 #: Chains left without a class although another chain of their sequence has
-#: one, on purpose (reviewed 2026-12-02); any other sequence whose chains carry
-#: different classes is an error (:func:`inconsistent_sequences`).
-DESIGN_CLASS_EXCEPTIONS = {
-    "16877_1_2_2": "cyclic peptide mimic of HIV-1 Tat with the sequence of 7367 "
-    "(redesigned, on a designed template); its class is not yet decided",
-    "18506_1_1_1": "deposited as Toxoplasma MIC5 but holds the kalata B1 graft "
-    "sequence of 18536 (redesigned); its class is not yet decided",
-}
+#: one, on purpose; any other sequence whose chains carry different classes is
+#: an error (:func:`inconsistent_sequences`).
+EXCEPTIONS_TSV = Path(__file__).parent / "data" / "design_class_exceptions.tsv"
+EXCEPTION_COLUMNS = ("chain_id", "reason", "note", "date")
+EXCEPTION_REASONS = ("class_undecided",)
+
+
+@dataclass(frozen=True)
+class DesignClassException:
+    chain_id: str
+    reason: str
+    note: str
+    date: str
+
+
+def load_exceptions(path: Path | None = None) -> dict[str, DesignClassException]:
+    """Read the exceptions (default: the committed table) as
+    ``{chain_id: DesignClassException}``."""
+    return load_curated(
+        EXCEPTIONS_TSV if path is None else Path(path),
+        DesignClassException,
+        EXCEPTION_COLUMNS,
+        key=lambda e: e.chain_id,
+        noun="chain",
+        field="reason",
+        allowed=EXCEPTION_REASONS,
+    )
 
 
 def inconsistent_sequences(
-    rows, exceptions=DESIGN_CLASS_EXCEPTIONS
+    rows, exceptions=None
 ) -> dict[str, dict[str | None, list[str]]]:
     """``{sequence: {design_class: chain IDs}}`` of every sequence whose chains
     (``rows`` with ``id``, ``sequence`` and ``design_class``) carry more than
-    one class, null included; chains in ``exceptions`` are not counted. The
-    list is curated per entity, so the same designed peptide deposited again
-    can be missed; this finds it."""
+    one class, null included; chains in ``exceptions`` (default: the committed
+    :func:`load_exceptions`) are not counted. The list is curated per entity,
+    so the same designed peptide deposited again can be missed; this finds it."""
+    if exceptions is None:
+        exceptions = load_exceptions()
     by_seq: dict[str, dict[str | None, list[str]]] = {}
     for r in rows:
         if r["id"] in exceptions:
@@ -123,5 +146,5 @@ def design_class_problem(rows) -> str | None:
         f"{len(split)} sequences carry different design_class values, e.g. "
         f"{next(iter(split.values()))}: add the entities to "
         "trizod/dataset/data/designed_entities.tsv or the chains to "
-        "designed.DESIGN_CLASS_EXCEPTIONS"
+        "trizod/dataset/data/design_class_exceptions.tsv"
     )

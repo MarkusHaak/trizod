@@ -451,6 +451,16 @@ def search_both_directions(
         log,
         append=True,
     )
+    return read_both_directions(out_tsv, train_fa, test_fa)
+
+
+def read_both_directions(
+    out_tsv: Path, train_fa: Path, test_fa: Path
+) -> list[LeakageHit]:
+    """The hits :func:`search_both_directions` wrote to ``out_tsv`` and its
+    reverse sibling, forward first, after :func:`check_evalue_headroom` of
+    each direction (its queries: ``train_fa`` forward, ``test_fa`` reverse)."""
+    reverse_tsv = reverse_hits_path(out_tsv)
     check_evalue_headroom(out_tsv, train_fa)
     check_evalue_headroom(reverse_tsv, test_fa)
     return parse_leakage_hits(out_tsv) + parse_leakage_hits(reverse_tsv, reverse=True)

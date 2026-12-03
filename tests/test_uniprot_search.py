@@ -9,7 +9,7 @@ import pytest
 from trizod.bmrb import uniprot_source as us
 from trizod.dataset import uniprot_search as usr
 
-from ._uniprot_fixtures import ASYN, CAM, LYSO, seqs_of
+from ._uniprot_fixtures import ASYN, CAM, LYSO, asyn_cam_seqs, seqs_of
 
 requires_mmseqs = pytest.mark.skipif(
     shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
@@ -18,11 +18,7 @@ requires_mmseqs = pytest.mark.skipif(
 
 @pytest.fixture
 def seqs():
-    return seqs_of(
-        us.Entry("P37840", "reviewed", (), 9606, 1, ASYN),
-        us.Entry("P0DP23", "reviewed", (), 9606, 1, CAM),
-        us.Entry("P99OLD", "merged", ("P37840",), None, None, ""),
-    )
+    return asyn_cam_seqs()
 
 
 @requires_mmseqs

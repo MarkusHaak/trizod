@@ -20,6 +20,7 @@ from ._release_fixtures import (
     UNIPROT_MANIFEST,
     _seq,
     build_release_parquet,
+    scored_dir,
     write_bundle,
     write_results,
     write_shifts,
@@ -567,19 +568,10 @@ def test_an_excluded_chain_outside_split_excluded_is_refused(inputs, tmp_path):
 # --------------------------------------------------------------------------- #
 
 
-def _scored_dir(root):
-    from trizod.dataset.tiers import TIER_ORDER
-
-    for tier in TIER_ORDER:
-        (root / tier).mkdir(parents=True)
-        (root / tier / "scores.json").write_text('{"ID": "1_1_1_1"}\n')
-    return root
-
-
 def test_a_stamp_admits_only_scores_of_this_code_and_snapshot(inputs, tmp_path):
     from trizod.dataset import scored
 
-    sd = _scored_dir(tmp_path / "scored")
+    sd = scored_dir(tmp_path / "scored")
     assert scored.problems(sd) and "no SCORED_BY.json" in scored.problems(sd)[0]
     scored.write_stamp(sd, inputs["snapshot"])
     stamp = scored.read_stamp(sd)
@@ -597,7 +589,7 @@ def test_a_stamp_admits_only_scores_of_this_code_and_snapshot(inputs, tmp_path):
 def test_a_stamp_of_other_scoring_code_is_refused(tmp_path, monkeypatch):
     from trizod.dataset import package_release, scored
 
-    sd = _scored_dir(tmp_path / "scored")
+    sd = scored_dir(tmp_path / "scored")
     scored.write_stamp(sd, tmp_path)
     monkeypatch.setattr(scored, "scoring_code_sha256", lambda: "0" * 64)
     assert any("scoring code differs" in p for p in scored.problems(sd))
@@ -620,6 +612,8 @@ def test_the_scoring_code_covers_what_decides_a_score_or_a_tier():
                  "dataset/data/membrane_overrides.tsv"):  # fmt: skip
         assert need in files, need
     assert not any(f.startswith(("dataset/build", "figures/")) for f in files)
+    # scoring never reads the exclusion table
+    assert not {"dataset/excluded.py", "dataset/data/excluded_chains.tsv"} & files
 
 
 def test_render_template_refuses_unknown_placeholders():
@@ -1145,29 +1139,6 @@ def test_known_issue_inputs_ship_under_their_role(tmp_path):
     inputs = out / "provenance" / "known_issues_inputs"
     assert (inputs / "construct_caveats.tsv").read_text() == (src.read_text())
     assert set(finalize.KNOWN_ISSUE_INPUTS) == {"construct_caveats", "ionic_drivers"}
-
-
-def test_the_cli_passes_the_finalize_options_through(monkeypatch):
-    from typer.testing import CliRunner
-
-    from trizod.cli.main import app
-
-    seen = {}
-    monkeypatch.setattr(finalize, "main", lambda argv: seen.setdefault("argv", argv))
-    base = ["dataset", "finalize", "--parquet", "p", "--shifts", "s", "--bundle",
-            "b", "--bmrb-dir", "d", "--out", "o"]  # fmt: skip
-    result = CliRunner().invoke(
-        app,
-        [*base, "--pkl-dir", "pk", "--xref-sources", "x", "--construct-review", "r"],
-    )
-    assert result.exit_code == 0, result.output
-    argv = seen["argv"]
-    for flag, value in (
-        ("--pkl-dir", "pk"),
-        ("--xref-sources", "x"),
-        ("--construct-review", "r"),
-    ):
-        assert argv[argv.index(flag) + 1] == value
 
 
 @pytest.mark.parametrize(

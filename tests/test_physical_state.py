@@ -74,9 +74,9 @@ def test_paper_topic_fields_ignored_under_the_sample_scope():
         struct_keywords=["denatured state"],
     )
     row = _fill(entry, ["unfold", "misfold", "denatur"], keyword_search_scope="sample")
-    assert row["unfold"] is False
-    assert row["misfold"] is False
-    assert row["denatur"] is False
+    assert row["keyword:unfold"] is False
+    assert row["keyword:misfold"] is False
+    assert row["keyword:denatur"] is False
 
 
 def test_paper_topic_fields_searched_under_the_all_scope():
@@ -86,9 +86,9 @@ def test_paper_topic_fields_searched_under_the_all_scope():
         struct_keywords=["denatured state"],
     )
     row = _fill(entry, ["unfold", "misfold", "denatur"], keyword_search_scope="all")
-    assert row["unfold"] is True
-    assert row["misfold"] is True
-    assert row["denatur"] is True
+    assert row["keyword:unfold"] is True
+    assert row["keyword:misfold"] is True
+    assert row["keyword:denatur"] is True
 
 
 @pytest.mark.parametrize("scope", ["sample", "all"])
@@ -96,7 +96,7 @@ def test_sample_descriptive_fields_searched_in_both_scopes(scope):
     assert (
         _fill(
             _Entry(title="Denatured ubiquitin"), ["denatur"], keyword_search_scope=scope
-        )["denatur"]
+        )["keyword:denatur"]
         is True
     )
     assert (
@@ -104,7 +104,7 @@ def test_sample_descriptive_fields_searched_in_both_scopes(scope):
             _Entry(details="in 8 M urea, denatured"),
             ["denatur"],
             keyword_search_scope=scope,
-        )["denatur"]
+        )["keyword:denatur"]
         is True
     )
     assert (
@@ -112,7 +112,7 @@ def test_sample_descriptive_fields_searched_in_both_scopes(scope):
             _Entry(sample_name="denatured sample"),
             ["denatur"],
             keyword_search_scope=scope,
-        )["denatur"]
+        )["keyword:denatur"]
         is True
     )
 
@@ -133,7 +133,7 @@ def test_sample_descriptive_fields_searched_in_both_scopes(scope):
     ],
 )
 def test_bound_does_not_match_unbound_or_boundaries(title):
-    assert _fill(_Entry(title=title), ["bound"])["bound"] is False
+    assert _fill(_Entry(title=title), ["bound"])["keyword:bound"] is False
 
 
 @pytest.mark.parametrize(
@@ -146,13 +146,19 @@ def test_bound_does_not_match_unbound_or_boundaries(title):
     ],
 )
 def test_bound_still_matches_genuine_complexes(title):
-    assert _fill(_Entry(title=title), ["bound"])["bound"] is True
+    assert _fill(_Entry(title=title), ["bound"])["keyword:bound"] is True
 
 
 def test_prefix_keywords_stay_substring_matches():
     # 'denatur' and 'unfold' are deliberately prefixes, not whole words.
-    assert _fill(_Entry(title="Denatured state of X"), ["denatur"])["denatur"] is True
-    assert _fill(_Entry(title="the unfolded ensemble"), ["unfold"])["unfold"] is True
+    assert (
+        _fill(_Entry(title="Denatured state of X"), ["denatur"])["keyword:denatur"]
+        is True
+    )
+    assert (
+        _fill(_Entry(title="the unfolded ensemble"), ["unfold"])["keyword:unfold"]
+        is True
+    )
 
 
 @pytest.mark.parametrize(
@@ -163,7 +169,7 @@ def test_prefix_keywords_stay_substring_matches():
     ],
 )
 def test_complex_phrases_match_sample_descriptive_text(title, keyword):
-    assert _fill(_Entry(title=title), [keyword])[keyword] is True
+    assert _fill(_Entry(title=title), [keyword])[f"keyword:{keyword}"] is True
 
 
 def test_interacti_is_no_longer_a_strict_default():
@@ -290,10 +296,12 @@ def test_keep_state_row_not_dropped_by_a_topic_only_keyword():
     row = _fill(entry, ["amyloid fibril"], keyword_search_scope="sample")
     assert row["physical_state"] == "intrinsically disordered"
     assert row["physical_state"] in PHYSICAL_STATE_KEEP
-    assert row["amyloid fibril"] is False
+    assert row["keyword:amyloid fibril"] is False
     # ... and the 'all' scope is exactly what used to drop it.
     assert (
-        _fill(entry, ["amyloid fibril"], keyword_search_scope="all")["amyloid fibril"]
+        _fill(entry, ["amyloid fibril"], keyword_search_scope="all")[
+            "keyword:amyloid fibril"
+        ]
         is True
     )
 

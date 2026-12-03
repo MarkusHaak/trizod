@@ -5,11 +5,14 @@
   TRIZOD_* variable of the caller selects another build; the paper
   configuration's build variables are unset for it and its caches go to the
   build's tmp/.
-* The default labels are the dated label folders under the data root; a
-  missing label file stops the build before anything runs.
-* Both Parquet builds get the dated UniProt sequences (--uniprot-source,
-  default: the 2026-12-02 folder under the data root); without them the build
+* The default labels are the dated label files under the data root
+  (trizod.dataset.release_info); a missing label file stops the build before
+  anything runs.
+* Every Parquet build gets the dated UniProt sequences (--uniprot-source,
+  default: release_info's folder under the data root); without them the build
   stops before anything runs.
+* Step 2 builds the main table and the shift table in two processes side by
+  side; either failing stops the build.
 * The earlier test sets finalize crosswalks must lie under the data root; a
   missing one stops the build before anything runs.
 """
@@ -17,18 +20,19 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from tests.test_leakage_coverage import (
-    EARLIER_TEST_SETS,
     _run_build_script,
+    earlier_test_sets,
     write_earlier_test_sets,
+    write_stub_uv,
 )
+from trizod.dataset import release_info as ri
 
 REPO = Path(__file__).resolve().parents[1]
-XRAY_DEFAULT = "threshold-calibration-2026-12-02/out/residues.parquet"
-HETNOE_DEFAULT = (
-    "threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet"
-)
-UNIPROT_DEFAULT = "data/external/uniprot/2026-12-02"
+#: The X-ray chain table, next to the X-ray labels.
+XRAY_CHAINS = ri.XRAY_LABELS.parent / "chains_filtered.parquet"
 
 
 def test_calibration_takes_every_input_from_this_build(tmp_path):
@@ -62,14 +66,17 @@ def test_calibration_takes_every_input_from_this_build(tmp_path):
 
 
 def _bare_run(tmp_path, data, *args, uniprot=True, earlier=True):
-    """build_dataset.sh without label flags and without uv on PATH: it stops
-    at the label check or, past it, at the uv check. ``uniprot``: the data
-    root holds the default UniProt folder; ``earlier``: the earlier test sets."""
+    """build_dataset.sh without label flags and without mmseqs on PATH: it
+    stops at the label check or, past it, at the mmseqs check. ``uniprot``: the
+    data root holds the default UniProt folder; ``earlier``: the earlier test
+    sets."""
     if earlier:
         write_earlier_test_sets(data)
     if uniprot:
-        (data / UNIPROT_DEFAULT).mkdir(parents=True, exist_ok=True)
-        (data / UNIPROT_DEFAULT / "MANIFEST.json").write_text("{}\n")
+        (data / ri.UNIPROT_SOURCE).mkdir(parents=True, exist_ok=True)
+        (data / ri.UNIPROT_SOURCE / "MANIFEST.json").write_text("{}\n")
+    bindir = tmp_path / "bare_bin"
+    write_stub_uv(bindir, tmp_path / "bare_uv.log")
     snap = tmp_path / "snap"
     snap.mkdir(exist_ok=True)
     (snap / "BMRB_SNAPSHOT.json").write_text("{}\n")
@@ -92,10 +99,16 @@ def _bare_run(tmp_path, data, *args, uniprot=True, earlier=True):
             str(data),
             *args,
         ],  # fmt: skip
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)},
         capture_output=True,
         text=True,
     )
+
+
+def _write_labels(data: Path) -> None:
+    for f in (ri.XRAY_LABELS, XRAY_CHAINS, ri.HETNOE_LABELS):
+        (data / f).parent.mkdir(parents=True, exist_ok=True)
+        (data / f).write_text("")
 
 
 def test_a_missing_default_label_file_stops_the_build(tmp_path):
@@ -103,57 +116,42 @@ def test_a_missing_default_label_file_stops_the_build(tmp_path):
     run = _bare_run(tmp_path, data)
     assert run.returncode != 0
     assert "missing calibration labels" in run.stderr
-    assert XRAY_DEFAULT in run.stderr
+    assert str(data / ri.XRAY_LABELS) in run.stderr
     # the X-ray labels without their chain table are incomplete
-    interim = data / "data" / "interim"
-    for f in (XRAY_DEFAULT, HETNOE_DEFAULT):
-        (interim / f).parent.mkdir(parents=True, exist_ok=True)
-        (interim / f).write_text("")
+    for f in (ri.XRAY_LABELS, ri.HETNOE_LABELS):
+        (data / f).parent.mkdir(parents=True, exist_ok=True)
+        (data / f).write_text("")
     run = _bare_run(tmp_path, data)
     assert run.returncode != 0
     assert "chains_filtered.parquet" in run.stderr
 
 
-def test_the_default_labels_are_the_dated_label_folders(tmp_path):
+def test_the_default_labels_are_the_dated_label_files(tmp_path):
     data = tmp_path / "data_root"
-    interim = data / "data" / "interim"
-    for f in (
-        XRAY_DEFAULT,
-        "threshold-calibration-2026-12-02/out/chains_filtered.parquet",
-        HETNOE_DEFAULT,
-    ):
-        (interim / f).parent.mkdir(parents=True, exist_ok=True)
-        (interim / f).write_text("")
+    _write_labels(data)
     run = _bare_run(tmp_path, data)
-    # past the label check: the next check wants uv
+    # past the label check: the next check wants mmseqs
     assert "missing calibration labels" not in run.stderr
-    assert "uv not found" in run.stderr
+    assert "mmseqs not found" in run.stderr
 
 
 def test_a_missing_earlier_test_set_stops_the_build(tmp_path):
     data = tmp_path / "data_root"
-    interim = data / "data" / "interim"
-    for f in (
-        XRAY_DEFAULT,
-        "threshold-calibration-2026-12-02/out/chains_filtered.parquet",
-        HETNOE_DEFAULT,
-    ):
-        (interim / f).parent.mkdir(parents=True, exist_ok=True)
-        (interim / f).write_text("")
-    for missing in EARLIER_TEST_SETS:
+    _write_labels(data)
+    for missing in earlier_test_sets(data):
         write_earlier_test_sets(data)
-        (data / missing).unlink()
+        missing.unlink()
         run = _bare_run(tmp_path, data, earlier=False)
         assert run.returncode != 0
-        assert f"missing {data / missing}" in run.stderr
-        assert "uv not found" not in run.stderr  # stopped before
+        assert f"missing {missing}, an earlier test set" in run.stderr
+        assert "mmseqs not found" not in run.stderr  # stopped before
 
 
-def test_both_parquet_builds_get_the_uniprot_sequences(tmp_path):
+def test_every_parquet_build_gets_the_uniprot_sequences(tmp_path):
     calls, _ = _run_build_script(tmp_path)
     parquet = [c for c in calls if "build_parquet_dataset.py" in c]
-    assert len(parquet) == 2
-    default = tmp_path / "data_root" / UNIPROT_DEFAULT
+    assert len(parquet) == 3
+    default = tmp_path / "data_root" / ri.UNIPROT_SOURCE
     for call in parquet:
         assert f"--uniprot-source {default} " in call, call
     # an explicit folder replaces the default
@@ -162,6 +160,7 @@ def test_both_parquet_builds_get_the_uniprot_sequences(tmp_path):
     (other / "MANIFEST.json").write_text("{}\n")
     calls, _ = _run_build_script(tmp_path, "--uniprot-source", str(other))
     parquet = [c for c in calls if "build_parquet_dataset.py" in c]
+    assert len(parquet) == 3
     assert all(f"--uniprot-source {other} " in c for c in parquet), parquet
 
 
@@ -170,7 +169,7 @@ def test_a_missing_uniprot_folder_stops_the_build(tmp_path):
     run = _bare_run(tmp_path, data, uniprot=False)
     assert run.returncode != 0
     assert "--uniprot-source" in run.stderr
-    assert UNIPROT_DEFAULT in run.stderr
+    assert str(data / ri.UNIPROT_SOURCE) in run.stderr
     assert "missing calibration labels" not in run.stderr  # stopped before
     # a folder that is no dated UniProt source
     empty = tmp_path / "empty"
@@ -178,3 +177,31 @@ def test_a_missing_uniprot_folder_stops_the_build(tmp_path):
     run = _bare_run(tmp_path, data, "--uniprot-source", str(empty), uniprot=False)
     assert run.returncode != 0
     assert f"{empty} has no MANIFEST.json" in run.stderr
+
+
+def test_step_2_builds_the_two_tables_in_two_processes(tmp_path):
+    calls, _ = _run_build_script(tmp_path)
+    u = tmp_path / "out" / "parquet-uncalibrated"
+    step2 = [
+        c for c in calls if "build_parquet_dataset.py" in c and "--calibration" not in c
+    ]
+    main = [c for c in step2 if f" --out {u}/trizod_dataset.parquet" in c]
+    shifts = [c for c in step2 if f" --shifts-out {u}/trizod_shifts.parquet" in c]
+    assert len(step2) == 2 and len(main) == len(shifts) == 1
+    assert "--shifts-out" not in main[0] and " --out " not in shifts[0]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "table"),
+    [
+        ("*--shifts-out*", "the shift table"),
+        ("*uncalibrated/trizod_dataset.parquet*", "the main table"),
+    ],
+)
+def test_a_failing_table_of_step_2_stops_the_build(tmp_path, pattern, table):
+    calls, run = _run_build_script(tmp_path, fail=pattern, check=False)
+    assert run.returncode != 0
+    assert f"step 2: {table} failed" in run.stderr
+    # both tables ran to their end; nothing after step 2 did
+    assert sum("build_parquet_dataset.py" in c for c in calls) == 2
+    assert not any("framework/compute.py" in c for c in calls)

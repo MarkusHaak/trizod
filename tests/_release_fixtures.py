@@ -300,6 +300,18 @@ def write_snapshot(
     return directory
 
 
+def scored_dir(root: Path, ids=("1_1_1_1",)) -> Path:
+    """Scored tiers: ``<root>/<tier>/scores.json`` of every tier, one record
+    per chain ID."""
+    root = Path(root)
+    for tier in TIERS:
+        (root / tier).mkdir(parents=True)
+        (root / tier / "scores.json").write_text(
+            "".join(json.dumps({"ID": i}) + "\n" for i in ids)
+        )
+    return root
+
+
 def write_shifts(path: Path) -> Path:
     """A minimal shift table (pyarrow required)."""
     import pyarrow as pa
@@ -334,11 +346,12 @@ def build_release_parquet(
     chains declare no cross-references, so nothing is searched)."""
     from trizod.bmrb import uniprot_source as us
     from trizod.dataset import release_info as ri
+    from trizod.dataset.uniprot_search import UniProtMapping
 
     builder = load_builder()
     mapping = None
     if uniprot:
-        mapping = builder.UniProtMapping(us.UniProtSequences({}, UNIPROT_MANIFEST))
+        mapping = UniProtMapping(us.UniProtSequences({}, UNIPROT_MANIFEST))
     builder.build(
         bundle,
         out,

@@ -15,7 +15,9 @@ the first tier with a consistent accession; a chain with none may get one from
 a sequence search (:data:`SEARCH_SOURCE`, ``trizod.dataset.uniprot_search``),
 under a stricter identity. The kept accession's alignment gives each residue
 its 1-based position in the UniProt sequence: null for a tag, a linker or an
-insertion; a substituted residue keeps its position.
+insertion; a substituted residue keeps its position. :func:`choose_chain` is
+that choice on a chain's cross-references (``trizod.bmrb.xrefs``), as the
+release build and the X-ray calibration labels make it.
 
 The alignment's ends are trimmed (``trizod.align.trim_ends``: identical pair
 +1, different -3, from each end up to the lowest running score reached before
@@ -36,6 +38,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from trizod import align as al
+from trizod.bmrb import xrefs as xr
 from trizod.bmrb.uniprot_source import UniProtSequences
 
 #: A linked accession is kept at this identity (%) ... On the v0.4.2 chains no
@@ -173,3 +176,21 @@ def choose(
         tied = tied[:MAX_SEARCH_IDS]
         return Choice([m.accession for m in tied], SEARCH_SOURCE, tied[0])
     return Choice([], None, None)
+
+
+def choose_chain(
+    chain: str,
+    entry_xrefs: xr.EntryXrefs,
+    links: Sequence[xr.Xref],
+    seqs: UniProtSequences,
+    search_hits: Iterable[str] = (),
+    cache: dict | None = None,
+) -> Choice:
+    """:func:`choose` on the evidence tiers of the chain's ``links``
+    (``EntryXrefs.uniprot_tiers``), its source naming where the kept
+    accessions come from (``xrefs.kept_source``: tier 1 can list the best
+    SIFTS accession beside the author's)."""
+    c = choose(chain, entry_xrefs.uniprot_tiers(links), seqs, search_hits, cache)
+    return replace(
+        c, source=xr.kept_source(c.source, c.accessions, links, seqs.resolve)
+    )

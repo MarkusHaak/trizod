@@ -1083,44 +1083,27 @@ def sec_filter_losses(C):
             src,
             "t3",
         )
-    # thresholds (Table T1 / threshold strip) from filter_defaults, read in a child process
-    code = (
-        "import json,math;from trizod.trizod import filter_defaults as f;"
-        "c=['temperature-range','ionic-strength-range','pH-range','peptide-length-range','min-backbone-shift-types',"
-        "'min-backbone-shift-positions','min-backbone-shift-fraction','max-noncanonical-fraction','max-x-fraction','max-offset',"
-        "'physical-state-blacklist','perturbing-cosolvents','keywords-blacklist'];"
-        "print(json.dumps({t:{k:(v if not isinstance(v,float) or math.isfinite(v) else 'inf') for k,v in "
-        "((k,(list(f.loc[t,k]) if hasattr(f.loc[t,k],'__len__') and not isinstance(f.loc[t,k],str) else f.loc[t,k])) for k in c)} for t in f.index},default=str))"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO
-    )
-    if out.returncode != 0:
-        print(out.stderr, file=sys.stderr)
-        raise SystemExit("could not read filter_defaults")
-    fd = json.loads(out.stdout)
+    # thresholds (Table T1 / threshold strip) from filter_defaults
+    fd = cfg.filter_defaults(
+        ["temperature-range", "ionic-strength-range", "pH-range", "peptide-length-range",
+         "min-backbone-shift-types", "min-backbone-shift-positions",
+         "min-backbone-shift-fraction", "max-noncanonical-fraction", "max-x-fraction",
+         "max-offset", "physical-state-blacklist", "perturbing-cosolvents"]
+    )  # fmt: skip
+
+    def fmt(x):
+        if math.isinf(x):
+            return r"\ensuremath{\infty}" if x > 0 else r"\ensuremath{-\infty}"
+        return str(int(x)) if x == int(x) else f"{x:g}"
 
     for t_ in TIERS:
         T = TCAP[t_]
         d = fd[t_]
         src_c = "trizod/trizod.py filter_defaults"
-
-        def fmt(x):
-            if isinstance(x, str) and x in ("inf", "-inf"):
-                return r"\ensuremath{\infty}" if x == "inf" else r"\ensuremath{-\infty}"
-            if isinstance(x, (int, float)) and math.isinf(x):
-                return r"\ensuremath{\infty}" if x > 0 else r"\ensuremath{-\infty}"
-            x = float(x)
-            return str(int(x)) if x == int(x) else f"{x:g}"
-
         tlo, thi = d["temperature-range"]
         R.add(
             f"thrTemperature{T}",
-            f"{fmt(tlo)}\\textendash{{}}{fmt(thi)}"
-            if not (
-                isinstance(tlo, str) or (isinstance(tlo, float) and math.isinf(tlo))
-            )
-            else "none",
+            "none" if math.isinf(tlo) else f"{fmt(tlo)}\\textendash{{}}{fmt(thi)}",
             f"{t_}: accepted temperature range (K)",
             src_c,
             "par",
@@ -1128,11 +1111,7 @@ def sec_filter_losses(C):
         plo, phi = d["pH-range"]
         R.add(
             f"thrPH{T}",
-            f"{fmt(plo)}\\textendash{{}}{fmt(phi)}"
-            if not (
-                isinstance(plo, str) or (isinstance(plo, float) and math.isinf(plo))
-            )
-            else "none",
+            "none" if math.isinf(plo) else f"{fmt(plo)}\\textendash{{}}{fmt(phi)}",
             f"{t_}: accepted pH range",
             src_c,
             "par",
@@ -3444,21 +3423,18 @@ def sec_review_supp_text(C):
     R.add("nIonicZeroChains", I(z0.sum()), "released chains whose ionic strength is exactly 0 M (the parser reads a 0 without a unit as not deposited since the 2026-12 review; a 0 with a unit stays)", src_i, "r6")  # fmt: skip
     R.add("nIonicZeroChainsStrict", I(df[z0].id.isin(C.tier_ids["strict"]).sum()), "of them scored at the strict tier", src_i, "r6")  # fmt: skip
     # --- N7: shifts that become far outliers only after re-referencing ---
+    from trizod.shifts.outliers import MadReference, annotate_mad
+
     sh = pq.read_table(
         PATHS.shifts,
-        columns=["comp_id", "atom_id", "val_corrected_ppm", "mad_z", "is_far_outlier"],
+        columns=["seq_id", "comp_id", "atom_id", "val_corrected_ppm", "is_far_outlier"],
         filters=[("atom_id", "in", ["C", "CA", "CB", "N"])],
     ).to_pandas()  # fmt: skip
-    ref = json.loads(pq.read_schema(PATHS.shifts).metadata[b"mad_reference"])
-    key = sh.comp_id.astype(str) + " " + sh.atom_id.astype(str)
-    med = key.map({k: v["median_ppm"] for k, v in ref.items()})
-    mad = key.map({k: v["mad_ppm"] for k, v in ref.items()})
-    from trizod.shifts.outliers import MAD_K, MAD_TO_SIGMA
-
-    kthr = sh.atom_id.astype(str).map(MAD_K).to_numpy(dtype=float)
-    zc = ((sh.val_corrected_ppm - med) / (MAD_TO_SIGMA * mad)).round(2)
-    far_c = sh.mad_z.notna() & sh.val_corrected_ppm.notna() & (zc.abs() > kthr)
-    only_c = far_c & ~sh.is_far_outlier.fillna(False).astype(bool)
+    ref = MadReference.from_metadata(pq.read_schema(PATHS.shifts).metadata)
+    far_c = annotate_mad(
+        sh.drop(columns="is_far_outlier").assign(val_ppm=sh.val_corrected_ppm), ref
+    ).is_far_outlier.fillna(False)
+    only_c = far_c.astype(bool) & ~sh.is_far_outlier.fillna(False).astype(bool)
     src_o = "trizod_shifts.parquet: assessed C, CA, CB, N rows whose val_corrected_ppm exceeds the far-outlier threshold of the frozen mad_reference (8 scaled MADs, 1.4826 x MAD; 12 for CB) while val_ppm is not flagged"
     R.add("nShiftsFarOnlyCorrected", I(only_c.sum()), "shifts that are far outliers only after re-referencing (deposited value not flagged)", src_o, "m11")  # fmt: skip
     # --- T9 / N2 rule 5: the floor baseline in the protocol's primary metric (Spearman rho) ---

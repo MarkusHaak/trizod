@@ -36,7 +36,9 @@ def test_apply_lacs_correction_subtracts_the_offset(error):
     shifts, mask = _misreferenced(error)
     raw = shifts.copy()
 
-    corrected, offsets = apply_lacs_correction(shifts, mask, SEQ)
+    corrected, offsets, fitted = apply_lacs_correction(shifts, mask, SEQ)
+
+    assert {"CA", "CB"} <= set(fitted)
 
     assert set(offsets) == set(BACKBONE_ATOMS)
     assert offsets["CA"] == pytest.approx(error, abs=0.7)
@@ -75,10 +77,13 @@ def test_apply_lacs_correction_passthrough_when_no_data():
     bbshifts_arr = np.arange(70.0).reshape(10, 7)
     bbshifts_mask = np.zeros((10, 7), dtype=bool)
 
-    corrected_arr, offsets = apply_lacs_correction(bbshifts_arr, bbshifts_mask, seq)
+    corrected_arr, offsets, fitted = apply_lacs_correction(
+        bbshifts_arr, bbshifts_mask, seq
+    )
 
     np.testing.assert_array_equal(corrected_arr, np.arange(70.0).reshape(10, 7))
     assert all(v == 0.0 for v in offsets.values())
+    assert fitted == ()
 
 
 # --------------------------------------------------------------------------- #
@@ -95,7 +100,7 @@ def _apply_fitted(monkeypatch, fitted):
     )
     shifts = np.arange(70.0).reshape(10, 7)
     mask = np.ones(shifts.shape, dtype=bool)
-    corrected, applied = apply_lacs_correction(shifts, mask, "A" * 10)
+    corrected, applied, _ = apply_lacs_correction(shifts, mask, "A" * 10)
     return shifts, corrected, applied
 
 
@@ -119,9 +124,12 @@ def test_every_fitted_offset_is_applied(monkeypatch, fitted_n, fitted_h):
 
 
 def test_an_offset_lacs_did_not_fit_is_not_applied(monkeypatch):
-    """``None`` (too few points) is reported and applied as 0."""
+    """``None`` (too few points) is reported and applied as 0, and not named
+    as fitted."""
     fitted = dict.fromkeys(("C", "CA", "CB", "HA"), None) | {"H": None, "N": 0.3}
     shifts, corrected, applied = _apply_fitted(monkeypatch, fitted)
 
     assert applied == dict.fromkeys(BACKBONE_ATOMS, 0.0) | {"N": 0.3}
+    mask = np.ones(shifts.shape, dtype=bool)
+    assert apply_lacs_correction(shifts, mask, "A" * 10)[2] == ("N",)
     np.testing.assert_allclose(corrected, shifts - [applied[a] for a in BACKBONE_ATOMS])

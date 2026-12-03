@@ -62,6 +62,7 @@ import inspect
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -328,6 +329,22 @@ def read_manifest(b: Build) -> dict:
         return {}
 
 
+def filter_defaults(columns: list[str]) -> dict[str, dict[str, Any]]:
+    """``{tier: {column: value}}`` of ``trizod.trizod.filter_defaults`` (a range or a
+    token list as a list, an open bound as an infinite float), read in a child process:
+    importing ``trizod.trizod`` loads the scoring pipeline."""
+    code = (
+        "import json, sys; from trizod.trizod import filter_defaults as f; "
+        "print(json.dumps(f[sys.argv[1:]].to_dict('index')))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code, *columns], capture_output=True, text=True, cwd=REPO
+    )
+    if out.returncode != 0:
+        raise SystemExit(f"could not read filter_defaults: {out.stderr[-500:]}")
+    return json.loads(out.stdout)
+
+
 # ----------------------------------------------------------------------------------
 # input digests and keyed caches
 # ----------------------------------------------------------------------------------
@@ -524,8 +541,6 @@ def mmseqs_on_path(exe: str, version: str):
 
 def run_mmseqs(args: list, log: Path, exe: str | None = None) -> None:
     """Run ``mmseqs <args>``, appending its output to ``log``."""
-    import subprocess
-
     with open(log, "a") as fh:
         subprocess.run(
             [exe or mmseqs_exe(), *map(str, args)],

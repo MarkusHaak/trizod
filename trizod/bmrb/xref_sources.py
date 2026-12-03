@@ -262,6 +262,11 @@ class ExternalSources:
     seqres: dict[str, dict[str, str]] = field(default_factory=dict)
     sifts: dict[str, dict[str, list[SiftsSegment]]] = field(default_factory=dict)
     manifest: dict = field(default_factory=dict)
+    #: ``_alignment`` per (chain, SEQRES) sequence pair: chains of one sequence
+    #: meet the same PDB chains
+    _alignments: dict = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def load(
@@ -285,6 +290,23 @@ class ExternalSources:
             sifts=read_sifts(directory / SIFTS, pdb_ids),
             manifest=manifest,
         )
+
+    @classmethod
+    def load_for(
+        cls,
+        directory: Path,
+        xrefs: dict[str, xr.EntryXrefs],
+        entry_ids: Iterable[str],
+    ) -> ExternalSources:
+        """:meth:`load` for ``entry_ids``, with every structure the snapshot
+        links of ``xrefs`` name with confidence (``xrefs.confident_pdb_ids``)."""
+        confident = {
+            p
+            for e in xrefs.values()
+            for links in [e.entry, *e.entity.values()]
+            for p in xr.confident_pdb_ids(links)
+        }
+        return cls.load(directory, entry_ids, extra_pdb_ids=confident)
 
     def provenance(self) -> dict:
         """What the release metadata records about these sources."""
@@ -317,7 +339,10 @@ class ExternalSources:
         hits = []
         for pdb_id in sorted(matched | confident):
             for chain, subject in self.seqres.get(pdb_id, {}).items():
-                pairs = _alignment(sequence, subject)
+                pairs = self._alignments.get((sequence, subject))
+                if pairs is None:
+                    pairs = _alignment(sequence, subject)
+                    self._alignments[sequence, subject] = pairs
                 coverage, identity = _match_scores(sequence, pairs)
                 if coverage < MIN_COVERAGE or identity < MIN_IDENTITY:
                     continue
@@ -343,6 +368,21 @@ class ExternalSources:
                 )
             )
         return xr.rank_links(out)
+
+
+def chain_links(
+    entry_xrefs: xr.EntryXrefs,
+    entity_id: str,
+    entry_id: str,
+    sequence: str,
+    external: ExternalSources | None = None,
+) -> list[xr.Xref]:
+    """A chain's links: its entity's and its entry's (``EntryXrefs.
+    for_entity``), with those ``external`` adds (:meth:`ExternalSources.links`)."""
+    links = entry_xrefs.for_entity(entity_id)
+    if external is None:
+        return links
+    return xr.rank_links(links + external.links(entry_id, sequence, links))
 
 
 def fetch(directory: Path, retrieved: str) -> dict:

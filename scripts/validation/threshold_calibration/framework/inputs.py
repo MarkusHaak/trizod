@@ -15,7 +15,9 @@ import numpy as np
 import pandas as pd
 from thrlib import LX_EDGES, NB, gbin
 
-from trizod.dataset.curated import load_excluded
+from trizod.dataset.class_balance import scored_g
+from trizod.dataset.excluded import load_excluded
+from trizod.dataset.paths import resolve_paths
 
 TIERS = (
     "unfiltered",
@@ -24,8 +26,6 @@ TIERS = (
     "strict",
 )  # permissive -> strict (nested)
 TEST = ("test_trizod", "test_chezod117")
-# decimals G is scored with (trizod score --precision 4; trizod.dataset.class_balance)
-G_DECIMALS = 4
 DENATURED = {"denatured", "unfolded", "partially denatured", "partially unfolded"}
 # hetNOE field split of the field-aware reference C: nominal 600 MHz instruments are deposited
 # as 600.05 to 600.22 MHz, so the split sits between 600 and the next common field
@@ -52,6 +52,18 @@ REL_COLS = [
 
 
 # ----------------------------------------------------------------------------- build
+def leakage_files(build_dir: Path | None) -> dict:
+    """The two FASTA files of the build that define the near-test chains (Build.set_near_test);
+    {} for no build dir."""
+    if build_dir is None:
+        return {}
+    p = resolve_paths(work_dir=build_dir)
+    return {
+        "leakage_pool_fasta": p.final_dataset / "unfiltered" / "unfiltered.fasta",
+        "leakage_kept_fasta": p.mmseqs / "unfiltered_no_testset.fasta",
+    }
+
+
 class Build:
     """Release chains (row order of the Parquet) with per-chain G / k arrays and score tiers."""
 
@@ -60,9 +72,7 @@ class Build:
         self.rel = rel
         self.G, self.K = {}, {}
         for cid, g, m, k in zip(rel.id, rel.gscores, rel["mask"], rel.k):
-            # G at the 4 decimals it is scored with: a float32 copy (the Parquets up to
-            # v0.4.2) reads 0.35 as 0.34999999, below the cut (G >= t)
-            g = np.round(np.asarray(g, float), G_DECIMALS)
+            g = scored_g(g)  # a float32 copy reads 0.35 as 0.34999999, below the cut
             ok = np.asarray(m, bool) & np.isfinite(g)
             self.G[cid] = np.where(ok, g, np.nan)
             self.K[cid] = np.asarray(k, float)
@@ -146,28 +156,23 @@ class Build:
 
     def set_near_test(self, build_dir: Path | None) -> dict:
         """Mark the non-test chains that the build kept out of training for the test-set leakage
-        criterion (stage 1 and 2 of ``trizod dataset redundancy``: the ids of
-        ``final_dataset/unfiltered/unfiltered.fasta`` missing from
-        ``mmseqs/unfiltered_no_testset.fasta``), and every chain with the sequence of such a chain
+        criterion (stage 1 and 2 of ``trizod dataset redundancy``: the ids of its pool that it did
+        not keep, :func:`leakage_files`), and every chain with the sequence of such a chain
         or of a test chain. ``build_dir`` None marks none. Returns counts for results.json."""
         if build_dir is None:
             self.near_test = frozenset()
             return {"build_dir": None, "near_test_chains": 0}
-        from trizod.dataset.paths import resolve_paths
         from trizod.io.fasta import read_fasta
 
-        p = resolve_paths(work_dir=build_dir)
-        files = (
-            p.final_dataset / "unfiltered" / "unfiltered.fasta",
-            p.mmseqs / "unfiltered_no_testset.fasta",
-        )
-        missing = [str(f) for f in files if not f.is_file()]
+        files = leakage_files(build_dir)
+        missing = [str(f) for f in files.values() if not f.is_file()]
         if missing:
             raise SystemExit(
                 f"the build dir {build_dir} lacks {', '.join(missing)}: pass --build-dir, "
                 "the work dir of the same build (scripts/build_dataset.sh: <out>/build)"
             )
-        pool, kept = (read_fasta(f) for f in files)
+        pool = read_fasta(files["leakage_pool_fasta"])
+        kept = read_fasta(files["leakage_kept_fasta"])
         removed = {s for i, s in pool.items() if i not in kept}
         test_seqs = {s for c, s in self.seq.items() if self.is_test(c)}
         self.near_test = frozenset(

@@ -1,4 +1,5 @@
-"""Estimators of the TriZOD G-score threshold framework (numpy only).
+"""Estimators of the TriZOD G-score threshold framework (numpy; the G binning of
+trizod.dataset.class_balance).
 
 Ported from the research code of 2026-11-16:
   threshold-framework-2026-11-16/scripts/01_framework.py   isotonic step LR, geometric pool, prior-shift
@@ -17,6 +18,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from trizod.dataset.class_balance import g_bins
+
 NB = 100  # 0.01 bins; bin j covers [j/100, (j+1)/100)
 EDGES = np.arange(NB) / NB
 XC = (np.arange(NB) + 0.5) / NB
@@ -29,11 +32,8 @@ ZONE_NAMES = ("ordered", "indeterminate", "disordered")
 
 
 def gbin(g) -> np.ndarray:
-    """The 0.01 bin of each G. The guard keeps a multiple of the bin width in the bin it
-    names, also for a float32 G read as float64 (0.35 is 34.9999994 bins); as in
-    trizod/dataset/class_balance.py, G is rounded to its 4 decimals on read
-    (inputs.Build), which the guard alone does not cover for 0.70."""
-    return np.clip(np.floor(np.asarray(g, float) * NB + 1e-6).astype(int), 0, NB - 1)
+    """The 0.01 bin of each G (class_balance.g_bins; inputs.Build reads G as scored)."""
+    return g_bins(g, 1 / NB, NB)
 
 
 def ci(x, digits: int = 6) -> list:
