@@ -35,7 +35,8 @@ and held-out test sets, for sequence-based predictors.
    sample state.
 3. **Re-reference** with LACS, then a POTENCI offset.
 4. **Score** every residue against POTENCI random-coil shifts (Z and G).
-5. **Split:** drop bound complexes and chains under 20 residues, separate
+5. **Split:** drop bound complexes, chains under 20 residues and chains whose
+   deposited shifts are known to be wrong (`known_issues.tsv`), separate
    training from the test sets at {{leakage_rule}}, and keep the best chain per
    50 %/80 % cluster.
 

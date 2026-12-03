@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supplementary figure (draft): TriZOD v0.4.1 against rBMRB (Zhao et al. 2026).
+"""Supplementary figure (draft): TriZOD against rBMRB (Zhao et al. 2026).
 
 Panels (160 mm text width, the style of scripts/figures/paper/, e.g. fig2b_panav.py):
 
@@ -12,15 +12,18 @@ b  15N LACS offset difference per released list, rBMRB - TriZOD (TriZOD sign), o
    TriZOD's LACS re-run on rBMRB's input with makeshift's Gly-anchored N table.
 c  Per-residue |dG| when TriZOD's offsets are replaced by rBMRB's (complementary CDF):
    rBMRB LACS or PANAV offsets alone (hybrid), or followed by TriZOD's POTENCI residual
-   stage; no re-referencing at all for scale.
+   stage; no re-referencing at all for scale. Every curve is drawn on the same chains:
+   those with both an rBMRB LACS and an rBMRB PANAV record (n in the legend title).
 d  LACS offset, rBMRB (makeshift 0.2.0) vs TriZOD (ord.m/ordN.m port), released lists
    matched to TriZOD, per nucleus. r inside the window (all lists in parentheses).
+   Lists where either side fitted no offset are left out (rbmrb_common.tz_lacs_fitted).
 e  Negated rBMRB PANAV (makeshift) correction vs TriZOD total offset (LACS + residual),
    all matched rBMRB PANAV lists, per nucleus (the comparison of Supplementary Fig. S18
    with makeshift's PANAV in place of panav.jar).
 
 Inputs: data/interim/rbmrb-compare-2026-11-27/{coverage/chain_coverage.parquet,
-lacs/pairs.parquet, panav/lists_panav.parquet, corrected/scores.npz}.
+lacs/pairs.parquet, panav/lists_panav.parquet, corrected/scores.npz} (paths and
+release: rbmrb_common.py).
 Run (code worktree root):
     uv run --extra figures --with pyarrow --with scipy python scripts/rbmrb/fig_rbmrb_comparison.py
 Outputs: data/interim/rbmrb-compare-2026-11-27/fig_rbmrb_comparison.{pdf,png} and
@@ -30,20 +33,17 @@ fig_rbmrb_comparison_stats.json (every number drawn).
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from rbmrb_common import BASE as B
+from rbmrb_common import tz_lacs_fitted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures" / "paper"))
 import style_paper as sp  # noqa: E402
 
-B = (
-    Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-    / "data/interim/rbmrb-compare-2026-11-27"
-)
 NAME = "fig_rbmrb_comparison"
 ATOMS = ["CA", "CB", "C", "N"]
 LIMS = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0}
@@ -158,7 +158,7 @@ def panel_a(fig):
 def panel_b(fig):
     P = pd.read_parquet(B / "lacs/pairs.parquet")
     v = P[(P.match_status == "matched") & P.in_lacs_v2 & P.rb_N.notna() & (P.rb_N != 0)]
-    d1 = (v.rb_N - v.tz_N).dropna().to_numpy()
+    d1 = (v.rb_N - tz_lacs_fitted(v, "N")).dropna().to_numpy()
     d2 = (v.rb_N - v.tzr_msb_N).dropna().to_numpy()
     ax = _axes(fig, 66.0, TOP_Y, 36.0, TOP_H)
     bins = np.arange(-2.0, 1.21, 0.05)
@@ -212,12 +212,16 @@ def panel_c(fig):
     ax = _axes(fig, 117.0, TOP_Y, 40.0, TOP_H)
     xs = np.logspace(-3, 0, 200)
     st = {}
+    # like for like: every curve on the chains that have every scenario (both an rBMRB
+    # LACS and an rBMRB PANAV record)
+    have = z["HAVE_ctrl_tz"].copy()
+    for s, *_ in SCEN:
+        have &= z[f"HAVE_{s}"]
+    sel = np.zeros(len(g0), bool)
+    for h, a, n in zip(have, starts, lens):
+        if h:
+            sel[a : a + n] = True
     for s, col, ls, lab in SCEN:
-        have = z[f"HAVE_{s}"] & z["HAVE_ctrl_tz"]
-        sel = np.zeros(len(g0), bool)
-        for h, a, n in zip(have, starts, lens):
-            if h:
-                sel[a : a + n] = True
         g1 = z[f"G_{s}"]
         m = sel & np.isfinite(g0) & np.isfinite(g1)
         d = np.abs(g1[m] - g0[m])
@@ -240,7 +244,7 @@ def panel_c(fig):
     ax.set_ylabel("Residues above (%)")
     ax.legend(
         loc="upper right",
-        title="rBMRB offsets",
+        title=f"rBMRB offsets ({int(have.sum()):,} chains)",
         title_fontsize=sp.FS_SMALL,
         fontsize=sp.FS_SMALL,
         handlelength=1.6,
@@ -249,6 +253,7 @@ def panel_c(fig):
         frameon=False,
     )
     STATS["c"] = st
+    STATS["c_common_chains"] = int(have.sum())
     _ = ids
 
 
@@ -344,7 +349,7 @@ def panels_de(fig):
         fig,
         ROW_D,
         {a: v[f"rb_{a}"].to_numpy(float) for a in ATOMS},
-        {a: v[f"tz_{a}"].to_numpy(float) for a in ATOMS},
+        {a: tz_lacs_fitted(v, a).to_numpy(float) for a in ATOMS},
         "−rBMRB LACS correction (ppm)",
         "TriZOD LACS\noffset (ppm)",
         "d_lacs_v2_matched",

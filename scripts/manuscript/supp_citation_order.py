@@ -6,8 +6,9 @@ the main text first cites them, without letter prefixes. The draft cites every i
 macros of ``suppref.tex`` and its writing-plan ID: ``\\sfig{5}``, ``\\sfigs{5}{7}``,
 ``\\stab{2}``, ``\\stabs{2}{3}``, ``\\snote{2}``, ``\\snotes{2}{4}`` and ``\\sref{sfig:S5}``
 (older plain-text citations, "Supplementary Fig.~S5", are still read and listed, so they can
-be converted). ``Supplementary.tex`` maps the plan IDs to printed numbers through
-``\\SuppFigOrder``, ``\\SuppTabOrder`` and ``\\SuppNoteOrder``.
+be converted). ``supp_order.tex`` (written by ``rostlabsupp.sty`` on every compile) maps the
+plan IDs to printed numbers through ``\\SuppFigOrder``, ``\\SuppTabOrder`` and
+``\\SuppNoteOrder``.
 
 The script reads the main-text section files in the order in which ``Article.tex`` inputs them
 (Introduction, Results, Discussion, Methods), skips comments, ``\\authornote{}`` and
@@ -25,8 +26,8 @@ nowhere follow in plan order. The item set is read from the SI itself: figures f
 ``\\SuppFigFrom{n}`` / ``\\SuppFigHere{n}``, tables from ``\\label{stab:Tn}``, notes from
 ``\\SuppNote{n}`` (retired plan IDs, such as S19 and T13, are therefore not items).
 
-It prints the three ``\\newcommand`` lines for ``Supplementary.tex``, says whether they differ
-from the ones there, and lists items never cited in the main text (NCS: every item must be
+It prints the three order lines, says whether they differ from the ones in
+``supp_order.tex``, and lists items never cited in the main text (NCS: every item must be
 cited), citations of IDs that are not items (retired or misspelled) and plain-text citations
 that bypass the macros.
 
@@ -127,10 +128,10 @@ def si_files(draft: Path) -> list[str]:
 
 
 def current_orders(draft: Path) -> dict:
-    sup = (draft / "Supplementary.tex").read_text()
+    text = (draft / "supp_order.tex").read_text()
     out = {}
     for k, cmd in ORDER_CMD.items():
-        m = re.search(r"\\newcommand\{\\" + cmd + r"\}\{([^}]*)\}", sup)
+        m = re.search(r"\\renewcommand\{\\" + cmd + r"\}\{([^}]*)\}", text)
         out[k] = m.group(1).strip() if m else None
     return out
 
@@ -204,7 +205,7 @@ def main() -> None:
             f"{k}{n}" for n in have[k] if f"{k}{n}" not in first_main[k] + first_si[k]
         ]
         order = first_main[k] + first_si[k] + nowhere
-        line = f"\\newcommand{{\\{ORDER_CMD[k]}}}{{{','.join(x[1:] for x in order)}}}"
+        line = f"\\renewcommand{{\\{ORDER_CMD[k]}}}{{{','.join(x[1:] for x in order)}}}"
         same = cur[k] == ",".join(x[1:] for x in order)
         print(
             f"\n{KIND[k]}: first cited in the main text: {', '.join(first_main[k]) or '-'}"
@@ -214,7 +215,7 @@ def main() -> None:
         if nowhere:
             print(f"  cited nowhere (appended in plan order): {', '.join(nowhere)}")
         print(f"  {line}")
-        print(f"  Supplementary.tex now: {cur[k]}  -> {'SAME' if same else 'DIFFERS: update it'}")  # fmt: skip
+        print(f"  supp_order.tex now: {cur[k]}  -> {'SAME' if same else 'DIFFERS: recompile'}")  # fmt: skip
     if unknown:
         print("\nCitations of IDs that are not SI items (retired or misspelled):")
         for s in unknown:

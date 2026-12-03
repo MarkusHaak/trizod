@@ -12,6 +12,7 @@ import trizod.bmrb.bmrb as bmrb
 from trizod.bmrb import membrane
 from trizod.bmrb.sample_state import (
     COSOLVENT_PATTERNS,
+    COSOLVENT_SPELLINGS,
     ORGANIC_SOLVENT_TOKENS,
     ORGANIC_SOLVENT_WORD_TOKENS,
     PHYSICAL_STATE_MODERATE_DENY,
@@ -38,26 +39,15 @@ from trizod.offsets import (
 from trizod.pipeline import (
     ZscoreComputationError,
     compute_scores,
+    failure_report,
     find_bmrb_files,
+    flag_column,
     load_bmrb_entries,
     postfilter_dataframe,
     prefilter_dataframe,
     print_filter_losses,
 )
 from trizod.provenance import pipeline_version
-
-
-class OffsetTooLargeException(Exception):
-    pass
-
-
-class OffsetCausedFilterException(Exception):
-    pass
-
-
-class FilterException(Exception):
-    pass
-
 
 #: Keywords that must match as whole words rather than as substrings.
 #: ``bound`` is the only one: 22 moderate rows match it exclusively through
@@ -181,8 +171,7 @@ def _token_matches(token, texts, word_boundary, patterns=None):
 
 
 # WHY `perturbing-cosolvents` AND NOT `chemical-denaturants` (renamed 2026-08;
-# `--chemical-denaturants` survives as a deprecated CLI alias for one release,
-# the `filter_defaults` key and the `cosolvent_evidence` column do not).
+# the deprecated CLI alias `--chemical-denaturants` was removed in 0.4.3).
 #
 # 1. The real predicate is not denaturation. What this list tests is "the sample
 #    is NOT aqueous buffer, so POTENCI and LACS are both out of domain":
@@ -216,55 +205,54 @@ def _token_matches(token, texts, word_boundary, patterns=None):
 #: moderate and strict (``unfiltered`` filters nothing). Matched as substrings
 #: except for those in ``WORD_BOUNDARY_COSOLVENTS`` and ``COSOLVENT_PATTERN_RES``.
 COSOLVENT_TOKENS = (
-    # Guanidinium. `guanidin` carries the filter: it uniquely removes 2 rows,
-    # bmr11329 ('Guanidine oxalate', 75 mM) and bmr6236 ('Guanidinium Chloride',
-    # 300 mM) -- both an order of magnitude below any denaturing concentration,
-    # i.e. both false positives. The two acronyms below remove ZERO rows that
-    # another filter does not already remove, at every tier (the entries that
-    # deposit them -- 15918/15934 at 4-6 M Gdn-Hcl, 27701-3 at 1.6-3.2 M GdmCl
-    # -- fail other criteria anyway). They are kept as insurance against a
-    # future deposition spelled without the word 'guanidine'; do not claim in
-    # print that this family removes denatured chains from the release, because
-    # at row level it currently removes nothing but two dilute additives.
-    "guanidin",
-    "GdmCl",
-    "Gdn-Hcl",
+    # Denaturants and helix inducers: sample_state.COSOLVENT_SPELLINGS, shared
+    # with the cosolvent_evidence annotation. By family:
+    #
+    # Guanidinium (`guanidin`, `GdmCl`, `Gdn-Hcl`). `guanidin` carries the
+    # filter: it uniquely removes 2 rows, bmr11329 ('Guanidine oxalate', 75 mM)
+    # and bmr6236 ('Guanidinium Chloride', 300 mM) -- both an order of magnitude
+    # below any denaturing concentration, i.e. both false positives. The two
+    # acronyms remove ZERO rows that another filter does not already remove, at
+    # every tier (the entries that deposit them -- 15918/15934 at 4-6 M Gdn-Hcl,
+    # 27701-3 at 1.6-3.2 M GdmCl -- fail other criteria anyway). They are kept
+    # as insurance against a future deposition spelled without the word
+    # 'guanidine'; do not claim in print that this family removes denatured
+    # chains from the release, because at row level it currently removes nothing
+    # but two dilute additives.
+    #
     # Urea. Word-boundary matched -- see WORD_BOUNDARY_COSOLVENTS.
-    "urea",
-    # TFE. Ungated by concentration on purpose: Shiraki, Nishikawa & Goto 1995
-    # (JMB 245:180) put the cooperative helix transition at 10-20 % v/v, while
-    # Thanabal 1994 (J Biomol NMR 4:47) had to publish separate 13C random-coil
-    # tables for 10/20/30 % TFE -- the reference itself moves with [TFE], and
-    # dG(helix) is linear in TFE mole fraction, so no threshold is principled.
-    # `trifluoroethanol` does not contain `tfe`, so both are needed; the second
-    # is the spelling-tolerant sample_state.TRIFLUOROETHANOL_PATTERN (the
-    # deposited spellings and their entries are listed there). It also reaches
-    # 'Trifluoro Ethanol D2OH', so the former literal `trifluoro ethanol` token
-    # is gone.
-    "TFE",
-    "trifluoroethanol",
-    # HFIP -- a STRONGER helix inducer than TFE (Hirota, Mizuno & Goto 1998,
-    # JMB 275:365). 22 entries deposit it and not one is below 25 % v/v, so six
-    # strict rows were being admitted at 25-40 % HFIP while 5 % TFE was
-    # excluded. Three tokens rather than a bare `hexafluoro`, which also matches
-    # bmr7375's 'tetrakis(acetonitrile)copper(I) hexafluorophosphate' (1.8 mM,
-    # a Cu(I) source): -24 tolerant / -18 moderate / -7 strict rows, vs one more
-    # row each at tolerant and moderate for the false positive.
-    "hexafluoroisopropanol",
-    "hexafluoro-2-propanol",
-    "HFIP",
-    # DMSO, at tolerant and above rather than moderate and above. Not because of
-    # the ~10 % v/v threshold of Bhattacharjya & Balaram 1997 (Proteins 29:492)
-    # but because 46 % of the percent-unit DMSO components deposited corpus-wide
-    # (66/143) are >= 95 % v/v: neat DMSO, referenced against DMSO-d6 rather
-    # than DSS, of which 23 rows were shipping in the tolerant tier. Ungated by
-    # concentration all the same: only 16 tolerant rows sit below 5 % v/v, 11 of
-    # them already dropped as bound complexes at dataset-build time, so a 5 %
-    # gate would buy back 4/2/1 rows for a much more fragile rule. Never add a
-    # bare `dimethyl`: it matches DSS, the shift reference standard.
-    "DMSO",
-    "dimethyl sulfoxide",
-    "dimethylsulfoxide",
+    #
+    # TFE (`TFE`, `trifluoroethanol`). Ungated by concentration on purpose:
+    # Shiraki, Nishikawa & Goto 1995 (JMB 245:180) put the cooperative helix
+    # transition at 10-20 % v/v, while Thanabal 1994 (J Biomol NMR 4:47) had to
+    # publish separate 13C random-coil tables for 10/20/30 % TFE -- the
+    # reference itself moves with [TFE], and dG(helix) is linear in TFE mole
+    # fraction, so no threshold is principled. `trifluoroethanol` does not
+    # contain `tfe`, so both are needed; the second is the spelling-tolerant
+    # sample_state.TRIFLUOROETHANOL_PATTERN (the deposited spellings and their
+    # entries are listed there). It also reaches 'Trifluoro Ethanol D2OH', so
+    # the former literal `trifluoro ethanol` token is gone.
+    #
+    # HFIP (`hexafluoroisopropanol`, `hexafluoro-2-propanol`, `HFIP`) -- a
+    # STRONGER helix inducer than TFE (Hirota, Mizuno & Goto 1998, JMB 275:365).
+    # 22 entries deposit it and not one is below 25 % v/v, so six strict rows
+    # were being admitted at 25-40 % HFIP while 5 % TFE was excluded. Three
+    # tokens rather than a bare `hexafluoro`, which also matches bmr7375's
+    # 'tetrakis(acetonitrile)copper(I) hexafluorophosphate' (1.8 mM, a Cu(I)
+    # source): -24 tolerant / -18 moderate / -7 strict rows, vs one more row
+    # each at tolerant and moderate for the false positive.
+    #
+    # DMSO (`DMSO`, `dimethyl sulfoxide`, `dimethylsulfoxide`), at tolerant and
+    # above rather than moderate and above. Not because of the ~10 % v/v
+    # threshold of Bhattacharjya & Balaram 1997 (Proteins 29:492) but because
+    # 46 % of the percent-unit DMSO components deposited corpus-wide (66/143)
+    # are >= 95 % v/v: neat DMSO, referenced against DMSO-d6 rather than DSS, of
+    # which 23 rows were shipping in the tolerant tier. Ungated by concentration
+    # all the same: only 16 tolerant rows sit below 5 % v/v, 11 of them already
+    # dropped as bound complexes at dataset-build time, so a 5 % gate would buy
+    # back 4/2/1 rows for a much more fragile rule. Never add a bare `dimethyl`:
+    # it matches DSS, the shift reference standard.
+    *COSOLVENT_SPELLINGS,
     # Alcohols and organic solvents (sample_state.ORGANIC_SOLVENT_TOKENS, where
     # the deposits behind each spelling are listed). Methanol and ethanol are
     # the classic alcohol cosolvents of Buck 1998 (above) and were in no list;
@@ -343,11 +331,14 @@ filter_defaults = pd.DataFrame(
         # the pH filter) and 'Potassium Pyrophosphate' removed (a buffer, added in
         # an unreviewed grab-bag commit). Net data impact of both: +1 strict row.
         # 'TFE' is genuinely new -- 'trifluoroethanol' does not contain 'tfe'.
+        # 'structure', not 'structures': the PDB-style subtype is also written
+        # in the singular ('NMR, 1 STRUCTURE'). Neither 'X-RAY DIFFRACTION' nor
+        # 'THEORETICAL' contains it.
         "exp-method-whitelist": [
             ["", "."],
-            ["", "solution", "structures"],
-            ["", "solution", "structures"],
-            ["solution", "structures"],
+            ["", "solution", "structure"],
+            ["", "solution", "structure"],
+            ["solution", "structure"],
         ],
         "exp-method-blacklist": [
             [],
@@ -402,11 +393,13 @@ def fill_row_data(
 ):
     """Fill in one peptide row's metadata, keyword flags and state columns.
 
-    ``keyword_search_scope`` defaults to ``"all"`` -- the historical behaviour of
-    this function -- while the shipped tier defaults resolve it to ``"sample"``
-    through ``filter_defaults``, like every other filter policy.
+    The entry is the row's ``entry`` (left out of the returned row), else
+    looked up in ``bmrb_entries``. ``keyword_search_scope`` defaults to
+    ``"all"`` -- the historical behaviour of this function -- while the shipped
+    tier defaults resolve it to ``"sample"`` through ``filter_defaults``, like
+    every other filter policy.
     """
-    entry = bmrb_entries.loc[row["entryID"], "entry"]  # row['entry']
+    entry = _row_entry(row, bmrb_entries)
     peptide_shifts = entry.get_peptide_shifts()
     shifts, condID, assemID, sampleIDs = peptide_shifts[
         (row["stID"], row["entity_assemID"], row["entityID"])
@@ -566,10 +559,10 @@ def fill_row_data(
         keyword_lower = keyword.lower()
         negation = KEYWORD_NEGATIONS.get(keyword_lower)
         texts = fields if negation is None else [negation.sub(" ", f) for f in fields]
-        row[keyword] = _token_matches(keyword_lower, texts, WORD_BOUNDARY_KEYWORDS)
-    # check if perturbing cosolvents are present. The column is named after the
-    # chemical itself (`urea`, `DMSO`, ...), which the rename deliberately left
-    # alone -- only the category name was wrong.
+        row[flag_column("keyword", keyword)] = _token_matches(
+            keyword_lower, texts, WORD_BOUNDARY_KEYWORDS
+        )
+    # check if perturbing cosolvents are present (`cosolvent:urea`, ...)
     free_texts = [
         _NEGATED_MENTION_RE.sub(" ", text.lower()) for text in solvent_texts if text
     ]
@@ -582,7 +575,7 @@ def fill_row_data(
             if token_lower.startswith(DENATURANT_TOKEN_PREFIXES)
             else free_texts
         )
-        row[token] = _token_matches(
+        row[flag_column("cosolvent", token)] = _token_matches(
             token_lower, texts, WORD_BOUNDARY_COSOLVENTS, COSOLVENT_PATTERN_RES
         )
     # Membrane mimetics, judged on the same samples: the bool is the class rule
@@ -605,7 +598,36 @@ def fill_row_data(
     row["bbshift_positions_post"] = np.nan
     for column in OFFSET_COLUMNS:
         row[column] = pd.NA
-    return row
+    row["bbshift_atoms"] = None
+    row["lacs_fitted_atoms"] = None
+    return _without_entry(row)
+
+
+def _row_entry(row, bmrb_entries):
+    """The ``BmrbEntry`` of ``row``: its ``entry`` field, else the one in
+    ``bmrb_entries``."""
+    if "entry" in row.index:
+        return row["entry"]
+    return bmrb_entries.loc[row["entryID"], "entry"]
+
+
+def _without_entry(row):
+    """``row`` without its ``entry``, which must not travel back from a worker.
+
+    A new Series: ``row.pop`` would change the row object that ``apply``
+    reuses for the next row."""
+    return row.drop("entry") if "entry" in row.index else row
+
+
+def _with_entries(df, bmrb_entries, rows=None):
+    """``df`` with each row's ``BmrbEntry`` in column ``entry`` (``None`` outside
+    ``rows``). A ``parallel_apply`` then sends every worker the entries of its
+    own rows only; as a keyword argument the whole table is pickled once per
+    worker."""
+    entries = df["entryID"].map(bmrb_entries["entry"])
+    if rows is not None:
+        entries = [entry if keep else None for entry, keep in zip(entries, rows)]
+    return df.assign(entry=entries)
 
 
 def create_peptide_dataframe(
@@ -620,9 +642,12 @@ def create_peptide_dataframe(
     keyword_search_scope="all",
     progress=False,
 ):
+    for kind, names in (("keyword", keywords), ("cosolvent", perturbing_cosolvents)):
+        if any(not name for name in names):
+            raise ValueError(f"empty {kind}: it would match every text")
     data = []
     columns = [
-        "entryID",  #'entry',
+        "entryID",
         "stID",
         "entity_assemID",
         "entityID",
@@ -633,9 +658,8 @@ def create_peptide_dataframe(
         for stID, entity_assemID, entityID in peptide_shifts:
             data.append([])
             data[-1].append(id_)
-            # data[-1].append(entry)
             data[-1].extend([stID, entity_assemID, entityID])
-    df = pd.DataFrame(data, columns=columns)
+    df = _with_entries(pd.DataFrame(data, columns=columns), bmrb_entries)
     df = df.parallel_apply(
         fill_row_data,
         axis=1,
@@ -646,7 +670,6 @@ def create_peptide_dataframe(
         include_shifts=include_shifts,
         no_shift_averaging=no_shift_averaging,
         keyword_search_scope=keyword_search_scope,
-        bmrb_entries=bmrb_entries,
     )
     df = df.astype(
         dict.fromkeys(
@@ -681,11 +704,21 @@ def compute_scores_row(
     if score_types is None:
         score_types = ["zscores"]
     if not row["pass_pre"]:
-        return row
+        return _without_entry(row)
+    entry = _row_entry(row, bmrb_entries)
     try:
         start_time = time.time()
-        scores, k, cmp_mask, offsets, exe_times, lacs_offsets = compute_scores(
-            bmrb_entries.loc[row["entryID"], "entry"],
+        (
+            scores,
+            k,
+            cmp_mask,
+            offsets,
+            exe_times,
+            lacs_offsets,
+            kept_atoms,
+            lacs_fitted,
+        ) = compute_scores(
+            entry,
             row["stID"],
             row["entity_assemID"],
             row["entityID"],
@@ -703,7 +736,6 @@ def compute_scores_row(
         for score_type, score_array in zip(score_types, scores):
             row[score_type] = score_array
         row["k"] = k
-        # row['cmp_mask'] = cmp_mask
         for atom_type in BACKBONE_ATOMS:
             # `offsets` is in sigma units, `lacs_offsets` in ppm -- the column
             # names carry the difference, and total_offset_ppm() is the one
@@ -714,6 +746,10 @@ def compute_scores_row(
             row[total_off_ppm_col(atom_type)] = total_offset_ppm(
                 atom_type, lacs_offsets[atom_type], offsets[atom_type]
             )
+        # which of those offsets are estimates: an offset of an atom type the
+        # scorer kept no value of, or LACS fitted none for, is 0.0 by default
+        row["bbshift_atoms"] = list(kept_atoms)
+        row["lacs_fitted_atoms"] = list(lacs_fitted)
         row["total_bbshifts_post"] = np.sum(cmp_mask)
         row["bbshift_types_post"] = np.any(cmp_mask, axis=0).sum()
         row["bbshift_positions_post"] = np.any(cmp_mask, axis=1).sum()
@@ -723,7 +759,7 @@ def compute_scores_row(
         row["ttotal"] = time.time() - start_time
     except ZscoreComputationError:
         pass
-    return row
+    return _without_entry(row)
 
 
 def output_dataset(
@@ -827,6 +863,8 @@ def output_dataset(
             ]
             + OFFSET_COLUMNS
             + [
+                "bbshift_atoms",
+                "lacs_fitted_atoms",
                 "bbshift_positions_post",
                 "bbshift_types_post",
                 "total_bbshifts",
@@ -860,12 +898,20 @@ def run_scoring_pipeline(args):
 
     logging.getLogger("trizod").info("Loading BMRB files.")
     bmrb_files = find_bmrb_files(args.input_dir, args.BMRB_file_pattern)
+    if not bmrb_files:
+        raise SystemExit(
+            f"No BMRB file matching {args.BMRB_file_pattern} in {args.input_dir} "
+            "or its subdirectories."
+        )
     bmrb_entries, failed = load_bmrb_entries(bmrb_files, cache_dir=args.cache_dir)
     print()
     if failed:
         logging.getLogger("trizod").warning(
-            f"Failed loading {len(failed)} of {len(bmrb_files)} BMRB files"
+            f"Failed loading {len(failed)} of {len(bmrb_files)} BMRB files:\n  "
+            + "\n  ".join(failure_report(failed))
         )
+    if bmrb_entries.empty:
+        raise SystemExit("No BMRB file could be loaded.")
     logging.getLogger("trizod").info("Parsing and filtering relevant information.")
     df = create_peptide_dataframe(
         bmrb_entries,
@@ -904,7 +950,7 @@ def run_scoring_pipeline(args):
     )
     print()
     logging.getLogger("trizod").info("Computing scores for each remaining entry.")
-    df = df.parallel_apply(
+    df = _with_entries(df, bmrb_entries, rows=df["pass_pre"]).parallel_apply(
         compute_scores_row,
         axis=1,
         score_types=args.score_types,
@@ -913,7 +959,6 @@ def run_scoring_pipeline(args):
         reject_shift_type_only=args.reject_shift_type_only,
         cache_dir=args.cache_dir,
         rereference_mode=args.rereference_mode,
-        bmrb_entries=bmrb_entries,
     )
     if args.progress:
         print()  # prevents overwriting last line of progress bars
@@ -945,13 +990,13 @@ def run_scoring_pipeline(args):
         ):
             entry = bmrb_entries.loc[row["entryID"], "entry"]
             peptide_shifts = entry.get_peptide_shifts()
-            shifts, _, _, _ = peptide_shifts[
+            shifts, cond_id, _, _ = peptide_shifts[
                 (row["stID"], row["entity_assemID"], row["entityID"])
             ]
             seq = row["seq"]
-            ret = bmrb.get_valid_bbshifts(
-                shifts, seq, averaging=not args.no_shift_averaging
-            )
+            # averaged also under --no-shift-averaging: the writer has one column
+            # per BACKBONE_ATOMS, and these are the shifts that were scored
+            ret = bmrb.get_valid_bbshifts(shifts, seq)
             if ret is None:
                 continue
             bbshifts_arr, bbshifts_mask = ret
@@ -990,6 +1035,14 @@ def run_scoring_pipeline(args):
                 potenci_residual_offsets_sigma=potenci_offsets,
                 rereference_mode=args.rereference_mode,
                 pipeline_version=pipeline_version(),
+                entity_assembly_id=row["entity_assemID"],
+                entity_id=row["entityID"],
+                shift_list_id=row["stID"],
+                sample_condition_list_id=cond_id,
+                chem_shift_reference_id=getattr(
+                    entry.shift_tables.get(row["stID"]), "chem_shift_reference", None
+                )
+                or None,
             )
 
     logging.getLogger("trizod").info("Output filtering results.")

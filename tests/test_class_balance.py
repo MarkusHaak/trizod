@@ -7,6 +7,7 @@ import math
 import pytest
 
 from trizod.dataset import class_balance as cb
+from trizod.dataset.export_jsonl import meta_json, read_release
 
 from ._release_fixtures import (
     FRAMEWORK_COMMIT,
@@ -80,6 +81,32 @@ def test_zone_shares_follow_g_ge_t_over_scored_residues():
     assert t["share_disordered"] == pytest.approx(1 / 3)
     assert t["share_confidently_disordered"] == pytest.approx(1 / 3)
     assert t["share_G_ge_0.35"] == pytest.approx(2 / 3)
+
+
+def test_float32_g_on_a_cut_counts_at_the_cut():
+    """The v0.4.2 Parquet stores G as float32: float32(0.35) = 0.3499999940
+    and float32(0.70) = 0.6999999881. Widened as they are, both fell below
+    their cut (G >= t)."""
+    import numpy as np
+
+    g = list(np.asarray([0.35, 0.70, 0.15], dtype=np.float32))
+    t = _by_split(cb.compute([_row("test_trizod", g, [10, 10, 10])]))
+    t = t["test_trizod"]
+    assert t["share_disordered"] == pytest.approx(1 / 3)
+    assert t["share_confidently_disordered"] == pytest.approx(1 / 3)
+    assert t["share_indeterminate"] == pytest.approx(1 / 3)
+    assert t["share_G_ge_0.35"] == pytest.approx(2 / 3)
+
+
+def test_float32_g_falls_in_its_own_lr_bin():
+    """A multiple of 0.01 stored as float32 (0.35 -> 0.3499999940) belongs to
+    the bin it names; with a 1e-9 guard it fell into the bin below."""
+    import numpy as np
+
+    log_lr = [0.0] * 100
+    log_lr[35] = 50.0  # only bin 35 says "disordered"
+    g = np.asarray([0.35] * 10, dtype=np.float32)
+    assert cb.em_prevalence(g, log_lr) == pytest.approx(1.0)
 
 
 def test_k_below_10_share_is_over_scored_residues_only():
@@ -159,14 +186,15 @@ def test_markdown_and_tsv(tmp_path):
     assert lines[0].split("\t")[0] == "split"
 
 
-def test_from_parquet_reads_the_calibration_metadata(tmp_path):
+def test_the_calibration_is_read_from_the_parquet_metadata(tmp_path):
     pytest.importorskip("pyarrow")
     bundle = write_bundle(tmp_path / "bundle")
     out = build_release_parquet(
         bundle, tmp_path / "t.parquet", results_dir=write_results(tmp_path / "fw")
     )
-    table, cal = cb.from_parquet(out)
-    t = _by_split(table)
+    rows, meta = read_release(out, columns=cb.READ_COLUMNS)
+    cal = meta_json(meta, "calibration")
+    t = _by_split(cb.compute(rows, cal))
     assert cal["prevalence"]["value"] == 0.186
     assert t["test_trizod"]["chains"] == 2
     assert t["test_chezod117"]["chains"] == 1

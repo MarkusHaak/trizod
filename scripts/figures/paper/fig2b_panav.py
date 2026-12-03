@@ -113,12 +113,16 @@ def _loop_st_ids(entry_id: str) -> tuple[str, list | None]:
     return entry_id, out
 
 
-def check_snapshot(pan: dict, raw_dir: Path | None = None) -> None:
+def check_snapshot(
+    pan: dict, raw_dir: Path | None = None, meta_file: Path | None = None
+) -> None:
     """Fail unless the PANAV file was run on the BMRB snapshot in ``raw_dir``.
 
     ``scripts/fetch_panav_bmrb.py`` writes one key per snapshot entry (an empty
     value when PANAV returned nothing), so the two entry sets must be equal. A
-    PANAV file from another snapshot silently changes every list count."""
+    PANAV file from another snapshot silently changes every list count. Entries
+    revised under the same ID show only in the snapshot digest of its record
+    (``meta_file``; files made before December 2026 have none)."""
     raw_dir = Path(raw_dir or sp.RAW_BMRB)
     snap = {p.name[3:] for p in raw_dir.iterdir() if p.name.startswith("bmr")}
     keys = set(pan)
@@ -130,11 +134,15 @@ def check_snapshot(pan: dict, raw_dir: Path | None = None) -> None:
             "TRIZOD_DATA_ROOT at the build root whose data/external/panav_offsets.json "
             "was made from this snapshot."
         )
+    if meta_file is not None and meta_file.exists():
+        made_from = json.loads(meta_file.read_text())["snapshot"]
+        if made_from != pc.snapshot_digest(raw_dir):
+            raise SystemExit(f"{meta_file}: PANAV was run on another BMRB snapshot")
 
 
 def loop_to_st_map(pan: dict, workers: int) -> dict:
     """Cached ``{entry_id: [st_id per loop index]}`` for every entry PANAV fitted."""
-    check_snapshot(pan)
+    check_snapshot(pan, meta_file=sp.PANAV.with_suffix(".meta.json"))
     want = sorted(e for e, v in pan.items() if v)
     # per-entry map, valid for one raw snapshot and this code (paper_config.read_keyed)
     inputs = {"snapshot": pc.snapshot_digest(sp.RAW_BMRB), "code": pc.code_digest(_loop_st_ids)}  # fmt: skip
@@ -277,14 +285,10 @@ XLABEL_Y_MM = 1.4  # panel a's shared x label, above the bottom edge
 INK, POINT = "#1A1A1A", "#4D4D4D"
 
 
-def _axes(fig, left, top, w, h):
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
-
-
 def plot(M, share: dict, n_chains: int) -> None:
     fig = sp.figure(FIG_W, FIG_H)
     for j, a in enumerate(ATOMS):
-        ax = _axes(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), SC_TOP, SC_SIZE, SC_SIZE)
+        ax = sp.axes_mm(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), SC_TOP, SC_SIZE, SC_SIZE)
         x = M[f"neg_panav_{a}"].to_numpy(float)
         y = M[f"trizod_total_{a}"].to_numpy(float)
         m = np.isfinite(x) & np.isfinite(y)
@@ -355,7 +359,7 @@ def plot(M, share: dict, n_chains: int) -> None:
         fontsize=sp.FS_BODY,
     )
     # b: share of all released chains with |LACS offset| >= 0.5 ppm, per nucleus
-    axb = _axes(fig, *BAR_BOX)
+    axb = sp.axes_mm(fig, *BAR_BOX)
     labs = ["Cα/Cβ", "C′", "N", "Any"]
     keys = ["CA", "C", "N", "any"]
     vals = [100 * share[k] for k in keys]

@@ -15,7 +15,11 @@ into the deposit, so it says nothing the shipped files do not:
   ``split`` column) and ``chains``, one field per column of
   ``trizod_dataset.parquet`` with the column dictionary's meaning, null rule
   and type (``columns.md``); per-residue lists are ``repeated`` fields, and
-  ``chains/split`` references ``splits/name``;
+  ``chains/split`` references ``splits/name``. ``splits/url`` is typed
+  ``sc:Text``: two values name no Croissant split and hold an empty string.
+  This type and the form of ``references`` differ from the examples of the
+  Croissant 1.0 specification; mlcroissant 1.1.1 validates the file without
+  error;
 * the RAI fields the datasheet answers (``datasheet.md``, sections 2-8): data
   collection and raw data, preprocessing, the computed labels, intended uses,
   limitations, personal or sensitive information, maintenance.
@@ -29,11 +33,12 @@ import json
 import re
 from pathlib import Path
 
+from trizod import paths
 from trizod.dataset import release_info as ri
 
 CROISSANT = "croissant.json"
-#: Files the distribution leaves out: this file, and the two checksum lists
-#: that cover it.
+#: Files the distribution leaves out: this file, and the checksum list that
+#: covers it.
 SELF_DESCRIBING = (CROISSANT, "SHA256SUMS")
 MAIN_PARQUET = "trizod_dataset.parquet"
 CONFORMS_TO = (
@@ -371,19 +376,25 @@ def distribution(out: Path) -> list[dict]:
     return files
 
 
+def _words(names) -> str:
+    return " and ".join(", ".join(names).rsplit(", ", 1))
+
+
 def splits_record_set() -> dict:
     data = []
     for name, url, desc in SPLITS:
         rec = {"splits/name": name, "splits/description": desc}
         rec["splits/url"] = url or ""
         data.append(rec)
+    named = [name for name, url, _ in SPLITS if url]
+    unnamed = [name for name, url, _ in SPLITS if not url]
     return {
         "@type": "cr:RecordSet",
         "@id": "splits",
         "name": "splits",
         "description": "The values of the split column of trizod_dataset.parquet. "
-        "url names the Croissant split for the two test sets and the training "
-        "split; the other three values are not for training or testing",
+        f"url names the Croissant split of {_words(named)}; the other values "
+        f"({', '.join(unnamed)}) have no url and are not for training or testing",
         "dataType": "cr:Split",
         "key": {"@id": "splits/name"},
         "field": [
@@ -476,13 +487,10 @@ def build(
     """The Croissant document of the deposit in ``out`` (every file but
     :data:`SELF_DESCRIBING` already written); ``root`` is the code repository
     whose ``.zenodo.json`` and ``CITATION.cff`` describe the record (default:
-    ``out``, holding ``zenodo.json`` and ``CITATION.cff``)."""
+    this repository). The deposit holds neither file."""
     out = Path(out)
-    meta = Path(root) if root is not None else out
-    zen_path = meta / ".zenodo.json"
-    zenodo = json.loads(
-        (zen_path if zen_path.is_file() else meta / "zenodo.json").read_text()
-    )
+    meta = Path(root) if root is not None else paths.repo_root()
+    zenodo = json.loads((meta / ".zenodo.json").read_text())
     columns = read_columns((out / "columns.md").read_text())
     if not columns:
         raise ValueError("columns.md holds no column table")

@@ -15,16 +15,17 @@ The cuts are metadata, never label columns: the continuous G-score
 
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 from pathlib import Path
 
+from trizod.provenance import file_sha256 as sha256_file
+
 #: Dataset release version (semantic versioning of the Zenodo deposit).
-DATASET_VERSION = "0.4.2"
+DATASET_VERSION = "0.4.3"
 #: The previous Zenodo version, the CHANGELOG's baseline.
-PREVIOUS_VERSION = "0.4.1"
-PREVIOUS_VERSION_DATE = "2026-11-30"
+PREVIOUS_VERSION = "0.4.2"
+PREVIOUS_VERSION_DATE = "2026-12-01"
 #: Concept DOI of the Zenodo record (all versions).
 CONCEPT_DOI = "10.5281/zenodo.21309963"
 REPOSITORY = "https://github.com/MarkusHaak/trizod"
@@ -37,7 +38,7 @@ REPOSITORY = "https://github.com/MarkusHaak/trizod"
 #: pin, stated in the CHANGELOG of the dataset version that makes it
 #: (``trizod.dataset.testset``).
 TEST_SET_NAME = "TriZOD test set"
-TEST_SET_SINCE = "0.4.0"
+TEST_SET_SINCE = "0.4.3"
 #: The test-set policy, as the Parquet metadata ``test_set`` states it.
 TEST_SET_POLICY = (
     "a fixed list of chains: a pinned chain "
@@ -77,6 +78,19 @@ COLUMN_DICTIONARY = (
 #: folder name inside it).
 PROVENANCE_DIR = "provenance"
 PROVENANCE_ARCHIVE = f"trizod_provenance_v{DATASET_VERSION}.zip"
+
+#: The release's dated inputs, relative to the data root (the checkout holding
+#: data/), as scripts/build_dataset.sh, the threshold framework and the X-ray
+#: label script default to them: the UniProt sequences of the chain-to-UniProt
+#: mapping (release 2026_04, scripts/fetch_uniprot_sequences.py) and the
+#: calibration labels of the fixed label scripts (xray/01_map_and_label.py,
+#: hetnoe/03_select.py), all of 2 Dec 2026.
+UNIPROT_SOURCE = Path("data/external/uniprot/2026-12-02")
+XRAY_LABELS = Path("data/interim/threshold-calibration-2026-12-02/out/residues.parquet")
+HETNOE_LABELS = Path(
+    "data/interim/threshold-calibration-hetnoe-2026-12-02/out/"
+    "noe_residues_primary.parquet"
+)
 
 # --------------------------------------------------------------------------- #
 # G-score cuts
@@ -119,14 +133,6 @@ LABEL_NOTE = (
     "The continuous G-score (gscores) is the label; the cuts are metadata and "
     "never appear as label columns, so a recalibration changes no data"
 )
-
-
-def zone_of(g: float) -> str:
-    """The zone of a finite G (:data:`ZONES`)."""
-    for name, lo, hi in ZONES:
-        if g >= lo and (hi is None or g < hi):
-            return name
-    raise ValueError(f"G = {g} below 0")
 
 
 def cut_block() -> dict:
@@ -180,15 +186,6 @@ def testset_block(splits) -> dict:
 # --------------------------------------------------------------------------- #
 
 
-def sha256_file(path) -> str:
-    """SHA-256 of a file (never cached: a file rewritten in place must re-hash)."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 def _git(repo, *args) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
@@ -215,23 +212,28 @@ def code_commit(repo=None, path: str | None = None) -> dict | None:
     return {"commit": commit, "dirty": bool(dirty)}
 
 
-#: What the scoring commit did. The release has two commits: the one that
-#: scored the entries and ran the dataset chain into the package bundle
-#: (recorded there as ``pipeline_version``), and the one that built the Parquet
-#: and assembled the deposit (``code_commit``, ``code.finalize``).
+#: What each recorded commit did. A release names three: the commit that scored
+#: the entries (``trizod score``, all four tiers; the ``SCORED_BY.json`` stamp of
+#: the scored tiers, copied into the bundle MANIFEST as ``scoring``), the one
+#: that ran the dataset chain into the package bundle (the bundle's
+#: ``pipeline_version``) and the one that built the Parquet and assembled the
+#: deposit (``code_commit``, ``code.finalize``). A build from one commit
+#: (``scripts/build_dataset.sh``) names the same commit three times.
 SCORING_SCOPE = (
-    "scored every BMRB entry of the snapshot (trizod score, all four tiers) "
-    "and ran the dataset chain (trizod dataset build, test-set, redundancy, "
+    "scored every BMRB entry of the snapshot (trizod score, all four tiers): "
+    "the G-scores, Z-scores, masks, offsets and the tiers each chain passes "
+    "come from it"
+)
+CHAIN_SCOPE = (
+    "ran the dataset chain (trizod dataset build, test-set, redundancy, "
     "representatives, package) that wrote the package bundle the release is "
-    "built from: the labels, tiers, splits and the shift table's offsets come "
-    "from it"
+    "built from: bound-complex and exclusion screens, deduplication, the test "
+    "set, leakage removal, clusters and representatives, and so the splits, "
+    "come from it"
 )
 
 
-def scoring_block(pipeline_version: str | None, repo=None) -> dict:
-    """The scoring commit of a package bundle, from its ``pipeline_version``
-    (``trizod-<short sha>[-dirty]``) or an explicit commit: the full SHA when
-    this checkout knows the commit, the label as recorded, and the scope."""
+def _commit_block(pipeline_version: str | None, scope: str, repo=None) -> dict:
     label = (pipeline_version or "").strip()
     short = label.removeprefix("trizod-")
     dirty = short.endswith("-dirty")
@@ -248,18 +250,61 @@ def scoring_block(pipeline_version: str | None, repo=None) -> dict:
         "commit": full or (short or None),
         "dirty": dirty if short else None,
         "pipeline_version": label or None,
-        "scope": SCORING_SCOPE,
+        "scope": scope,
     }
 
 
-def bundle_pipeline_version(bundle) -> str | None:
-    """``pipeline_version`` of a package bundle's ``MANIFEST.json``, or None."""
+def scoring_block(pipeline_version: str | None, repo=None) -> dict:
+    """The commit that scored the entries, from a ``pipeline_version``
+    (``trizod-<short sha>[-dirty]``) or an explicit commit: the full SHA when
+    this checkout knows the commit, the label as recorded, and the scope
+    (:data:`SCORING_SCOPE`, scoring only)."""
+    return _commit_block(pipeline_version, SCORING_SCOPE, repo)
+
+
+def chain_block(pipeline_version: str | None, repo=None) -> dict:
+    """The commit that ran the dataset chain into the package bundle (the
+    bundle's ``pipeline_version``), as :func:`scoring_block` with
+    :data:`CHAIN_SCOPE`."""
+    return _commit_block(pipeline_version, CHAIN_SCOPE, repo)
+
+
+def same_commit(a: dict | None, b: dict | None) -> bool:
+    """Whether two commit blocks name one commit: by full SHA when both
+    resolved to one, else by the recorded label."""
+    a, b = a or {}, b or {}
+    ca, cb = a.get("commit"), b.get("commit")
+    if ca and cb and len(ca) == len(cb) == 40:
+        return ca == cb and bool(a.get("dirty")) == bool(b.get("dirty"))
+    return (a.get("pipeline_version") or ca) == (b.get("pipeline_version") or cb)
+
+
+def bundle_manifest(bundle) -> dict:
+    """A package bundle's ``MANIFEST.json``, empty when it cannot be read."""
     try:
-        return json.loads((Path(bundle) / "MANIFEST.json").read_text()).get(
-            "pipeline_version"
-        )
+        return json.loads((Path(bundle) / "MANIFEST.json").read_text())
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def bundle_pipeline_version(bundle) -> str | None:
+    """``pipeline_version`` of a package bundle's ``MANIFEST.json``, or None:
+    the commit that ran the dataset chain."""
+    return bundle_manifest(bundle).get("pipeline_version")
+
+
+def bundle_scoring_version(bundle_or_manifest) -> str | None:
+    """``pipeline_version`` of the commit that scored the entries of a package
+    bundle (a bundle folder or its parsed ``MANIFEST.json``): its ``scoring``
+    block, copied from the scored tiers' ``SCORED_BY.json``
+    (:mod:`trizod.dataset.scored`). None when the bundle records none (bundles
+    before v0.4.3): the scoring commit is then not recorded, never assumed."""
+    manifest = (
+        bundle_or_manifest
+        if isinstance(bundle_or_manifest, dict)
+        else bundle_manifest(bundle_or_manifest)
+    )
+    return (manifest.get("scoring") or {}).get("pipeline_version")
 
 
 def portable_path(path, roots=()) -> str | None:
@@ -420,6 +465,9 @@ def read_calibration(path, framework_commit: dict | None = None) -> dict:
             "chains": analysis.get("chains"),
             "fit_chains": analysis.get("fit_chains"),
             "held_out_chains": analysis.get("test_chains"),
+            # fit chains near a test chain (the framework's Build.set_near_test);
+            # the held-out comparison leaves them out
+            "fit_chains_near_test": analysis.get("fit_chains_near_test"),
         },
         "nboot": settings.get("nboot"),
         "seed": settings.get("seed"),

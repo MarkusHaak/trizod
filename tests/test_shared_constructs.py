@@ -16,8 +16,6 @@ import pytest
 
 from trizod.dataset import shared_constructs as sc
 
-AA = "ACDEFGHIKLMNPQRSTVWY"
-
 
 def _rand(n: int, seed: int) -> str:
     rng = random.Random(seed)
@@ -104,6 +102,25 @@ def test_coverage_counts_scored_residues_of_the_deposited_test_chain():
     assert rv.test_tags == "RIKEN-N,RIKEN-C" and rv.training_tags == "N-His,N-thrombin"
     mask[7] = False  # 29 of 59: below half
     assert sc.review_pair("T", test_seq, mask, "R", train_seq, "x").outcome == sc.KEEP
+
+
+def test_every_identical_run_is_tested_not_only_the_longest():
+    """A shared unscored 60-mer and a shared, fully scored 35-mer: the 35-mer
+    holds 35 of the 64 scored residues (55 %), so the criterion is met."""
+    long_run, short_run = _rand(60, 30), _rand(35, 31)
+    test_seq = long_run + "W" + short_run + _rand(29, 32)
+    train_seq = long_run + "P" + _rand(15, 33) + "P" + short_run
+    mask = [False] * 61 + [True] * 64
+    rv = sc.review_pair("T", test_seq, mask, "R", train_seq, "identical_run")
+    assert (rv.run, rv.scored_in_run, rv.test_scored) == (35, 35, 64)
+    assert rv.outcome == sc.FAIL
+
+
+def test_identical_runs_are_the_maximal_shared_runs():
+    a, b = "XXABCDEYYKLMNQ", "ABCDEZZKLMNQW"
+    long_runs = [r for r in sc.identical_runs(a, b) if r[0] >= 4]
+    assert long_runs == [(5, 2, 0), (5, 9, 7)]
+    assert max(r[0] for r in sc.identical_runs(a, b)) == 5
 
 
 def test_the_scan_finds_every_run_hidden_behind_tags():

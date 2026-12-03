@@ -9,12 +9,15 @@ the label files (whose G is that of the build the labels were made on).
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from thrlib import LX_EDGES, NB, gbin
+
+from trizod.dataset.class_balance import scored_g
+from trizod.dataset.excluded import load_excluded
+from trizod.dataset.paths import resolve_paths
 
 TIERS = (
     "unfiltered",
@@ -24,9 +27,13 @@ TIERS = (
 )  # permissive -> strict (nested)
 TEST = ("test_trizod", "test_chezod117")
 DENATURED = {"denatured", "unfolded", "partially denatured", "partially unfolded"}
+# hetNOE field split of the field-aware reference C: nominal 600 MHz instruments are deposited
+# as 600.05 to 600.22 MHz, so the split sits between 600 and the next common field
+FIELD_SPLIT_MHZ = 610.0
 REL_COLS = [
     "id",
     "entry_id",
+    "st_id",
     "sequence",
     "split",
     "cluster_repr",
@@ -44,20 +51,19 @@ REL_COLS = [
 ]
 
 
-def data_root() -> Path:
-    """$TRIZOD_ROOT, else the first ancestor of this file that holds data/interim (worktrees live
-    inside the main checkout, which holds the data)."""
-    env = os.environ.get("TRIZOD_ROOT")
-    if env:
-        return Path(env).expanduser()
-    here = Path(__file__).resolve()
-    for p in here.parents:
-        if (p / "data" / "interim").is_dir():
-            return p
-    return here.parents[4]
-
-
 # ----------------------------------------------------------------------------- build
+def leakage_files(build_dir: Path | None) -> dict:
+    """The two FASTA files of the build that define the near-test chains (Build.set_near_test);
+    {} for no build dir."""
+    if build_dir is None:
+        return {}
+    p = resolve_paths(work_dir=build_dir)
+    return {
+        "leakage_pool_fasta": p.final_dataset / "unfiltered" / "unfiltered.fasta",
+        "leakage_kept_fasta": p.mmseqs / "unfiltered_no_testset.fasta",
+    }
+
+
 class Build:
     """Release chains (row order of the Parquet) with per-chain G / k arrays and score tiers."""
 
@@ -66,7 +72,7 @@ class Build:
         self.rel = rel
         self.G, self.K = {}, {}
         for cid, g, m, k in zip(rel.id, rel.gscores, rel["mask"], rel.k):
-            g = np.asarray(g, float)
+            g = scored_g(g)  # a float32 copy reads 0.35 as 0.34999999, below the cut
             ok = np.asarray(m, bool) & np.isfinite(g)
             self.G[cid] = np.where(ok, g, np.nan)
             self.K[cid] = np.asarray(k, float)
@@ -85,6 +91,9 @@ class Build:
             for c, r, s in zip(rel.id, rel.cluster_repr, rel.sequence)
         }
         self.tier, self.tier_check = self._tiers(scored_dir)
+        # non-test chains the build kept out of training as too similar to a test chain
+        # (set_near_test); fit chains, but not in the held-out comparison
+        self.near_test: frozenset = frozenset()
         self._hg, self._hl = {}, {}
 
     def _tiers(self, scored_dir: Path):
@@ -145,6 +154,46 @@ class Build:
     def is_test(self, cid) -> bool:
         return self.split[cid] in TEST
 
+    def set_near_test(self, build_dir: Path | None) -> dict:
+        """Mark the non-test chains that the build kept out of training for the test-set leakage
+        criterion (stage 1 and 2 of ``trizod dataset redundancy``: the ids of its pool that it did
+        not keep, :func:`leakage_files`), and every chain with the sequence of such a chain
+        or of a test chain. ``build_dir`` None marks none. Returns counts for results.json."""
+        if build_dir is None:
+            self.near_test = frozenset()
+            return {"build_dir": None, "near_test_chains": 0}
+        from trizod.io.fasta import read_fasta
+
+        files = leakage_files(build_dir)
+        missing = [str(f) for f in files.values() if not f.is_file()]
+        if missing:
+            raise SystemExit(
+                f"the build dir {build_dir} lacks {', '.join(missing)}: pass --build-dir, "
+                "the work dir of the same build (scripts/build_dataset.sh: <out>/build)"
+            )
+        pool = read_fasta(files["leakage_pool_fasta"])
+        kept = read_fasta(files["leakage_kept_fasta"])
+        removed = {s for i, s in pool.items() if i not in kept}
+        test_seqs = {s for c, s in self.seq.items() if self.is_test(c)}
+        self.near_test = frozenset(
+            c
+            for c, s in self.seq.items()
+            if not self.is_test(c) and (s in removed or s in test_seqs)
+        )
+        return {
+            "build_dir": str(build_dir),
+            "rule": "non-test chain with the sequence of a test chain or of a chain the build's "
+            "leakage step removed (unfiltered.fasta minus unfiltered_no_testset.fasta)",
+            "removed_by_leakage_step": len(pool) - len(kept),
+            "near_test_chains": len(self.near_test),
+            "near_test_identical_to_test": sum(
+                self.seq[c] in test_seqs for c in self.near_test
+            ),
+            "near_test_by_split": pd.Series([self.split[c] for c in self.near_test])
+            .value_counts()
+            .to_dict(),
+        }
+
     def hist_g(self, cid, krange=None) -> np.ndarray:
         key = (cid, krange)
         if key not in self._hg:
@@ -177,9 +226,11 @@ class Build:
 # ----------------------------------------------------------------------------- analysis sets
 def base_filter(b: Build, exclude_membrane: bool) -> tuple[set, list]:
     """Unbound native solution chains (B0 of the soundness check): is_bound False; physical_state not
-    denatured/unfolded; no cosolvent evidence; solution state; n_scored > 0. Optionally also no
-    membrane mimetic (the label pipeline's chain filter; the tightened tiers handle mimetics instead).
-    Returns the passing ids and the step list [(rule, Series mask)]."""
+    denatured/unfolded; no cosolvent evidence; solution state; n_scored > 0; not kept out of the
+    release by hand (trizod/dataset/data/excluded_chains.tsv, one step per reason: their G is
+    known to be wrong). Optionally also no membrane mimetic (the label pipeline's chain filter; the
+    tightened tiers handle mimetics instead). Returns the passing ids and the step list
+    [(rule, Series mask)]."""
     r = b.rel
     ps = r.physical_state.fillna("").astype(str).str.strip().str.lower()
     steps = [
@@ -189,6 +240,10 @@ def base_filter(b: Build, exclude_membrane: bool) -> tuple[set, list]:
         ("sample_state_evidence == solution", r.sample_state_evidence == "solution"),
         ("n_scored > 0", r.n_scored > 0),
     ]
+    excluded = load_excluded()
+    for reason in sorted({e.reason for e in excluded.values()}):
+        ids = {c for c, e in excluded.items() if e.reason == reason}
+        steps.append((f"not excluded: {reason}", ~r.id.isin(ids)))
     if exclude_membrane:
         steps.append(("membrane_mimetic null", r.membrane_mimetic.isna()))
     keep = np.logical_and.reduce([m.to_numpy() for _, m in steps])
@@ -356,19 +411,27 @@ def components(
     krange=None,
     noe_cut=0.5,
     noe_cut_high_field=0.6,
-    field_split=600.0,
+    field_split=FIELD_SPLIT_MHZ,
+    exclude_near_test=False,
 ):
     """Reference histograms (A, B, C, C_field) and the prior histogram (PI) of one chain set.
 
-    which: "fit" = non-test chains, "test" = test-split chains. C: hetNOE < noe_cut at every field
-    (primary); C_field: hetNOE < noe_cut up to field_split MHz and < noe_cut_high_field above (the
-    field-aware sensitivity of the soundness check).
+    which: "fit" = non-test chains (with ``exclude_near_test`` also without the chains similar to a
+    test chain, Build.set_near_test: the fit side of the held-out comparison), "test" = test-split
+    chains. C: hetNOE < noe_cut at every field (primary); C_field: hetNOE < noe_cut up to
+    field_split MHz and < noe_cut_high_field above (the field-aware sensitivity of the soundness
+    check). The split is 610 MHz so that nominal 600 MHz spectrometers (600.05-600.22 MHz deposited)
+    count as 600 MHz.
     """
+
+    def keep(c) -> bool:
+        if which == "test":
+            return b.is_test(c)
+        return not b.is_test(c) and not (exclude_near_test and c in b.near_test)
 
     def sel(df):
         m = np.array(df.id.isin(chains).to_numpy(), dtype=bool)
-        test = df.id.map(b.split).isin(TEST).to_numpy()
-        m &= ~test if which == "fit" else test
+        m &= np.array([keep(c) for c in df.id], dtype=bool)
         if krange is not None:
             m &= (df.k >= krange[0]).to_numpy() & (df.k <= krange[1]).to_numpy()
         return df[m]
@@ -401,7 +464,7 @@ def components(
         "positives": int(yf.sum()),
         "residues_above_split": int(np.sum(n.field.to_numpy() > field_split)),
     }
-    pch = sorted(c for c in chains if (b.split[c] in TEST) == (which == "test"))
+    pch = sorted(c for c in chains if keep(c))
     keys = np.array([b.key[c] for c in pch], dtype=object).astype(str)
     uk, inv = (
         np.unique(keys, return_inverse=True)

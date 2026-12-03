@@ -3,8 +3,8 @@
 Phase 1 of the repo restructure split ``trizod/trizod.py`` into
 ``trizod/pipeline.py`` + ``trizod/cache.py``. Several ``scripts/`` still import
 these names from ``trizod.trizod``; this test locks that the re-export shims keep
-resolving to the moved implementations, and that the ``bmrb_entries`` module
-global (set externally by ``scripts/filter_impact_report.py``) stays settable.
+resolving to the moved implementations, and that the entries are passed
+explicitly rather than through a module global.
 """
 
 import trizod.cache as cache
@@ -29,16 +29,14 @@ def test_pipeline_reexports_are_identical():
 
 
 def test_script_import_surface():
-    # exactly the symbols scripts/ import from trizod.trizod
+    # the symbols scripts/ import from trizod.trizod (filter_impact_report.py,
+    # figures/paper/supp_s3_filter_losses.py, manuscript/make_numbers.py)
     from trizod.trizod import (  # noqa: F401
-        _potenci_cache_key,
         create_peptide_dataframe,
         filter_defaults,
         find_bmrb_files,
         load_bmrb_entries,
-        load_potenci_cache,
         prefilter_dataframe,
-        save_potenci_cache,
     )
 
 

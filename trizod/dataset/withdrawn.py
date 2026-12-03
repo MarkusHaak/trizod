@@ -32,6 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from trizod.dataset.curated import load_curated
+from trizod.dataset.ids import natural_key
+
 WITHDRAWN_TSV = Path(__file__).parent / "data" / "withdrawn_entries.tsv"
 BMRB_API = "https://api.bmrb.io/v2"
 SOURCE = "BMRB API /v2/list_entries?database=macromolecules; /v2/entry; /v2/instant"
@@ -64,49 +67,26 @@ class UnlistedEntry:
     detail: str = ""
 
 
-def _id_key(entry_id: str):
-    return (0, int(entry_id), "") if entry_id.isdigit() else (1, 0, entry_id)
-
-
 def load_withdrawn(path: Path | None = None) -> dict[str, UnlistedEntry]:
     """Read the list (default: the committed one) as ``{entry_id: entry}``.
 
     Raises ``ValueError`` on a malformed header, an unknown status or a
     duplicated entry ID, rather than silently excluding the wrong set.
     """
-    path = WITHDRAWN_TSV if path is None else Path(path)
-    entries: dict[str, UnlistedEntry] = {}
-    header = None
-    for lineno, raw in enumerate(path.read_text().splitlines(), start=1):
-        if not raw.strip() or raw.startswith("#"):
-            continue
-        fields = raw.split("\t")
-        if header is None:
-            header = tuple(fields)
-            if header != COLUMNS:
-                raise ValueError(f"{path}:{lineno}: header {header} != {COLUMNS}")
-            continue
-        if len(fields) != len(COLUMNS):
-            raise ValueError(
-                f"{path}:{lineno}: expected {len(COLUMNS)} tab-separated "
-                f"fields, got {len(fields)}"
-            )
-        entry = UnlistedEntry(*(f.strip() for f in fields))
-        if entry.status not in STATUSES:
-            raise ValueError(
-                f"{path}:{lineno}: status {entry.status!r} not in {STATUSES}"
-            )
-        if entry.entry_id in entries:
-            raise ValueError(f"{path}:{lineno}: duplicate entry {entry.entry_id}")
-        entries[entry.entry_id] = entry
-    if header is None:
-        raise ValueError(f"{path}: no header row")
-    return entries
+    return load_curated(
+        WITHDRAWN_TSV if path is None else Path(path),
+        UnlistedEntry,
+        COLUMNS,
+        key=lambda e: e.entry_id,
+        noun="entry",
+        field="status",
+        allowed=STATUSES,
+    )
 
 
 def write_withdrawn(entries: Iterable[UnlistedEntry], path: Path) -> None:
     """Write ``entries`` in the canonical format (numeric ID order)."""
-    rows = sorted(entries, key=lambda e: _id_key(e.entry_id))
+    rows = sorted(entries, key=lambda e: natural_key(e.entry_id))
     lines = [HEADER_COMMENT.rstrip("\n"), "\t".join(COLUMNS)]
     lines += ["\t".join(getattr(e, c) for c in COLUMNS) for e in rows]
     Path(path).write_text("\n".join(lines) + "\n")
@@ -163,7 +143,7 @@ def fetch_unlisted_entries(
             "refusing to classify every local entry as unlisted"
         )
     public = {str(x) for x in listed}
-    missing = sorted({str(x) for x in local_ids} - public, key=_id_key)
+    missing = sorted({str(x) for x in local_ids} - public, key=natural_key)
 
     out = []
     for eid in missing:
@@ -212,9 +192,9 @@ def main(argv=None) -> None:
     fresh = fetch_unlisted_entries(local)
     old = load_withdrawn(args.out) if args.out.exists() else {}
     new = {e.entry_id: e for e in fresh}
-    for eid in sorted(new.keys() - old.keys(), key=_id_key):
+    for eid in sorted(new.keys() - old.keys(), key=natural_key):
         print(f"  + {eid}\t{new[eid].status}\t{new[eid].detail}")
-    for eid in sorted(old.keys() - new.keys(), key=_id_key):
+    for eid in sorted(old.keys() - new.keys(), key=natural_key):
         print(f"  - {eid}\t(now listed, or no longer in the local snapshot)")
     write_withdrawn(fresh, args.out)
     print(f"Wrote {len(fresh)} unlisted entries -> {args.out}; review the diff.")

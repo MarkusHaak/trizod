@@ -344,8 +344,12 @@ def test_descriptive_labels_follow_the_class_table_order():
         ("DMPC/DHPC", ["DHPC", "phospholipid"]),  # bmr30931's bicelle
         ("DMPC+CHAPS", ["phospholipid", "CHAPS"]),  # bmr20004
         ("POPC/POPG lipids", ["phospholipid"]),
-        ("16:0 Lyso PG", ["LPPG"]),  # ':' is not a mixture separator
+        ("16:0 Lyso PG", ["LPPG"]),  # ':' between digits is no separator
         ("1,2-dihexanoyl-sn-glycero-3-phosphocholine", ["DHPC"]),
+        # ':' between letters is (bmr4577's bicelle)
+        ("3:1 DMPC:DHPC", ["DHPC", "phospholipid"]),
+        ("DMPC:DHPC", ["DHPC", "phospholipid"]),
+        ("14:0 PC:DHPC", ["DHPC", "phospholipid"]),
     ],
 )
 def test_a_mixture_name_names_each_of_its_parts(name, labels):
@@ -671,8 +675,17 @@ def test_explicit_mimetic_words_in_the_solvent_system_or_name_count(field, text,
         # bmr50217: a non-detergent sulfobetaine is not a detergent
         "0.5 M Non-detergent sulfobetaine (NDSB)-195 buffer",
         "in the absence of SDS",
+        "in the absence of 50 mM SDS",
+        "in the absence of 0.5 mM SDS",
+        "without 10% SDS",
         "without DPC",
+        "without DMPC/DHPC",
         "SDS-free buffer",
+        "SDS free buffer",
+        "no DPC added",
+        "buffer not containing SDS",
+        "purity checked by SDS-PAGE",
+        "SDS PAGE showed one band",
         "1 mM CHAPS",  # an additive detergent needs a concentration: components only
         "lipid-free apoA-I",  # 'lipid' is not an explicit mimetic in free text
         "Sds3 C-terminal domain",
@@ -685,20 +698,93 @@ def test_other_sample_details_are_not_evidence(details):
     assert _classify(sample) == ([], False)
 
 
+@pytest.mark.parametrize(
+    ("details", "label"),
+    [
+        # a negation does not reach across a clause or a new phrase
+        ("20 mM phosphate without salt, 50 mM SDS", "SDS"),
+        ("free of NaCl in DPC micelles", "DPC"),
+        ("without NaCl; 100 mM DPC", "DPC"),
+        ("no salt added. 100 mM SDS", "SDS"),
+        ("without denaturant and 50 mM SDS", "SDS"),
+        ("SDS free of contaminants", "SDS"),
+        # nor across a number with its unit that follows a word: the number
+        # opens the next phrase (review 2026-12-02, finding bug11)
+        ("20 mM phosphate without salt 50 mM SDS", "SDS"),
+        ("free of NaCl 100 mM DPC", "DPC"),
+        ("no salt 100 mM DPC", "DPC"),
+        ("no detergent 100 mM DPC", "DPC"),
+    ],
+)
+def test_an_unrelated_negation_does_not_hide_a_mimetic(details, label):
+    sample = Sample([_linked("peptide", "1", "1", "mM")], details=details)
+    labels, is_mimetic = _classify(sample)
+    assert label in labels and is_mimetic is True
+
+
 def test_an_alignment_sample_is_not_judged_by_its_type_or_details():
     # bmr30410: samples 3 and 4 are typed "bicelle" but serve only the
     # anisotropic IPAP-HSQC (RDC) experiments; the shifts are isotropic
+    iso = Sample([_linked("Mpp11", "1", "200", "uM")], sample_id="1")
     rdc = Sample(
         [_linked("Mpp11", "1", "200", "uM")], sample_type="bicelle", sample_id="3"
     )
-    assert _classify(rdc, alignment_samples=frozenset({"3"})) == ([], False)
-    assert _classify(rdc)[1] is True
+    assert _classify(iso, rdc, alignment_samples=frozenset({"3"})) == ([], False)
+    assert _classify(iso, rdc)[1] is True
 
 
-def test_an_alignment_sample_component_still_counts():
-    # the component rule is unchanged: a bicelle listed as a component counts
+def test_an_alignment_sample_component_is_not_counted_beside_another_sample():
+    # review 2026-12-02 (finding bug10): the components of an alignment sample
+    # describe the alignment medium, not the medium the shifts were measured in
+    iso = Sample(
+        [_linked("peptide", "1", "1", "mM"), _component("sodium phosphate")],
+        sample_id="1",
+    )
+    rdc = Sample(
+        [_linked("peptide", "1", "1", "mM"), _component("DMPC/DHPC", "5", "%")],
+        sample_type="bicelle",
+        sample_id="2",
+    )
+    assert _classify(iso, rdc, alignment_samples=frozenset({"2"})) == ([], False)
+    assert _classify(iso, rdc)[1] is True
+
+
+def test_an_alignment_sample_alone_is_judged():
+    # a chain whose shift table cites only alignment samples was measured in
+    # them (bmr19867: PISEMA shifts of an oriented POPC/POPG film)
     rdc = Sample([_component("DMPC")], sample_type="bicelle", sample_id="3")
     assert _classify(rdc, alignment_samples=frozenset({"3"}))[1] is True
+    film = Sample(
+        [_linked("CrgA", "1", "2.0", "g/L")],
+        sample_type="oriented membrane film",
+        sample_id="1",
+    )
+    assert _classify(film, alignment_samples=frozenset({"1"})) == (
+        ["membrane"],
+        True,
+    )
+
+
+def test_classify_chain_skips_the_components_of_an_alignment_sample():
+    # the stub of finding bug10: an aqueous chain whose shift table cites no
+    # sample, beside a bicelle sample used only by an anisotropic experiment
+    iso = Sample(
+        [_linked("peptide", "1", "1", "mM"), _component("sodium phosphate")],
+        sample_id="1",
+    )
+    rdc = Sample(
+        [_linked("peptide", "1", "1", "mM"), _component("DMPC/DHPC", "5", "%")],
+        sample_type="bicelle",
+        sample_id="2",
+    )
+    entry = Entry({"1": iso, "2": rdc}, referenced=())
+    entry.experiment_list.experiments = [
+        ("1", "2D 1H-15N HSQC", "no", "1", "", "isotropic"),
+        ("2", "3D HNCA", "no", "1", "", "isotropic"),
+        ("3", "1H-15N IPAP HSQC", "no", "2", "", "anisotropic"),
+    ]
+    assert membrane.classify_chain(entry, [iso, rdc], "99999_1_1_1") == ([], False)
+    assert fill(entry)["membrane_mimetic_sample"] is False
 
 
 @pytest.mark.parametrize(
@@ -765,15 +851,43 @@ def test_the_committed_override_table_is_well_formed():
     for key, override in overrides.items():
         assert key == override.id and key.split("_")[0].isdigit()
         assert len(key.split("_")) in (1, 4)
-        assert override.label in membrane.MIMETIC_CLASSES_BY_LABEL
+        assert override.label in membrane.OVERRIDE_LABELS
         assert override.reason.strip()
+
+
+#: Reviewed against the raw files (finding bug10): the bicelle samples serve
+#: only RDC experiments, the shift table cites no sample and the entry predates
+#: _Experiment.Sample_state (4577, 5396); the sample type alone names a
+#: bicelle and no lipid is deposited (5813); or the shift list cites the
+#: aqueous sample 1, the only 13C-labelled one, beside a [U-15N] bicelle
+#: alignment sample (4831).
+AQUEOUS_OVERRIDES = {"4577", "5396", "5813", "4831"}
+
+
+def test_the_rdc_false_positives_are_overridden_as_aqueous():
+    overrides = membrane.load_overrides()
+    for key in AQUEOUS_OVERRIDES:
+        assert overrides[key].label == membrane.AQUEOUS, key
+
+
+def test_an_aqueous_override_clears_the_verdict_but_keeps_the_labels(monkeypatch):
+    override = membrane.MembraneOverride("1", membrane.AQUEOUS, "RDC sample only")
+    monkeypatch.setattr(membrane, "load_overrides", lambda path=None: {"1": override})
+    row = fill(Entry({"1": Sample([_component("DMPC/DHPC")], sample_type="bicelle")}))
+    assert row["membrane_mimetic_sample"] is False
+    assert row["membrane_mimetic"] == "DHPC;phospholipid;bicelle"
+
+
+def test_aqueous_is_no_mimetic_class():
+    assert membrane.AQUEOUS not in membrane.MIMETIC_CLASSES_BY_LABEL
+    assert membrane.classify_component("aqueous buffer") is None
 
 
 @pytest.mark.parametrize(
     ("text", "error"),
     [
         ("id\tclass\n1\tDPC\treason\n", "header"),
-        ("id\tclass\treason\n1\tsoap\ttitle\n", "class"),
+        ("id\tclass\treason\n1\tsoap\ttitle\n", "soap"),
         ("id\tclass\treason\n1\tDPC\ttitle\n1\tSDS\ttitle\n", "duplicate"),
         ("id\tclass\treason\n1\tDPC\t\n", "reason"),
         ("id\tclass\treason\nbmr1\tDPC\ttitle\n", "ID"),
@@ -835,6 +949,12 @@ def test_an_entry_not_in_the_table_is_untouched(monkeypatch):
         ("34738", True, "micelle"),  # micelle samples, every experiment anisotropic
         ("30761", True, "DPC"),  # title only: reviewed override
         ("30410", False, None),  # bicelle samples serve only the RDC experiments
+        ("4577", False, None),  # same, before Sample_state: reviewed override
+        ("5813", False, None),  # Sample.Type 'bicell_solution', no lipid
+        ("4831", False, None),  # 13C shifts from aqueous sample 1: override
+        # the shift lists cite only the PISEMA of the oriented bilayer sample 1,
+        # an alignment sample beside the MAS sample 2: judged all the same
+        ("19867", True, "membrane"),
         ("30969", False, None),  # "Sds3 CTD"
         ("5325", False, None),  # "Plant Lipid Transfer Protein-2"
     ],

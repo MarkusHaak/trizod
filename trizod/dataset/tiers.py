@@ -1,10 +1,11 @@
-"""Release tiers and the rule that picks the ``scores.json`` record a chain's
-labels come from.
+"""Release tiers, the training set of a tier, and the rule that picks the
+``scores.json`` record a chain's labels come from.
 
-Shared verbatim by the deploy FASTA (:mod:`trizod.dataset.deploy_fasta`) and
-the Parquet (``scripts/build_parquet_dataset.py``, its ``label_tier_source``
-column and ``label_source`` metadata key), so the two artefacts agree chain for
-chain (audit issue I-01).
+The rule is shared verbatim by the deploy FASTA
+(:mod:`trizod.dataset.deploy_fasta`) and the Parquet
+(``scripts/build_parquet_dataset.py``, its ``label_tier_source`` column and
+``label_source`` metadata key), so the two artefacts agree chain for chain
+(audit issue I-01).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 #: Release tiers, loosest -> strictest. Their ``scores.json`` files, training
 #: representative sets and clustering pools all nest in this order.
 TIER_ORDER = ("unfiltered", "tolerant", "moderate", "strict")
+STRICT_TO_LOOSE = TIER_ORDER[::-1]
 
 #: Which ``scores.json`` record a released chain's labels and offsets are read
 #: from. Shared verbatim by the deploy FASTA and the Parquet (its
@@ -31,6 +33,26 @@ LABEL_SOURCE_RULE = (
     "tolerant ones for every chain they hold. A row therefore reproduces its "
     "label_tier_source tier's scores.json, not necessarily a looser tier's."
 )
+
+
+def training_representatives(rows, tier: str) -> list[dict]:
+    """Training representatives of ``tier`` among release rows: ``split ==
+    train`` with ``train_tier`` at or stricter than ``tier`` (the tier sets
+    nest). A train row with another ``train_tier`` is an error."""
+    if tier not in TIER_ORDER:
+        raise ValueError(f"tier must be one of {TIER_ORDER}: {tier!r}")
+    lo = TIER_ORDER.index(tier)
+    reps = []
+    for r in rows:
+        if r["split"] != "train":
+            continue
+        if r.get("train_tier") not in TIER_ORDER:
+            raise ValueError(
+                f"{r.get('id')}: train row with train_tier {r.get('train_tier')!r}"
+            )
+        if TIER_ORDER.index(r["train_tier"]) >= lo:
+            reps.append(r)
+    return reps
 
 
 def strictest_tier(chain_id: str, membership) -> str | None:

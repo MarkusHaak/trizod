@@ -52,7 +52,7 @@ def _fill(entry, keywords=KEYWORDS, scope="sample"):
     ],
 )
 def test_idp_phrases_do_not_match_unfold(title):
-    assert _fill(_Entry(title=title))["unfold"] is False
+    assert _fill(_Entry(title=title))["keyword:unfold"] is False
 
 
 @pytest.mark.parametrize(
@@ -70,7 +70,7 @@ def test_idp_phrases_do_not_match_unfold(title):
     ],
 )
 def test_negated_denaturation_does_not_match_denatur(title):
-    assert _fill(_Entry(title=title))["denatur"] is False
+    assert _fill(_Entry(title=title))["keyword:denatur"] is False
 
 
 @pytest.mark.parametrize(
@@ -87,29 +87,29 @@ def test_negated_denaturation_does_not_match_denatur(title):
     ],
 )
 def test_genuine_non_native_text_still_matches(title, keyword):
-    assert _fill(_Entry(title=title))[keyword] is True
+    assert _fill(_Entry(title=title))[f"keyword:{keyword}"] is True
 
 
 def test_a_second_genuine_mention_still_matches():
     title = "natively unfolded in buffer, thermally unfolded at 60 C"
-    assert _fill(_Entry(title=title))["unfold"] is True
+    assert _fill(_Entry(title=title))["keyword:unfold"] is True
     title = "non-denaturing purification; NMR of the urea-denatured state"
-    assert _fill(_Entry(title=title))["denatur"] is True
+    assert _fill(_Entry(title=title))["keyword:denatur"] is True
     title = "in the absence of denaturant and in ambient and denaturing conditions"
-    assert _fill(_Entry(title=title))["denatur"] is True
+    assert _fill(_Entry(title=title))["keyword:denatur"] is True
     title = "studied in the absence and presence of denaturant"
-    assert _fill(_Entry(title=title))["denatur"] is True
+    assert _fill(_Entry(title=title))["keyword:denatur"] is True
 
 
 def test_negation_applies_to_sample_details_too():
     entry = _Entry(sample_details="natively unfolded protein in 20 mM phosphate")
-    assert _fill(entry)["unfold"] is False
+    assert _fill(entry)["keyword:unfold"] is False
 
 
 @pytest.mark.parametrize("scope", ["sample", "all"])
 def test_negation_applies_in_both_search_scopes(scope):
     entry = _Entry(citation_title="An intrinsically unfolded protein")
-    assert _fill(entry, scope=scope)["unfold"] is False
+    assert _fill(entry, scope=scope)["keyword:unfold"] is False
 
 
 def test_keywords_are_not_gated_on_cosolvent_evidence():
@@ -117,7 +117,7 @@ def test_keywords_are_not_gated_on_cosolvent_evidence():
     # sample is non-native whatever the solvent.
     row = _fill(_Entry(title="ubiquitin pressure unfolded at 2500 bar"))
     assert row["cosolvent_evidence"] is False
-    assert row["unfold"] is True
+    assert row["keyword:unfold"] is True
 
 
 def test_negation_does_not_touch_other_keywords():
@@ -125,8 +125,8 @@ def test_negation_does_not_touch_other_keywords():
         _Entry(title="natively unfolded peptide bound to DNA"),
         keywords=["unfold", "bound"],
     )
-    assert row["unfold"] is False
-    assert row["bound"] is True
+    assert row["keyword:unfold"] is False
+    assert row["keyword:bound"] is True
 
 
 def test_tier_keyword_lists_are_unchanged():
@@ -147,8 +147,8 @@ def _fill_real(entry_id, keywords=KEYWORDS):
 @pytest.mark.parametrize("entry_id", ["6436", "15298", "16300", "16301", "27021"])
 def test_real_idp_and_negated_entries_pass_the_keywords(entry_id):
     row = _fill_real(entry_id)
-    assert not row["unfold"]
-    assert not row["denatur"]
+    assert not row["keyword:unfold"]
+    assert not row["keyword:denatur"]
 
 
 @requires_bmrb_data
@@ -157,17 +157,17 @@ def test_real_unfolded_state_without_denaturant_passes_denatur():
     # samples" was the only 'denatur' hit, so the tolerant tier (keyword list
     # [denatur]) dropped an unfolded-in-buffer sample. 'unfold' still applies.
     row = _fill_real("5076")
-    assert not row["denatur"]
-    assert row["unfold"]
+    assert not row["keyword:denatur"]
+    assert row["keyword:unfold"]
 
 
 @requires_bmrb_data
 def test_real_absence_of_denaturant_keeps_the_genuine_mention():
     # bmr17513: "in the abscence of denaturant" AND "ambient and denaturing
     # conditions" (0 M and 6 M urea) -- the second still trips the keyword.
-    assert _fill_real("17513")["denatur"]
+    assert _fill_real("17513")["keyword:denatur"]
 
 
 @requires_bmrb_data
 def test_real_pressure_unfolded_ubiquitin_is_still_caught():
-    assert _fill_real("52344")["unfold"] is True
+    assert _fill_real("52344")["keyword:unfold"] is True

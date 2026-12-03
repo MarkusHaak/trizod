@@ -7,6 +7,13 @@ Following Reid Alderson's proposed approach (2026-04-01):
 3. Run each method → compare recovered vs known offsets
 4. Add noise for realism
 
+Scoring. An offset counts as recovered when the error is at most the POTENCI
+weight of its atom (REFINED_WEIGHTS: about 0.2 ppm for 13C, 0.47 for N, 0.07 for
+H, 0.03 for HA). Offsets no larger than that weight are not scored, since an
+answer of zero would pass them; the "zero" row (no correction) shows what doing
+nothing gets. MAE and recovery rate are taken over the cases every method
+determined; coverage gives the share each method determined.
+
 Usage:
     uv run python scripts/benchmark_rereferencing.py
     uv run python scripts/benchmark_rereferencing.py --output docs/archive/260415/benchmark-rereferencing.md
@@ -15,6 +22,7 @@ Usage:
 import argparse
 import logging
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +33,7 @@ import trizod.potenci.potenci as potenci
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.lacs import compute_lacs_offsets
 from trizod.scoring.scoring import (
+    compare_to_predicted,
     compute_offsets,
     compute_running_offsets,
     compute_weighted_diffs,
@@ -98,12 +107,6 @@ OFFSET_SCENARIOS = {
     },
 }
 
-NOISE_LEVELS = {
-    "none": 0.0,
-    "low": 0.05,  # 5% of REFINED_WEIGHTS
-    "high": 0.15,  # 15% of REFINED_WEIGHTS
-}
-
 # --- Secondary structure perturbations (Tier 3) ---
 # Typical secondary chemical shifts from Wishart & Sykes 1994
 # These are added ON TOP of random-coil + offset + noise
@@ -130,8 +133,11 @@ SS_PERTURBATIONS = {
 
 
 def generate_potenci_shifts(seq, temperature=298.0, pH=7.0, ion=0.1):
-    """Generate POTENCI random-coil predictions and convert to arrays."""
-    predshiftdct = potenci.get_pred_shifts(seq, temperature, pH, ion)
+    """Generate POTENCI random-coil predictions and convert to arrays, with the
+    pipeline's pH-correction rule."""
+    predshiftdct = potenci.get_pred_shifts(
+        seq, temperature, pH, ion, use_ph_corr=potenci.uses_ph_corr(pH)
+    )
 
     n = len(seq)
     shifts_arr = np.full((n, 7), np.nan)
@@ -147,12 +153,14 @@ def generate_potenci_shifts(seq, temperature=298.0, pH=7.0, ion=0.1):
     return shifts_arr, mask, predshiftdct
 
 
-def corrupt_shifts(shifts_arr, mask, offsets, noise_frac=0.0, ss_fraction=0.0):
+def corrupt_shifts(
+    shifts_arr, mask, offsets, noise_frac=0.0, ss_fraction=0.0, rng=None
+):
     """Add known offsets, optional noise, and optional secondary structure perturbations.
 
     ss_fraction: fraction of residues to perturb with helix/sheet shifts.
     First 30% of sequence gets helix perturbations, last 30% gets sheet,
-    middle 40% stays random coil.
+    middle 40% stays random coil. ``rng`` draws the noise (one per case).
     """
     corrupted = shifts_arr.copy()
     n = corrupted.shape[0]
@@ -164,7 +172,7 @@ def corrupt_shifts(shifts_arr, mask, offsets, noise_frac=0.0, ss_fraction=0.0):
 
     # Apply Gaussian noise
     if noise_frac > 0:
-        rng = np.random.default_rng(42)
+        rng = rng if rng is not None else np.random.default_rng(42)
         for j, at in enumerate(BACKBONE_ATOMS):
             noise_std = REFINED_WEIGHTS[at] * noise_frac
             noise = rng.normal(0, noise_std, size=n)
@@ -188,46 +196,29 @@ def corrupt_shifts(shifts_arr, mask, offsets, noise_frac=0.0, ss_fraction=0.0):
 
 
 def run_lacs(seq, corrupted_arr, mask):
-    """Run LACS on corrupted shifts."""
+    """Run LACS on corrupted shifts. HB gets no LACS offset (None)."""
     seq_nums = np.arange(1, len(seq) + 1)
     obs_shifts = {}
     for j, at in enumerate(BACKBONE_ATOMS):
         if at == "HB":
-            continue  # LACS doesn't take HB directly (derives from HA)
+            continue  # no LACS relation covers HB
         arr = np.full(len(seq), np.nan)
         arr[mask[:, j]] = corrupted_arr[mask[:, j], j]
         obs_shifts[at] = arr
 
     result = compute_lacs_offsets(seq, seq_nums, obs_shifts)
-    if result is None:
-        return dict.fromkeys(BACKBONE_ATOMS, None)
     return {at: result.get(at) for at in BACKBONE_ATOMS}
 
 
 def run_trizod_global(corrupted_arr, mask, predshiftdct):
     """Run TriZOD's global offset correction."""
-    # Build bbshifts_arr and bbshifts_mask from corrupted data
-    diff_arr = corrupted_arr.copy()
-    predshift_arr = np.zeros_like(corrupted_arr)
-    predshift_mask = np.full_like(mask, False)
-
-    for (res, _aa), atom_shifts in predshiftdct.items():
-        i = res - 1
-        for j, at in enumerate(BACKBONE_ATOMS):
-            if at in atom_shifts and atom_shifts[at] is not None:
-                predshift_arr[i, j] = atom_shifts[at]
-                predshift_mask[i, j] = True
-
-    cmp_mask = mask & predshift_mask
-    np.subtract(corrupted_arr, predshift_arr, where=cmp_mask, out=diff_arr)
-
-    weights = np.array([REFINED_WEIGHTS[at] for at in BACKBONE_ATOMS])
-    weighted_diffs = diff_arr / weights
+    # compare_to_predicted writes into its input
+    diff_arr, _, cmp_mask = compare_to_predicted(
+        predshiftdct, corrupted_arr.copy(), mask
+    )
 
     # Initial Z-scores for outlier detection
-    _, abs_wd = compute_weighted_diffs(
-        diff_arr, cmp_mask, dict.fromkeys(BACKBONE_ATOMS, 0.0)
-    )
+    weighted_diffs, abs_wd = compute_weighted_diffs(diff_arr, cmp_mask)
     zscores = compute_zscores(abs_wd, cmp_mask.sum(axis=1), cmp_mask)
     zt, kt = convert_to_triplet_data(abs_wd, cmp_mask)
     zscores_t = compute_zscores(zt, kt, cmp_mask)
@@ -240,21 +231,11 @@ def run_trizod_global(corrupted_arr, mask, predshiftdct):
     return {at: offsets[at] * REFINED_WEIGHTS[at] for at in BACKBONE_ATOMS}
 
 
-def run_trizod_rolling(diff_arr_raw, mask, predshiftdct, corrupted_arr):
+def run_trizod_rolling(corrupted_arr, mask, predshiftdct):
     """Run TriZOD's rolling window offset correction."""
-    diff_arr = corrupted_arr.copy()
-    predshift_arr = np.zeros_like(corrupted_arr)
-    predshift_mask = np.full_like(mask, False)
-
-    for (res, _aa), atom_shifts in predshiftdct.items():
-        i = res - 1
-        for j, at in enumerate(BACKBONE_ATOMS):
-            if at in atom_shifts and atom_shifts[at] is not None:
-                predshift_arr[i, j] = atom_shifts[at]
-                predshift_mask[i, j] = True
-
-    cmp_mask = mask & predshift_mask
-    np.subtract(corrupted_arr, predshift_arr, where=cmp_mask, out=diff_arr)
+    diff_arr, _, cmp_mask = compare_to_predicted(
+        predshiftdct, corrupted_arr.copy(), mask
+    )
 
     result = compute_running_offsets(diff_arr, cmp_mask, min_AIC=6.0)
     if result is None:
@@ -264,28 +245,42 @@ def run_trizod_rolling(diff_arr_raw, mask, predshiftdct, corrupted_arr):
 
 
 def evaluate_recovery(true_offsets, recovered_offsets):
-    """Compare recovered offsets against true offsets."""
+    """Compare recovered offsets against true offsets.
+
+    ``scored``: the true offset exceeds the atom's tolerance (its POTENCI
+    weight), so an answer of zero would miss it. ``detected``: scored, and the
+    recovered offset lies within the tolerance. None = not determined.
+    """
     results = {}
     for at in BACKBONE_ATOMS:
         true = true_offsets.get(at, 0.0)
+        tol = REFINED_WEIGHTS[at]
         recovered = recovered_offsets.get(at)
-        if recovered is None:
-            results[at] = {
-                "true": true,
-                "recovered": None,
-                "error": None,
-                "detected": False,
-            }
-        else:
-            error = recovered - true
-            detected = abs(error) < max(0.5, abs(true) * 0.3)  # within 0.5 ppm or 30%
-            results[at] = {
-                "true": true,
-                "recovered": recovered,
-                "error": error,
-                "detected": detected,
-            }
+        error = None if recovered is None else recovered - true
+        results[at] = {
+            "true": true,
+            "recovered": recovered,
+            "error": error,
+            "scored": abs(true) > tol,
+            "detected": error is not None and abs(true) > tol and abs(error) <= tol,
+        }
     return results
+
+
+def _common_cases(results):
+    """Results of the (sequence, scenario, tier, atom) cases that every method
+    except the zero baseline determined, so all methods share one denominator."""
+    methods = {r["method"] for r in results} - {"zero"}
+    by_case = {}
+    for r in results:
+        key = (r["sequence"], r["offset_scenario"], r["tier"], r["atom"])
+        by_case.setdefault(key, []).append(r)
+    common = []
+    for rows in by_case.values():
+        determined = {r["method"] for r in rows if r["error"] is not None}
+        if methods <= determined:
+            common.extend(rows)
+    return common
 
 
 def run_benchmark():
@@ -315,21 +310,27 @@ def run_benchmark():
 
         for offset_name, offsets in OFFSET_SCENARIOS.items():
             for tier_name, noise_frac, ss_frac in tiers:
+                # one noise draw per case, so the cases are independent
+                seed = zlib.crc32(f"{seq_name}|{offset_name}|{tier_name}".encode())
                 corrupted = corrupt_shifts(
-                    shifts_arr, mask, offsets, noise_frac, ss_frac
+                    shifts_arr,
+                    mask,
+                    offsets,
+                    noise_frac,
+                    ss_frac,
+                    rng=np.random.default_rng(seed),
                 )
 
                 # Run each method
                 lacs_offsets = run_lacs(seq, corrupted, mask)
                 trizod_global = run_trizod_global(corrupted, mask, predshiftdct)
-                trizod_rolling = run_trizod_rolling(
-                    shifts_arr, mask, predshiftdct, corrupted
-                )
+                trizod_rolling = run_trizod_rolling(corrupted, mask, predshiftdct)
 
                 for method_name, method_offsets in [
                     ("LACS", lacs_offsets),
                     ("CheZOD-global", trizod_global),
                     ("CheZOD-rolling", trizod_rolling),
+                    ("zero", dict.fromkeys(BACKBONE_ATOMS, 0.0)),
                 ]:
                     eval_result = evaluate_recovery(offsets, method_offsets)
                     for at, r in eval_result.items():
@@ -348,22 +349,21 @@ def run_benchmark():
     return all_results
 
 
-def _mae_table(results, filter_key, filter_values, methods, atoms):
-    """Build a MAE table filtered by a specific key."""
-    lines = []
-    header = "| Method | " + " | ".join(filter_values) + " |"
-    sep = "| ------ | " + " | ".join(["----:"] * len(filter_values)) + " |"
-    lines.extend([header, sep])
+def _mae_table(results, filter_key, filter_values, methods):
+    """MAE (ppm) per method for each value of ``filter_key``."""
+    lines = [
+        "| Method | " + " | ".join(filter_values) + " |",
+        "| ------ | " + " | ".join(["----:"] * len(filter_values)) + " |",
+    ]
     for method in methods:
-        mr = [r for r in results if r["method"] == method and r["error"] is not None]
         row = f"| {method} |"
         for val in filter_values:
-            filtered = [r for r in mr if r[filter_key] == val]
-            if filtered:
-                mae = np.mean([abs(r["error"]) for r in filtered])
-                row += f" {mae:.3f} |"
-            else:
-                row += " N/A |"
+            errs = [
+                abs(r["error"])
+                for r in results
+                if r["method"] == method and r[filter_key] == val
+            ]
+            row += f" {np.mean(errs):.3f} |" if errs else " N/A |"
         lines.append(row)
     return lines
 
@@ -371,8 +371,9 @@ def _mae_table(results, filter_key, filter_values, methods, atoms):
 def format_summary(results):
     """Create summary tables from benchmark results."""
     tiers = sorted({r["tier"] for r in results})
-    methods = sorted({r["method"] for r in results})
+    methods = sorted({r["method"] for r in results} - {"zero"}) + ["zero"]
     atoms = BACKBONE_ATOMS
+    common = _common_cases(results)
 
     lines = [
         "# Re-Referencing Benchmark Results",
@@ -387,83 +388,72 @@ def format_summary(results):
         "  - T1: pure random coil + offset",
         "  - T2: + Gaussian noise (low/high)",
         "  - T3: + secondary structure perturbations (helix + sheet, ±noise)",
+        "- zero: no correction, the baseline every method has to beat",
+        "",
+        "MAE and recovery rates use only the cases every method determined "
+        f"({len(common) // len(methods)} of "
+        f"{len(results) // len(methods)} atom cases).",
         "",
     ]
 
-    # --- Overall MAE by method and atom type ---
-    lines.extend(["## Overall Mean Absolute Error (ppm) by atom type", ""])
-    header = "| Method | " + " | ".join(atoms) + " | Mean |"
-    sep = "| ------ | " + " | ".join(["----:"] * len(atoms)) + " | ---: |"
-    lines.extend([header, sep])
-
+    # --- Coverage: share of cases with an offset ---
+    lines.extend(["## Coverage (share of cases with an offset)", ""])
+    lines.append("| Method | " + " | ".join(atoms) + " |")
+    lines.append("| ------ | " + " | ".join(["----:"] * len(atoms)) + " |")
     for method in methods:
-        mr = [r for r in results if r["method"] == method]
         row = f"| {method} |"
-        errors = []
         for at in atoms:
-            at_r = [r for r in mr if r["atom"] == at and r["error"] is not None]
-            if at_r:
-                mae = np.mean([abs(r["error"]) for r in at_r])
-                errors.append(mae)
-                row += f" {mae:.3f} |"
-            else:
-                row += " N/A |"
-        row += f" {np.mean(errors):.3f} |" if errors else " N/A |"
+            rows = [r for r in results if r["method"] == method and r["atom"] == at]
+            row += f" {np.mean([r['error'] is not None for r in rows]):.0%} |"
         lines.append(row)
 
+    # --- MAE by method and atom type ---
+    lines.extend(["", "## Mean Absolute Error (ppm) by atom type", ""])
+    lines.extend(_mae_table(common, "atom", atoms, methods))
+
     # --- MAE by tier (key comparison: T1/T2 vs T3) ---
-    lines.extend(["", "## Mean Absolute Error by tier", ""])
+    lines.extend(["", "## Mean Absolute Error (ppm) by tier", ""])
     lines.append(
         "T3 tiers include secondary structure perturbations — the hardest test."
     )
     lines.append("")
-    lines.extend(_mae_table(results, "tier", tiers, methods, atoms))
+    lines.extend(_mae_table(common, "tier", tiers, methods))
 
-    # --- Detection rate by offset magnitude ---
-    lines.extend(["", "## Detection Rate by offset magnitude", ""])
-    lines.append("Fraction within 0.5 ppm (or 30%) of true offset.")
+    # --- Recovery rate by offset magnitude ---
+    tol = ", ".join(f"{at} {REFINED_WEIGHTS[at]:.2f}" for at in atoms)
+    lines.extend(["", "## Recovery rate by offset scenario", ""])
+    lines.append(
+        f"Share of offsets recovered to within the atom's POTENCI weight ({tol} "
+        "ppm). Offsets no larger than that weight are not scored."
+    )
     lines.append("")
-    header = "| Method | " + " | ".join(OFFSET_SCENARIOS.keys()) + " | Overall |"
-    sep = "| ------ | " + " | ".join(["----:"] * len(OFFSET_SCENARIOS)) + " | ------: |"
-    lines.extend([header, sep])
-
+    scenarios = list(OFFSET_SCENARIOS)
+    lines.append("| Method | " + " | ".join(scenarios) + " | Overall |")
+    lines.append(
+        "| ------ | " + " | ".join(["----:"] * len(scenarios)) + " | ------: |"
+    )
     for method in methods:
-        mr = [r for r in results if r["method"] == method]
+        scored = [r for r in common if r["method"] == method and r["scored"]]
         row = f"| {method} |"
-        rates = []
-        for scenario in OFFSET_SCENARIOS:
-            sr = [r for r in mr if r["offset_scenario"] == scenario]
-            if sr:
-                rate = np.mean([r["detected"] for r in sr])
-                rates.append(rate)
-                row += f" {rate:.1%} |"
-            else:
-                row += " N/A |"
-        row += f" {np.mean(rates):.1%} |" if rates else " N/A |"
-        lines.append(row)
+        for scenario in scenarios:
+            sr = [r for r in scored if r["offset_scenario"] == scenario]
+            row += f" {np.mean([r['detected'] for r in sr]):.1%} |" if sr else " N/A |"
+        rate = np.mean([r["detected"] for r in scored]) if scored else np.nan
+        lines.append(row + f" {rate:.1%} |")
 
     # --- Per-sequence ---
-    lines.extend(["", "## Per-sequence performance (MAE across all conditions)", ""])
-    header = "| Sequence | Len | " + " | ".join(methods) + " |"
-    sep = "| -------- | --: | " + " | ".join(["----:"] * len(methods)) + " |"
-    lines.extend([header, sep])
-
-    for seq_name in SEQUENCES:
-        seq_len = len(SEQUENCES[seq_name])
-        row = f"| {seq_name} | {seq_len} |"
+    lines.extend(["", "## Per-sequence MAE (ppm, common cases)", ""])
+    lines.append("| Sequence | Len | " + " | ".join(methods) + " |")
+    lines.append("| -------- | --: | " + " | ".join(["----:"] * len(methods)) + " |")
+    for seq_name, seq in SEQUENCES.items():
+        row = f"| {seq_name} | {len(seq)} |"
         for method in methods:
-            mr = [
-                r
-                for r in results
-                if r["sequence"] == seq_name
-                and r["method"] == method
-                and r["error"] is not None
+            errs = [
+                abs(r["error"])
+                for r in common
+                if r["sequence"] == seq_name and r["method"] == method
             ]
-            if mr:
-                mae = np.mean([abs(r["error"]) for r in mr])
-                row += f" {mae:.3f} |"
-            else:
-                row += " N/A |"
+            row += f" {np.mean(errs):.3f} |" if errs else " N/A |"
         lines.append(row)
 
     return "\n".join(lines)

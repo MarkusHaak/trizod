@@ -103,3 +103,41 @@ def test_the_sequence_group_columns_are_documented():
     group = " ".join(rows["sequence_group"])
     for word in ("SHA-256", "identical", "split", "uniprot_ids", "alignment"):
         assert word in group, word
+
+
+def test_the_offset_and_flag_texts_say_what_the_columns_hold():
+    """Review 2026-12: lacs_off_HB_ppm is constant, every other LACS offset is
+    applied as fitted (N and H included, no size limit), and the
+    conformational-isomer tag does not mean over-counted copies."""
+    docs = builder.COLUMN_DOCS
+    assert docs["lacs_off_HB_ppm"].meaning.startswith("Always 0")
+    for atom in ("C", "CA", "CB", "HA", "H", "N"):
+        meaning = docs[f"lacs_off_{atom}_ppm"].meaning
+        assert "as fitted" in meaning, atom
+        assert "unless" not in meaning and "exceeds" not in meaning, atom
+    text = builder.offset_columns_doc()
+    assert "as fitted" in text
+    assert "threshold" not in text and "Markley" not in text
+    iso = docs["has_conformational_isomer"].meaning
+    assert "Conformational_isomer" in iso and "over-count" not in iso
+    assert "float64" in docs["gscores"].meaning
+
+
+def test_the_dictionary_flag_does_not_skip_a_restamp(tmp_path):
+    """--write-column-dictionary used to return before --restamp-shifts ran."""
+    bundle = write_bundle(tmp_path / "bundle")
+    out = tmp_path / "columns.md"
+    with pytest.raises(OSError):
+        builder.main(
+            [
+                "--write-column-dictionary",
+                str(out),
+                "--restamp-shifts",
+                str(tmp_path / "missing.parquet"),
+                "--in-bundle",
+                str(bundle),
+                "--bmrb-dir",
+                str(tmp_path / "no-snapshot"),
+            ]
+        )
+    assert out.read_text() == builder.column_dictionary_markdown()

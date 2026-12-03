@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from trizod import paths
 from trizod.dataset import croissant as cr
 from trizod.dataset import release_info as ri
 
@@ -90,6 +91,13 @@ def test_the_chains_record_set_maps_every_column():
     assert sub[0]["source"]["extract"] == {"column": "xrefs"}
 
 
+def test_the_splits_state_which_values_name_no_croissant_split():
+    rs = cr.splits_record_set()
+    urls = {d["splits/name"]: d["splits/url"] for d in rs["data"]}
+    assert sorted(k for k, v in urls.items() if not v) == ["excluded", "redundant"]
+    assert "the other values (redundant, excluded) have no url" in rs["description"]
+
+
 def test_the_datasheet_answers_the_rai_fields():
     rai = cr.rai_fields(DATASHEET)
     assert rai["rai:dataPreprocessingProtocol"] == [
@@ -119,11 +127,14 @@ def test_the_release_date_comes_from_citation_cff():
 
 
 def _deposit(tmp_path):
+    """A deposit folder ``dep`` and a code repository ``repo`` beside it whose
+    ``.zenodo.json`` describes the record (the deposit holds no such file)."""
     out = tmp_path / "dep"
     out.mkdir(parents=True)
     (out / "columns.md").write_text(COLUMNS_MD)
     (out / "datasheet.md").write_text(DATASHEET)
-    (out / "zenodo.json").write_text(
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / ".zenodo.json").write_text(
         json.dumps(
             {
                 "title": "TriZOD",
@@ -145,10 +156,11 @@ def test_the_distribution_lists_every_uploaded_file_but_the_self_describing_ones
     """Zenodo has no folders: the distribution is the top-level files, an
     archive is one file."""
     out = _deposit(tmp_path)
-    path = cr.write(out, version="9.9.9")
+    repo = tmp_path / "repo"
+    path = cr.write(out, version="9.9.9", root=repo)
     doc = json.loads(path.read_text())
     listed = {d["contentUrl"]: d for d in doc["distribution"]}
-    assert set(listed) == {"columns.md", "datasheet.md", "zenodo.json", "a.fasta"}
+    assert set(listed) == {"columns.md", "datasheet.md", "a.fasta"}
     assert listed["a.fasta"]["sha256"] == ri.sha256_file(out / "a.fasta")
     assert listed["a.fasta"]["encodingFormat"] == "text/x-fasta"
     assert doc["creator"] == [
@@ -169,9 +181,16 @@ def test_the_distribution_lists_every_uploaded_file_but_the_self_describing_ones
     assert "not listed: b.fasta" in problems
     # deterministic
     first = path.read_bytes()
-    assert cr.write(out, version="9.9.9").read_bytes() != first  # a.fasta changed
-    again = cr.write(out, version="9.9.9").read_bytes()
-    assert cr.write(out, version="9.9.9").read_bytes() == again
+    assert cr.write(out, version="9.9.9", root=repo).read_bytes() != first
+    again = cr.write(out, version="9.9.9", root=repo).read_bytes()
+    assert cr.write(out, version="9.9.9", root=repo).read_bytes() == again
+
+
+def test_the_record_metadata_comes_from_the_code_repository(tmp_path):
+    """Without ``root``, ``.zenodo.json`` is read from this repository."""
+    out = _deposit(tmp_path)
+    zenodo = json.loads((paths.repo_root() / ".zenodo.json").read_text())
+    assert cr.build(out, version="9.9.9")["alternateName"] == zenodo["title"]
 
 
 def test_file_descriptions_state_the_release_as_it_is():

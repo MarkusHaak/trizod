@@ -27,7 +27,13 @@ The recomputation rebuilds the tolerant, moderate and strict pre-filter frames f
 build's BmrbEntry pickles (``$TRIZOD_PKL_DIR``, default ``<root>/tmp/bmrb_entries``; read
 only, never re-pickled) with ``trizod.trizod.create_peptide_dataframe`` and
 ``trizod.pipeline.prefilter_dataframe``, in a subprocess that never imports pyarrow
-(about 10 min); the result is cached in ``<cache>/paper_figures/S3_cosolvent_groups_<pipeline>.json``.
+(about 10 min); the result is cached in ``<cache>/paper_figures/S3_cosolvent_groups.json``,
+keyed by the pipeline version, the pickles, the filter code and the groups
+(``paper_config.keyed_json``).
+
+Panel b lists every pre-scoring criterion of the log: a criterion that is neither in
+``PRE_ROWS`` nor a keyword or cosolvent term stops the script, so a new filter cannot
+vanish from the figure.
 
 Run:  uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s3_filter_losses.py \
           --out-dir <draft>/Figures/paper
@@ -50,7 +56,6 @@ sys.path.insert(0, str(HERE))
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import style_paper as sp  # noqa: E402
-from matplotlib.colors import to_rgba  # noqa: E402
 
 LOG = sp.REBUILD_LOG
 TIERS = sp.TIERS
@@ -58,8 +63,9 @@ TIERS = sp.TIERS
 # ----------------------------------------------------------------------------------
 # parser
 # ----------------------------------------------------------------------------------
+# a row: label, optional threshold ("[2.0, 12.0]", "[12 denied]", "[0, 400) bar"), counts
 _ROW = re.compile(
-    r"^(?P<label>\S.*?)\s*(?P<thr>\[[^\]]*\])?\s*:\s+(?P<a>\d+)\s+(?P<b>\d+)\s*$"
+    r"^(?P<label>\S.*?)\s*(?P<thr>\[[^\]\)]*[\]\)](?:[ \t]+[A-Za-z]+)?)?\s*:\s+(?P<a>\d+)\s+(?P<b>\d+)\s*$"
 )
 _TOT = r"\s*:\s*(\d+) of\s+(\d+) \(\s*([\d.]+) %\)"
 
@@ -137,6 +143,8 @@ PRE_ROWS = [
             ("ionic strength", "Ionic strength"),
             ("pH", "pH"),
             ("physical state", "Physical state (deny list)"),
+            ("pressure", "Pressure"),
+            ("membrane mimetic", "Membrane mimetic"),
             ("paramagnetic", "Paramagnetic component"),
         ],
     ),
@@ -206,7 +214,7 @@ COSOLVENT_GROUPS = [
     ("Pentane", ["pentane"]),
     ("Dioxane", ["dioxane"]),
 ]
-GROUP_CACHE = sp.TMP / "paper_figures" / f"S3_cosolvent_groups_{sp.PIPELINE}.json"
+GROUP_CACHE = sp.TMP / "paper_figures" / "S3_cosolvent_groups.json"
 PKL_DIR = sp.PKL_DIR
 
 # Runs in a fresh interpreter of the project environment (no pyarrow, no figures extra):
@@ -272,11 +280,12 @@ for tier in job["tiers"]:
         max_pressure_bar=float(p["max-pressure-bar"]),
         exclude_membrane_mimetic=bool(p["exclude-membrane-mimetic"]),
     )
+    # sels_all: every criterion (the missing-value gate included) as a bool Series
     sels_cos, sels_all = sels[4], sels[6]
-    fail = {k: (~v).fillna(False).astype(bool).to_numpy() for k, v in sels_all.items()}
+    fail = {k: (~v).to_numpy() for k, v in sels_all.items()}
 
-    def counts(keys):
-        keys = [k for k in keys if k in fail]
+    def counts(tokens):
+        keys = [("cosolvent", t) for t in tokens if ("cosolvent", t) in fail]
         if not keys:
             return None
         f = fail[keys[0]].copy()
@@ -313,9 +322,8 @@ def cosolvent_group_counts(B: dict) -> dict:
             raise SystemExit(
                 f"cosolvent terms without a group in COSOLVENT_GROUPS: {unknown}"
             )
-    if GROUP_CACHE.exists():
-        res = json.loads(GROUP_CACHE.read_text())
-    else:
+
+    def run():
         print(f"  S3: recomputing the pooled cosolvent counts from {PKL_DIR} (~10 min)")
         GROUP_CACHE.parent.mkdir(parents=True, exist_ok=True)
         job = GROUP_CACHE.with_suffix(".job.json")
@@ -327,9 +335,24 @@ def cosolvent_group_counts(B: dict) -> dict:
         subprocess.run(["uv", "run", "python", str(code), str(PKL_DIR), str(job), str(out)],
                        check=True, cwd=sp.REPO, env=env)  # fmt: skip
         res = json.loads(out.read_text())
-        GROUP_CACHE.write_text(json.dumps(res, indent=1))
         for f in (job, out, code):
             f.unlink()
+        return res
+
+    pkls = sorted(PKL_DIR.glob("*.pkl"))
+    inputs = {
+        "pipeline": sp.PIPELINE,
+        "pickles": sp.pc.input_key(
+            {p.name: [p.stat().st_size, int(p.stat().st_mtime)] for p in pkls}
+        ),  # fmt: skip
+        "filters": [
+            sp.pc.file_sha256(sp.REPO / "trizod" / f)
+            for f in ("trizod.py", "pipeline.py")
+        ],  # fmt: skip
+        "code": sp.pc.code_digest(_GROUP_WORKER),
+        "job": {"tiers": tiers, "groups": COSOLVENT_GROUPS},
+    }
+    res = sp.pc.keyed_json(GROUP_CACHE, inputs, run)
     # the recomputation must reproduce the build log term by term
     bad = []
     for t in tiers:
@@ -341,8 +364,8 @@ def cosolvent_group_counts(B: dict) -> dict:
                 bad.append((t, k, r["terms"].get(k), [v[0], v[1]]))
     if bad:
         raise SystemExit(
-            f"pooled cosolvent counts do not reproduce the build log: {bad[:5]} "
-            f"(delete {GROUP_CACHE} if the build changed)"
+            f"pooled cosolvent counts do not reproduce the build log: {bad[:5]} (the "
+            f"pickles {PKL_DIR} and the log {LOG} are not one build)"
         )
     return {
         t: {lab: (None if t not in tiers or res["tiers"][t]["groups"][lab] is None
@@ -362,11 +385,6 @@ POST_ROWS = [
 
 
 FILT_GREY = "#D2D2D2"
-
-
-def lighten(c, f=0.6):
-    r, g, b, _ = to_rgba(c)
-    return (r + (1 - r) * f, g + (1 - g) * f, b + (1 - b) * f, 1.0)
 
 
 def fmt(n):
@@ -535,11 +553,18 @@ def main():
     in_log = {k for t in TIERS for k in B[t]["pre"]}
     listed = {k for _sec, items in PRE_ROWS for k, _lab in items}
     kw_sec = "Keyword in the sample description"
-    extra = []
+    extra, unknown = [], []
     for t in TIERS:
         for key, (_f, _u, _thr, sec) in B[t]["pre"].items():
             if sec == "keyword" and key not in listed and key not in extra:
                 extra.append(key)
+            elif sec not in ("keyword", "perturbing cosolvent") and key not in listed:
+                unknown.append(key)
+    if unknown:
+        raise SystemExit(
+            f"pre-scoring criteria of the log that PRE_ROWS does not list: "
+            f"{sorted(set(unknown))} (add a row)"
+        )
     if extra:
         print(f"  {kw_sec}: rows added from the log: {', '.join(extra)}")
     dropped = sorted(listed - in_log)

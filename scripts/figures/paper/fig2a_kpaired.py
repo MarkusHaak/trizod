@@ -42,8 +42,6 @@ baseline) from here, so the two panels of the row align.
 
 from __future__ import annotations
 
-import itertools
-import random
 import sys
 from pathlib import Path
 
@@ -63,6 +61,7 @@ sp.plt.rcParams.update(
     }
 )
 
+# make_numbers reads PARQUET, MAX_PAIRS_PER_SEQ, SEED and residue_pairs: keep the names
 PARQUET = sp.PQ_MAIN
 
 MAX_PAIRS_PER_SEQ = 30
@@ -84,42 +83,20 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
         columns=["id", "entry_id", "sequence", "gscores", "zscores", "k", "is_bound"],
     ).to_pandas()
     redep = fr.redeposition_pairs(df, Path(parquet).with_name("trizod_shifts.parquet"))
-    df = df[~df.is_bound]
-    rng = random.Random(SEED)
     out = []
-    for _seq, g in df.groupby("sequence"):
-        if g.entry_id.nunique() < 2:
-            continue
-        G = np.vstack([np.asarray(x, float) for x in g.gscores])
-        Z = np.vstack([np.asarray(x, float) for x in g.zscores])
-        K = np.vstack([np.asarray(x, float) for x in g.k])
-        with np.errstate(all="ignore"):
-            cons = np.nanmedian(G, axis=0)
-        pairs = list(itertools.combinations(range(len(g)), 2))
-        if len(pairs) > MAX_PAIRS_PER_SEQ:
-            pairs = rng.sample(pairs, MAX_PAIRS_PER_SEQ)
-        ent, cid = g.entry_id.values, g["id"].values
-        for a, b in pairs:
-            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
-                continue
-            m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
-            if m.sum() == 0:
-                continue
-            hi = np.where(K[a] >= K[b], a, b)
-            lo = np.where(K[a] >= K[b], b, a)
-            ix = np.where(m)[0]
-            out.append(
-                pd.DataFrame(
-                    {
-                        "dk": np.abs(K[a, ix] - K[b, ix]),
-                        "dZ": Z[hi[ix], ix] - Z[lo[ix], ix],
-                        "dG": G[hi[ix], ix] - G[lo[ix], ix],
-                        "Zmean": 0.5 * (Z[a, ix] + Z[b, ix]),
-                        "Gmean": 0.5 * (G[a, ix] + G[b, ix]),
-                        "cons": cons[ix],
-                    }
-                )
+    for G, Z, K, cons, a, b, ix, hi, lo in fr.iter_kpairs(df[~df.is_bound], redep, MAX_PAIRS_PER_SEQ, SEED):  # fmt: skip
+        out.append(
+            pd.DataFrame(
+                {
+                    "dk": np.abs(K[a, ix] - K[b, ix]),
+                    "dZ": Z[hi[ix], ix] - Z[lo[ix], ix],
+                    "dG": G[hi[ix], ix] - G[lo[ix], ix],
+                    "Zmean": 0.5 * (Z[a, ix] + Z[b, ix]),
+                    "Gmean": 0.5 * (G[a, ix] + G[b, ix]),
+                    "cons": cons[ix],
+                }
             )
+        )
     R = pd.concat(out, ignore_index=True)
     R["dkbin"] = pd.cut(R.dk, BIN_EDGES, labels=BIN_LABELS)
     R["state"] = np.where(
@@ -221,7 +198,7 @@ def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
     titles = {"Z": "Z-score", "G": "G-score"}
     for unit in ("Z", "G"):
         left, top, w, h = BOX[unit]
-        ax = fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
+        ax = sp.axes_mm(fig, left, top, w, h)
         score, gap = f"d{unit}", gaps[unit]
         ax.axhline(0, color=sp.CAT["light"], lw=0.5, zorder=0)
         for state, st in STYLES.items():

@@ -1,28 +1,25 @@
 """TriZOD CLI — Typer entry point.
 
-A single ``score`` command that mirrors the historical argparse flag surface 1:1,
-so both ``trizod <flags>`` (Typer's single-command mode) and
-``python -m trizod.trizod <flags>`` behave exactly as before. Filter options
-default to a sentinel (``None``) and are resolved from the ``--filter-defaults``
-tier preset, reproducing the old two-phase argparse behaviour. Subcommands
-(``dataset``, ``figures``, …) will be added as that code is promoted into the
-package; adding a second command switches the CLI to ``trizod <command> …``.
+Bare ``trizod <flags>`` (and ``python -m trizod.trizod <flags>``) scores BMRB
+entries; ``trizod dataset ...`` builds the dataset. The scoring flags keep the
+names of the historical argparse interface, with two differences: a list
+option takes one value per flag, so it is repeated for several values
+(``--keywords-blacklist denatur --keywords-blacklist unfold``), and an empty
+value (``--keywords-blacklist ""``) clears a keyword, cosolvent or
+physical-state list. Filter options default to a sentinel (``None``) and are
+resolved from the ``--filter-defaults`` tier preset, reproducing the old
+two-phase argparse behaviour.
 """
 
+import importlib
 import logging
+import sys
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import typer
-
-from trizod.dataset.mmseqs import (
-    DEFAULT_LEAKAGE_RULE,
-    LEAKAGE_RULES,
-    LEAKAGE_RULES_HELP,
-)
-from trizod.dataset.release_info import DATASET_VERSION
 
 app = typer.Typer(
     rich_markup_mode=None,
@@ -60,11 +57,6 @@ class ScoreType(str, Enum):
 class KeywordSearchScope(str, Enum):
     sample = "sample"
     all = "all"
-
-
-#: Stage-2 test-set leakage rule: one member per
-#: ``trizod.dataset.mmseqs.LEAKAGE_RULES``, so the two cannot drift apart.
-LeakageRule = Enum("LeakageRule", {rule: rule for rule in LEAKAGE_RULES}, type=str)
 
 
 class MethodFallback(str, Enum):
@@ -114,8 +106,9 @@ def score(
         None,
         "--emit-str",
         help=(
-            "Directory to write re-referenced NMR-STAR (.str) files into. "
-            "One file per scored entry: <dir>/bmr<id>_rereferenced.str. Off by default."
+            "Directory to write re-referenced NMR-STAR (.str) files into. One "
+            "file per scored chain: <dir>/bmr<entryID>_<stID>_<entity_assemID>_"
+            "<entityID>_rereferenced.str. Off by default."
         ),
     ),
     filter_defaults_tier: FilterTier = typer.Option(
@@ -137,22 +130,32 @@ def score(
     unit_assumptions: bool | None = typer.Option(
         None,
         "--unit-assumptions/--no-unit-assumptions",
-        help="Assume units for Temp., Ionic str. and pH if they are not given and exclude entries instead.",
+        help=(
+            "Read a temperature or ionic strength without a known unit as K or "
+            "M. With --no-unit-assumptions such a value counts as missing."
+        ),
     ),
     unit_corrections: bool | None = typer.Option(
         None,
         "--unit-corrections/--no-unit-corrections",
-        help="Correct values for Temp., Ionic str. and pH if units are most likely wrong.",
+        help="Correct temperature and ionic strength values whose unit is most likely wrong.",
     ),
     default_conditions: bool | None = typer.Option(
         None,
         "--default-conditions/--no-default-conditions",
-        help="Assume standard conditions if pH (7), ionic strength (0.1 M) or temperature (298 K) are missing and exclude entries instead.",
+        help=(
+            "Use standard conditions where pH (7), ionic strength (0.1 M) or "
+            "temperature (298 K) is missing. With --no-default-conditions such "
+            "an entry is excluded."
+        ),
     ),
     peptide_length_range: list[int] | None = typer.Option(
         None,
         "--peptide-length-range",
-        help="Minimum (and optionally maximum) peptide sequence length.",
+        help=(
+            "Minimum peptide sequence length; given twice, minimum and maximum "
+            "(--peptide-length-range 5 --peptide-length-range 100)."
+        ),
     ),
     min_backbone_shift_types: int | None = typer.Option(
         None,
@@ -182,7 +185,11 @@ def score(
     keywords_blacklist: list[str] | None = typer.Option(
         None,
         "--keywords-blacklist",
-        help="Exclude entries with any of these keywords as a substring of a searched free-text field, case ignored. See --keyword-search-scope.",
+        help=(
+            "Exclude entries with this keyword as a substring of a searched "
+            "free-text field, case ignored. Repeat the flag for each keyword; "
+            '"" clears the list. See --keyword-search-scope.'
+        ),
     ),
     keyword_search_scope: KeywordSearchScope | None = typer.Option(
         None,
@@ -198,14 +205,19 @@ def score(
     physical_state_blacklist: list[str] | None = typer.Option(
         None,
         "--physical-state-blacklist",
-        help="Exclude entries whose _Entity_assembly.Physical_state EXACTLY equals one of these values, case ignored.",
+        help=(
+            "Exclude entries whose _Entity_assembly.Physical_state EXACTLY "
+            "equals this value, case ignored. Repeat the flag for each value; "
+            '"" clears the list.'
+        ),
     ),
     perturbing_cosolvents: list[str] | None = typer.Option(
         None,
         "--perturbing-cosolvents",
         help=(
-            "Exclude entries with any of these chemicals as substrings of sample "
-            "components, case ignored. Urea/GdmCl, TFE/HFIP and DMSO all take the "
+            "Exclude entries with this chemical as a substring of a sample "
+            'component, case ignored. Repeat the flag for each chemical; "" '
+            "clears the list. Urea/GdmCl, TFE/HFIP and DMSO all take the "
             "sample out of aqueous buffer, where POTENCI and the LACS reference "
             "tables are parameterised; note the two halves bias in opposite "
             "directions (denaturants toward apparent disorder, the alcohols and "
@@ -213,21 +225,25 @@ def score(
             "glycerol are deliberately not in this family."
         ),
     ),
-    chemical_denaturants: list[str] | None = typer.Option(
-        None,
-        "--chemical-denaturants",
-        hidden=True,
-        help="DEPRECATED alias of --perturbing-cosolvents. Will be removed after one release.",
-    ),
     exp_method_whitelist: list[str] | None = typer.Option(
         None,
         "--exp-method-whitelist",
-        help="Include only entries with any of these keywords as substring of the experiment subtype, case ignored.",
+        help=(
+            "Include only entries with this keyword as a substring of the "
+            'experiment subtype, case ignored; "" admits a missing subtype. '
+            "Repeat the flag for each keyword."
+        ),
     ),
     exp_method_blacklist: list[str] | None = typer.Option(
         None,
         "--exp-method-blacklist",
-        help="Exclude entries with any of these keywords as substring of the experiment subtype, case ignored.",
+        help=(
+            "Exclude entries with this keyword as a substring of the experiment "
+            'subtype, case ignored. "" is no search term: it rejects a missing '
+            "subtype, even where the whitelist admits one, and unlike for the "
+            "keyword lists is no way to clear the list. Repeat the flag for each "
+            "keyword."
+        ),
     ),
     method_fallback: MethodFallback | None = typer.Option(
         None,
@@ -269,15 +285,23 @@ def score(
     score_types: list[ScoreType] = typer.Option(
         [ScoreType.zscores, ScoreType.gscores],
         "--score-types",
-        help="Which type of scores are created: observation-count-independent zscores (zscores) or geometric mean of observation probabilities (gscores).",
+        help=(
+            "Which scores are written: CheZOD Z-scores (zscores), or G-scores, "
+            "the geometric mean of the per-shift probabilities (gscores). "
+            "Repeat the flag for both."
+        ),
     ),
     offset_correction: bool = typer.Option(
         True,
         "--offset-correction/--no-offset-correction",
-        help="Compute correction offsets for random coil chemical shifts.",
+        help=(
+            "Re-reference the shifts (default). --no-offset-correction scores "
+            "them as deposited, like --rereference-mode none; with "
+            "--rereference-mode lacs it keeps the LACS step."
+        ),
     ),
-    rereference_mode: RereferenceMode = typer.Option(
-        RereferenceMode.both,
+    rereference_mode: RereferenceMode | None = typer.Option(
+        None,
         "--rereference-mode",
         help=(
             "Chemical shift re-referencing strategy. 'none': no correction (raw shifts). "
@@ -328,21 +352,42 @@ def score(
     def resolve(value, key):
         return tier[key] if value is None else value
 
-    # `--chemical-denaturants` was renamed to `--perturbing-cosolvents` in
-    # 2026-08: the list is not (only) denaturants, and the two halves of it bias
-    # the score in opposite directions -- see the naming note in
-    # `trizod/trizod.py` beside COSOLVENT_TOKENS. Kept as a deprecated alias for
-    # one release. A separate parameter rather than a second option string on
-    # `--perturbing-cosolvents`, because Click reports which *parameter* was
-    # supplied, not which spelling, and the deprecation warning has to be able
-    # to tell.
-    if chemical_denaturants is not None:
-        _LOG.warning(
-            "--chemical-denaturants is deprecated and will be removed after one "
-            "release; use --perturbing-cosolvents instead."
+    for flag, values in (
+        ("--keywords-blacklist", keywords_blacklist),
+        ("--physical-state-blacklist", physical_state_blacklist),
+        ("--perturbing-cosolvents", perturbing_cosolvents),
+        ("--exp-method-whitelist", exp_method_whitelist),
+        ("--exp-method-blacklist", exp_method_blacklist),
+    ):
+        for value in values or ():
+            if value.startswith("--"):
+                raise typer.BadParameter(
+                    f"{value!r} looks like a flag: {flag} takes a value",
+                    param_hint=flag,
+                )
+    if peptide_length_range is not None and len(peptide_length_range) > 2:
+        raise typer.BadParameter(
+            "give a minimum, or a minimum and a maximum",
+            param_hint="--peptide-length-range",
         )
-        if perturbing_cosolvents is None:
-            perturbing_cosolvents = chemical_denaturants
+    # --no-offset-correction meant raw shifts before LACS existed; it still does
+    if rereference_mode is None:
+        rereference_mode = (
+            RereferenceMode.both if offset_correction else RereferenceMode.none
+        )
+    elif not offset_correction and rereference_mode in (
+        RereferenceMode.both,
+        RereferenceMode.potenci_only,
+    ):
+        raise typer.BadParameter(
+            f"--no-offset-correction turns off the POTENCI offset that mode "
+            f"{rereference_mode.value!r} applies; use mode 'none' or 'lacs'",
+            param_hint="--rereference-mode",
+        )
+
+    def cleared(values):
+        """A list option without its empty values: "" clears the list."""
+        return [value for value in values if value]
 
     args = SimpleNamespace(
         input_dir=input_dir,
@@ -377,17 +422,17 @@ def score(
             resolve(max_noncanonical_fraction, "max-noncanonical-fraction")
         ),
         max_x_fraction=float(resolve(max_x_fraction, "max-x-fraction")),
-        keywords_blacklist=list(resolve(keywords_blacklist, "keywords-blacklist")),
+        keywords_blacklist=cleared(resolve(keywords_blacklist, "keywords-blacklist")),
         keyword_search_scope=str(
             resolve(
                 keyword_search_scope.value if keyword_search_scope else None,
                 "keyword-search-scope",
             )
         ),
-        physical_state_blacklist=list(
+        physical_state_blacklist=cleared(
             resolve(physical_state_blacklist, "physical-state-blacklist")
         ),
-        perturbing_cosolvents=list(
+        perturbing_cosolvents=cleared(
             resolve(perturbing_cosolvents, "perturbing-cosolvents")
         ),
         exp_method_whitelist=list(
@@ -408,7 +453,7 @@ def score(
         exclude_membrane_mimetic=bool(
             resolve(exclude_membrane_mimetic, "exclude-membrane-mimetic")
         ),
-        score_types=[s.value for s in score_types],
+        score_types=list(dict.fromkeys(s.value for s in score_types)),
         offset_correction=offset_correction,
         rereference_mode=rereference_mode.value,
         max_offset=float(resolve(max_offset, "max-offset")),
@@ -461,9 +506,9 @@ def _validate_and_prepare_paths(args):
 
 
 # --------------------------------------------------------------------------- #
-# `trizod dataset ...` — the dataset-build chain. Thin wrappers that forward to
-# the argparse `main(argv)` of each trizod.dataset module, so every option stays
-# defined in exactly one place (the module).
+# `trizod dataset ...` — the dataset-build chain. Each command hands everything
+# after its name, --help included, to the argparse `main(argv)` of its
+# trizod.dataset module, so every option is defined in one place (the module).
 # --------------------------------------------------------------------------- #
 
 dataset_app = typer.Typer(
@@ -476,338 +521,71 @@ dataset_app = typer.Typer(
 )
 app.add_typer(dataset_app, name="dataset")
 
-
-def _wd_argv(work_dir, root):
-    argv = []
-    if work_dir is not None:
-        argv += ["--work-dir", work_dir]
-    if root is not None:
-        argv += ["--root", root]
-    return argv
-
-
-@dataset_app.command("build")
-def _dataset_build(
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-    exclude_homo_oligomers: bool = typer.Option(
-        False,
-        "--exclude-homo-oligomers",
-        help=(
-            "Also drop rows whose entity appears on more than one "
-            "_Entity_assembly record (n_copies >= 2). Off by default: "
-            "oligomeric state is annotated, not filtered."
-        ),
+#: command -> (trizod.dataset module, summary for `trizod dataset --help`)
+DATASET_COMMANDS = {
+    "build": (
+        "build",
+        "Bound-removal + exact-seq dedup + quality ranking (-> final_dataset/).",
     ),
-):
-    """Bound-removal + exact-seq dedup + quality ranking (-> final_dataset/)."""
-    from trizod.dataset import build
-
-    argv = _wd_argv(work_dir, root)
-    if exclude_homo_oligomers:
-        argv.append("--exclude-homo-oligomers")
-    build.main(argv)
-
-
-@dataset_app.command("test-set")
-def _dataset_testset(
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-    redraw: bool = typer.Option(
-        False,
-        "--redraw",
-        help="Redraw the seeded test set and overwrite the committed pin.",
+    "test-set": (
+        "testset",
+        "Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes "
+        "the pin.",
     ),
-    confirm_redraw: bool = typer.Option(
-        False,
-        "--confirm-redraw",
-        help=(
-            "Required alongside --redraw. Redrawing breaks comparability with "
-            "every released version and with anything already trained on them."
-        ),
+    "redundancy": (
+        "redundancy",
+        "Two-stage test-set leakage removal + mmseqs clustering (-> mmseqs/).",
     ),
-):
-    """Emit the pinned TriZOD test set (-> testset/); --redraw re-establishes the pin.
-
-    Stops with an error when a pinned chain no longer qualifies (not in the
-    strict pool, a CheZOD117 overlap, a within-test duplicate): the test set
-    never shrinks silently; a change is a new pin, stated in the CHANGELOG.
-    """
-    from trizod.dataset import testset
-
-    argv = _wd_argv(work_dir, root)
-    if redraw:
-        argv.append("--redraw")
-    # Without this the guard in testset.main() is unreachable from the supported
-    # CLI: --redraw alone always aborts, so a deliberate redraw had to go around
-    # the CLI entirely.
-    if confirm_redraw:
-        argv.append("--confirm-redraw")
-    testset.main(argv)
-
-
-_LEAKAGE_RULE_HELP = f"Stage-2 test-set leakage rule ({LEAKAGE_RULES_HELP})."
-
-
-@dataset_app.command("redundancy")
-def _dataset_redundancy(
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-    leakage_rule: LeakageRule | None = typer.Option(
-        None,
-        "--leakage-rule",
-        help=(
-            f"{_LEAKAGE_RULE_HELP} Default: {DEFAULT_LEAKAGE_RULE}. "
-            "Recorded in mmseqs/."
-        ),
+    "representatives": (
+        "representatives",
+        "Override mmseqs cluster reps with the quality-best cluster member.",
     ),
-):
-    """Two-stage test-set leakage removal + mmseqs clustering (-> mmseqs/)."""
-    from trizod.dataset import redundancy
-
-    argv = _wd_argv(work_dir, root)
-    if leakage_rule is not None:
-        argv += ["--leakage-rule", leakage_rule.value]
-    redundancy.main(argv)
-
-
-@dataset_app.command("representatives")
-def _dataset_representatives(
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-):
-    """Override mmseqs cluster reps with the quality-best cluster member."""
-    from trizod.dataset import representatives
-
-    representatives.main(_wd_argv(work_dir, root))
-
-
-@dataset_app.command("package")
-def _dataset_package(
-    version: str = typer.Option(DATASET_VERSION, "--version"),
-    include_str: bool = typer.Option(False, "--include-str"),
-    out: str | None = typer.Option(None, "--out"),
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-    leakage_rule: LeakageRule | None = typer.Option(
-        None,
-        "--leakage-rule",
-        help=_LEAKAGE_RULE_HELP
-        + " Default: the rule the redundancy step recorded; a different value "
-        "is an error.",
+    "package": (
+        "package_release",
+        "Stage the package bundle (input of the Parquet) + MANIFEST + leakage gate.",
     ),
-):
-    """Stage the package bundle (input of the Parquet) + MANIFEST + leakage gate."""
-    from trizod.dataset import package_release
+    "deploy": (
+        "deploy_fasta",
+        "Build the UdonPred-handoff deployment FASTA (per-residue G-score labels).",
+    ),
+    "export-jsonl": (
+        "export_jsonl",
+        "Write the UdonPred v2 JSONL view ({train,valid,test}.jsonl per tier) "
+        "of the Parquet.",
+    ),
+    "test-crosswalk": (
+        "testset_crosswalk",
+        "Crosswalk of every TriZOD test set and its status in the final release.",
+    ),
+    "finalize": (
+        "finalize",
+        "Assemble the deposit: Parquet, views, crosswalk, test FASTAs, rendered "
+        "docs, class balance, known issues, snapshot hashes, MANIFEST.json and "
+        "SHA256SUMS.",
+    ),
+}
 
-    argv = ["--version", version]
-    if include_str:
-        argv += ["--include-str"]
-    if out is not None:
-        argv += ["--out", out]
-    if leakage_rule is not None:
-        argv += ["--leakage-rule", leakage_rule.value]
-    package_release.main(argv + _wd_argv(work_dir, root))
+#: A command with these settings defines no option, not even --help: the
+#: module's argparse gets them all (``ctx.args``) and accepts or rejects them.
+_FORWARD_OPTIONS = {
+    "allow_extra_args": True,
+    "ignore_unknown_options": True,
+    "help_option_names": [],
+}
 
 
-@dataset_app.command("deploy")
-def _dataset_deploy(
-    tier: str = typer.Option("tolerant", "--tier"),
-    val_fraction: float = typer.Option(0.0, "--val-fraction"),
-    seed: int = typer.Option(42, "--seed"),
-    out: str | None = typer.Option(None, "--out"),
-    work_dir: str | None = typer.Option(None, "--work-dir"),
-    root: str | None = typer.Option(None, "--root"),
-):
-    """Build the UdonPred-handoff deployment FASTA (per-residue G-score labels)."""
-    from trizod.dataset import deploy_fasta
+def _add_dataset_command(name: str, module: str, summary: str) -> None:
+    def command(ctx: typer.Context) -> None:
+        main = importlib.import_module(f"trizod.dataset.{module}").main
+        # argparse names the program after sys.argv[0] in its usage and errors
+        argv0, sys.argv[0] = sys.argv[0], f"trizod dataset {name}"
+        try:
+            main(ctx.args)
+        finally:
+            sys.argv[0] = argv0
 
-    argv = ["--tier", tier, "--val-fraction", str(val_fraction), "--seed", str(seed)]
-    if out is not None:
-        argv += ["--out", out]
-    deploy_fasta.main(argv + _wd_argv(work_dir, root))
+    dataset_app.command(name, help=summary, context_settings=_FORWARD_OPTIONS)(command)
 
 
-@dataset_app.command("export-jsonl")
-def _dataset_export_jsonl(
-    parquet: str = typer.Option(..., "--parquet", help="Release Parquet."),
-    out: str | None = typer.Option(
-        None, "--out", help="Output directory (default: <parquet dir>/udonpred)."
-    ),
-    tier: list[str] | None = typer.Option(
-        None,
-        "--tier",
-        help="Training tier to export, repeatable (default: tolerant, moderate, strict).",
-    ),
-    valid_fraction: float | None = typer.Option(
-        None,
-        "--valid-fraction",
-        help=(
-            "Fraction of each tier's homology components drawn into valid "
-            "(default: 0.10)."
-        ),
-    ),
-    seed: int | None = typer.Option(
-        None, "--seed", help="Seed of the valid draw (default: 42)."
-    ),
-):
-    """Write the UdonPred v2 JSONL view ({train,valid,test}.jsonl per tier) of the Parquet."""
-    from trizod.dataset import export_jsonl
-
-    argv = ["--parquet", parquet]
-    if out is not None:
-        argv += ["--out", out]
-    for t in tier or []:
-        argv += ["--tier", t]
-    if valid_fraction is not None:
-        argv += ["--valid-fraction", str(valid_fraction)]
-    if seed is not None:
-        argv += ["--seed", str(seed)]
-    export_jsonl.main(argv)
-
-
-@dataset_app.command("test-crosswalk")
-def _dataset_test_crosswalk(
-    parquet: str = typer.Option(..., "--parquet", help="Final release Parquet."),
-    out: str | None = typer.Option(
-        None, "--out", help="Output directory (default: <parquet dir>/crosswalk)."
-    ),
-    root: str | None = typer.Option(
-        None, "--root", help="Directory holding data/ for the default earlier sets."
-    ),
-    sets: list[str] | None = typer.Option(
-        None,
-        "--set",
-        help="NAME=fasta:PATH|parquet:PATH|git:REV:PATH, repeatable; replaces the defaults.",
-    ),
-):
-    """Crosswalk of every TriZOD test set and its status in the final release."""
-    from trizod.dataset import testset_crosswalk
-
-    argv = ["--parquet", parquet]
-    if out is not None:
-        argv += ["--out", out]
-    if root is not None:
-        argv += ["--root", root]
-    for s in sets or []:
-        argv += ["--set", s]
-    testset_crosswalk.main(argv)
-
-
-@dataset_app.command("finalize")
-def _dataset_finalize(
-    parquet: str = typer.Option(..., "--parquet", help="Release Parquet."),
-    shifts: str = typer.Option(..., "--shifts", help="trizod_shifts.parquet."),
-    bundle: str = typer.Option(
-        ..., "--bundle", help="Package bundle the Parquet was built from."
-    ),
-    bmrb_dir: str = typer.Option(
-        ..., "--bmrb-dir", help="BMRB snapshot directory (per-file SHA-256 table)."
-    ),
-    out: str = typer.Option(..., "--out", help="Release folder to write."),
-    crosswalk_root: str | None = typer.Option(
-        None,
-        "--crosswalk-root",
-        help="Checkout holding data/ for the crosswalk's earlier test sets.",
-    ),
-    sets: list[str] | None = typer.Option(
-        None,
-        "--set",
-        help="NAME=fasta:PATH|parquet:PATH|git:REV:PATH, repeatable; replaces "
-        "the crosswalk's default earlier sets.",
-    ),
-    validation: str | None = typer.Option(
-        None, "--validation", help="VALIDATION.json of the final audit."
-    ),
-    allow_uncalibrated: bool = typer.Option(
-        False,
-        "--allow-uncalibrated",
-        help="Accept a Parquet built without --calibration (dry runs only).",
-    ),
-    allow_calibration_mismatch: bool = typer.Option(
-        False,
-        "--allow-calibration-mismatch",
-        help="Accept a Parquet whose data differ from the calibration's input "
-        "(dry runs only).",
-    ),
-    force: bool = typer.Option(False, "--force", help="Replace a non-empty --out."),
-    pkl_dir: str | None = typer.Option(
-        None,
-        "--pkl-dir",
-        help="The build's BmrbEntry pickle cache: pH*/pD, temperature and "
-        "pressure-unit issues per chain.",
-    ),
-    construct_caveats: str | None = typer.Option(
-        None,
-        "--construct-caveats",
-        help="Construct / sample caveat table (class, id).",
-    ),
-    ionic_drivers: str | None = typer.Option(
-        None,
-        "--ionic-drivers",
-        help="Ionic-strength driver log (chains whose deposited ionic strength "
-        "contradicts their sample components).",
-    ),
-    scoring_commit: str | None = typer.Option(
-        None,
-        "--scoring-commit",
-        help="Commit that scored the entries (default: the bundle's pipeline_version).",
-    ),
-    calibration_input: str | None = typer.Option(
-        None,
-        "--calibration-input",
-        help="The Parquet the threshold framework calibrated on.",
-    ),
-    xref_sources: str | None = typer.Option(
-        None,
-        "--xref-sources",
-        help="The dated cross-reference sources (SEQRES, SIFTS): the "
-        "outside-UniProt-span caveat is measured at residue level.",
-    ),
-    construct_review: str | None = typer.Option(
-        None,
-        "--construct-review",
-        help="The shared-construct review (default: the committed table).",
-    ),
-):
-    """Assemble the deposit: Parquet, views, crosswalk, test FASTAs, rendered
-    docs, class balance, known issues, snapshot hashes, MANIFEST.json and
-    SHA256SUMS."""
-    from trizod.dataset import finalize
-
-    argv = [
-        "--parquet",
-        parquet,
-        "--shifts",
-        shifts,
-        "--bundle",
-        bundle,
-        "--bmrb-dir",
-        bmrb_dir,
-        "--out",
-        out,
-    ]
-    if crosswalk_root is not None:
-        argv += ["--crosswalk-root", crosswalk_root]
-    for s_ in sets or []:
-        argv += ["--set", s_]
-    if validation is not None:
-        argv += ["--validation", validation]
-    if allow_uncalibrated:
-        argv.append("--allow-uncalibrated")
-    if allow_calibration_mismatch:
-        argv.append("--allow-calibration-mismatch")
-    if force:
-        argv.append("--force")
-    for flag, value in (
-        ("--pkl-dir", pkl_dir),
-        ("--construct-caveats", construct_caveats),
-        ("--ionic-drivers", ionic_drivers),
-        ("--scoring-commit", scoring_commit),
-        ("--calibration-input", calibration_input),
-        ("--xref-sources", xref_sources),
-        ("--construct-review", construct_review),
-    ):
-        if value is not None:
-            argv += [flag, value]
-    finalize.main(argv)
+for _name, (_module, _summary) in DATASET_COMMANDS.items():
+    _add_dataset_command(_name, _module, _summary)

@@ -33,8 +33,8 @@ Run (``-m slow``; the test is deselected by default)::
 holding ``root/data/interim/scored/``; its snapshot is
 ``root/data/raw/bmrb_entries`` unless ``TRIZOD_BMRB_DIR`` names another. The
 scoring cache goes to ``tmp/regression/<build>`` of this checkout
-(``TRIZOD_REGRESSION_CACHE``), never a cache of another snapshot: cached
-entries are keyed by entry ID and code version, not by file content.
+(``TRIZOD_REGRESSION_CACHE``). The cache keys include the file contents, so a
+shared cache would be safe too, only slower to fill.
 """
 
 from __future__ import annotations

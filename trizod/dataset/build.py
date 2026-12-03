@@ -36,9 +36,17 @@ Steps
    ``total_off_<atom>_ppm`` (ppm) via :mod:`trizod.offsets`; the two are in
    different units and are never mixed.
 4. Drop rows with no sequence / sequence < 20 residues, rows that are
-   flagged "bound", and placeholder sequences whose literal-"X" fraction
-   exceeds ``MAX_UNKNOWN_FRACTION`` (audit I-08). The drop counts are
-   reported in that order and are mutually exclusive.
+   flagged "bound", placeholder sequences whose literal-"X" fraction
+   exceeds ``MAX_UNKNOWN_FRACTION`` (audit I-08), and the chains of the
+   hand-curated exclusion table (``trizod/dataset/data/excluded_chains.tsv``:
+   deposited shifts known to be wrong). The drop counts are reported in that
+   order and are mutually exclusive. A listed chain whose ID or sequence is in
+   the pinned TriZOD test set stops the build: a test-set change is
+   deliberate. So does a listed CheZOD117 chain (by ID, when the CheZOD117
+   FASTA is present). Entries whose assemblies declare a partner outside
+   their entity records while ``is_bound`` is false are written to
+   ``declared_partners.tsv`` for review (known issue
+   ``is_bound_partner_not_listed``).
 5. Within each tier, group by exact ``seq`` and pick the highest-quality
    representative per sequence.  Carry the ranked list along so an
    external pipeline (mmseqs cluster representative override) can pick
@@ -48,6 +56,8 @@ Steps
        <tier>_all_ranked.tsv   — every entry kept, with quality_score,
                                   cluster_repr flag, and metadata
        <tier>_summary.json     — counts (kept, dropped, dedup ratio)
+   and to ``<work-dir>/final_dataset/``: ``_composition_cache.csv``,
+   ``declared_partners.tsv`` and ``final_dataset_summary.json``.
 
 Usage
 -----
@@ -57,20 +67,22 @@ Usage
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import pickle
 from pathlib import Path
 
 import pandas as pd
 
-from trizod.dataset.composition import detect_bound
+from trizod.dataset.composition import declared_partners, detect_bound
+from trizod.dataset.excluded import EXCLUDED_TSV, load_excluded
 from trizod.dataset.paths import resolve_paths
+from trizod.dataset.tiers import TIER_ORDER
 from trizod.dataset.withdrawn import WITHDRAWN_TSV, load_withdrawn
+from trizod.io.fasta import read_fasta
 from trizod.offsets import max_abs_offset, off_sigma_col, total_off_ppm_col
+from trizod.pipeline import load_cached_entry
+from trizod.provenance import file_sha256
 
-TIERS = ["unfiltered", "tolerant", "moderate", "strict"]
-TIER_RANK = {"strict": 4, "moderate": 3, "tolerant": 2, "unfiltered": 1}
+TIER_RANK = {tier: rank for rank, tier in enumerate(TIER_ORDER, start=1)}
 ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
 
 #: Offset columns read out of ``scores.json``, built from the shared helpers so
@@ -122,15 +134,73 @@ def drop_withdrawn(
     return df.loc[~hit].copy(), df.loc[hit].copy()
 
 
-def build_composition_cache(pkl_dir: Path) -> dict:
+def resolve_excluded_list(path) -> Path:
+    """The exclusion table to apply (``None`` = the committed one)."""
+    return EXCLUDED_TSV if path is None else Path(path)
+
+
+def check_excluded_against_pin(excluded, seqs: dict[str, str], pinned) -> None:
+    """Stop when a chain to exclude is a pinned test chain, by ID or by
+    sequence (``seqs``: chain ID -> scored sequence): the test set would change
+    without a new pin."""
+    pinned_seqs = set(pinned.values())
+    hits = sorted(
+        cid
+        for cid in excluded
+        if cid in pinned or (cid in seqs and seqs[cid] in pinned_seqs)
+    )
+    if hits:
+        raise SystemExit(
+            f"{hits} are on the exclusion table and in the pinned TriZOD test "
+            "set (by ID or sequence): a test-set change is deliberate (a new "
+            "pin, trizod/dataset/testset.py), never a side effect of an exclusion"
+        )
+
+
+def check_excluded_against_chezod117(excluded, chezod117) -> None:
+    """Stop when a chain to exclude is a CheZOD117 chain (by ID): the release
+    labels those test_chezod117 whatever the exclusion table says."""
+    hits = sorted(set(excluded) & set(chezod117))
+    if hits:
+        raise SystemExit(
+            f"{hits} are on the exclusion table and in CheZOD117: CheZOD117 is "
+            "the fixed external benchmark, its chains are never excluded"
+        )
+
+
+#: Columns of ``declared_partners.tsv``.
+DECLARED_PARTNER_COLUMNS = (
+    "entryID",
+    "declared_organic_ligands",
+    "declared_metal_ions",
+    "assembly_rows_without_entity",
+)
+
+
+def declared_partner_review(comp: dict, partners: dict) -> pd.DataFrame:
+    """Unbound entries whose assemblies declare a partner outside their entity
+    records (:func:`~trizod.dataset.composition.declared_partners`), sorted by
+    entry ID: the review list of the known issue
+    ``is_bound_partner_not_listed``. A declared count is no verdict: covalent
+    tags, capping groups and free proteins are among them."""
+    rows = [
+        {"entryID": eid, **counts}
+        for eid, counts in partners.items()
+        if not comp.get(eid, {}).get("is_bound", True) and any(counts.values())
+    ]
+    df = pd.DataFrame(rows, columns=list(DECLARED_PARTNER_COLUMNS))
+    return df.sort_values("entryID", key=lambda c: c.astype(int), ignore_index=True)
+
+
+def build_composition_cache(pkl_dir: Path, partners: dict | None = None) -> dict:
     """Load every BMRB pkl once and return entryID -> composition dict.
 
-    Classifier failures are collected and re-raised at the end rather than
-    swallowed. The previous bare ``except Exception`` wrote
-    ``{"is_bound": True, "error": ...}`` per failing entry, which meant a stale
-    ``tmp/bmrb_entries/`` cache produced a ``_composition_cache.csv`` with NaN
-    on every composition column for thousands of entries — and the build still
-    exited 0.
+    Failures -- a corrupt pickle or one of other parsing code, a classifier
+    error -- are collected and raised at the end rather than swallowed: a stale
+    ``tmp/bmrb_entries/`` cache must not reach ``_composition_cache.csv``.
+    ``partners``, when given, is filled with entryID -> the partners the
+    entry's assemblies declare outside its entity records
+    (:func:`~trizod.dataset.composition.declared_partners`).
     """
     cache: dict[str, dict] = {}
     failures: list[tuple[str, str]] = []
@@ -138,12 +208,16 @@ def build_composition_cache(pkl_dir: Path) -> dict:
     print(f"Loading composition info from {len(pkls)} BMRB pkl files...")
     for i, pkl_path in enumerate(pkls):
         eid = pkl_path.stem
-        try:
-            with pkl_path.open("rb") as f:
-                entry = pickle.load(f)
-            cache[eid] = detect_bound(entry)
-        except Exception as exc:
-            failures.append((eid, f"{type(exc).__name__}: {exc}"))
+        entry = load_cached_entry(pkl_path)
+        if entry is None:
+            failures.append((eid, "corrupt, or written by other parsing code"))
+        else:
+            try:
+                cache[eid] = detect_bound(entry)
+                if partners is not None:
+                    partners[eid] = declared_partners(entry)
+            except Exception as exc:
+                failures.append((eid, f"{type(exc).__name__}: {exc}"))
         if (i + 1) % 2000 == 0:
             print(f"  {i + 1} / {len(pkls)} processed")
     if failures:
@@ -152,8 +226,8 @@ def build_composition_cache(pkl_dir: Path) -> dict:
         raise RuntimeError(
             f"composition classifier failed on {len(failures)} of {len(pkls)} "
             f"BMRB pickles in {pkl_dir}:\n{shown}{more}\n"
-            "A stale pickle cache is the usual cause — delete the directory and "
-            "let the pipeline re-parse the .str files."
+            "A stale pickle cache is the usual cause — delete these pickles (or "
+            "the directory) and let the pipeline re-parse the .str files."
         )
     return cache
 
@@ -256,6 +330,15 @@ def make_parser() -> argparse.ArgumentParser:
         ),
     )
     ap.add_argument(
+        "--excluded-list",
+        type=Path,
+        default=None,
+        help=(
+            "TSV of chains kept out of training by hand (default: the committed "
+            f"{EXCLUDED_TSV.name})"
+        ),
+    )
+    ap.add_argument(
         "--max-unknown-fraction",
         type=float,
         default=MAX_UNKNOWN_FRACTION,
@@ -274,7 +357,8 @@ def main(argv=None):
 
     out.mkdir(parents=True, exist_ok=True)
 
-    comp = build_composition_cache(paths.pkl_dir)
+    partners: dict[str, dict] = {}
+    comp = build_composition_cache(paths.pkl_dir, partners)
     print(f"Composition cache built: {len(comp)} entries")
     if not comp:
         raise SystemExit(f"no BMRB pkl files found in {paths.pkl_dir}")
@@ -282,6 +366,13 @@ def main(argv=None):
     comp_df = pd.DataFrame([{"entryID": eid, **c} for eid, c in comp.items()])
     comp_df.to_csv(out / "_composition_cache.csv", index=False)
     print(f"Wrote {out / '_composition_cache.csv'} (n={len(comp_df)})")
+    review = declared_partner_review(comp, partners)
+    review.to_csv(out / "declared_partners.tsv", sep="\t", index=False)
+    print(
+        f"  {len(review)} unbound entries declare a partner outside their entity "
+        "records (declared_partners.tsv); review them for the known issue "
+        "is_bound_partner_not_listed"
+    )
 
     n_bound_global = int(comp_df["is_bound"].sum())
     n_total_global = len(comp_df)
@@ -298,7 +389,7 @@ def main(argv=None):
     # belongs to.
     all_rows = []
     raw_counts = {}
-    for tier in TIERS:
+    for tier in TIER_ORDER:
         df_t = load_tier_scores(tier, paths.scored)
         raw_counts[tier] = len(df_t)
         all_rows.append(df_t)
@@ -315,7 +406,7 @@ def main(argv=None):
     n_withdrawn_by_tier = dropped_wd.groupby("tier").size().to_dict()
     withdrawn_list_info = {
         "file": withdrawn_path.name,
-        "sha256": hashlib.sha256(withdrawn_path.read_bytes()).hexdigest(),
+        "sha256": file_sha256(withdrawn_path),
         "n_entries": len(withdrawn),
         "date_checked": max((e.date_checked for e in withdrawn.values()), default=None),
     }
@@ -327,12 +418,38 @@ def main(argv=None):
         + (f": {withdrawn_dropped_ids}" if withdrawn_dropped_ids else "")
     )
 
+    # Chains kept out of training by hand. They are dropped with the row
+    # screens below (before dedup), so an identical sequence of another entry
+    # can still represent the sequence; none may be a pinned test chain or a
+    # CheZOD117 chain.
+    excluded_path = resolve_excluded_list(args.excluded_list)
+    excluded = load_excluded(excluded_path)
+    seqs = dict(zip(all_df["ID"], all_df["seq"]))
+    check_excluded_against_pin(excluded, seqs, read_fasta(paths.pinned_testset))
+    if paths.chezod117.exists():
+        check_excluded_against_chezod117(excluded, read_fasta(paths.chezod117))
+    excluded_not_scored = sorted(set(excluded) - set(seqs))
+    excluded_list_info = {
+        "file": excluded_path.name,
+        "sha256": file_sha256(excluded_path),
+        "n_chains": len(excluded),
+    }
+    if excluded_not_scored:
+        print(
+            f"  exclusion table: {excluded_not_scored} are in no scored tier "
+            "(nothing to exclude)"
+        )
+
     all_df = all_df.merge(comp_df, on="entryID", how="left", suffixes=("", "_comp"))
-    # The left merge upcasts is_bound to object dtype whenever a scored entryID
-    # has no composition match (NaN introduced). ``~`` on an object column does
-    # Python bitwise invert (~True == -2, ~False == -1 — both truthy), which
-    # would silently defeat the bound-complex filter below. Coerce back to bool.
-    all_df["is_bound"] = all_df["is_bound"].fillna(True).astype(bool)
+    unclassified = sorted(all_df.loc[all_df["is_bound"].isna(), "entryID"].unique())
+    if unclassified:
+        raise SystemExit(
+            f"{len(unclassified)} scored entries have no pickle in {paths.pkl_dir}, "
+            f"so whether they are bound is unknown: {unclassified[:10]}"
+        )
+    # ``~`` on an object column is Python's bitwise invert (truthy for both
+    # booleans), so the filter below needs a bool column
+    all_df["is_bound"] = all_df["is_bound"].astype(bool)
     all_df = compute_quality(all_df)
 
     # Row screens, counted in order (short -> bound -> placeholder) so each
@@ -352,6 +469,16 @@ def main(argv=None):
     print(
         f"  placeholder sequences (X fraction > {max_unknown}): dropped "
         f"{n_dropped_placeholder_global} rows ({len(placeholder_dropped_ids)} chains)"
+    )
+    is_excluded_row = all_df["ID"].isin(set(excluded))
+    dropped_excluded = universal_keep & is_excluded_row
+    n_dropped_excluded_global = int(dropped_excluded.sum())
+    excluded_dropped_ids = sorted(all_df.loc[dropped_excluded, "ID"].unique())
+    universal_keep &= ~is_excluded_row
+    print(
+        f"  exclusion table ({excluded_path.name}): dropped "
+        f"{n_dropped_excluded_global} rows ({len(excluded_dropped_ids)} chains)"
+        + (f": {excluded_dropped_ids}" if excluded_dropped_ids else "")
     )
     n_dropped_oligomer_global = 0
     if args.exclude_homo_oligomers:
@@ -396,12 +523,20 @@ def main(argv=None):
         "max_unknown_fraction": max_unknown,
         "global_dropped_placeholder": n_dropped_placeholder_global,
         "placeholder_dropped_ids": placeholder_dropped_ids,
+        "excluded_list": excluded_list_info,
+        "global_dropped_excluded": n_dropped_excluded_global,
+        "excluded_ids": excluded_dropped_ids,
+        "excluded_not_scored": excluded_not_scored,
+        "declared_partner_review": {
+            "file": "declared_partners.tsv",
+            "entries": int(len(review)),
+        },
         "global_dropped_homo_oligomer": n_dropped_oligomer_global,
         "global_unique_sequences": int(global_repr["seq"].nunique()),
         "tiers": {},
     }
 
-    for tier in TIERS:
+    for tier in TIER_ORDER:
         print(f"\n=== Processing tier: {tier} ===")
         # Tier is the cumulative (nested) set: every entry that passes
         # at least this tier.  We achieve that by selecting rows whose
@@ -414,6 +549,7 @@ def main(argv=None):
         n_short = int((in_tier & is_short).sum())
         n_bound = int((in_tier & ~is_short & all_df["is_bound"]).sum())
         n_placeholder = int((in_tier & dropped_placeholder).sum())
+        n_excluded = int((in_tier & dropped_excluded).sum())
 
         df_t = df_t.sort_values(
             ["seq", "quality_score", "ID"], ascending=[True, False, True]
@@ -471,6 +607,7 @@ def main(argv=None):
             "dropped_short": n_short,
             "dropped_bound": n_bound,
             "dropped_placeholder": n_placeholder,
+            "dropped_excluded": n_excluded,
             "kept_rows_after_filters": int(len(df_t)),
             "unique_sequences_kept": int(n_unique_seq),
             "fraction_dedup": (1 - n_unique_seq / len(df_t)) if len(df_t) else 0.0,
@@ -486,6 +623,7 @@ def main(argv=None):
             f"  dropped (seq < {MIN_SEQ_LEN} aa)      : {n_short}\n"
             f"  dropped (bound/multi-mol)  : {n_bound}\n"
             f"  dropped (X frac > {max_unknown})  : {n_placeholder}\n"
+            f"  dropped (exclusion table)  : {n_excluded}\n"
             f"  kept rows                  : {len(df_t)}\n"
             f"  unique sequences (FASTA)   : {n_unique_seq} "
             f"({(n_unique_seq / len(df_t)) if len(df_t) else 0:.1%} of kept rows)\n"

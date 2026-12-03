@@ -1,10 +1,12 @@
 # LACS — Linear Analysis of Chemical Shifts
 
-Python reimplementation of [LACS](https://github.com/bmrb-io/LACS) (Wang et al. 2005, 2009), a method to detect and quantify NMR chemical shift referencing errors. Located in `trizod/lacs/`.
+A Python port of the BMRB's [LACS](https://github.com/bmrb-io/LACS) MATLAB program (Wang et al. 2005; Wang & Markley 2009), which detects and measures chemical shift referencing errors. Located in `trizod/lacs/`. It follows `ord.m` (13C and Hα) and `ordN.m` (15N and HN) step by step, with MATLAB's `robustfit` and `mahal`. It departs from them in two points only, the pH < 4 table and a post-fit constant; both are listed, with reasons, under [Differences from the MATLAB program](#differences-from-the-matlab-program).
+
+The port is used from dataset v0.4.3 on. The reimplementation used up to v0.4.2 differed in more ways, one of them a bug; see [Up to v0.4.2](#up-to-v042).
 
 ## The problem
 
-Every NMR chemical shift is measured relative to a reference standard (typically DSS or TMS). If the experimenter's reference is wrong, **every shift of that nucleus type is offset by the same constant amount**. For example, if the 13C reference is off by +2 ppm, then every CA, CB, and C' shift in the entry is 2 ppm too high. Roughly 20% of 13C and 35% of 15N assignments in the BMRB have referencing errors.
+Every NMR chemical shift is measured relative to a reference standard. For proteins in water that standard is DSS: 1H directly, 13C and 15N indirectly through fixed frequency ratios (Markley et al. 1998). If the experimenter's reference is wrong, **every shift of that nucleus type is offset by the same constant amount**. For example, if the 13C reference is off by +2 ppm, then every CA, CB, and C' shift in the entry is 2 ppm too high. RefDB (Zhang et al. 2003) found that nearly 25% of the BMRB entries with 13C assignments needed re-referencing. Wang & Markley (2009) found 15N off by more than 0.7 ppm in nearly 35% of BMRB entries, and HN off by more than 0.12 ppm in over 25%.
 
 ## The core insight
 
@@ -14,131 +16,147 @@ The **difference** between two shifts of the same nucleus type is immune to refe
 (CA_obs - CB_obs) = (CA_true + k) - (CB_true + k) = CA_true - CB_true
 ```
 
-LACS exploits this by using `(CA - CB)_secondary` as a **reference-independent X-axis**. The secondary shift of any individual atom (Y-axis) retains the offset. A non-zero Y-intercept of the X-Y regression reveals the referencing error.
+LACS uses `(CA - CB)_secondary` as a **reference-independent X-axis**. The secondary shift of any single atom (Y-axis) keeps the offset. A non-zero Y-intercept of the X-Y regression reveals the referencing error.
 
-## Algorithm: 13C and HA atoms (CA, CB, C', HA)
+## 13C and Hα: CA, CB, C', HA (`ord.m`)
 
 ### Step 1: Pre-proline correction
 
-Proline's cyclic side chain perturbs the chemical shifts of the **preceding** residue. Before computing secondary shifts, LACS adds amino-acid-specific corrections to residues immediately before a proline. These corrections (`_PRE_PRO` table, 20 amino acids x 6 atom types) remove this known systematic effect so it doesn't contaminate the offset estimate.
+Proline perturbs the shifts of the **preceding** residue. Residues directly followed by a proline (consecutive residue numbers) get an amino-acid-specific correction added to CA, CB and the target shift (`_PRE_PRO`, the `procorr` table of `ord.m`). A missing shift stays missing.
 
-### Step 2: Compute secondary shifts
+### Step 2: Points and input checks
 
-For each residue `i` with amino acid type `aa`:
+For each residue `i` of type `aa`:
 
-- **X-axis** (reference-independent):
-  ```
-  X_i = (CA_obs,i - CB_obs,i) - (CA_rc,aa - CB_rc,aa)
-  ```
-  This is the secondary shift of the CA-CB *difference*. Any 13C referencing error cancels because it affects both CA and CB equally.
+```
+X_i = CA_obs,i - CB_obs,i - CA_rc,aa + CB_rc,aa      (reference-independent)
+Y_i = target_obs,i - target_rc,aa                    (carries the offset)
+```
 
-- **Y-axis** (contains the offset):
-  ```
-  Y_i = target_obs,i - target_rc,aa
-  ```
-  where `target` is whichever atom we're analysing (CA, CB, HA, or C'). A constant referencing error `k` shifts all Y values up by `k`.
+The random-coil values (`_RC_SHIFTS`) are the pH ≥ 4 set of Wishart et al. (1995), as in `ord.m`. X is evaluated in `ord.m`'s order of operations.
 
-The random coil reference values (`_RC_SHIFTS`) come from Wishart et al. (1995), the same table used in the original MATLAB implementation.
+- More than 20 residues must have CA, CB and the target shift. Cys, Gly and Pro count here.
+- Cys, Gly and Pro are then dropped (Cys varies with its oxidation state, Gly has no CB, Pro has an unusual backbone). At least 20 residues must remain.
+- Points with |X| > 10 ppm are dropped. No count is checked after this filter.
+- Residues that are not one of the 20 standard amino acids are skipped (`ord.m` cannot take them).
 
-**Residue filters:** Cys, Gly, and Pro are excluded from the 13C analysis. Cys has variable shifts due to disulfide bonds, Gly lacks CB, and Pro has unusual backbone geometry. At least 20 valid residues are required.
+The |X| filter removes folded or mis-assigned CA/CB peaks. Up to v0.4.2, when TriZOD had no such filter for 13C, it gave the training chains 5179_1_1_1 and 18951_1_1_1 CA offsets of +24.46 and −23.83 ppm, and the excluded 15873/15874 −17.53 ppm. Almost all their points lie beyond |X| = 10 ppm (5179: 4 of 60 left), so none of them gets a 13C or Hα offset now.
 
-### Step 3: Outlier removal (Mahalanobis distance)
+### Step 3: Outliers are marked, not removed
 
-Before regression, statistical outliers are removed. The Mahalanobis distance of each (X, Y) point from the centroid is computed using the sample covariance matrix. Points whose distance exceeds 80% of the maximum distance are flagged as outliers, capped at 2% of the dataset.
+`ord.m` computes the squared Mahalanobis distance of each point (`mahal`, sample covariance) and marks the points above 0.80 of the largest as outliers in its output. It fits all points. The port does the same: the mark is kept in `LacsFit.outlier` for checks and has no effect on the offset.
 
-This removes residues with unusual chemical shifts (e.g., near paramagnetic centres, ligand-binding sites, or assignment errors) that would distort the regression.
+### Step 4: Two robust lines
 
-### Step 4: Two-line robust regression
-
-The secondary shift data has a characteristic "V-shape" because helical and strand residues pull in opposite directions:
-- **Helix residues** have large positive CA-CB secondary shifts (X >> 0)
-- **Strand residues** have large negative CA-CB secondary shifts (X << 0)
-- **Coil residues** cluster near X = 0
-
-LACS fits **two overlapping regression lines** using an atom-specific threshold:
+Helix residues have large positive X, strand residues large negative X, coil residues lie near 0. Two overlapping lines are fitted, split at an atom-specific threshold `t` (the `ths` array of `ord.m`):
 
 | Line | Points used | Captures |
 |------|------------|----------|
-| Line 1 (strand side) | X < +threshold | Coil + strand residues |
-| Line 2 (helix side) | X > -threshold | Coil + helix residues |
+| Line 1 | X < +t | coil and strand |
+| Line 2 | X > −t | coil and helix |
 
-The threshold differs by atom type (matching the MATLAB `ths` array):
+| Atom | t | Why |
+|------|---|-----|
+| CA, CB | 1 ppm | strong correlation with X |
+| HA, C' | 6 ppm | weaker correlation; more points per line |
 
-| Atom type | Threshold | Rationale |
-|-----------|-----------|-----------|
-| CA, CB | 1 ppm | Strong correlation with X; narrow overlap suffices |
-| HA, C' (CO) | 6 ppm | Weaker X correlation; wider overlap needed to include enough helix/strand points and avoid intercept bias |
+A line is fitted only through more than 10 points (`_MIN_POINTS_PER_LINE` = 11), with the robust fit described below.
 
-Each line is fitted with **robust regression** (iteratively reweighted least squares with Tukey bisquare weights) to resist remaining outliers. This is equivalent to MATLAB's `robustfit`.
+### Step 5: Offset
 
-Each line needs at least 10 points. If either side has too few, a single robust regression on all data is used as fallback.
+The offset is the mean of the intercepts of the lines that exist. Without a line there is no offset. It is rounded to 0.01 ppm, halves away from zero, as MATLAB's `round`. A positive offset means the observed shifts are too high; subtract it to correct.
 
-### Step 5: Extract offset
+The two intercepts are not compared: a chain whose intercepts disagree still gets their mean.
 
-The referencing offset is the **mean of the two Y-intercepts**:
+## 15N and HN (`ordN.m`)
+
+The 15N and HN secondary shifts of residue `i` correlate with the CA−CB secondary shift of the **preceding** residue `i-1`.
+
+**Points.**
 
 ```
-offset = mean(intercept_strand, intercept_helix)
+X_i = CA_obs,i-1 - CB_obs,i-1 - (CA-CB)_rc,aa(i-1)
+Y_i = target_obs,i - target_rc,aa(i) - Ncorr_aa(i-1)
 ```
 
-Positive offset means the observed shifts are systematically too high. Subtract the offset to correct.
+- `(CA-CB)_rc` is `ordN.m`'s own random-coil column (`_RC_CACB`), not CA minus CB of the table above. The two differ by up to 0.5 ppm (Ala 33.6 against 33.4, Trp 27.4 against 27.9).
+- `Ncorr` (`_NCORR`) is `ordN.m`'s preceding-residue correction with its fixed subtraction (`N −1.486`, `HN −0.005`). A hand-entered table once diverged from `ordN.m` and left a composition-dependent bias in N (issue #17).
+- A pair needs consecutive residue numbers, CA and CB of `i-1`, the target shift of `i`, a residue `i` other than Pro and a residue `i-1` other than Gly and His, and |X| ≤ 10 ppm.
+- More than 20 pairs are needed. No count is checked after outlier removal.
 
-The two-intercept averaging reduces sensitivity to the slope, which varies with protein composition. It also provides an implicit quality check: if the two intercepts disagree substantially, the data may be problematic.
+**Outliers, in two phases.**
 
-## Algorithm: 15N and HN atoms
+1. Mahalanobis passes: each pass removes the points whose squared distance exceeds 0.99 of the largest, with mean and covariance recomputed from the points left. Passes repeat until more than 2% of the points are gone (for 100 pairs: three points, one per pass as a rule).
+2. Low weights: the robust line is fitted; while its lowest weight is below 0.2, that point goes and the line is refitted. The last robust fit gives the offset, unless the slope rule below applies. If fewer than three points would remain, there is no offset (MATLAB's `robustfit` would fail).
 
-The 15N and HN analysis uses a **different linear relationship**: the secondary shift of nitrogen at residue `i` correlates with the CA-CB secondary shift of the **preceding residue** `i-1` (not the same residue). This inter-residue correlation arises from backbone conformational coupling.
+**Slope rule.** The expected slopes are −0.4 (N) and −0.07 (HN). If the fitted slope is off by more than 0.1 (N) or 0.02 (HN), **and** fewer than 66 points remain or fewer than 15% of them lie on either side (X < −2 or X > 2), the line is refitted by least squares with the slope held in [−0.45, −0.35] (N) or [−0.08, −0.06] (HN) and the intercept in [−10, 10] ppm. This is `ordN.m`'s `lsqcurvefit`, solved exactly. Whether to constrain is decided on the points left after both phases. The refit itself runs, as in `ordN.m`, on the points at the start of the last Mahalanobis pass: the points that pass removed and the low-weight points are still in. `ordN.m` copies its points to `X, Y` at the start of each pass and hands that copy to `lsqcurvefit`. The choice matters: on 3,042 chains of the 2026-11-11 snapshot, a refit on the points left at the end would change 837 of 1,845 N offsets (median 0.10 ppm, up to 1.22 ppm) and 618 of 1,830 HN offsets (median 0.02 ppm). The intercept bound means that a constrained N or HN offset is never larger than 10 ppm; in the v0.4.2 data this concerns three excluded chains (25176_1_1_1, 25176_1_3_3 and 25442_1_2_2, published with N offsets of −74.6, −71.9 and +300.6 ppm, now −10, −10 and +10).
 
-### Differences from the 13C method
+**Offset.** The intercept of the final line, rounded as for 13C. `ordN.m` adds a fixed +0.465 ppm (N) and +0.049 ppm (HN) after the fit; TriZOD does not (see the differences below).
 
-**X-axis uses the preceding residue:**
-```
-X_i = (CA_obs,i-1 - CB_obs,i-1) - (CA_rc,aa(i-1) - CB_rc,aa(i-1))
-```
+## Robust regression (`_robustfit`)
 
-**Preceding-residue correction (Ncorr):** The identity of residue `i-1` systematically influences the N/HN shift of residue `i`. The `_NCORR` table (20 amino acid types x 2 atom types) is subtracted from Y before fitting. Its values are BMRB `ordN.m`'s `Ncorr` table with the documented systematic offset removed (`N -= 1.486`, `HN -= 0.005`). A previous hand-entered table diverged from `ordN.m` and left a composition-dependent bias in the N offset; see issue #17.
+MATLAB's `robustfit(x, y)` with its default bisquare weights, as its `statrobustfit` computes it:
 
-**Additional filters:**
-- Residue `i` must not be Pro (no amide H/N)
-- Residue `i-1` must not be Gly or His (their CA-CB differences are poor predictors)
-- Residues must be sequential (no chain gaps)
-- |X| must be ≤ 10 ppm
+1. Start from ordinary least squares.
+2. Leverage `h` from the unweighted design matrix, at most 0.9999, computed once.
+3. In each iteration: residuals `r` of the current fit, adjusted `r_adj = r / sqrt(1 - h)`.
+4. Scale `s` = median of `|r_adj|` without its smallest value (rank − 1 values), divided by 0.6745; at least `1e-6 · std(y)`.
+5. Bisquare weights `w = (1 - u²)²` for `|u| < 1`, else 0, with `u = r_adj / (4.685 s)`.
+6. Weighted least-squares refit; stop once no coefficient moves by more than `sqrt(eps)` relative to its size, or after 50 iterations (MATLAB's `iterlim`).
 
-**Two-phase outlier removal:**
-1. **Phase A — Mahalanobis distance** with a stricter threshold (0.99 vs 0.80 for 13C)
-2. **Phase B — Weight-based trimming:** After robust fitting, any point with bisquare weight < 0.2 is iteratively removed and the fit is recomputed
+Checked against MathWorks' documented `robustfit` example (`x = 1:10`, `y = 10 − 2x + randn`, `y(10) = 0`): intercept 8.4504, slope −1.5278 (`tests/test_lacs.py::TestRobustfitMatlab`).
 
-**Constrained slope:** The expected slopes are well-characterised:
-- N vs (CA-CB)_{i-1}: slope ~ -0.4 (constrained to [-0.45, -0.35])
-- HN vs (CA-CB)_{i-1}: slope ~ -0.07 (constrained to [-0.08, -0.06])
+Most fits converge within ten iterations. A few never settle: their iterates oscillate, and the result is the 50th, as in MATLAB. One is the CA line through X > −1 of entry 10084 (`tests/test_lacs.py::TestRobustFitIterationLimit`). Fitting the points printed in BMRB's reports, the limit of 50 reproduces every report without a point at ±t exactly; a limit of 200 missed three CA/CB reports, one C' and one HA report by 0.01 ppm. The slow fit of issue #22 (entry 10157) came from the solver used up to v0.4.2 and converges here in under ten iterations.
 
-If the slope deviates from the expected range **and** the dataset is small (< 66 points) or unbalanced (< 15% of points on either the helix or strand side), the slope is constrained and the intercept is re-estimated.
+## What the pipeline applies
 
-**No post-fit constant (issue #20):** The N/HN offset is the bare fit intercept, matching Wang & Markley (2009), which defines the offset simply as `-b` (the negative fit intercept). The reference `ordN.m` added an undocumented post-fit constant here (N: +0.465 ppm, HN: +0.049 ppm) that appears in no LACS publication. It was **removed**: on 2000 BMRB entries the constant induced a bias, with the aligned N offset versus PANAV at −0.489 ppm with the constant and −0.024 ppm without it (sign alignment measured against the constant-free CA offset; PANAV emits no HN reference, so HN is dropped by analogy with N). This is distinct from the `_NCORR` preceding-residue table correction, which is retained.
+`compute_lacs_offsets()` returns every offset as fitted, and `scoring.apply_lacs_correction()` subtracts each one as fitted: C', CA, CB, HA, N and HN, with no size limit. The applied offset is reported in `lacs_off_<atom>_ppm`, 0 where LACS gave none. The MATLAB program reports offsets and applies none.
 
-## Robust regression implementation
+Applying small N and HN offsets is a deliberate choice, made as up to v0.4.2. Wang & Markley (2009) re-reference only offsets above 0.7 ppm (N) and 0.12 ppm (HN); those limits decide whether to re-reference a deposition at all. In TriZOD the POTENCI residual-offset step follows anyway. Leaving the smaller N and HN offsets unapplied, tried for v0.4.3, changed which residues that step uses for the other atoms and moved borderline chains across the strict limit of 2.0 σ: with the limits, 6 pinned test chains left the strict pool; without them, 1.
 
-Our `_robustfit` reimplements MATLAB's `robustfit` using iteratively reweighted least squares (IRLS) with the bisquare (Tukey biweight) weight function:
+HB gets no LACS offset: no LACS relation covers it. `compute_lacs_offsets()` returns None for HB, `lacs_off_HB_ppm` is 0 for every chain, and a residual HB offset is left to the POTENCI/AIC step.
 
-1. **Initialise** with ordinary least squares (OLS)
-2. **Compute residuals** `r = y - X @ beta`
-3. **Robust scale** `s = median(|r|) / 0.6745` (MAD estimator)
-4. **Leverage** `h_i` from the hat matrix of the weighted design matrix
-5. **Standardised residuals** `u_i = r_i / (4.685 * s * sqrt(1 - h_i))`
-6. **Bisquare weights** `w_i = (1 - u_i^2)^2` if `|u_i| < 1`, else 0
-7. **Re-fit** weighted least squares and repeat until convergence
+The pH ≥ 4 random-coil table is used at every pH (see below).
 
-The tuning constant 4.685 gives 95% asymptotic efficiency at the normal distribution while providing strong resistance to outliers.
+## Differences from the MATLAB program
 
-**Convergence criterion.** Like MATLAB's `statrobustfit`, the loop stops once the *coefficients* stop moving — `|b - b_prev| <= sqrt(eps) * max(|b|, |b_prev|)` elementwise — with an iteration cap of 200. Testing the raw weight vector instead (the criterion used up to issue #22) is not equivalent: bisquare weights can oscillate near the solution while the fit itself is stationary, and a fit whose weights are still settling returns whichever iterate the cap stopped on. On a 2,873-chain scoring run, 157 of 23,448 fits exhausted the old 50-iteration cap; the worst sat 0.13 ppm from its converged intercept, 13× the 0.01 ppm step the published offset is rounded to.
+The offsets differ from MATLAB's in two points only:
+
+| Aspect | MATLAB (`ord.m`, `ordN.m`) | TriZOD | Why |
+|--------|---------------------------|--------|-----|
+| pH < 4 | a second random-coil set | the pH ≥ 4 set at every pH | see below |
+| Post-fit constant, N/HN | +0.465 / +0.049 ppm added | none (issue #20) | It appears in no LACS publication; Wang & Markley (2009) define the offset as the negative intercept. On 2,000 BMRB entries the aligned N offset against PANAV was −0.489 ppm with the constant and −0.024 ppm without it. PANAV gives no HN reference, so HN follows N by analogy. |
+
+The rest is convention or error handling, not a different result:
+
+- Sign: MATLAB prints −intercept (add it to correct); TriZOD keeps +intercept (subtract it to correct), its convention for all offsets.
+- Where MATLAB stops with an error, the port goes on or gives no offset: it skips a non-standard residue in the 13C/Hα input, skips a Mahalanobis pass whose covariance is singular, and gives no 15N/HN offset when fewer than three points would be left.
+- MATLAB applies no offset. The scorer subtracts every fitted offset (see [What the pipeline applies](#what-the-pipeline-applies)).
+
+**Why not the pH < 4 table.** `ord.m` and `ordN.m` switch to a second random-coil set below pH 4. On the v0.4.2 chains below pH 4 it would lower the offsets by a median of 0.54 ppm (C'), 0.20 (N), 0.12 (HN), 0.08 (HA) and 0.08 ppm (CA, CB). POTENCI, which models the pH dependence of random-coil shifts, argues against the switch (source check of December 2026): if the pH ≥ 4 set over-subtracted C' by 0.54 ppm at low pH, the remaining C' deviation from POTENCI at pH < 4 should lie about 0.5 ppm lower than at pH ≥ 4. It lies higher (+0.46 ppm in 127 chains against +0.30 ppm in 7,940), and HN (+0.04 against +0.02) and HA (+0.02 against 0.00) show no shift either; N is mixed. POTENCI is itself a model and the low-pH group is small, so this weakens the case for the pH < 4 set without disproving it. In v0.4.2, 1,031 chains have pH < 4 and 192 of them carry a LACS offset (51 train, 44 redundant, 97 excluded, no test chain). Decide this against an external referee such as PANAV before changing it.
+
+## Validation
+
+- **BMRB's own test case.** `tests/reference/lacs/2m07_1_A.lacs_in` and `.lacs_out` ship with the MATLAB source. The port reproduces every point, every outlier mark, the CA, CB, C', HN and N lines and the CA, CB and C' offsets, and, with MATLAB's fixed constant added, the printed N and HN offsets (`tests/test_lacs.py::TestMatlabReference`).
+- **A line-by-line translation of `ord.m` and `ordN.m`** (written for the review of December 2026, independent of the port; it reproduces the 2m07 offsets). With the pH ≥ 4 table and without the constant, the port gives its offset, or its lack of one, for every atom of 3,042 chains (3,000 random entries of the 2026-11-11 snapshot and five chosen ones): CA, CB, C', HA, HN and N, no difference.
+- **BMRB's LACS reports** (6,774 entries, 13C and HA only; `scripts/compare_lacs_bmrb.py`). Fitting the points printed in each report gives BMRB's offset exactly in every report that has no point printed at exactly ±t (5,261 CA/CB, 4,881 HA, 4,747 C'). A point printed there may have lain on either side of the split in MATLAB, whose X carried floating-point noise or more digits than the print; every report that differs by more than 0.01 ppm (571 for CA and CB, 58 for C', 2 for HA) has such a point and is reproduced when the point is moved to the other side. Run on our parsing of the 2026-11-11 snapshot (single-chain entries), the port agrees with BMRB as follows; where the input is the same as BMRB's to the printed 0.01 ppm and no point lies at ±t, it agrees to 0.01 ppm in every entry (73 CA, 94 HA, 112 C'), against 60%, 88% and 43% for the code of v0.4.2.
+
+| Atom | Entries | Median \|Δ\| port / v0.4.2 | Within 0.1 ppm port / v0.4.2 | Within 0.3 ppm port / v0.4.2 |
+|------|--------:|-----------------:|-----------------:|-----------------:|
+| CA, CB | 6,482 | 0.02 / 0.03 | 94.0% / 90.8% | 99.8% / 99.4% |
+| HA | 5,120 | 0.01 / 0.01 | 100% / 100% | 100% / 100% |
+| C' | 4,986 | 0.02 / 0.04 | 91.8% / 83.2% | 99.8% / 98.9% |
+
+The other differences come from the input or from such tie points: BMRB ran LACS on the NMR-STAR 2.1 files, and many entries have been remediated since.
 
 ## Data tables
 
 | Table | Source | Purpose |
 |-------|--------|---------|
-| `_RC_SHIFTS` | Wishart et al. 1995 | Random coil shifts for 20 amino acids, 6 atom types |
-| `_PRE_PRO` | LACS `ord.m` / `ordN.m` | Pre-proline corrections (20 AA x 6 atoms) |
-| `_NCORR` | LACS `ordN.m` | Preceding-residue corrections for N/HN (20 AA x 2 atoms) |
+| `_RC_SHIFTS` | Wishart et al. 1995, pH ≥ 4, as in `ord.m` / `ordN.m` | random-coil shifts, 20 amino acids × 6 atoms |
+| `_RC_CACB` | `ordN.m`, column 8 | (CA−CB) random coil of the preceding residue, N/HN |
+| `_PRE_PRO` | `ord.m` / `ordN.m` `procorr` | pre-proline corrections, 20 × 6 |
+| `_NCORR` | `ordN.m` `Ncorr` | preceding-residue corrections for N/HN, 20 × 2 |
 
 ## Public API
 
@@ -147,7 +165,7 @@ from trizod.lacs import compute_lacs_offsets
 
 offsets = compute_lacs_offsets(
     seq="MQIFVKTLTG...",           # protein sequence (1-letter codes)
-    seq_nums=np.arange(1, n+1),    # residue numbers (1-based)
+    seq_nums=np.arange(1, n+1),    # residue numbers; neighbours differ by one
     obs_shifts={                    # observed shifts (NaN for missing)
         "CA": ca_array,
         "CB": cb_array,
@@ -157,42 +175,41 @@ offsets = compute_lacs_offsets(
         "N":  n_array,
     },
 )
-# Returns: {"CA": 1.58, "CB": 1.58, "C": 1.46, "HA": -0.05, "H": 0.02, "N": -0.31}
-#          None for atom types with insufficient data
+# Returns: {"CA": 1.58, "CB": 1.58, "C": 1.46, "HA": -0.05, "H": 0.02, "N": -0.31, "HB": None}
+#          None for atom types with too few data, and always for HB
 ```
 
-**Sign convention:** Positive offset = observed shifts are too high by that amount. Subtract the offset from observed shifts to correct them. This matches TriZOD's existing offset correction convention in `scoring.py`.
+**Sign convention:** positive offset = observed shifts are too high by that amount. Subtract it to correct. This matches TriZOD's offset correction in `scoring.py`.
 
-**Atom coverage:** CA, CB, C' (CO), HA, H (amide), N, HB. HB has no direct LACS relationship but is a 1H nucleus like HA, so its offset is set equal to the HA offset.
+**Requirements:** CA and CB (every regressor needs them); the counts of Steps 2 and the 15N section; for 13C and HA at least one line with more than 10 points.
 
-**Requirements:**
-- Both CA and CB shifts must be present (the X-axis needs them)
-- At least 20 valid residues after filtering
-- At least 10 points per regression line for the two-line fit
+`trizod.lacs.lacs._fit_13c()` and `_fit_n()` return a `LacsFit` with the points, outlier marks, lines and offset of one fit, as `LACS.m` prints them.
 
 ## Limitations
 
-- **Requires secondary shift spread.** LACS exploits the variation between helical, strand, and coil residues. Intrinsically disordered proteins with near-zero secondary shifts provide minimal X-axis spread, making the regression poorly determined. This is less of a concern for TriZOD since most BMRB entries are structured proteins.
+- **Requires secondary shift spread.** LACS exploits the variation between helical, strand and coil residues. Intrinsically disordered proteins have little X spread, so the regression is poorly determined.
+- **CA and CB offsets are coupled.** Both use the same X-axis and both are 13C nuclei, so they give (near-)identical offsets. That is right for referencing errors, which affect all 13C equally, but LACS cannot detect an error of CA alone or CB alone.
+- **Assumes a constant offset** per nucleus type. Position-dependent errors are not detected.
 
-- **CA and CB offsets are coupled.** Both use the same X-axis and both are 13C nuclei, so they always produce (near-)identical offsets. This is correct for referencing errors (which affect all 13C equally) but means LACS cannot detect atom-type-specific errors for CA vs CB.
+## Up to v0.4.2
 
-- **HB is inferred, not measured.** LACS has no direct relationship for HB, so its offset is propagated from HA (both are 1H nuclei sharing the same reference). This is correct for referencing errors but would not catch HB-specific systematic biases.
+Dataset versions up to v0.4.2 used a reimplementation that departed from `ord.m` and `ordN.m` in these ways; all published LACS offsets up to v0.4.2 were computed with it:
 
-- **Assumes constant offset.** LACS assumes the referencing error is a single constant per nucleus type. Position-dependent errors (rare) are not detected.
+- 13C/Hα: Mahalanobis outliers were removed before the fit, on the unsquared distance (0.80 of the largest distance acts like 0.64 on the squared one). A 2% cap on the removed points was meant to apply but never did: the branch that should restore the least extreme outliers mixed two index orders and restored points that had not been removed.
+- 13C/Hα: no |X| ≤ 10 ppm filter.
+- 13C/Hα: a line needed at least 10 points; if either side had fewer, one line through all points was used.
+- Counts: at least 20 residues after the filters and again after outlier removal.
+- N/HN: X from CA minus CB of `_RC_SHIFTS`; one Mahalanobis pass; the low-weight loop stopped at 19 points without refitting, so the slope rule was skipped and the offset came from a fit that still held the rejected point.
+- Robust fit: leverage from the weighted normal matrix, recomputed in every iteration, and the median of all absolute residuals as scale. It converged slowly; after issue #22 it allowed 200 iterations instead of 50.
+- Constrained N/HN fit by grid search over the slope range; offsets rounded with Python's `round` (halves to even).
 
-## Differences from the MATLAB original
-
-| Aspect | MATLAB (bmrb-io/LACS) | Python (trizod/lacs) |
-|--------|----------------------|---------------------|
-| Language | MATLAB | Python / NumPy |
-| Robust regression | `robustfit` (built-in) | Custom bisquare IRLS |
-| Constrained fit | `lsqcurvefit` | Grid search over slope range |
-| Dependencies | MATLAB license | numpy, scipy only |
-| Sign convention | offset = -intercept (add to correct) | offset = +intercept (subtract to correct) |
-| Output | Text + NMR-STAR files | Python dict |
+The port changes the v0.4.2 offsets as follows (17,403 chains): CA/CB change by at least 0.01 ppm in 65% of the chains that have one and by more than 0.1 ppm in 4.0%; C' in 74% and 9.3%; HA in 39% and 0.1%; HN in 88% and 0.8%; N in 97% and 37%. The N changes come from the repeated Mahalanobis passes, from `ordN.m`'s CA−CB column and from its bounded refit on the points of the last Mahalanobis pass. 91 chains gain a CA/CB offset and 5 lose one. Chains with an N offset of at least 0.5 ppm fall from 31.3% to 31.2% of all chains, and chains with an offset of at least 1 ppm in some atom from 3,058 to 3,038.
 
 ## References
 
 - Wang L, Eghbalnia H, Bahrami A, Markley JL (2005) "Linear analysis of carbon-13 chemical shift differences and its application to the detection and correction of errors in referencing and spin system identifications." *J Biomol NMR* 32:13-22. [doi:10.1007/s10858-005-1717-0](https://doi.org/10.1007/s10858-005-1717-0)
 - Wang L, Markley JL (2009) "Empirical correlation between protein backbone 15N and 13C secondary chemical shifts and its application to nitrogen chemical shift re-referencing." *J Biomol NMR* 44:95-99. [doi:10.1007/s10858-009-9324-0](https://doi.org/10.1007/s10858-009-9324-0)
+- Markley JL, Bax A, Arata Y, Hilbers CW, Kaptein R, Sykes BD, Wright PE, Wüthrich K (1998) "Recommendations for the presentation of NMR structures of proteins and nucleic acids." *Pure Appl Chem* 70:117-142. [doi:10.1351/pac199870010117](https://doi.org/10.1351/pac199870010117)
+- Zhang H, Neal S, Wishart DS (2003) "RefDB: a database of uniformly referenced protein chemical shifts." *J Biomol NMR* 25:173-195. [doi:10.1023/a:1022836027055](https://doi.org/10.1023/a:1022836027055)
 - Wishart DS, Bigam CG, Holm A, Hodges RS, Sykes BD (1995) "1H, 13C and 15N random coil NMR chemical shifts of the common amino acids." *J Biomol NMR* 5:67-81.
+- MathWorks, `robustfit` and `mahal` documentation (Statistics and Machine Learning Toolbox).

@@ -70,6 +70,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trizod import paths as repo_paths
+from trizod.dataset import scored
 from trizod.dataset.mmseqs import (
     DEFAULT_LEAKAGE_RULE,
     LEAKAGE_RULE_FILE,
@@ -82,21 +83,18 @@ from trizod.dataset.mmseqs import (
     find_leaks,
     leakage_rule_record,
     read_leakage_record,
+    warn_mmseqs_version,
 )
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import DATASET_VERSION
+from trizod.dataset.tiers import TIER_ORDER as TIERS
 from trizod.io.fasta import count_fasta, read_fasta, write_fasta
 from trizod.provenance import file_sha256, pipeline_version
 from trizod.shifts import SHIFTS_PARQUET_NAME
 
-TIERS = ["unfiltered", "tolerant", "moderate", "strict"]
 DEFAULT_VERSION = DATASET_VERSION
 #: Bundle name of the original CheZOD117 sequences (``paths.chezod117_original``).
 CHEZOD117_ORIGINAL_FASTA = "CheZOD117_original_sequences.fasta"
-
-
-def sha256(path: Path) -> str:
-    return file_sha256(path)
 
 
 def count_jsonl(path: Path) -> int:
@@ -420,7 +418,7 @@ def count_parquet_rows(path: Path):
 
 
 def record_entry(rel: str, abs_path: Path) -> dict:
-    entry = {"bytes": abs_path.stat().st_size, "sha256": sha256(abs_path)}
+    entry = {"bytes": abs_path.stat().st_size, "sha256": file_sha256(abs_path)}
     if abs_path.suffix == ".fasta":
         entry["n_sequences"] = count_fasta(abs_path)
     elif abs_path.name == "scores.json":
@@ -430,6 +428,30 @@ def record_entry(rel: str, abs_path: Path) -> dict:
         if n_rows is not None:
             entry["n_records"] = n_rows
     return {rel: entry}
+
+
+def scoring_stamp(scored_dir: Path, bmrb_dir: Path | None = None) -> dict | None:
+    """The scored tiers' provenance stamp (:mod:`trizod.dataset.scored`) for
+    the bundle MANIFEST. Scores whose stamp names other scoring code, another
+    snapshot or changed files stop the package step; scores without a stamp
+    are packaged with ``scoring`` null and a warning: their scoring commit is
+    then not recorded."""
+    stamp = scored.read_stamp(scored_dir)
+    if stamp is None:
+        print(
+            f"  WARNING: {scored_dir} has no {scored.STAMP}: the bundle records "
+            "no scoring commit (scripts/build_dataset.sh writes the stamp)"
+        )
+        return None
+    if bmrb_dir is not None and not Path(bmrb_dir).is_dir():
+        bmrb_dir = None
+    problems = scored.problems(scored_dir, bmrb_dir)
+    if problems:
+        raise SystemExit(
+            "the scores cannot be packaged with this checkout:\n  "
+            + "\n  ".join(problems)
+        )
+    return stamp
 
 
 def main(argv=None) -> None:
@@ -480,6 +502,8 @@ def main(argv=None) -> None:
     out = args.out or paths.release_bundle
     # Fail before staging anything if the rule is unknown or contradicts the build.
     rule, leakage = resolve_leakage_rule(paths.mmseqs, args.leakage_rule)
+    warn_mmseqs_version(leakage.get("mmseqs_version"))
+    scoring = scoring_stamp(paths.scored, repo_paths.layout(paths.root).raw_bmrb)
 
     bundle = out / f"trizod-dataset-{args.version}"
     if bundle.exists():
@@ -564,7 +588,10 @@ def main(argv=None) -> None:
 
     summary = {
         "version": args.version,
+        # the commit that ran this dataset chain; the scoring commit is in
+        # "scoring" (the scores' SCORED_BY.json stamp)
         "pipeline_version": pipeline_version(),
+        "scoring": scoring,
         "rereference_mode": "both",
         "leakage": {**leakage, "gate": "passed"},
         "canonical_training_fasta": "train/<tier>/train_<tier>_best.fasta",

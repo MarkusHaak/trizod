@@ -41,8 +41,9 @@ Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s8_replicate_gallery.py \
         --out-dir <draft>/Figures/paper
 Outputs: ``<out-dir>/S8.pdf`` and ``<out-dir>/suppfigs_c_data/S8_*.csv``
-(``S8_ubiquitin_chains.csv`` for panel a). The mmseqs case
-search is cached in ``tmp/paper_figs/s8_cases`` (``--refresh`` reruns it).
+(``S8_ubiquitin_chains.csv`` for panel a). The mmseqs case search is cached in
+``<cache>/paper_figs/s8_cases/<key>``, keyed by the sequences, the options and the MMseqs2
+version (``--refresh`` reruns it).
 """
 
 from __future__ import annotations
@@ -50,7 +51,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -79,6 +79,10 @@ PLAN_COUNTS = {  # numbers.tex \nCase*Chains / \nCase*Entries, for the self-chec
     "6968_1_1_1": (108, 71),
 }
 MIN_FIDENT, MIN_COV = 0.8, 0.9
+# mmseqs easy-search options of the case-study search (b, c), shared by make_numbers
+# (sec_ubiquitin, the \nCase* macros) and bound_numbers (CYTC_SEARCH, the cytochrome c
+# homologues); part of each cache key
+CASE_SEARCH = ["-s", "7.5", "--max-seqs", "20000", "-e", "1e-3"]
 GALLERY_SEED = 2026
 N_GALLERY = 12
 MIN_ENTRIES = 3
@@ -154,25 +158,32 @@ def load() -> pd.DataFrame:
 
 
 def case_alignments(df: pd.DataFrame, refresh: bool) -> pd.DataFrame:
-    """mmseqs easy-search of the three seed sequences against all chains, with alignments."""
-    out = CACHE / "hits.m8"
+    """mmseqs easy-search of the three seed sequences against all chains, with alignments.
+
+    Cached under a key of the query and target sequences, the options and the MMseqs2
+    version (``paper_config.mmseqs_exe``, which must be the build's)."""
+    seqs = df.set_index("id").sequence
+    query = "".join(f">{cid}\n{seqs[cid]}\n" for _, cid in CASES.values())
+    target = "".join(f">{i}\n{s}\n" for i, s in zip(df.id, df.sequence))
+    fmt = "query,target,fident,qcov,tcov,evalue,qstart,qend,tstart,tend,qaln,taln"
+    opts = [*CASE_SEARCH, "--format-output", fmt, "--threads", "8"]
+    exe, version = sp.pc.build_mmseqs(sp.B)
+    key = sp.pc.input_key(
+        {"query": query, "target": target, "options": opts, "mmseqs": version}
+    )
+    d = CACHE / key
+    out = d / "hits.m8"
     if refresh or not out.exists():
-        if shutil.which("mmseqs") is None:
-            raise SystemExit("mmseqs not on PATH")
-        CACHE.mkdir(parents=True, exist_ok=True)
-        seqs = df.set_index("id").sequence
-        with open(CACHE / "q.fasta", "w") as fh:
-            for _, cid in CASES.values():
-                fh.write(f">{cid}\n{seqs[cid]}\n")
-        with open(CACHE / "t.fasta", "w") as fh:
-            for i, s in zip(df.id, df.sequence):
-                fh.write(f">{i}\n{s}\n")
-        fmt = "query,target,fident,qcov,tcov,evalue,qstart,qend,tstart,tend,qaln,taln"
-        cmd = ["mmseqs", "easy-search", str(CACHE / "q.fasta"), str(CACHE / "t.fasta"),
-               str(out), str(CACHE / "tmp"), "-s", "7.5", "--max-seqs", "20000", "-e", "1e-3",
-               "--format-output", fmt, "--threads", "8"]  # fmt: skip
-        with open(CACHE / "mmseqs.log", "w") as h:
-            subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "q.fasta").write_text(query)
+        (d / "t.fasta").write_text(target)
+        (d / "mmseqs.log").unlink(missing_ok=True)
+        sp.pc.run_mmseqs(
+            ["easy-search", d / "q.fasta", d / "t.fasta", out, d / "tmp", *opts],
+            d / "mmseqs.log",
+            exe,
+        )
+        shutil.rmtree(d / "tmp", ignore_errors=True)
     cols = [
         "q",
         "t",
@@ -214,8 +225,8 @@ def profiles_on_seed(
     for h in hits[hits.q == seed].itertuples():
         r = df_idx.loc[h.t]
         idx = map_to_seed(h, n)
-        z = np.asarray(r.zscores, float)
-        g = np.asarray(r.gscores, float)
+        z = sp.arr(r.zscores)
+        g = sp.arr(r.gscores)
         m = np.asarray(r["mask"], bool)
         zz, gg = np.full(n, np.nan), np.full(n, np.nan)
         ok = idx >= 0
@@ -277,10 +288,6 @@ GAL_W = (FIG_W - LEFT - 1.0 - (GAL_COLS - 1) * GAL_GAP) / GAL_COLS
 GREY = "#ADADAD"
 
 
-def _ax(fig, left, top, w, h):
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
-
-
 def _draw_group(az, ag, x, rows, lw):
     """Grey chains (other sample types) behind, coloured chains (median-k class) on top."""
     for r in rows:
@@ -325,8 +332,8 @@ def _gallery_rows(grp: pd.DataFrame) -> list:
     rows = []
     for r in grp.itertuples():
         m = np.asarray(r.mask, bool)
-        rows.append({"z": np.where(m, np.asarray(r.zscores, float), np.nan),
-                     "g": np.where(m, np.asarray(r.gscores, float), np.nan),
+        rows.append({"z": np.where(m, sp.arr(r.zscores), np.nan),
+                     "g": np.where(m, sp.arr(r.gscores), np.nan),
                      "k_class": r.k_class, "other": bool(r.perturbed)})  # fmt: skip
     return rows
 
@@ -353,7 +360,7 @@ def gallery_name(grp: pd.DataFrame) -> str:
 def ubiquitin_rows(U: pd.DataFrame) -> list:
     """Panel a: the non-bound chains of the exact ubiquitin sequence (Fig. 3c's set), native
     ones by median-k class, the perturbed ones (``fig1a_ubiquitin.NATIVE_RULE``) grey."""
-    return [{"z": np.asarray(r.zscores, float), "g": np.asarray(r.gscores, float),
+    return [{"z": sp.arr(r.zscores), "g": sp.arr(r.gscores),
              "k_class": r.k_class, "other": not bool(r.native)}
             for r in U.itertuples()]  # fmt: skip
 
@@ -380,9 +387,7 @@ def condition_groups(U: pd.DataFrame) -> list:
             key = "membrane mimetic"
         else:
             key = f"{r.physical_state} state"
-        groups.setdefault(key, []).append(
-            np.nanmean(np.asarray(r.gscores, float)[1:71])
-        )
+        groups.setdefault(key, []).append(np.nanmean(sp.arr(r.gscores)[1:71]))
     return [(k, float(np.median(v)), len(v)) for k, v in groups.items()]
 
 
@@ -399,8 +404,8 @@ def plot(
     fig = sp.figure(FIG_W, FIG_H)
     # ---- a: the ubiquitin chains of Fig. 3c with the perturbed ones ------------
     n = len(f1a.UBQ)
-    az = _ax(fig, LEFT, CASE_TOP, CASE_W, CASE_H)
-    ag = _ax(fig, LEFT, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
+    az = sp.axes_mm(fig, LEFT, CASE_TOP, CASE_W, CASE_H)
+    ag = sp.axes_mm(fig, LEFT, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
     _draw_group(az, ag, np.arange(1, n + 1), ubiquitin_rows(U), lw=0.55)
     _style(az, ag, n, show_xlabel=True, ylab=True)
     az.set_title("Ubiquitin (Fig. 3a), all unbound chains", fontsize=sp.FS_BODY, pad=2,
@@ -428,8 +433,8 @@ def plot(
     for j, (letter, (name, seed)) in enumerate(CASES.items(), start=1):
         n = len(df_idx.loc[seed, "sequence"])
         left = LEFT + CASE_W + A_GUTTER + (j - 1) * (CASE_W + CASE_GAP)
-        az = _ax(fig, left, CASE_TOP, CASE_W, CASE_H)
-        ag = _ax(fig, left, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
+        az = sp.axes_mm(fig, left, CASE_TOP, CASE_W, CASE_H)
+        ag = sp.axes_mm(fig, left, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
         _draw_group(az, ag, np.arange(1, n + 1), _case_rows(cases[seed]), lw=0.55)
         _style(az, ag, n, show_xlabel=True, ylab=False)
         az.set_title(name, fontsize=sp.FS_BODY, pad=2, loc="left")
@@ -452,8 +457,8 @@ def plot(
         c, rr = i % GAL_COLS, i // GAL_COLS
         left = LEFT + c * (GAL_W + GAL_GAP)
         top = GAL_TOP + rr * GAL_ROW
-        az = _ax(fig, left, top, GAL_W, GAL_H)
-        ag = _ax(fig, left, top + GAL_H + 1.5, GAL_W, GAL_H)
+        az = sp.axes_mm(fig, left, top, GAL_W, GAL_H)
+        ag = sp.axes_mm(fig, left, top + GAL_H + 1.5, GAL_W, GAL_H)
         grp = by_seq[seq]
         _draw_group(az, ag, np.arange(1, len(seq) + 1), _gallery_rows(grp), lw=0.5)
         _style(

@@ -104,3 +104,16 @@ def test_include_shifts_does_not_mutate_backbone_atoms(tmp_path):
         no_shift_averaging=True,
     )
     assert list(BACKBONE_ATOMS) == before
+
+
+def test_json_without_a_scored_row(tmp_path):
+    """A run where no chain is scored (none passes the pre-filter, or every
+    one fails scoring) writes an empty JSON: every column the JSON holds is a
+    placeholder of fill_row_data, not only created by scoring."""
+    from tests._stubs import Entry, Sample, emit_scores_json, fill
+
+    row = fill(Entry({"1": Sample()}))
+    frame = pd.DataFrame([row]).assign(
+        pass_post=False, zscores=None, bbshifts=None, gscores=None
+    )
+    assert emit_scores_json(frame, tmp_path) == []

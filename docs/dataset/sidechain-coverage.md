@@ -1,6 +1,6 @@
 # Side-chain chemical-shift coverage
 
-> **Example output, not maintained per release.** Written by `scripts/sidechain_coverage.py` on the 2026-11-17b rebuild (scoring commit bb177b2, BMRB snapshot bmrb_entries_2026-11-11), the build the v0.4.0 audit reviewed. A later build has other counts: regenerate it next to the build (`--output <release dir>/sidechain-coverage.md`), which is the copy `scripts/manuscript/make_numbers.py` reads first.
+> **Example output, not maintained per release.** Written by `scripts/sidechain_coverage.py` on the 2026-11-17b rebuild (scoring commit bb177b2, BMRB snapshot bmrb_entries_2026-11-11), the build the v0.4.0 audit reviewed. A later build has other counts: regenerate it next to the build (`--output <release dir>/sidechain-coverage.md`).
 
 Values are AS DEPOSITED in BMRB: no re-referencing and no offset correction is applied to side-chain shifts.
 

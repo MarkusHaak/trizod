@@ -36,6 +36,16 @@ and published as the ``label_source`` metadata key).
 ``tests/test_release_label_consistency.py`` checks a built Parquet against the
 bundle's per-tier files.
 
+With ``--uniprot-source`` (the dated folder of
+``scripts/fetch_uniprot_sequences.py``) every candidate UniProt accession of a
+chain's evidence tiers (``trizod.bmrb.xrefs.uniprot_tiers``) is aligned to the
+chain, the first tier with a matching one gives ``uniprot_ids``, and the
+chains left without one are searched against the same file, once
+(:class:`UniProtMapping`); ``uniprot_identity``, ``uniprot_coverage`` and
+``uniprot_positions`` describe the alignment to ``uniprot_ids[0]``. Accessions
+the file lacks are listed in ``<out stem>.uniprot_missing.txt`` beside the
+output.
+
 Per-residue labels are stored as equal-length list columns aligned 1:1 to the
 sequence; unscored positions are NaN in the score columns and False in the
 explicit boolean ``mask`` (no magic sentinel that could leak into a regression
@@ -47,8 +57,10 @@ released chain — backbone and side chain (``bmrb.get_deposited_shifts``, which
 drops the ~0.14 % of deposited values sitting on a non-canonical residue).
 It joins on ``id`` with the main table,
 ships ``val_ppm`` exactly as deposited, and adds ``val_corrected_ppm`` wherever
-a trustworthy referencing offset transfers (``trizod.shifts.annotate_offsets``);
-that column is NULL, never a copy of the raw value, where none does. Every C,
+a referencing offset is known and transfers (``trizod.shifts.annotate_offsets``,
+which reads from the scores record which offsets are estimates and which
+defaults); that column is NULL, never a copy of the raw value, where
+none does. Every C,
 CA, CB and N row also carries the far-outlier flag ``mad_z`` / ``is_far_outlier``
 against the frozen median/MAD reference (``trizod.shifts.outliers``).
 
@@ -68,9 +80,10 @@ the C1b/C3/C4 annotations came to stop one step short of the Parquet.
 The table metadata (:func:`table_metadata`) carries the release identity
 (``trizod.dataset.release_info``, :func:`release_keys`): ``dataset_version``,
 the data and code licences, ``code_commit`` (the commit that built the file),
-``scoring_commit`` (the commit that scored the entries and wrote the package
-bundle, from its ``pipeline_version`` or ``--scoring-commit``), the
-``bmrb_snapshot`` (name, n_entries,
+``scoring_commit`` (the commit that scored the entries: ``--scoring-commit``,
+else the bundle MANIFEST's ``scoring`` stamp), ``dataset_chain_commit`` (the
+commit that ran the dataset chain into the bundle: its ``pipeline_version``),
+the ``bmrb_snapshot`` (name, n_entries,
 entry_list_sha256), the ``test_set`` name and counts, the ``cuts`` with their
 rule and the k >= 10 note, and -- with ``--calibration`` -- the threshold
 framework's ``calibration`` summary (prevalence, likelihood ratios at the cuts,
@@ -84,6 +97,7 @@ Usage:
         --in-bundle     <path to the package bundle, trizod-dataset-<version>/> \
         --out           <path to trizod_dataset.parquet> \
         [--composition-csv <path to _composition_cache.csv>] \
+        [--uniprot-source <data/external/uniprot/<date>>] \
         [--shifts-out <path to trizod_shifts.parquet>] \
         [--calibration <threshold-framework output dir with results.json>] \
         [--scoring-commit <sha>]
@@ -105,12 +119,16 @@ import hashlib
 import json
 import logging
 import math
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from trizod import align as al
 from trizod import paths
+from trizod.bmrb import uniprot_map as um
+from trizod.bmrb import uniprot_source as us
 from trizod.bmrb import xref_sources as xs
 from trizod.bmrb import xrefs as xr
 from trizod.bmrb.bmrb import (
@@ -120,12 +138,18 @@ from trizod.bmrb.bmrb import (
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.dataset import chezod_overlap as co
 from trizod.dataset import release_info as ri
-from trizod.dataset.designed import DESIGN_SEMANTICS, DesignedEntity, load_designed
+from trizod.dataset.designed import (
+    DESIGN_SEMANTICS,
+    DesignedEntity,
+    design_class_problem,
+    load_designed,
+)
 from trizod.dataset.mmseqs import (
     LEAKAGE_MIN_BITS,
     LEAKAGE_MIN_SEQ_ID,
     LEAKAGE_MIN_TEST_COV,
     describe_rule,
+    warn_mmseqs_version,
 )
 from trizod.dataset.paths import resolve_paths as resolve_dataset_paths
 from trizod.dataset.tiers import (
@@ -134,6 +158,9 @@ from trizod.dataset.tiers import (
     label_source_tier,
     strictest_tier,
 )
+from trizod.dataset.uniprot_search import MappingReport, UniProtMapping
+from trizod.io.atomic import atomic_write
+from trizod.io.fasta import fasta_ids
 from trizod.offsets import (
     lacs_off_ppm_col,
     legacy_lacs_off_col,
@@ -154,7 +181,13 @@ from trizod.shifts import (
     restamp_shift_parquet,
     write_shift_parquet,
 )
-from trizod.shifts.parquet import import_pyarrow
+from trizod.shifts.correct import largest_unit_error, unit_error_text
+from trizod.shifts.outliers import MadReference, mad_mismatches
+from trizod.shifts.parquet import (
+    correction_formula,
+    field_metadata_mismatches,
+    import_pyarrow,
+)
 
 # Publication order of the per-atom offset columns. Deliberately NOT
 # ``BACKBONE_ATOMS`` (whose order is the internal shift-array column order):
@@ -164,45 +197,64 @@ assert set(BACKBONE) == set(BACKBONE_ATOMS)
 # Three offset columns per atom, in three DIFFERENT units -- the names say which:
 # off_<a>_sigma is a multiple of the per-atom POTENCI RMSD, lacs_off_<a>_ppm and
 # total_off_<a>_ppm are ppm. total_off is the one to subtract from a deposited
-# shift; adding the first two together is a unit error worth up to 21.2 ppm.
+# shift; adding the first two together is a unit error (offset_columns_doc
+# states the largest in the release).
 OFF_FIELDS = [off_sigma_col(a) for a in BACKBONE]
 LACS_FIELDS = [lacs_off_ppm_col(a) for a in BACKBONE]
 TOTAL_OFF_FIELDS = [total_off_ppm_col(a) for a in BACKBONE]
 
-#: Table-level documentation of the 21 offset columns, mirroring the
-#: ``correction_formula`` key of ``trizod_shifts.parquet``. The main table is
-#: where the offsets actually ship, and it used to document them nowhere at all
-#: while the companion — which carries none of them — explained them
-#: exhaustively. Everything a consumer needs to convert is stated here,
-#: REFINED_WEIGHTS included, so the conversion never has to be looked up.
-OFFSET_COLUMNS_DOC = (
-    "Three referencing-offset columns per backbone atom A in "
-    + "/".join(BACKBONE)
-    + ", in TWO DIFFERENT UNITS. "
-    "off_A_sigma: the POTENCI/AIC residual offset, in multiples of the per-atom "
-    "POTENCI RMSD REFINED_WEIGHTS[A] -- NOT ppm. --max-offset (3/3/2 per tier) "
-    "is compared against this column, which is why it stays in sigma. "
-    "lacs_off_A_ppm: the LACS offset, in ppm; it is subtracted straight off the "
-    "deposited shift. total_off_A_ppm: derived, in ppm, and the ONLY one to "
-    "use downstream -- total_off_A_ppm = lacs_off_A_ppm + off_A_sigma * "
-    "REFINED_WEIGHTS[A], so that corrected_ppm = deposited_ppm - "
-    "total_off_A_ppm reproduces the shift TriZOD scored. ADDING off_A_sigma "
-    "AND lacs_off_A_ppm TOGETHER IS A UNIT ERROR worth up to 21.2 ppm. "
-    "REFINED_WEIGHTS (ppm) = "
-    + ", ".join(f"{a}:{REFINED_WEIGHTS[a]:g}" for a in BACKBONE)
-    + ". ZERO AND NULL: 0.0 means no offset was applied for that atom -- the "
-    "estimator returned zero (LACS needs enough observations and does not "
-    "correct every atom), or the chain has no shift of that atom at all, in "
-    "which case all three of its columns read 0.0 (nothing to correct, not a "
-    "measured zero). lacs_off_A_ppm is never null for a scored chain. "
-    "off_A_sigma and total_off_A_ppm are null together, with lacs_off_A_ppm "
-    "still set, where the row's record (label_tier_source tolerant, which "
-    "combines --max-offset with --reject-shift-type-only) rejected atom type A "
-    "by --max-offset and masked it out of the score; see the label_source key. "
-    "Per-value corrected shifts, including the side-chain transfer policy, are "
-    "published in trizod_shifts.parquet (val_ppm / val_corrected_ppm / "
-    "offset_applied_ppm / offset_source)."
-)
+
+def offset_columns_doc(unit_error: dict | None = None) -> str:
+    """Table-level documentation of the 21 offset columns (the
+    ``offset_columns`` key), mirroring the ``correction_formula`` key of
+    ``trizod_shifts.parquet``. Everything a consumer needs to convert is stated
+    here, REFINED_WEIGHTS included. ``unit_error`` is
+    :func:`trizod.shifts.correct.largest_unit_error` of the release."""
+    return (
+        "Three referencing-offset columns per backbone atom A in "
+        + "/".join(BACKBONE)
+        + ", in TWO DIFFERENT UNITS. "
+        "off_A_sigma: the POTENCI/AIC residual offset, in multiples of the "
+        "per-atom POTENCI RMSD REFINED_WEIGHTS[A] -- NOT ppm. --max-offset "
+        "(3/3/2 per tier) is compared against this column, which is why it "
+        "stays in sigma. lacs_off_A_ppm: the LACS offset applied, in ppm (LACS: "
+        "BMRB's MATLAB program, ported); it is subtracted straight off the "
+        "deposited shift. The C, CA, CB, HA, N and H offsets are applied as "
+        "fitted, with no size limit; lacs_off_HB_ppm is always 0.0 (LACS is not "
+        "applied to HB). "
+        "total_off_A_ppm: derived, in ppm, and the ONLY one to use downstream -- "
+        "total_off_A_ppm = lacs_off_A_ppm + off_A_sigma * REFINED_WEIGHTS[A], so "
+        "that corrected_ppm = deposited_ppm - total_off_A_ppm reproduces the "
+        "shift TriZOD scored. ADDING off_A_sigma AND lacs_off_A_ppm TOGETHER IS "
+        + unit_error_text(unit_error)
+        + ". REFINED_WEIGHTS (ppm) = "
+        + ", ".join(f"{a}:{REFINED_WEIGHTS[a]:g}" for a in BACKBONE)
+        + ". ZERO AND NULL: 0.0 means no offset was applied for that atom -- the "
+        "estimator returned zero or had too few values (LACS needs enough "
+        "residues with both CA and CB, the POTENCI offset at least 4 values of "
+        "the atom), or the chain has "
+        "no shift of that atom at all, in which case all three of its columns "
+        "read 0.0 (nothing to correct, not a measured zero). "
+        "trizod_shifts.parquet tells these cases apart value by value "
+        "(offset_source). lacs_off_A_ppm is never null for a scored chain. "
+        "off_A_sigma and total_off_A_ppm are null together, with lacs_off_A_ppm "
+        "still set, where the row's record (label_tier_source tolerant, which "
+        "combines --max-offset with --reject-shift-type-only) rejected atom type "
+        "A by --max-offset and masked it out of the score; see the label_source "
+        "key. Per-value corrected shifts, including the side-chain transfer "
+        "policy, are published in trizod_shifts.parquet (val_ppm / "
+        "val_corrected_ppm / offset_applied_ppm / offset_source)."
+    )
+
+
+def unit_error_of(cols: dict) -> dict | None:
+    """:func:`~trizod.shifts.correct.largest_unit_error` over the
+    ``off_<atom>_sigma`` columns of the collected ``cols``."""
+    return largest_unit_error(
+        (cid, {a: cols[off_sigma_col(a)][i] for a in BACKBONE})
+        for i, cid in enumerate(cols["id"])
+    )
+
 
 # pyarrow is deliberately NOT a project dependency (nothing in the pipeline or
 # the dataset chain needs it), so it is imported lazily — the column contract
@@ -265,36 +317,6 @@ def read_jsonl(path: Path) -> list[dict]:
     return records
 
 
-def read_fasta_ids(path: Path) -> set[str]:
-    ids: set[str] = set()
-    with open(path) as fh:
-        for line in fh:
-            if line.startswith(">"):
-                ids.add(line[1:].split()[0])
-    return ids
-
-
-def read_fasta_attrs(path: Path) -> dict[str, dict[str, str]]:
-    """Parse the ``key=value`` tokens a FASTA header carries after the ID.
-
-    ``trizod.dataset.testset`` writes ``>ID label_tier=... pinned_id=...``; the
-    IDs define the test split (the tokens are no longer carried into the
-    Parquet), and a bundle staged before the tokens existed simply has none.
-    """
-    attrs: dict[str, dict[str, str]] = {}
-    with open(path) as fh:
-        for line in fh:
-            if not line.startswith(">"):
-                continue
-            tokens = line[1:].split()
-            if not tokens:
-                continue
-            attrs[tokens[0]] = dict(
-                tok.split("=", 1) for tok in tokens[1:] if "=" in tok
-            )
-    return attrs
-
-
 def read_composition_cache(path: Path) -> dict[str, dict[str, str]]:
     """``entryID -> raw composition row`` from ``_composition_cache.csv``.
 
@@ -312,22 +334,13 @@ def read_composition_cache(path: Path) -> dict[str, dict[str, str]]:
     return rows
 
 
-def read_cluster_map(path: Path) -> tuple[set[str], dict[str, str], dict[str, float]]:
-    """Return (member set, member->best_repr, member->member_quality)."""
-    members: set[str] = set()
-    best: dict[str, str] = {}
-    quality: dict[str, float] = {}
+def read_cluster_map(path: Path) -> dict[str, str]:
+    """Member -> best representative of a ``clusters_best.tsv``."""
     with open(path) as fh:
-        reader = csv.DictReader(fh, delimiter="\t")
-        for row in reader:
-            m = row["member"]
-            members.add(m)
-            best[m] = row["best_repr"]
-            try:
-                quality[m] = float(row["member_quality"])
-            except (KeyError, ValueError, TypeError):
-                quality[m] = None
-    return members, best, quality
+        return {
+            row["member"]: row["best_repr"]
+            for row in csv.DictReader(fh, delimiter="\t")
+        }
 
 
 def as_float(value) -> float | None:
@@ -414,6 +427,7 @@ ARROW_TYPES = {
     "list<bool>": lambda pa: pa.list_(pa.bool_()),
     "list<int32>": lambda pa: pa.list_(pa.int32()),
     "list<float32>": lambda pa: pa.list_(pa.float32()),
+    "list<float64>": lambda pa: pa.list_(pa.float64()),
     "list<string>": lambda pa: pa.list_(pa.string()),
     # one UniProt/PDB link per element, fields from trizod.bmrb.xrefs.XREF_FIELDS
     "list<xref>": lambda pa: pa.list_(
@@ -423,9 +437,8 @@ ARROW_TYPES = {
 
 #: Where a column's value comes from. ``scores`` = one ``scores.json`` record,
 #: ``composition`` = the ``_composition_cache.csv`` row for the chain's entry ID,
-#: ``testset`` = the TriZOD test-set FASTA header, ``derived`` = computed from
-#: the bundle's FASTAs / cluster TSVs / other columns.
-ORIGINS = ("scores", "composition", "testset", "derived")
+#: ``derived`` = computed from the bundle's FASTAs / cluster TSVs / other columns.
+ORIGINS = ("scores", "composition", "derived")
 
 
 @dataclass(frozen=True)
@@ -459,6 +472,16 @@ def _xref_col(ctx: dict, fn: Callable):
     return None if links is None else fn(links)
 
 
+def _mapped(ctx: dict, attr: str, convert: Callable | None = None):
+    """``attr`` of the chain's alignment to ``uniprot_ids[0]``, or null when
+    there is none."""
+    mapping = ctx["uniprot_mapping"]
+    if mapping is None:
+        return None
+    value = getattr(mapping, attr)
+    return value if convert is None else convert(value)
+
+
 #: Table metadata explaining the cross-reference columns.
 XREFS_DOC = (
     "xrefs: list of UniProt/PDB links per chain, each a struct "
@@ -468,29 +491,77 @@ XREFS_DOC = (
     "external file (bmrb_pdb_match = BMRB's adit_nmr_matched_pdb_bmrb_entry_ids"
     ".csv; sifts = SIFTS pdb_chain_uniprot, see xref_sources). source: 'exact' = "
     "the PDB entry deposited together with this BMRB entry (_Related_entries "
-    "BMRB Entry Tracking System, or the BMRB match file for BMRB IDs > 15000); "
+    "BMRB Entry Tracking System, or the BMRB match file, both for BMRB IDs "
+    "> 15000); "
     "'author' = depositor-supplied (_Entity_db_link / _Assembly_db_link "
     "Author_supplied=yes, other _Related_entries PDB rows); 'sifts' = UniProt "
     "accession of a chain of a high-confidence structure (exact, BMRB-matched "
-    "or author PDB entry) whose sequence matches this chain -- identity / coverage are "
-    "that sequence match; 'unspecified' = db link with no Author_supplied value "
-    "(legacy entries), or a BMRB match-file row for BMRB IDs <= 15000 (author- "
-    "or annotator-supplied); 'blast' = BMRB annotator BLAST hit "
+    "or author PDB entry) whose SEQRES sequence matches this chain: local "
+    "Smith-Waterman as for uniprot_ids below (ends not trimmed); matched "
+    "residues are the identical pairs, and a modified residue, X in the chain, "
+    "matches its parent letter in SEQRES while such X are no more than the "
+    "identical residues; coverage = matched residues / chain length (>= "
+    f"{xs.MIN_COVERAGE:g} %), identity = matched residues / the longer span "
+    f"from the first to the last matched residue (>= {xs.MIN_IDENTITY:g} %) "
+    "-- the identity / coverage of the link; only accessions whose SIFTS "
+    "residue range holds at least half of the matched residues, or of which "
+    "at least half is matched; "
+    "'unspecified' = db link with no Author_supplied value "
+    "(legacy entries), or a BMRB Entry Tracking System row or BMRB match-file "
+    "row for BMRB IDs <= 15000 (author- or annotator-supplied); 'blast' = "
+    "BMRB annotator BLAST hit "
     "(Author_supplied=no), which includes homologs -- check identity "
     "(Seq_identity, %) and coverage (Seq_query_to_submitted_percent, share of "
     "this chain aligned, %). _Entity_db_link and sifts links are per chain; "
     "_Related_entries, _Assembly_db_link and bmrb_pdb_match links are per entry "
     "and repeated on every chain of it. accession is the normalised accession "
     "(UniProt base accession without isoform/version, upper-case 4-character "
-    "PDB ID) or null when the deposited value is not one (e.g. a UniProt entry "
-    "name like B2MG_HUMAN; raw_accession keeps it). uniprot_ids: the chain's "
-    "own UniProt accessions at the best evidence level it has -- the "
-    "author-supplied ones if any, else the sifts ones, else every remaining "
-    "accession with identity = 100 and coverage = 100 (one sequence in several "
-    "species is listed unranked); uniprot_source names that tier (author / "
-    "sifts / unspecified / blast). pdb_ids: distinct PDB IDs from 'exact' and "
-    "'author' links only (other PDB links stay in xrefs). All four columns are "
-    "null when the entry was not read and empty/null when it declares no link."
+    "PDB ID) or null when the deposited value holds no accession (e.g. a "
+    "Swiss-Prot entry name like B2MG_HUMAN); an accession written inside a "
+    "longer value (a TrEMBL entry name such as Q9U556_BOMMO, P9WKD3[43 - 307]) "
+    "is read; raw_accession keeps the value. uniprot_ids: the chain's "
+    "own UniProt accessions at the best evidence level whose accession matches "
+    "the chain's sequence. The candidate tiers, in order: the author-supplied "
+    "accessions of its own entity (_Entity_db_link; only those SIFTS also "
+    "names, when it names any; when it names none of them, they are listed "
+    "with the best sifts ones and the tier stays 'author'), the sifts ones "
+    "with the best coverage and identity, the entry-level author-supplied "
+    "ones (_Assembly_db_link, _Related_entries; only for an entry with one "
+    "polypeptide entity), and every remaining accession with identity = 100 "
+    "and coverage = 100. Each candidate is aligned to its canonical sequence "
+    "in the dated UniProt file (metadata uniprot_sequences; an inactive "
+    "accession stands for its active successors, a deleted one for none): "
+    "local Smith-Waterman, BLOSUM62, gap open "
+    f"{-al.GAP_OPEN:g} / extend {-al.GAP_EXTEND:g}, the mismatch-dominated "
+    "ends trimmed. A linked accession is kept at >= "
+    f"{um.MIN_IDENTITY:g} % identity (identical residues over aligned pairs; "
+    "X counts neither way, gaps cost none) over >= "
+    f"{um.MIN_COVERAGE:g} % of the chain or >= {um.MIN_ALIGNED} aligned "
+    "residues (the linked part of a fusion). The first tier with a kept "
+    "accession gives uniprot_ids: every kept one, most identical residues "
+    "first. A chain with none is searched against the same file (MMseqs2, "
+    "metadata uniprot_search) and keeps the hits at >= "
+    f"{um.SEARCH_MIN_IDENTITY:g} % identity over >= {um.MIN_COVERAGE:g} % of "
+    "the chain tied at the most identical residues (one sequence in several "
+    f"species), reviewed first, at most {um.MAX_SEARCH_IDS}. uniprot_source "
+    "names the tier (author / sifts / unspecified / blast; "
+    f"'{um.SEARCH_SOURCE}' = a search hit). uniprot_identity and "
+    "uniprot_coverage (%): the alignment of the chain to uniprot_ids[0] "
+    "(coverage = share of the chain's residues aligned); uniprot_positions: "
+    "for each residue of sequence, its 1-based position in the canonical "
+    "sequence of uniprot_ids[0], null for a tag, a linker or an insertion (a "
+    "substituted residue keeps its position). Built without a UniProt file "
+    "(uniprot_sequences 'none'), uniprot_ids is the first tier unchecked and "
+    "the three are null. pdb_ids: distinct PDB IDs from 'exact' and 'author' "
+    "links and from BMRB Entry Tracking System rows of any BMRB ID (the "
+    "entry's own structure first; other PDB links stay in xrefs); an author "
+    "link may name "
+    "another construct, a complex or a homolog. xrefs, uniprot_ids, "
+    "uniprot_source and pdb_ids are null when the entry was not read. When it "
+    "declares no link, xrefs and pdb_ids are empty, and uniprot_ids / "
+    "uniprot_source are empty/null unless the search found a hit "
+    f"('{um.SEARCH_SOURCE}'); uniprot_identity, uniprot_coverage and "
+    "uniprot_positions are null when uniprot_ids is empty or null."
 )
 
 
@@ -545,8 +616,9 @@ SEQUENCE_GROUP_DOC = (
     "position. The group spans train and test: check split before mixing them. "
     "Identity is exact, so other constructs of the same protein (a tag, a "
     "truncation, a point mutant) usually share uniprot_ids but not "
-    "sequence_group; overlaying them needs a residue alignment, which the "
-    "release does not provide. Never null"
+    "sequence_group; overlaying them needs a residue alignment: "
+    "uniprot_positions places each residue in the sequence of uniprot_ids[0]. "
+    "Never null"
 )
 
 
@@ -571,7 +643,9 @@ COLUMNS: list[Column] = [
     _scores("entity_name", "string", "entity_name", clean_str),
     Column("sequence", "string", "scores", "seq", derive=lambda c: c["seq"]),
     Column("length", "int32", derive=lambda c: len(c["seq"])),
-    Column("gscores", "list<float32>", "scores", "gscores", derive=lambda c: c["g"]),
+    # float64 since v0.4.3: G is scored to 4 decimals, and a value at a cut
+    # (0.35, 0.70) must compare G >= cut exactly in any precision
+    Column("gscores", "list<float64>", "scores", "gscores", derive=lambda c: c["g"]),
     Column("zscores", "list<float32>", "scores", "zscores", derive=lambda c: c["z"]),
     Column("k", "list<int32>", "scores", "k", derive=lambda c: c["k"]),
     Column("mask", "list<bool>", derive=lambda c: c["mask"]),
@@ -691,6 +765,18 @@ COLUMNS: list[Column] = [
     # (trizod.dataset.residual_similarity.test_components): the unit to resample
     # for confidence intervals, in the table rather than a side file.
     Column("test_component", "string", derive=lambda c: c["test_component"]),
+    # --- appended 2026-12-02: the chain-to-UniProt alignment (v0.4.3) ---------
+    # The alignment of the chain to uniprot_ids[0] (UniProtMapping, with
+    # --uniprot-source): identity and coverage in %, and each residue's 1-based
+    # UniProt position (null for a tag, linker or insertion). Null when
+    # uniprot_ids is empty or null, or the build had no UniProt file.
+    Column("uniprot_identity", "float32", derive=lambda c: _mapped(c, "identity")),
+    Column("uniprot_coverage", "float32", derive=lambda c: _mapped(c, "coverage")),
+    Column(
+        "uniprot_positions",
+        "list<int32>",
+        derive=lambda c: _mapped(c, "positions", list),
+    ),
 ]
 
 #: The column order of the release (v0.4.1): identity and the columns a browser
@@ -714,6 +800,7 @@ RELEASE_ORDER: tuple[str, ...] = (
     "chezod1325_overlap", "chezod1174_overlap", "sequence_group_size",
     "design_class", "length", "n_scored", "total_bbshifts",
     "bbshift_positions_post", "bbshift_types_post", "uniprot_source",
+    "uniprot_identity", "uniprot_coverage", "uniprot_positions",
     "pdb_ids", "citation_title", "citation_doi",
     *(off_sigma_col(a) for a in BACKBONE),
     *(lacs_off_ppm_col(a) for a in BACKBONE),
@@ -744,6 +831,10 @@ SCORES_JSON_NOT_CARRIED = frozenset(BACKBONE + BB_EXTRA_ATOM_IDS) | {
     # constant in the release (NMR, in two spellings): the experimental-method
     # filter of the pipeline already selected it (v0.4.1 schema revision)
     "exp_method",
+    # which offsets are estimates, not defaults: the shift table's
+    # offset_source and NULL corrected values state it per row
+    "bbshift_atoms",
+    "lacs_fitted_atoms",
 }
 
 # --------------------------------------------------------------------------- #
@@ -754,6 +845,7 @@ NEVER_NULL = "never"
 _POOL_NULL = "in no pool"
 _COMP_NULL = "unclassified"
 _NOT_READ = "entry not read; empty: none"
+_NO_ALIGNMENT = "`uniprot_ids` empty or null, or built without a UniProt file"
 _NO_FIELD = "record lacks it"
 _NOT_DEPOSITED = "not deposited nor imputed"
 #: Backbone atoms as the dictionary's header names them.
@@ -786,6 +878,13 @@ def _doc(
     return ColumnDoc(nullable, meaning, null_rule)
 
 
+def _lacs_meaning(atom: str) -> str:
+    """What ``lacs_off_<atom>_ppm`` holds."""
+    if atom == "HB":
+        return "Always 0: LACS is not applied to HB"
+    return "LACS offset applied, as fitted"
+
+
 def _offset_docs() -> dict[str, ColumnDoc]:
     """The 21 offset columns; their shared rules (units, 0.0, the
     ``--max-offset`` null) are stated once in the dictionary's header."""
@@ -795,7 +894,7 @@ def _offset_docs() -> dict[str, ColumnDoc]:
         docs[off_sigma_col(a)] = _doc(
             f"Offset in σ = {w} ppm", "rejected by `--max-offset`"
         )
-        docs[lacs_off_ppm_col(a)] = _doc("LACS offset", _NO_FIELD)
+        docs[lacs_off_ppm_col(a)] = _doc(_lacs_meaning(a), _NO_FIELD)
         docs[total_off_ppm_col(a)] = _doc(
             f"`lacs_off_{a}_ppm + off_{a}_sigma × {w}`", f"as `off_{a}_sigma`"
         )
@@ -836,10 +935,10 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "length": _doc("Length of `sequence`"),
     "gscores": _doc(
-        "G-score, 0–1, higher = more disordered: the label. Ordered "
-        f"G < {ri.ORDERED_CUT:.2f}, disordered ≥ {ri.DISORDER_CUT:.2f}, "
+        "G-score, 0–1, higher = more disordered: the label, to 4 decimals. "
+        f"Ordered G < {ri.ORDERED_CUT:.2f}, disordered ≥ {ri.DISORDER_CUT:.2f}, "
         f"confidently disordered ≥ {ri.CONFIDENT_DISORDER_CUT:.2f} (metadata "
-        "`cuts`)",
+        "`cuts`); float64, so a value at a cut compares exactly",
         "NaN where not `mask`",
         nullable=False,
     ),
@@ -890,8 +989,14 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "bbshift_types_post": _doc(
         "Backbone atom types used in the score (≤ 7)", "not scored"
     ),
-    "citation_title": _doc("Primary citation title", "none"),
-    "citation_doi": _doc("Primary citation DOI", "none"),
+    "citation_title": _doc(
+        "Title of the entry citation (`_Citation.Class`), else of the first citation",
+        "none",
+    ),
+    "citation_doi": _doc(
+        "DOI of the entry citation (`_Citation.Class`), else of the first citation",
+        "none",
+    ),
     **_offset_docs(),
     "physical_state": _doc(
         "`_Entity_assembly.Physical_state`, lower-cased; tiers from tolerant up "
@@ -938,7 +1043,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         f"{_COMP_NULL} or classifier error",
     ),
     "has_conformational_isomer": _doc(
-        "Assembly rows name conformers, so they over-count copies",
+        "An assembly row deposits `Conformational_isomer` yes; genuine "
+        "oligomers set it too, so it does not lower `n_copies`",
         _COMP_NULL,
     ),
     "is_bound": _doc(
@@ -957,15 +1063,40 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "xrefs": _doc("UniProt / PDB links (metadata `xrefs_semantics`)", _NOT_READ),
     "uniprot_ids": _doc(
-        "The chain's own UniProt accessions at its best evidence level: author, "
-        "else sifts, else 100 %/100 % hits",
+        "The chain's own UniProt accessions: the first evidence tier "
+        "(own-entity author, best sifts match, entry-level author in "
+        "one-polypeptide entries, 100 %/100 % hits) with one whose sequence "
+        f"matches (≥ {um.MIN_IDENTITY:g} % identity over ≥ "
+        f"{um.MIN_COVERAGE:g} % of the chain or ≥ {um.MIN_ALIGNED} residues), "
+        f"else sequence-search hits (≥ {um.SEARCH_MIN_IDENTITY:g} % over ≥ "
+        f"{um.MIN_COVERAGE:g} %); metadata `xrefs_semantics`",
         _NOT_READ,
     ),
     "uniprot_source": _doc(
-        "Evidence level of `uniprot_ids`: author / sifts / unspecified / blast",
+        "Evidence level of `uniprot_ids`: author / sifts / unspecified / "
+        f"blast / {um.SEARCH_SOURCE} (a search hit)",
         "`uniprot_ids` empty or not read",
     ),
-    "pdb_ids": _doc("PDB IDs of `exact` and `author` links", _NOT_READ),
+    "uniprot_identity": _doc(
+        "Identity (%) of the chain to `uniprot_ids[0]`: identical residues "
+        "over aligned pairs",
+        _NO_ALIGNMENT,
+    ),
+    "uniprot_coverage": _doc(
+        "Share (%) of the chain's residues aligned to `uniprot_ids[0]`",
+        _NO_ALIGNMENT,
+    ),
+    "uniprot_positions": _doc(
+        "Per residue: 1-based position in the canonical sequence of "
+        "`uniprot_ids[0]` (metadata `uniprot_sequences`); null element: a tag, "
+        "linker or insertion",
+        _NO_ALIGNMENT,
+    ),
+    "pdb_ids": _doc(
+        "PDB IDs of `exact`, `author` and BMRB tracking links (author: may be "
+        "another construct, a complex or a homolog)",
+        _NOT_READ,
+    ),
     "membrane_mimetic_sample": _doc(
         "Class rule: the sample is a membrane mimetic (LPS counts; false if "
         "unreadable); excluded at moderate and strict (metadata "
@@ -981,8 +1112,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "sequence_group": _doc(
         f"`{SEQUENCE_GROUP_PREFIX}` + {SEQUENCE_GROUP_HEX} hex of SHA-256 of the "
         "upper-case `sequence`: identical sequences, any split; stable across "
-        "releases. Other constructs usually share `uniprot_ids`, need an "
-        "alignment (metadata `sequence_group_semantics`)"
+        "releases. Other constructs usually share `uniprot_ids`; their "
+        "alignment: `uniprot_positions` (metadata `sequence_group_semantics`)"
     ),
     "sequence_group_size": _doc(
         "Chains in the `sequence_group`, all splits (1 = unique)"
@@ -1053,7 +1184,8 @@ COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Cross-references, replicates and design",
-        ("xrefs", "uniprot_ids", "uniprot_source", "pdb_ids", "sequence_group",
+        ("xrefs", "uniprot_ids", "uniprot_source", "uniprot_identity",
+         "uniprot_coverage", "uniprot_positions", "pdb_ids", "sequence_group",
          "sequence_group_size", "design_class"),
     ),
 )  # fmt: skip
@@ -1084,9 +1216,9 @@ def column_dictionary_markdown() -> str:
         "release. *Record* = the per-tier score record the row comes from "
         "(`label_tier_source`).",
         f"- Offsets per atom ({atoms}): `off_<atom>_sigma` in POTENCI σ units, "
-        "`lacs_off_<atom>_ppm` in ppm; subtract `total_off_<atom>_ppm` from a "
-        "deposited shift to get the scored one. Never add the first two "
-        "(metadata `offset_columns`).",
+        "`lacs_off_<atom>_ppm` in ppm (LACS: BMRB's MATLAB program, ported); "
+        "subtract `total_off_<atom>_ppm` from a deposited shift to get the "
+        "scored one. Never add the first two (metadata `offset_columns`).",
         f"- `*_overlap`: {_leakage_short()}. *metadata `key`* = full semantics in "
         "`pyarrow.parquet.read_schema(path).metadata`.",
     ]
@@ -1191,7 +1323,7 @@ def load_tier_scores(in_bundle: Path) -> dict[str, dict[str, dict]]:
 def read_train_reps(in_bundle: Path) -> dict[str, set[str]]:
     """``tier -> training-representative IDs`` from ``train_<tier>_best.fasta``."""
     return {
-        t: read_fasta_ids(in_bundle / "train" / t / f"train_{t}_best.fasta")
+        t: set(fasta_ids(in_bundle / "train" / t / f"train_{t}_best.fasta"))
         for t in TIER_ORDER
     }
 
@@ -1230,6 +1362,11 @@ def arrow_schema(pa):
     return pa.schema([(c.name, ARROW_TYPES[c.arrow](pa)) for c in COLUMNS])
 
 
+def missing_accessions_path(out_path: Path) -> Path:
+    """Where a build lists the accessions its UniProt file lacks."""
+    return out_path.with_name(out_path.stem + ".uniprot_missing.txt")
+
+
 def collect_columns(
     in_bundle: Path,
     composition_csv: Path | None = None,
@@ -1238,8 +1375,34 @@ def collect_columns(
     external: xs.ExternalSources | None = None,
     chezod_overlaps: dict[str, set[str]] | None = None,
     designed: dict[tuple[str, str], DesignedEntity] | None = None,
+    uniprot: UniProtMapping | None = None,
 ) -> dict:
-    """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict.
+    """The columns of :func:`collect`, without the UniProt mapping's report."""
+    cols, _ = collect(
+        in_bundle,
+        composition_csv,
+        labelled,
+        xrefs,
+        external,
+        chezod_overlaps,
+        designed,
+        uniprot,
+    )
+    return cols
+
+
+def collect(
+    in_bundle: Path,
+    composition_csv: Path | None = None,
+    labelled: dict[str, tuple[str, dict]] | None = None,
+    xrefs: dict[str, xr.EntryXrefs] | None = None,
+    external: xs.ExternalSources | None = None,
+    chezod_overlaps: dict[str, set[str]] | None = None,
+    designed: dict[tuple[str, str], DesignedEntity] | None = None,
+    uniprot: UniProtMapping | None = None,
+) -> tuple[dict, MappingReport | None]:
+    """Assemble every ``COLUMNS`` entry into a name -> list-of-values dict;
+    with ``uniprot``, also return the report of its run (else None).
 
     Pure Python, no pyarrow: the join/null behaviour is the part worth testing,
     and pyarrow is an optional extra. ``labelled`` is
@@ -1251,6 +1414,9 @@ def collect_columns(
     ``trizod.dataset.chezod_overlap.chezod_overlaps``) fills the
     ``<set>_overlap`` flags; None leaves them null. ``designed`` is the
     curated design list (default: the committed ``load_designed()``).
+    ``uniprot`` checks every chain's candidate accessions against their
+    sequences and searches the chains without one (:class:`UniProtMapping`);
+    None keeps the first tier unchecked and the alignment columns null.
     """
     if designed is None:
         designed = load_designed()
@@ -1258,20 +1424,15 @@ def collect_columns(
     if labelled is None:
         labelled = label_records(in_bundle, reps)
     print(f"loaded {len(labelled)} scored chains (unfiltered = superset)")
-    pool = {}
-    best_repr_map: dict[str, str] = {}
-    for t in TIER_ORDER:
-        members, best, _quality = read_cluster_map(
-            in_bundle / "train" / t / "clusters_best.tsv"
-        )
-        pool[t] = members
-        # unfiltered pool covers every pooled chain (pools nest); use it as canonical
-        if t == "unfiltered":
-            best_repr_map = best
+    pool = {
+        t: read_cluster_map(in_bundle / "train" / t / "clusters_best.tsv")
+        for t in TIER_ORDER
+    }
+    # unfiltered pool covers every pooled chain (pools nest); use it as canonical
+    best_repr_map = pool["unfiltered"]
 
-    test_chezod = read_fasta_ids(in_bundle / "test" / "CheZOD117_test_set.fasta")
-    trizod_test_attrs = read_fasta_attrs(in_bundle / "test" / "TriZOD_test_set.fasta")
-    test_trizod = set(trizod_test_attrs)
+    test_chezod = set(fasta_ids(in_bundle / "test" / "CheZOD117_test_set.fasta"))
+    test_trizod = set(fasta_ids(in_bundle / "test" / "TriZOD_test_set.fasta"))
 
     composition = {}
     if composition_csv is not None:
@@ -1294,6 +1455,32 @@ def collect_columns(
     groups = sequence_groups([rec["seq"] for _, rec in labelled.values()])
     # the TriZOD test set's homology components (one all-vs-all search)
     test_component = testset_components(labelled, test_trizod - test_chezod)
+
+    # every chain's links first: the UniProt mapping searches all chains at once
+    links_of: dict[str, tuple[xr.EntryXrefs | None, list[xr.Xref] | None]] = {}
+    for rid, (_, rec) in labelled.items():
+        entry_id = clean_str(rec.get("entryID"))
+        entry_xrefs = (xrefs or {}).get(entry_id)
+        chain_links = None
+        if entry_xrefs is not None:
+            chain_links = xs.chain_links(
+                entry_xrefs,
+                clean_str(rec.get("entityID")),
+                entry_id,
+                rec["seq"],
+                external,
+            )
+        links_of[rid] = (entry_xrefs, chain_links)
+    choices: dict[str, um.Choice] = {}
+    report = None
+    if uniprot is not None:
+        choices, report = uniprot.choose_all(
+            {
+                rid: (labelled[rid][1]["seq"], entry_xrefs, links)
+                for rid, (entry_xrefs, links) in links_of.items()
+                if links is not None
+            }
+        )
 
     cols: dict[str, list] = {c.name: [] for c in COLUMNS}
     n_comp_hits = 0
@@ -1319,14 +1506,14 @@ def collect_columns(
             split = "excluded"
 
         entry_id = clean_str(rec.get("entryID"))
-        entry_xrefs = (xrefs or {}).get(entry_id)
-        chain_links = None
-        if entry_xrefs is not None:
-            chain_links = entry_xrefs.for_entity(clean_str(rec.get("entityID")))
-            if external is not None:
-                chain_links = xr.rank_links(
-                    chain_links + external.links(entry_id, seq, chain_links)
-                )
+        entry_xrefs, chain_links = links_of[rid]
+        choice = choices.get(rid)
+        if chain_links is None:
+            uniprot_ids = None
+        elif choice is not None:
+            uniprot_ids = (choice.accessions, choice.source)
+        else:
+            uniprot_ids = entry_xrefs.uniprot_ids(chain_links)
         design = designed.get((entry_id, clean_str(rec.get("entityID"))))
         comp_row = composition.get(entry_id)
         n_comp_hits += comp_row is not None
@@ -1348,7 +1535,8 @@ def collect_columns(
             "cluster_repr": best_repr_map.get(rid),
             "label_tier_source": source_tier,
             "xrefs": chain_links,
-            "uniprot": None if chain_links is None else xr.uniprot_ids(chain_links),
+            "uniprot": uniprot_ids,
+            "uniprot_mapping": None if choice is None else choice.mapping,
             "sequence_group": groups[seq],
             "design_class": None if design is None else design.design_class,
             "test_component": test_component.get(rid),
@@ -1379,7 +1567,23 @@ def collect_columns(
     )
     if xrefs is not None:
         print_xref_coverage(cols)
-    return cols
+    if uniprot is not None:
+        print_uniprot_positions(cols)
+    return cols, report
+
+
+def print_uniprot_positions(cols: dict) -> None:
+    """Residues with a UniProt position, over all chains and over the chains
+    with a UniProt accession."""
+    lists = [p for p in cols["uniprot_positions"] if p is not None]
+    mapped = sum(x is not None for p in lists for x in p)
+    in_mapped = sum(len(p) for p in lists)
+    total = sum(len(s) for s in cols["sequence"]) or 1
+    print(
+        f"  uniprot_positions: {mapped} residues mapped, {100 * mapped / total:.1f} % "
+        f"of all, {100 * mapped / (in_mapped or 1):.1f} % of the chains with an "
+        "accession"
+    )
 
 
 def testset_components(labelled: dict, test_ids: set[str]) -> dict[str, str]:
@@ -1452,16 +1656,27 @@ def _null_note(cols: dict, name: str) -> str:
     return f"Null on {n} rows, whose scores.json record lacks the field"
 
 
+def _commit_key(block: dict | None, missing: str) -> str:
+    """A commit block as metadata, or ``not recorded: <missing>``."""
+    if block is None or block.get("pipeline_version") is None:
+        return f"not recorded: {missing}"
+    return json.dumps(block, sort_keys=True)
+
+
 def release_keys(
     version: str = ri.DATASET_VERSION,
     snapshot: dict | None = None,
     commit: dict | None = None,
     scoring: dict | None = None,
+    chain: dict | None = None,
 ) -> dict[str, str]:
     """The release identity both Parquet files carry: version, licences, the
     commit that wrote the file (``code_commit``), the commit that scored the
-    entries and wrote the package bundle (``scoring_commit``) and the BMRB
-    snapshot. ``commit`` defaults to this checkout's."""
+    entries (``scoring``, :func:`~trizod.dataset.release_info.scoring_block`),
+    the commit that ran the dataset chain into the bundle (``chain``,
+    :func:`~trizod.dataset.release_info.chain_block`) and the BMRB snapshot.
+    ``trizod dataset finalize`` compares the same keys. ``commit`` defaults to
+    this checkout's."""
     if commit is None:
         commit = ri.code_commit()
     return {
@@ -1479,10 +1694,13 @@ def release_keys(
             },
             sort_keys=True,
         ),
-        "scoring_commit": (
-            json.dumps(scoring, sort_keys=True)
-            if scoring is not None
-            else "not recorded: the package bundle states no pipeline_version"
+        "scoring_commit": _commit_key(
+            scoring,
+            "the package bundle has no scoring stamp (bundles before v0.4.3) "
+            "and no --scoring-commit was given",
+        ),
+        "dataset_chain_commit": _commit_key(
+            chain, "the package bundle states no pipeline_version"
         ),
         "bmrb_snapshot": (
             json.dumps(snapshot, sort_keys=True)
@@ -1504,6 +1722,8 @@ def table_metadata(
     calibration: dict | None = None,
     commit: dict | None = None,
     scoring: dict | None = None,
+    chain: dict | None = None,
+    uniprot: MappingReport | None = None,
 ) -> dict[bytes, bytes]:
     """The Parquet key-value metadata for the collected ``cols``.
 
@@ -1512,10 +1732,13 @@ def table_metadata(
     of the BMRB snapshot, ``calibration`` :func:`~trizod.dataset.release_info.
     read_calibration` of a threshold-framework run, ``commit``
     :func:`~trizod.dataset.release_info.code_commit` of this checkout (default:
-    looked up) and ``scoring`` :func:`~trizod.dataset.release_info.
-    scoring_block` of the commit that scored the entries and wrote the bundle.
-    A missing snapshot, calibration or scoring commit is recorded as such, never
-    left out silently.
+    looked up), ``scoring`` :func:`~trizod.dataset.release_info.
+    scoring_block` of the commit that scored the entries and ``chain``
+    :func:`~trizod.dataset.release_info.chain_block` of the commit that ran the
+    dataset chain; ``uniprot`` the report of the UniProt mapping that ran
+    (:class:`~trizod.dataset.uniprot_search.MappingReport`).
+    A missing snapshot, calibration or commit is recorded as such, never left
+    out silently.
     """
     test_set = ri.testset_block(cols["split"])
     metadata = {
@@ -1538,11 +1761,17 @@ def table_metadata(
             "flags to benchmark a predictor trained on those sets on its clean "
             "subset. Null when not computed"
         ).encode(),
-        b"composition_join": b"composition columns (n_entities .. is_bound) are per BMRB ENTRY, joined on entry_id, from trizod.dataset.composition.detect_bound; n_entities counts distinct _Entity records, so a homodimer is 1 -- see n_copies for stoichiometry",
+        b"composition_join": (
+            "composition columns ("
+            + ", ".join(c.name for c in COLUMNS if c.origin == "composition")
+            + ") are per BMRB ENTRY, joined on entry_id, from "
+            "trizod.dataset.composition.detect_bound; n_entities counts distinct "
+            "_Entity records, so a homodimer is 1 -- see n_copies for stoichiometry"
+        ).encode(),
         b"composition_list_columns": b"metal_comp_ids, ligand_comp_ids and ligand_names are list<string>; an empty list is a measured absence, null is an unclassified entry",
         b"n_copies_semantics": b"conservative lower bound on copies of one entity in an assembly (magnetic-equivalence groups, then physical state, then conformer naming); null where the classifier errored",
         b"membrane_mimetic_semantics": b"';'-joined membrane-mimetic classes (trizod.bmrb.membrane: phospholipid, bicelle, nanodisc, liposome, LPS (lipopolysaccharide micelles and bilayers), membrane, SDS, DPC, DHPC, LMPG, LDAO, CHAPS, DDM, ...; 'unnamed mimetic' only from a reviewed override: an integral membrane protein measured by solution NMR whose deposition names no mimetic) recognised in the samples the scored shift table references -- among their components (a non-polymer one by the whole class table, one linked to a polymer entity only by an explicit mimetic name), in _Sample.Type, or as explicit mimetic words in _Sample.Details / Solvent_system / Name -- or set by the reviewed override table trizod/dataset/data/membrane_overrides.tsv; counted or not (a sub-CMC CHAPS is named), null when none. Descriptive; the moderate/strict filter reads membrane_mimetic_sample",
-        b"membrane_mimetic_sample_semantics": b"true when the chain's sample is a membrane mimetic by the class rule: a component that is a bilayer lipid or assembly (phospholipid, bicelle, nanodisc, liposome, lipopolysaccharide (LPS) micelles and bilayers) or a dedicated micelle former (SDS, alkylphosphocholines, lysophospholipids, short-chain phosphocholines, LDAO, lauroyl sarcosine, CnEm) at any concentration, or an additive-class detergent (CHAPS, CHAPSO, octyl glucoside/maltoside, DM, DDM, Triton X-100, Tween-20) at or above its CMC in water or with no convertible concentration (digitonin always), CnEm/n-alkanol alignment media not counted; or a sample whose _Sample.Type (micelle, bicelle, liposome, membrane, nanodisc; not reverse micelle) or free text (Details, Solvent_system, Name) names an explicit mimetic, unless it serves only anisotropic (RDC alignment) experiments; or an entry/chain listed, after review of its raw file, in trizod/dataset/data/membrane_overrides.tsv (evidence outside the fields the rule reads, a detergent outside the class table, or an integral membrane protein measured by solution NMR whose deposition names no mimetic: class 'unnamed mimetic'). Lipopolysaccharide (LPS) micelles and bilayers count as membrane mimetics. Excluded from the moderate and strict tiers. "
+        b"membrane_mimetic_sample_semantics": b"true when the chain's sample is a membrane mimetic by the class rule: a component that is a bilayer lipid or assembly (phospholipid, bicelle, nanodisc, liposome, lipopolysaccharide (LPS) micelles and bilayers) or a dedicated micelle former (SDS, alkylphosphocholines, lysophospholipids, short-chain phosphocholines, LDAO, lauroyl sarcosine, CnEm) at any concentration, or an additive-class detergent (CHAPS, CHAPSO, octyl glucoside/maltoside, DM, DDM, Triton X-100, Tween-20) at or above its CMC in water or with no convertible concentration (digitonin always), CnEm/n-alkanol alignment media not counted; or a sample whose _Sample.Type (micelle, bicelle, liposome, membrane, nanodisc; not reverse micelle) or free text (Details, Solvent_system, Name) names an explicit mimetic, unless it serves only anisotropic (RDC alignment) experiments; or an entry/chain listed, after review of its raw file, in trizod/dataset/data/membrane_overrides.tsv (evidence outside the fields the rule reads, a detergent outside the class table, or an integral membrane protein measured by solution NMR whose deposition names no mimetic: class 'unnamed mimetic'); or not, when a reviewed 'aqueous' row of membrane_overrides.tsv clears the verdict (bicelle samples that serve only RDC experiments in entries without _Experiment.Sample_state, or a sample type naming a bicelle with no lipid deposited). Lipopolysaccharide (LPS) micelles and bilayers count as membrane mimetics. Excluded from the moderate and strict tiers. "
         + _null_note(cols, "membrane_mimetic_sample").encode(),
         b"temperature_placeholder_semantics": b"true when the deposited temperature was exactly 273 K (the text '273' or '273.0', unit K or none) with no statement of 0 C in the entry's own text, and was read as not deposited: temperature then holds the 298 K default and the strict tier excludes the chain. "
         + _null_note(cols, "temperature_placeholder").encode(),
@@ -1551,7 +1780,7 @@ def table_metadata(
             "file each row is read from; it is not shipped.)"
         ).encode(),
         b"pressure_bar_semantics": b"sample pressure in bar from the scored shift table's own sample condition list, converted from the deposited unit (bar, atm, Pa, kPa, MPa, hPa, mbar, mmHg, Torr, psi; 'ambient' = 1 atm; 900-1100 deposited as 'bar' is read as hPa, i.e. one atmosphere: known issue pressure_hpa_as_bar); a deposited '1 Pa' or '1.013 Pa' (almost certainly one atmosphere) is stored as deposited, about 1e-5 bar (known issue pressure_placeholder_pa; far below the cap, so no tier is affected); null when not recorded or the unit is missing/unknown. The tolerant, moderate and strict tiers exclude >= 400 bar; an unrecorded pressure passes as ambient (filter with pressure_bar >= 400 and treat null as ambient)",
-        b"offset_columns": OFFSET_COLUMNS_DOC.encode(),
+        b"offset_columns": offset_columns_doc(unit_error_of(cols)).encode(),
         b"sort_order": sort_order_doc(
             row_group_size, straddling_entries(cols, row_group_size)
         ).encode(),
@@ -1566,9 +1795,21 @@ def table_metadata(
             if external is not None
             else "none: NMR-STAR snapshot only"
         ).encode(),
+        b"uniprot_sequences": (
+            json.dumps(uniprot.sequences_record(), sort_keys=True)
+            if uniprot is not None
+            else "none: uniprot_ids is the first evidence tier, not checked "
+            "against a sequence; uniprot_identity, uniprot_coverage and "
+            "uniprot_positions are null"
+        ).encode(),
+        b"uniprot_search": (
+            json.dumps(uniprot.search_record(), sort_keys=True)
+            if uniprot is not None
+            else "none: no sequence search"
+        ).encode(),
     }
     release = {
-        **release_keys(version, snapshot, commit, scoring),
+        **release_keys(version, snapshot, commit, scoring, chain),
         "test_set": json.dumps(test_set, sort_keys=True),
         "cuts": json.dumps(ri.cut_block(), sort_keys=True),
         "cut_rule": ri.CUT_RULE,
@@ -1600,17 +1841,32 @@ def build(
     calibration: dict | None = None,
     commit: dict | None = None,
     scoring: dict | None = None,
+    chain: dict | None = None,
+    uniprot: UniProtMapping | None = None,
 ) -> None:
+    """Write the main table. ``scoring`` and ``chain`` default to the
+    bundle's scoring stamp and its ``pipeline_version``. With ``uniprot``,
+    the accessions its file lacks go to :func:`missing_accessions_path`."""
     if scoring is None:
-        scoring = ri.scoring_block(ri.bundle_pipeline_version(in_bundle))
-    cols = collect_columns(
+        scoring = ri.scoring_block(ri.bundle_scoring_version(in_bundle))
+    if chain is None:
+        chain = ri.chain_block(ri.bundle_pipeline_version(in_bundle))
+    cols, uniprot_report = collect(
         in_bundle,
         composition_csv,
         labelled,
         xrefs=xrefs,
         external=external,
         chezod_overlaps=chezod_overlaps,
+        uniprot=uniprot,
     )
+    # finalize refuses such a table; stop before writing it
+    problem = design_class_problem(
+        {"id": i, "sequence": seq, "design_class": d}
+        for i, seq, d in zip(cols["id"], cols["sequence"], cols["design_class"])
+    )
+    if problem:
+        raise SystemExit(problem)
 
     pa, pq = import_pyarrow()
     schema = arrow_schema(pa)
@@ -1628,19 +1884,28 @@ def build(
         calibration=calibration,
         commit=commit,
         scoring=scoring,
+        chain=chain,
+        uniprot=uniprot_report,
     )
     table = table.replace_schema_metadata(metadata)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(
-        table,
-        out_path,
-        compression="zstd",
-        compression_level=19,
-        row_group_size=row_group_size,
-        write_statistics=True,
-        sorting_columns=pq.SortingColumn.from_ordering(table.schema, SORT_KEYS),
-    )
+    # promoted only when complete: an interrupted write must not replace an
+    # earlier file with a broken one
+    with atomic_write(out_path, "wb") as fh:
+        pq.write_table(
+            table,
+            fh,
+            compression="zstd",
+            compression_level=19,
+            row_group_size=row_group_size,
+            write_statistics=True,
+            sorting_columns=pq.SortingColumn.from_ordering(table.schema, SORT_KEYS),
+        )
+    if uniprot_report is not None:
+        uniprot_report.write_missing(missing_accessions_path(out_path))
+    else:  # an earlier build's list does not describe this file
+        missing_accessions_path(out_path).unlink(missing_ok=True)
 
     # summary
     split_counts = Counter(cols["split"])
@@ -1670,13 +1935,34 @@ def print_sequence_groups(cols: dict, top: int = 5) -> None:
         print(f"  {gid}  {size[gid]:4d} chains  e.g. {name[gid]}")
 
 
-def shift_release_metadata(stats, release: dict[str, str]) -> dict[str, str]:
+def shift_release_metadata(
+    stats, release: dict[str, str], unit_error: dict | None = None
+) -> dict[str, str]:
     """Every table-metadata key a release shift table gets on top of the
     writer's: the current static text (:data:`trizod.shifts.PARQUET_METADATA`,
     so a restamp also refreshes it), the release identity ``release``
-    (:func:`release_keys`) and the counts of ``stats``."""
+    (:func:`release_keys`), the counts of ``stats`` and the correction formula
+    with the largest unit error of the release (``unit_error``,
+    :func:`~trizod.shifts.correct.largest_unit_error`)."""
     static = {k.decode(): v.decode() for k, v in PARQUET_METADATA.items()}
-    return {**static, **release, **stats.metadata()}
+    return {
+        **static,
+        **release,
+        **stats.metadata(),
+        "correction_formula": correction_formula(unit_error),
+    }
+
+
+def records_unit_error(labelled: dict, ids=None) -> dict | None:
+    """:func:`~trizod.shifts.correct.largest_unit_error` over the selecting
+    records of ``labelled`` (all chains, or those in ``ids``): the same records,
+    so the same number, as the main table's ``offset_columns``."""
+    keep = None if ids is None else set(ids)
+    return largest_unit_error(
+        (rid, chain_offsets(rec).sigma)
+        for rid, (_, rec) in labelled.items()
+        if keep is None or rid in keep
+    )
 
 
 def build_shifts(
@@ -1685,6 +1971,7 @@ def build_shifts(
     pkl_dir: Path,
     labelled: dict[str, tuple[str, dict]] | None = None,
     release: dict[str, str] | None = None,
+    bmrb_dir: Path | None = None,
 ) -> None:
     """Write the chemical-shift table for the bundle's chains.
 
@@ -1696,24 +1983,42 @@ def build_shifts(
     ``label_tier_source`` tier), so an atom type the tolerant tier masked, and
     whose offset it therefore nulled, is not corrected here either: its rows
     get ``offset_source`` ``none`` and a NULL ``val_corrected_ppm``. Every
-    chain of the main table is enumerated, so the two join on ``id`` with no
-    orphans on either side. ``labelled`` is ``label_records(in_bundle)``, when
-    already loaded.
+    chain of the main table is enumerated, and a chain without shift rows stops
+    the build, so the two join on ``id`` with no orphans on either side.
+    ``labelled`` is ``label_records(in_bundle)``, when already loaded.
+
+    The record's ``bbshift_atoms`` and ``lacs_fitted_atoms`` tell an offset
+    estimate of zero from a default. ``bmrb_dir`` is the snapshot an entry is
+    parsed from when its pickle in ``pkl_dir`` is absent or stale.
 
     The table is streamed out with a fast codec while its counts accumulate
-    (:class:`trizod.shifts.ShiftTableStats`), then restamped at zstd-19 with the
-    release keys ``release`` (:func:`release_keys`; default: this checkout and
-    the bundle's scoring commit) and the counts, so no number in its metadata
-    is typed by hand.
+    (:class:`trizod.shifts.ShiftTableStats`), then restamped at zstd-19 into
+    ``out_path`` with the release keys ``release`` (:func:`release_keys`;
+    default: this checkout and the bundle's scoring and chain commits) and the
+    counts, so
+    no number in its metadata is typed by hand. Nothing is written to
+    ``out_path`` unless every step succeeds.
     """
     if labelled is None:
         labelled = label_records(in_bundle)
     if release is None:
         release = release_keys(
-            scoring=ri.scoring_block(ri.bundle_pipeline_version(in_bundle))
+            scoring=ri.scoring_block(ri.bundle_scoring_version(in_bundle)),
+            chain=ri.chain_block(ri.bundle_pipeline_version(in_bundle)),
         )
-    offsets = {rid: chain_offsets(rec) for rid, (_, rec) in labelled.items()}
-    print(f"\nbuilding shift table for {len(offsets)} chains from {pkl_dir} ...")
+    records = {rid: rec for rid, (_, rec) in labelled.items()}
+    unmarked = sorted(
+        rid
+        for rid, rec in records.items()
+        if "bbshift_atoms" not in rec or "lacs_fitted_atoms" not in rec
+    )
+    if unmarked:
+        raise SystemExit(
+            f"{len(unmarked)} scores records (e.g. {unmarked[:3]}) do not say which "
+            "atoms the scorer kept and LACS fitted (bbshift_atoms, "
+            "lacs_fitted_atoms): they were scored by older code; score again"
+        )
+    print(f"\nbuilding shift table for {len(records)} chains from {pkl_dir} ...")
     if not pkl_dir.is_dir():
         raise SystemExit(f"BMRB pickle cache not found: {pkl_dir}")
     # per-chain rejections (AA mismatch, unparsable Seq_ID) are expected in bulk
@@ -1729,15 +2034,33 @@ def build_shifts(
         )
     print(f"far-outlier reference: {reference.source}")
     stats = ShiftTableStats()
-    frames = (
-        (cid, annotate_mad(annotate_offsets(df, offsets.get(cid)), reference))
-        for cid, df in iter_shift_frames(list(offsets), pkl_dir, stats=stats)
-    )
-    path, n_rows = write_shift_parquet(
-        frames, out_path, compression_level=1, mad_reference=reference, stats=stats
-    )
-    restamp_shift_parquet(path, shift_release_metadata(stats, release))
-    print_shift_counts(path, stats, len(offsets))
+    written = []
+
+    def frames():
+        chains = iter_shift_frames(list(records), pkl_dir, bmrb_dir, stats=stats)
+        for cid, df in chains:
+            written.append(cid)
+            yield cid, annotate_mad(annotate_offsets(df, records[cid]), reference)
+
+    level1 = out_path.with_name(out_path.name + ".level1")
+    try:
+        write_shift_parquet(
+            frames(), level1, compression_level=1, mad_reference=reference, stats=stats
+        )
+        missing = sorted(set(records) - set(written))
+        if missing:
+            raise SystemExit(
+                f"{len(missing)} released chains have no shift rows (their shift "
+                f"table fails the sequence guard): {missing[:10]}"
+            )
+        restamp_shift_parquet(
+            level1,
+            shift_release_metadata(stats, release, records_unit_error(labelled)),
+            out_path=out_path,
+        )
+    finally:
+        level1.unlink(missing_ok=True)
+    print_shift_counts(out_path, stats, len(records))
 
 
 def print_shift_counts(path: Path, stats, n_chains_released: int) -> None:
@@ -1750,6 +2073,7 @@ def print_shift_counts(path: Path, stats, n_chains_released: int) -> None:
         f"{c['rows'] - c['corrected_rows']}"
     )
     print("  offset_source:", c["offset_source"])
+    print("  side-chain carbons:", c["sidechain_carbon"])
     far = c["far_outlier"]
     print(
         f"  far outliers: {far['flagged']} of {far['assessed']} assessed shifts "
@@ -1773,28 +2097,56 @@ def restamp_shifts(
     out_path: Path,
     pkl_dir: Path | None,
     release: dict[str, str],
+    labelled: dict[str, tuple[str, dict]] | None = None,
+    bmrb_dir: Path | None = None,
 ) -> None:
     """Restamp an existing shift table's metadata (release keys, counts, the
     current static text) without rebuilding it: the counts come from the file
     itself, the excluded non-canonical values from the raw shifts of its
-    chains in ``pkl_dir`` (counted as not read when None). The data are
-    checked unchanged (:func:`trizod.shifts.restamp_shift_parquet`)."""
+    chains in ``pkl_dir`` (counted as not read when None; ``bmrb_dir`` parses
+    an entry whose pickle is absent or stale) and the largest unit error from
+    the chains' records in ``labelled``. The data are checked unchanged
+    (:func:`trizod.shifts.restamp_shift_parquet`).
+
+    The current text must describe the file: a file whose columns carry other
+    field metadata (written under other column definitions), or whose
+    ``mad_z`` / ``is_far_outlier`` is not what the far-outlier rule gives with
+    its embedded reference, is refused."""
+    import pyarrow.parquet as pq
+
     from trizod.shifts.extract import iter_chains
 
+    stale = field_metadata_mismatches(shifts_in)
+    if stale:
+        raise SystemExit(
+            f"{shifts_in} was written under other column definitions ({stale}); "
+            "rebuild it with --shifts-out instead of restamping"
+        )
+    reference = MadReference.from_metadata(pq.read_schema(shifts_in).metadata)
     stats = ShiftTableStats()
     ids = []
+    off_rule = 0
     for cid, df in iter_file_frames(shifts_in):
         stats.add_frame(cid, df)
+        off_rule += mad_mismatches(df, reference)
         ids.append(cid)
     print(f"read {stats.rows} rows over {stats.chains} chains from {shifts_in}")
+    if off_rule:
+        raise SystemExit(
+            f"{off_rule} rows of {shifts_in} have a mad_z or is_far_outlier the "
+            "current far-outlier rule does not give; rebuild with --shifts-out"
+        )
     if pkl_dir is not None:
         if not pkl_dir.is_dir():
             raise SystemExit(f"BMRB pickle cache not found: {pkl_dir}")
         logging.getLogger("trizod.bmrb").setLevel(logging.CRITICAL)
-        for cid, _seq, shifts in iter_chains(ids, pkl_dir):
+        for cid, _seq, shifts in iter_chains(ids, pkl_dir, bmrb_dir):
             stats.add_raw(cid, shifts)
+    unit_error = None if labelled is None else records_unit_error(labelled, ids)
     restamp_shift_parquet(
-        shifts_in, shift_release_metadata(stats, release), out_path=out_path
+        shifts_in,
+        shift_release_metadata(stats, release, unit_error),
+        out_path=out_path,
     )
     print_shift_counts(out_path, stats, len(ids))
 
@@ -1809,6 +2161,88 @@ def snapshot_label(bmrb_dir: Path) -> str:
         retrieved = None
     resolved = Path(bmrb_dir).resolve().name
     return f"{resolved} (retrieved {retrieved})" if retrieved else resolved
+
+
+def build_main_table(
+    args: argparse.Namespace,
+    labelled: dict[str, tuple[str, dict]],
+    composition_csv: Path | None,
+    snapshot: dict | None,
+    scoring: dict,
+    chain: dict,
+) -> None:
+    """Read the main table's inputs named by the command line ``args`` and
+    write it (:func:`build`)."""
+    xrefs = xrefs_snapshot = None
+    if not args.skip_xrefs:
+        entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
+        print(f"reading cross-references for {len(entry_ids)} entries ...")
+        xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
+        xrefs_snapshot = snapshot_label(args.bmrb_dir)
+    external = None
+    if xrefs is not None and args.xref_sources is not None:
+        print(f"reading dated cross-reference sources from {args.xref_sources}")
+        external = xs.ExternalSources.load_for(args.xref_sources, xrefs, entry_ids)
+    uniprot = None
+    if args.uniprot_source is not None:
+        print(f"reading the UniProt sequences from {args.uniprot_source}")
+        uniprot = UniProtMapping.load(args.uniprot_source)
+        print(
+            f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
+            f"{len(uniprot.seqs.entries)} accessions"
+        )
+    else:
+        print(
+            "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
+            "against the sequences and the alignment columns are null"
+        )
+    leakage = ri.bundle_manifest(args.in_bundle).get("leakage", {})
+    warn_mmseqs_version(leakage.get("mmseqs_version"))
+    overlaps = None
+    if args.skip_chezod_overlap:
+        print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
+    else:
+        chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
+        sets = co.load_chezod_sets(root=args.root)
+        print(
+            "searching CheZOD overlaps: "
+            + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
+        )
+        with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
+            overlaps = co.chezod_overlaps(chains, sets, Path(td))
+        for name, ids in overlaps.items():
+            print(f"  {co.overlap_column(name)}: {len(ids)} chains")
+    calibration = None
+    if args.calibration is not None:
+        fw_commit = (
+            {"commit": args.calibration_commit, "dirty": None}
+            if args.calibration_commit
+            else None
+        )
+        calibration = ri.read_calibration(args.calibration, fw_commit)
+        print(
+            f"calibration: pi {calibration['prevalence']['value']} "
+            f"{calibration['prevalence']['ci95']}, results.json "
+            f"{calibration['results_json_sha256'][:12]}"
+        )
+    else:
+        print("  WARNING: no --calibration -- the calibration metadata is empty")
+    build(
+        args.in_bundle,
+        args.out,
+        composition_csv,
+        labelled=labelled,
+        xrefs=xrefs,
+        xrefs_snapshot=xrefs_snapshot,
+        external=external,
+        chezod_overlaps=overlaps,
+        version=args.version,
+        snapshot=snapshot,
+        calibration=calibration,
+        scoring=scoring,
+        chain=chain,
+        uniprot=uniprot,
+    )
 
 
 def main(argv=None) -> None:
@@ -1863,6 +2297,21 @@ def main(argv=None) -> None:
         ),
     )
     ap.add_argument(
+        "--uniprot-source",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "dated UniProt folder written by scripts/fetch_uniprot_sequences.py "
+            "(e.g. data/external/uniprot/2026-12-02): checks every candidate "
+            "accession against the chain's sequence, searches the chains without "
+            "one (MMseqs2 on PATH, the release's 18-8cc5c), and fills "
+            "uniprot_identity / uniprot_coverage / uniprot_positions. Without it "
+            "uniprot_ids is the first evidence tier, unchecked, and the three are "
+            "null"
+        ),
+    )
+    ap.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -1903,8 +2352,8 @@ def main(argv=None) -> None:
         "--scoring-commit",
         default=None,
         help="commit (or trizod-<sha> pipeline_version) that scored the entries "
-        "and wrote the package bundle (default: the bundle MANIFEST's "
-        "pipeline_version)",
+        "(default: the scoring stamp in the bundle MANIFEST); finalize must be "
+        "given the same",
     )
     ap.add_argument(
         "--version",
@@ -1950,7 +2399,7 @@ def main(argv=None) -> None:
     if args.write_column_dictionary is not None:
         args.write_column_dictionary.write_text(column_dictionary_markdown())
         print(f"wrote {args.write_column_dictionary} ({len(COLUMNS)} columns)")
-        if not args.out and not args.shifts_out:
+        if not (args.out or args.shifts_out or args.restamp_shifts):
             return
     if args.in_bundle is None:
         ap.error("--in-bundle is required to build")
@@ -1958,9 +2407,11 @@ def main(argv=None) -> None:
         ap.error("nothing to do: pass --out, --shifts-out and/or --restamp-shifts")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     scoring = ri.scoring_block(
-        args.scoring_commit or ri.bundle_pipeline_version(args.in_bundle)
+        args.scoring_commit or ri.bundle_scoring_version(args.in_bundle)
     )
+    chain = ri.chain_block(ri.bundle_pipeline_version(args.in_bundle))
     print(f"scoring commit: {scoring['commit']} ({scoring['pipeline_version']})")
+    print(f"dataset chain commit: {chain['commit']} ({chain['pipeline_version']})")
     snapshot = ri.snapshot_block(args.snapshot_dir or args.bmrb_dir)
     if snapshot is None:
         print(
@@ -1968,16 +2419,21 @@ def main(argv=None) -> None:
             f"{args.snapshot_dir or args.bmrb_dir} -- the bmrb_snapshot "
             "metadata will say 'not recorded'"
         )
+    # parses an entry whose pickle is absent or stale (other parsing code)
+    bmrb_dir = args.bmrb_dir if args.bmrb_dir.is_dir() else None
+    # the four tiers' scores.json, loaded once for both tables and the restamp
+    labelled = label_records(args.in_bundle)
     if args.restamp_shifts:
         restamp_shifts(
             args.restamp_shifts,
             args.shifts_out or args.restamp_shifts,
             args.pkl_dir,
-            release_keys(args.version, snapshot, scoring=scoring),
+            release_keys(args.version, snapshot, scoring=scoring, chain=chain),
+            labelled,
+            bmrb_dir,
         )
         if not args.out:
             return
-    composition_csv = None
     if args.out:
         # The composition cache lives in the build work dir, not in the bundle
         # (package_release.py stages only the published artefacts). Missing it is
@@ -2001,79 +2457,28 @@ def main(argv=None) -> None:
                 f"BMRB snapshot not found: {args.bmrb_dir}\n"
                 "pass --bmrb-dir, or --skip-xrefs to accept null cross-references"
             )
-    # the four tiers' scores.json, loaded once for the main and the shift table
-    labelled = label_records(args.in_bundle)
-    if args.out:
-        xrefs = xrefs_snapshot = None
-        if not args.skip_xrefs:
-            entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
-            print(f"reading cross-references for {len(entry_ids)} entries ...")
-            xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
-            xrefs_snapshot = snapshot_label(args.bmrb_dir)
-        external = None
-        if xrefs is not None and args.xref_sources is not None:
-            confident_pdb = {
-                p
-                for e in xrefs.values()
-                for links in [e.entry, *e.entity.values()]
-                for p in xr.confident_pdb_ids(links)
-            }
-            print(f"reading dated cross-reference sources from {args.xref_sources}")
-            external = xs.ExternalSources.load(
-                args.xref_sources, entry_ids, extra_pdb_ids=confident_pdb
-            )
-        overlaps = None
-        if args.skip_chezod_overlap:
-            print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
-        else:
-            import tempfile
-
-            chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
-            sets = co.load_chezod_sets(root=args.root)
-            print(
-                "searching CheZOD overlaps: "
-                + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
-            )
-            with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
-                overlaps = co.chezod_overlaps(chains, sets, Path(td))
-            for name, ids in overlaps.items():
-                print(f"  {co.overlap_column(name)}: {len(ids)} chains")
-        calibration = None
-        if args.calibration is not None:
-            fw_commit = (
-                {"commit": args.calibration_commit, "dirty": None}
-                if args.calibration_commit
-                else None
-            )
-            calibration = ri.read_calibration(args.calibration, fw_commit)
-            print(
-                f"calibration: pi {calibration['prevalence']['value']} "
-                f"{calibration['prevalence']['ci95']}, results.json "
-                f"{calibration['results_json_sha256'][:12]}"
-            )
-        else:
-            print("  WARNING: no --calibration -- the calibration metadata is empty")
-        build(
-            args.in_bundle,
-            args.out,
-            composition_csv,
-            labelled=labelled,
-            xrefs=xrefs,
-            xrefs_snapshot=xrefs_snapshot,
-            external=external,
-            chezod_overlaps=overlaps,
-            version=args.version,
-            snapshot=snapshot,
-            calibration=calibration,
-            scoring=scoring,
-        )
+        if args.uniprot_source is not None:
+            if args.skip_xrefs:
+                ap.error(
+                    "--uniprot-source maps the chains' cross-references: "
+                    "drop --skip-xrefs"
+                )
+            if not (args.uniprot_source / us.MANIFEST).is_file():
+                ap.error(
+                    f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
+                    "pass the dated folder of scripts/fetch_uniprot_sequences.py"
+                )
+        # its cross-references, sources and UniProt file are freed on return,
+        # before the shift table is built
+        build_main_table(args, labelled, composition_csv, snapshot, scoring, chain)
     if args.shifts_out and not args.restamp_shifts:
         build_shifts(
             args.in_bundle,
             args.shifts_out,
             args.pkl_dir,
             labelled,
-            release=release_keys(args.version, snapshot, scoring=scoring),
+            release=release_keys(args.version, snapshot, scoring=scoring, chain=chain),
+            bmrb_dir=bmrb_dir,
         )
 
 

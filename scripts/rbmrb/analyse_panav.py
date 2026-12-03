@@ -9,7 +9,7 @@ Three questions, all on the same BMRB shift lists:
 (ii) rBMRB PANAV offsets vs TriZOD total and LACS-only offsets per atom, with the
      manuscript's metric set (Pearson r over all lists, r inside the plotted window
      |offset| <= 4 ppm 13C / 6 ppm 15N on BOTH axes, Spearman rho), next to the same
-     metrics for TriZOD vs jar -- recomputed here on the v0.4.1 release with the
+     metrics for TriZOD vs jar -- recomputed here on the release with the
      ``scripts/figures/paper/fig2b_panav.py`` matching, and on the common lists.
 (iii) Do rBMRB's PANAV deviant/suspicious flags coincide with TriZOD's
      ``is_far_outlier`` flag or with what TriZOD masks?
@@ -20,12 +20,12 @@ Sign conventions (all verified empirically below, ``sign_checks``):
   * TriZOD: corrected = raw - offset         (``total_off_*``, ``lacs_off_*``)
   so  rBMRB add ~ jar p  and  -add (``rbmrb_panav_sub_*``) ~ TriZOD offset.
 
-Inputs (read-only): ``match/lists.parquet`` and ``match/residues.parquet`` from
-``scripts/rbmrb/build_match.py``; the jar JSON; the v0.4.1 ``trizod_dataset.parquet``;
-the two BMRB snapshots, parsed with pynmrstar (serial):
-  * ``data/raw/bmrb_entries`` -- the files the jar ran on (its loop index refers to
-    them), also the pre-2026-11-11 snapshot;
-  * ``data/raw/bmrb_entries_2026-11-11`` -- the files of v0.4.1 and of the match.
+Inputs (read-only; paths and release: ``rbmrb_common.py``): ``match/lists.parquet``
+and ``match/residues.parquet`` from ``scripts/rbmrb/build_match.py``; the jar JSON
+(``rbmrb_common.JAR``, run on the release's snapshot); the release
+``trizod_dataset.parquet``; the snapshot of the release (``rbmrb_common.SNAP``), whose
+loop order maps a jar loop index to its st_id (``rbmrb_common.panav_loop_map``, the
+traversal of fig2b_panav). Jar and match must come from the same snapshot.
 
 Run (code worktree root)::
 
@@ -33,31 +33,24 @@ Run (code worktree root)::
 
 Outputs: ``data/interim/rbmrb-compare-2026-11-27/panav/`` -- results.json (every
 number), results.md, lists_panav.parquet (one row per rBMRB panav_v1 list with all
-three offsets), loop_map.json (cache of the pynmrstar loop scan), PNG diagnostics.
+three offsets), PNG diagnostics; the loop scan is cached in ../panav_loop_map.json.
 """
 
 from __future__ import annotations
 
-import os
-import hashlib
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from rbmrb_common import BASE, JAR, MATCH, REL, log, panav_loop_map
 from scipy import stats
 
 from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col
 
-ROOT = Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-MATCH = ROOT / "data/interim/rbmrb-compare-2026-11-27/match"
-OUT = ROOT / "data/interim/rbmrb-compare-2026-11-27/panav"
-JAR = ROOT / "data/interim/rebuild-2026-11-24/root/data/external/panav_offsets.json"
-MAIN = ROOT / "data/release/trizod-dataset-v0.4.1/trizod_dataset.parquet"
-SNAP_OLD = ROOT / "data/raw/bmrb_entries"
-SNAP_NEW = ROOT / "data/raw/bmrb_entries_2026-11-11"
+OUT = BASE / "panav"
+MAIN = REL / "trizod_dataset.parquet"
 
 ATOMS = ["CA", "CB", "C", "N"]
 JAR_KEY = {"CA": "CA", "CB": "CB", "C": "CO", "N": "N"}
@@ -68,55 +61,6 @@ MANUSCRIPT = {  # TriZOD vs jar, as quoted in the manuscript (S18)
 }
 
 R: dict = {}  # every number, -> results.json
-
-
-def log(m: str) -> None:
-    print(m, flush=True)
-
-
-# ----------------------------------------------------------------------------------
-# loop index -> st_id (same traversal as fig2b_panav._loop_st_ids)
-# ----------------------------------------------------------------------------------
-def loop_st_ids(snap: Path, entry_id: str):
-    import pynmrstar
-
-    f = snap / f"bmr{entry_id}" / f"bmr{entry_id}_3.str"
-    if not f.exists():
-        return None, None
-    sha = hashlib.sha256(f.read_bytes()).hexdigest()
-    try:
-        ent = pynmrstar.Entry.from_file(str(f))
-    except Exception:  # noqa: BLE001
-        return None, sha
-    out = []
-    for sf in ent.frame_list:
-        for lp in sf.loops:
-            if lp.category.lower() != "_atom_chem_shift":
-                continue
-            sid = sf.get_tag("ID")
-            col = sorted(set(lp.get_tag("Assigned_chem_shift_list_ID")) - {".", "?"})
-            st = sid[0] if sid else (col[0] if col else None)
-            if sid and col and col != [sid[0]]:
-                st = f"MISMATCH:{sid[0]}|{','.join(col)}"
-            out.append(st)
-    return out, sha
-
-
-def build_loop_map(entries: list[str], refresh: bool) -> dict:
-    cache = OUT / "loop_map.json"
-    if cache.exists() and not refresh:
-        m = json.loads(cache.read_text())
-        if set(entries) <= set(m):
-            return m
-    m = {}
-    for i, e in enumerate(sorted(entries)):
-        lo, so = loop_st_ids(SNAP_OLD, e)
-        ln, sn = loop_st_ids(SNAP_NEW, e)
-        m[e] = {"old": lo, "new": ln, "sha_old": so, "sha_new": sn}
-        if (i + 1) % 2000 == 0:
-            log(f"  loop scan {i + 1:,}/{len(entries):,}")
-    cache.write_text(json.dumps(m, sort_keys=True))
-    return m
 
 
 # ----------------------------------------------------------------------------------
@@ -242,9 +186,9 @@ def main() -> int:
     R["inputs"]["jar_offset_key_sets"] = ks
 
     # ---- loop maps: every jar entry (for the manuscript replication) + rBMRB entries
-    want = sorted(set(e for e, v in jar.items() if v) | set(L.entry_id.astype(str)))
-    log(f"loop scan for {len(want):,} entries (two snapshots) ...")
-    LM = build_loop_map(want, refresh)
+    want = sorted({e for e, v in jar.items() if v} | set(L.entry_id.astype(str)))
+    log(f"loop map for {len(want):,} entries ...")
+    LM = panav_loop_map(want, refresh)
 
     # ======================================================================
     # (i) rBMRB makeshift-PANAV vs jar, per rBMRB panav_v1 list
@@ -255,29 +199,22 @@ def main() -> int:
     rows = []
     for r in P.itertuples(index=False):
         e, st = r.entry_id, r.st_id
-        lm = LM.get(e, {})
-        old, new = lm.get("old"), lm.get("new")
+        loops = LM.get(e)
         row = {"key": r.key, "jar_status": None, "jar_loop": None}
-        row["file_identical"] = lm.get("sha_old") is not None and lm.get(
-            "sha_old"
-        ) == lm.get("sha_new")
         v = jar.get(e)
         if pd.isna(st):
             row["jar_status"] = "no_st_id"
-        elif old is None:
-            row["jar_status"] = "entry_not_in_old_snapshot"
+        elif loops is None:
+            row["jar_status"] = "entry_not_in_snapshot"
         else:
-            idx = [i for i, s in enumerate(old) if s == st]
+            idx = [i for i, s in enumerate(loops) if s == st]
             if len(idx) == 0:
-                row["jar_status"] = "st_id_not_in_old_snapshot"
+                row["jar_status"] = "st_id_not_in_snapshot"
             elif len(idx) > 1:
                 row["jar_status"] = "ambiguous_st_id"
             else:
                 i = idx[0]
                 row["jar_loop"] = i
-                row["loop_index_same_in_new"] = bool(
-                    new is not None and i < len(new) and new[i] == st
-                )
                 if not v:
                     row["jar_status"] = "jar_entry_no_result"
                 elif str(i) not in v["shift_lists"]:
@@ -297,18 +234,6 @@ def main() -> int:
     R["i_jar_vs_makeshift"] = {
         "rbmrb_panav_v1_lists": int(len(P)),
         "jar_status": {k: int(v) for k, v in st_counts.items()},
-        "file_identical_old_vs_new_snapshot": {
-            str(k): int(v) for k, v in P.file_identical.value_counts().to_dict().items()
-        },
-        "jar_matched_file_identical": int(
-            (P.jar_status.eq("jar_matched") & P.file_identical).sum()
-        ),
-        "loop_index_same_in_new_snapshot": {
-            str(k): int(v)
-            for k, v in P.loop_index_same_in_new.value_counts(dropna=False)
-            .to_dict()
-            .items()
-        },
     }
     # rBMRB noref lists that makeshift PANAV dropped ("no N/CA/CB/C offset fitted" or
     # the 9 hand-removed): did the jar fit them?
@@ -316,12 +241,12 @@ def main() -> int:
     nst = []
     for r in NP.itertuples(index=False):
         e, st = str(r.entry_id), r.st_id
-        old = LM.get(e, {}).get("old")
+        loops = LM.get(e)
         v = jar.get(e)
-        if old is None or pd.isna(st) or old.count(st) != 1:
+        if loops is None or pd.isna(st) or loops.count(st) != 1:
             nst.append("unmapped")
             continue
-        i = old.index(st)
+        i = loops.index(st)
         nst.append(
             "jar_fitted" if v and str(i) in v["shift_lists"] else "jar_no_result"
         )
@@ -338,9 +263,6 @@ def main() -> int:
         y = M[f"rbmrb_panav_add_{a}_ppm"].to_numpy(float)
         per[a] = {
             "all_matched": agreement_metrics(x, y, LIMS[a]),
-            "file_identical_only": agreement_metrics(
-                x[M.file_identical.to_numpy()], y[M.file_identical.to_numpy()], LIMS[a]
-            ),
             "v2_only": agreement_metrics(
                 x[M.in_panav_v2.to_numpy()], y[M.in_panav_v2.to_numpy()], LIMS[a]
             ),
@@ -552,7 +474,7 @@ def main() -> int:
     cnt = sh.groupby(["id", "atom_id"]).size().unstack(fill_value=0)
     del sh
 
-    # Replicate the manuscript's TriZOD-vs-jar numbers on v0.4.1 (fig2b match_st logic)
+    # Replicate the manuscript's TriZOD-vs-jar numbers on the release (fig2b match_st logic)
     D = pq.read_table(
         MAIN,
         columns=["id", "entry_id", "st_id", "total_bbshifts"]
@@ -562,71 +484,69 @@ def main() -> int:
     D["entry_id"] = D.entry_id.astype(str)
     D["st_id"] = D.st_id.astype(str)
     by = {k: g for k, g in D.groupby(["entry_id", "st_id"])}  # noqa: C416
-    rep = {}
-    for snapname in ("old", "new"):
-        rows, stt = (
-            [],
-            {"lists": 0, "unmapped": 0, "mismatch": 0, "unscored": 0, "multi": 0},
-        )
-        for e, v in jar.items():
-            if not v:
+    # one loop map: that of the snapshot the jar ran on
+    rows, stt = (
+        [],
+        {"lists": 0, "unmapped": 0, "mismatch": 0, "unscored": 0, "multi": 0},
+    )
+    for e, v in jar.items():
+        if not v:
+            continue
+        loops = LM.get(e)
+        for idx, sl in v["shift_lists"].items():
+            stt["lists"] += 1
+            i = int(idx)
+            if loops is None or i >= len(loops) or loops[i] is None:
+                stt["unmapped"] += 1
                 continue
-            loops = LM.get(e, {}).get(snapname)
-            for idx, sl in v["shift_lists"].items():
-                stt["lists"] += 1
-                i = int(idx)
-                if loops is None or i >= len(loops) or loops[i] is None:
-                    stt["unmapped"] += 1
-                    continue
-                st = loops[i]
-                if st.startswith("MISMATCH"):
-                    stt["mismatch"] += 1
-                    continue
-                g = by.get((e, st))
-                if g is None:
-                    stt["unscored"] += 1
-                    continue
-                if len(g) > 1:
-                    stt["multi"] += 1
-                    g = g.sort_values(["total_bbshifts", "id"], ascending=[False, True])
-                rw = g.iloc[0]
-                row = {"entry_id": e, "st_id": st, "chain": rw.id}
-                for a in ATOMS:
-                    p = sl["offsets"].get(JAR_KEY[a])
-                    row[f"neg_jar_{a}"] = np.nan if p is None else -float(p)
-                    row[f"tz_total_{a}"] = rw[total_off_ppm_col(a)]
-                    row[f"tz_lacs_{a}"] = rw[lacs_off_ppm_col(a)]
-                    row[f"n_{a}"] = int(cnt.at[rw.id, a]) if rw.id in cnt.index else 0
-                rows.append(row)
-        MM = pd.DataFrame(rows)
-        pa = {}
-        for a in ATOMS:
-            x = MM[f"neg_jar_{a}"].to_numpy(float)
-            y = MM[f"tz_total_{a}"].to_numpy(float)
-            has = MM[f"n_{a}"].to_numpy() > 0
-            pa[a] = {
-                "total": manuscript_metrics(x, y, LIMS[a]),
-                "lacs_only": manuscript_metrics(
-                    x, MM[f"tz_lacs_{a}"].to_numpy(float), LIMS[a]
-                ),
-                # sensitivity: drop lists whose chain has no shift of the atom (jar
-                # then reports its default, 0.0 or CB 0.80; TriZOD reports 0.0)
-                "total_chain_has_atom": manuscript_metrics(x[has], y[has], LIMS[a]),
-                "n_chain_without_atom": int((~has).sum()),
-                "jar_values_chain_without_atom": {
-                    f"{v:g}": int(c)
-                    for v, c in zip(
-                        *np.unique(
-                            np.round(-x[~has & np.isfinite(x)], 2), return_counts=True
-                        )
+            st = loops[i]
+            if st.startswith("MISMATCH"):
+                stt["mismatch"] += 1
+                continue
+            g = by.get((e, st))
+            if g is None:
+                stt["unscored"] += 1
+                continue
+            if len(g) > 1:
+                stt["multi"] += 1
+                g = g.sort_values(["total_bbshifts", "id"], ascending=[False, True])
+            rw = g.iloc[0]
+            row = {"entry_id": e, "st_id": st, "chain": rw.id}
+            for a in ATOMS:
+                p = sl["offsets"].get(JAR_KEY[a])
+                row[f"neg_jar_{a}"] = np.nan if p is None else -float(p)
+                row[f"tz_total_{a}"] = rw[total_off_ppm_col(a)]
+                row[f"tz_lacs_{a}"] = rw[lacs_off_ppm_col(a)]
+                row[f"n_{a}"] = int(cnt.at[rw.id, a]) if rw.id in cnt.index else 0
+            rows.append(row)
+    MM = pd.DataFrame(rows)
+    pa = {}
+    for a in ATOMS:
+        x = MM[f"neg_jar_{a}"].to_numpy(float)
+        y = MM[f"tz_total_{a}"].to_numpy(float)
+        has = MM[f"n_{a}"].to_numpy() > 0
+        pa[a] = {
+            "total": manuscript_metrics(x, y, LIMS[a]),
+            "lacs_only": manuscript_metrics(
+                x, MM[f"tz_lacs_{a}"].to_numpy(float), LIMS[a]
+            ),
+            # sensitivity: drop lists whose chain has no shift of the atom (jar
+            # then reports its default, 0.0 or CB 0.80; TriZOD reports 0.0)
+            "total_chain_has_atom": manuscript_metrics(x[has], y[has], LIMS[a]),
+            "n_chain_without_atom": int((~has).sum()),
+            "jar_values_chain_without_atom": {
+                f"{v:g}": int(c)
+                for v, c in zip(
+                    *np.unique(
+                        np.round(-x[~has & np.isfinite(x)], 2), return_counts=True
                     )
-                    if c >= 5
-                },
-            }
-        rep[snapname] = {"match_stats": stt, "n_matched": int(len(MM)), "per_atom": pa}
-        if snapname == "old":
-            MM.to_parquet(OUT / "trizod_vs_jar_all_lists.parquet", index=False)
-    ii["trizod_vs_jar_all_jar_lists_v041"] = rep
+                )
+                if c >= 5
+            },
+        }
+    rep = {"match_stats": stt, "n_matched": int(len(MM)), "per_atom": pa}
+    MM.to_parquet(OUT / "trizod_vs_jar_all_lists.parquet", index=False)
+    ii["trizod_vs_jar_all_jar_lists"] = rep
     ii["manuscript_quoted_trizod_vs_jar"] = MANUSCRIPT
     R["ii_vs_trizod"] = ii
 
@@ -763,7 +683,6 @@ def main() -> int:
             "in_panav_v2",
             "jar_status",
             "jar_loop",
-            "file_identical",
         ]
         + [f"rbmrb_panav_add_{a}_ppm" for a in ATOMS]
         + [f"jar_add_{a}" for a in ATOMS]
@@ -859,7 +778,7 @@ def write_md() -> None:
     ii = R["ii_vs_trizod"]
     iii = R["iii_flags"]
     L = [
-        "# rBMRB PANAV vs BMRB panav.jar vs TriZOD (v0.4.1)",
+        f"# rBMRB PANAV vs BMRB panav.jar vs TriZOD ({REL.name})",
         "",
         "Script: `scripts/rbmrb/analyse_panav.py`; every number is in `results.json`.",
         "Conventions: rBMRB and jar corrected = raw + offset; TriZOD corrected = raw - offset.",
@@ -911,12 +830,12 @@ def write_md() -> None:
             ),
             ("common: jar vs TriZOD total", b["common_lists"]["jar_vs_trizod_total"]),
             (
-                "jar vs TriZOD total (all jar lists, v0.4.1, old-snapshot loop map)",
-                ii["trizod_vs_jar_all_jar_lists_v041"]["old"]["per_atom"][a]["total"],
+                "jar vs TriZOD total (all jar lists)",
+                ii["trizod_vs_jar_all_jar_lists"]["per_atom"][a]["total"],
             ),
             (
                 "jar vs TriZOD total (all jar lists, chain has the atom)",
-                ii["trizod_vs_jar_all_jar_lists_v041"]["old"]["per_atom"][a][
+                ii["trizod_vs_jar_all_jar_lists"]["per_atom"][a][
                     "total_chain_has_atom"
                 ],
             ),

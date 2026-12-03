@@ -13,19 +13,25 @@ Personal access tokens with the scopes deposit:write and deposit:actions, then s
 The files are the output folder of ``trizod dataset finalize``, uploaded as they
 are; the record metadata comes from the repository's ``.zenodo.json``
 (``--metadata`` to use another file). The record page opens on README.md (the
-draft's default preview). Every path is checked before anything on Zenodo
-changes.
+draft's default preview). Every file is checked, against the folder's SHA256SUMS
+and the metadata's version, before anything on Zenodo changes.
+
+A new version goes in two rounds, because the deposit names its version DOI
+(LICENSE.md, croissant.json, MANIFEST.json): ``new-version`` reserves the DOI;
+write it into ``CITATION.cff`` (in place of ``RESERVE-AT-DRAFT``) and set
+``date-released`` there on publication; re-run ``trizod dataset finalize``;
+then ``fill`` the draft with the new folder.
 
 Usage:
     # new version of the latest published record: metadata, then all files
     uv run --with requests python scripts/release/zenodo_draft.py new-version \\
-        --record 21381698 --files data/release/trizod-dataset-v0.4.1 --dry-run
+        --record <latest record id> --files <release folder> --dry-run
     # fill an existing draft: metadata, then replace all its files (or --metadata-only)
     uv run --with requests python scripts/release/zenodo_draft.py fill \\
-        --draft <deposition id> --files data/release/trizod-dataset-v0.4.1 [--metadata-only]
+        --draft <deposition id> --files <release folder> [--metadata-only]
     # replace some files in an existing draft
     uv run --with requests python scripts/release/zenodo_draft.py replace-files \\
-        --draft <deposition id> data/release/trizod-dataset-v0.4.1/README.md ...
+        --draft <deposition id> <release folder>/README.md ...
     # show a draft's state (metadata summary, files, reserved DOI)
     uv run --with requests python scripts/release/zenodo_draft.py show --draft <deposition id>
 """
@@ -119,12 +125,9 @@ def _call(send, what: str, tries: int = 7):
     sys.exit(f"{what} failed after {tries} tries: {err}")
 
 
-def _md5(path: Path) -> str:
-    h = hashlib.md5()
+def _digest(path: Path, algorithm: str) -> str:
     with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(fh, algorithm).hexdigest()
 
 
 #: The record metadata: the repository's GitHub-Zenodo file.
@@ -144,6 +147,35 @@ def _require_files(paths: list[Path]) -> None:
             f"not a file: {missing}. Nothing was changed on Zenodo. Pass each path "
             "as its own argument (zsh does not split an unquoted $VAR)."
         )
+
+
+def release_files(folder: Path, version: str | None) -> list[Path]:
+    """The files of a finalized deposit: ``SHA256SUMS`` and what it lists, each
+    with its hash, nothing else in the folder, and the release being ``version``
+    (``croissant.json``)."""
+    on_disk = {p.name: p for p in folder.iterdir()} if folder.is_dir() else {}
+    if not on_disk:
+        sys.exit(f"{folder} holds no files; nothing was changed on Zenodo")
+    if "SHA256SUMS" not in on_disk:
+        sys.exit(f"{folder} holds no SHA256SUMS; nothing was changed on Zenodo")
+    lines = on_disk["SHA256SUMS"].read_text().splitlines()
+    sums = dict(reversed(line.split("  ", 1)) for line in lines)
+    problems = [
+        f"not in SHA256SUMS: {n}" for n in on_disk.keys() - {"SHA256SUMS", *sums}
+    ]
+    for name, sha in sums.items():
+        p = on_disk.get(name)
+        if p is None:
+            problems.append(f"missing: {name}")
+        elif _digest(p, "sha256") != sha:
+            problems.append(f"another SHA-256 than in SHA256SUMS: {name}")
+    if not problems:
+        released = json.loads(on_disk["croissant.json"].read_text()).get("version")
+        if released != version:
+            problems.append(f"release {released}, but the metadata say {version}")
+    if problems:
+        sys.exit(f"{folder}: {sorted(problems)}. Nothing was changed on Zenodo.")
+    return [on_disk[n] for n in sorted(on_disk)]
 
 
 def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
@@ -221,7 +253,7 @@ def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
                 return s.put(f"{bucket}/{p.name}", data=fh)
 
         got = _call(send, f"upload {p.name}")
-        want = _md5(p)
+        want = _digest(p, "md5")
         if got.get("checksum", "").split(":")[-1] != want:
             sys.exit(
                 f"checksum mismatch for {p.name}: {got.get('checksum')} vs md5:{want}"
@@ -231,8 +263,8 @@ def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
 def new_version(
     s, record: int, files_dir: Path, tag_url: str | None, dry: bool, meta: Path
 ):
-    paths = sorted(p for p in files_dir.iterdir() if p.is_file())
     md = load_metadata(meta, tag_url)
+    paths = release_files(files_dir, md.get("version"))
     print(f"new version of record {record}: {len(paths)} files from {files_dir}")
     print(
         f"  metadata: {md['title']!r}, version {md.get('version')}, "
@@ -258,13 +290,8 @@ def fill(
 ):
     """Set the draft's metadata from ``meta``; with upload_files, replace all its
     files. Ends by opening the record page on README.md when the draft has one."""
-    paths = []
-    if upload_files:
-        paths = sorted(p for p in files_dir.iterdir() if p.is_file())
-        if not paths:
-            sys.exit(f"{files_dir} holds no files; nothing was changed on Zenodo")
-        _require_files(paths)
     md = load_metadata(meta, tag_url)
+    paths = release_files(files_dir, md.get("version")) if upload_files else []
     draft = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
     if draft.get("submitted"):
         sys.exit("that deposition is published; files can only change in a new version")

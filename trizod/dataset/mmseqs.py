@@ -3,6 +3,12 @@
 The ``COMMON`` option block is used verbatim by every clustering step and by the
 test-set draw (``--alignment-mode 3 --cov-mode 0 -s 7.5 --comp-bias-corr 0
 --mask 0``); do not change it without rebuilding + re-verifying the whole funnel.
+In a clustering, mmseqs 18 itself sets ``--comp-bias-corr 1`` for the cascade
+steps after the first, whatever is passed (its log shows it), so the 0 holds
+there for the first step only. The clusterings also keep mmseqs' clustering
+defaults, E <= 1e-3 and at most 20 prefilter hits per query (``--max-seqs``);
+clusterupdate's search of the new sequences against the old representatives
+allows 300 hits.
 
 Test-set leakage is defined separately, by :func:`leakage_search_cmd` and
 :func:`is_leak`, under one of two rules (``LEAKAGE_RULES``, decision D2):
@@ -68,7 +74,7 @@ its alternatives (release validation 2026-11-17c, E20/E22, decision option a:
 81.9 % of 36490 at 32 bits; 50596_1_1_1 ~ test 30007_1_1_1, best 28.5 %,
 second 35.0 % over 80.0 % of 30007). :func:`is_leak` applies the identity
 floor to every reported alignment instead (``pident``, printed by mmseqs to
-three decimals).
+one decimal).
 
 Coverage is the mmseqs definition, the aligned span ``(end - start + 1) /
 length``, gaps included. ``--cov-mode 0`` would demand 80 % of both chains, so
@@ -90,6 +96,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -155,6 +162,11 @@ LEAKAGE_ALT_ALI = 10
 # No k-mer prefilter: at -s 7.5 it misses weak homologs (30-50 % identity) that
 # meet the criterion. Aligning every training x test pair costs seconds here.
 LEAKAGE_PREFILTER_MODE = 2
+#: The mmseqs2 build of the release (release :data:`RELEASE_TAG`). `mmseqs version`
+#: prints the commit or the release tag, depending on how the binary was built.
+RELEASE_MMSEQS = "8cc5ce367b5638c4306c2d7cfc652dd099a4643f"
+#: The release tag of :data:`RELEASE_MMSEQS` (the GitHub release that ships that commit).
+RELEASE_TAG = "18-8cc5c"
 
 
 def with_cov_mode(opts: list[str], cov_mode: int) -> list[str]:
@@ -439,6 +451,16 @@ def search_both_directions(
         log,
         append=True,
     )
+    return read_both_directions(out_tsv, train_fa, test_fa)
+
+
+def read_both_directions(
+    out_tsv: Path, train_fa: Path, test_fa: Path
+) -> list[LeakageHit]:
+    """The hits :func:`search_both_directions` wrote to ``out_tsv`` and its
+    reverse sibling, forward first, after :func:`check_evalue_headroom` of
+    each direction (its queries: ``train_fa`` forward, ``test_fa`` reverse)."""
+    reverse_tsv = reverse_hits_path(out_tsv)
     check_evalue_headroom(out_tsv, train_fa)
     check_evalue_headroom(reverse_tsv, test_fa)
     return parse_leakage_hits(out_tsv) + parse_leakage_hits(reverse_tsv, reverse=True)
@@ -504,22 +526,65 @@ def find_self_leaks(
     return list(pairs.values())
 
 
-def find_test_coverage_leaks(
-    train_fa: Path, test_fa: Path, out_tsv: Path, tmp: Path, log: Path
-) -> list[LeakageHit]:
-    """:func:`find_leaks` under rule ``"test"`` (>= 80 % of the test chain)."""
-    return find_leaks(train_fa, test_fa, out_tsv, tmp, log, rule="test")
+def self_leak_pairs(
+    seqs: dict[str, str], rule: str = DEFAULT_LEAKAGE_RULE
+) -> list[tuple[str, str]]:
+    """The ID pairs of ``seqs`` (``{id: sequence}``) that meet the leakage
+    criterion of ``rule`` against each other (:func:`find_self_leaks`, one
+    all-vs-all search in a temporary directory): each pair and the list in
+    natural ID order. Used for the test set's homology components
+    (:mod:`trizod.dataset.residual_similarity`) and the UdonPred validation
+    split (:mod:`trizod.dataset.export_jsonl`)."""
+    import tempfile
+
+    from trizod.dataset.ids import natural_key
+    from trizod.io.fasta import write_fasta
+
+    if len(seqs) < 2:
+        return []
+    with tempfile.TemporaryDirectory(prefix="trizod_selfleak_") as td:
+        work = Path(td)
+        fa = work / "seqs.fasta"
+        write_fasta(seqs, fa)
+        hits = find_self_leaks(
+            fa, work / "hits.tsv", work / "tmp", work / "search.log", rule=rule
+        )
+    return sorted(
+        {tuple(sorted((h.train_id, h.test_id), key=natural_key)) for h in hits},
+        key=lambda p: (natural_key(p[0]), natural_key(p[1])),
+    )
 
 
-def mmseqs_version() -> str | None:
-    """``mmseqs version`` output, or None when it cannot be run."""
+def mmseqs_version(exe: str = "mmseqs") -> str | None:
+    """``<exe> version`` output, or None when it cannot be run."""
     try:
         out = subprocess.run(
-            ["mmseqs", "version"], check=True, capture_output=True, text=True
+            [exe, "version"], check=True, capture_output=True, text=True
         )
     except (OSError, subprocess.CalledProcessError):
         return None
     return out.stdout.strip() or None
+
+
+def mmseqs_build(version: str) -> str:
+    """The build a version string names: ``8cc5c`` for the commit ``8cc5ce3...``,
+    the release tag ``18-8cc5c`` and the conda version ``18.8cc5c``."""
+    return re.split(r"[-.]", version.strip())[-1][:5]
+
+
+def warn_mmseqs_version(expected: str | None = None, found: str | None = None) -> None:
+    """Warn when the mmseqs on PATH (``found``, the :func:`mmseqs_version`
+    already read; default: read it) is not ``expected`` (the version a build
+    recorded; default: :data:`RELEASE_MMSEQS`): versions differ on alignments
+    near the thresholds, so the searches may not reproduce the build's."""
+    expected = expected or RELEASE_MMSEQS
+    found = found or mmseqs_version()
+    if found is None or mmseqs_build(found) != mmseqs_build(expected):
+        print(
+            f"  WARNING: mmseqs on PATH is {found or 'not runnable'}, expected "
+            f"{expected}. Another version finds other alignments near the "
+            "thresholds; put the expected one first on PATH"
+        )
 
 
 def leakage_rule_record(rule: str) -> dict:
@@ -575,9 +640,3 @@ def read_leakage_record(out_dir: Path) -> dict | None:
     rec = json.loads(path.read_text())
     check_rule(rec.get("rule"))
     return rec
-
-
-def read_leakage_rule(out_dir: Path) -> str | None:
-    """The rule recorded in ``out_dir``, or None when none was recorded."""
-    rec = read_leakage_record(out_dir)
-    return None if rec is None else rec["rule"]

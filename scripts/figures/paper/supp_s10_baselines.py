@@ -8,17 +8,20 @@ baseline, trained on one tier (``DRAWN_TIER``, moderate; the four tiers differ b
 fig5c_rho.csv and Supplementary Table T9), on one shared rho axis. Two rows per test
 set: all test chains, and the test chains that have replicates, where the ridge rho is
 taken on exactly the residue pairs behind the replicate ceiling (each test chain
-weighted by its number of replicate pairs; ``ridge_on_replicate_rows``, the
+weighted by its number of replicate pairs; ``replicate_rows``, the
 ``\\baseRidgeRhoOnRep*`` macros) and drawn beside the ceiling sqrt(rho) of those chains
 (``test_ceilings``: each test chain's label against its non-bound identical-sequence
 chains from other entries outside the test sets, its identical-data re-depositions left
 out (``fig3_replicates.redeposition_pairs``), <= 20 per test chain, seed 0; a black tick
 on a grey CI band). A bracket gives the gap from that ridge rho to the ceiling with its
-paired CI from the same draws (``ceiling_gap_rows``, the ``\\ceilGapOnRep*`` macros; in
+paired CI from the same draws (``replicate_rows``, the ``\\ceilGapOnRep*`` macros; in
 fig5c_rho.csv its ``rho`` column holds the gap). Whiskers and the band are 95 %
-percentile bootstrap CIs over test chains (``--n-boot``, default 1,000, seed 0); for the
-ceiling a test chain is resampled with all its replicate pairs. The amino-acid mean
-(floor) is in Supplementary Fig. S10 and Table T9, not in Fig. 5c.
+percentile bootstrap CIs (``--n-boot``, default 1,000, seed 0) that resample the homology
+components of the test sets (:func:`resample_units`: the Parquet's ``test_component`` for
+the TriZOD test set, the same leakage-rule components computed for CheZOD117), each with
+all its chains; for the ceiling a component is resampled with all replicate pairs of its
+test chains. The amino-acid mean (floor) is in Supplementary Fig. S10 and Table T9, not in
+Fig. 5c.
 Outputs: <out-dir>/fig5c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
 fig5c_numbers.json.
 
@@ -32,10 +35,11 @@ each cumulative tier (``train_tier`` at that tier or stricter; a test chain, spl
   acids plus "other / outside", with an intercept, fitted by ridge regression
   (lambda = 10) on all scored training residues.
 
-This is the port of ``user_first/ceiling_and_baseline.py`` part 2 that
-``scripts/manuscript/make_numbers.py`` (``sec_baselines``) also runs, so the ridge and
-floor Pearson r here equal the ``\\base*`` macros. Labels are the release (Parquet)
-labels, i.e. what a user loading the Parquet trains on.
+This is the port of ``user_first/ceiling_and_baseline.py`` part 2. There is no second
+copy: ``scripts/manuscript/make_numbers.py`` (``sec_baselines``) scores the predictions
+of :func:`predictions` (and reads ``auc``, ``spearman``, ``LAMBDA`` and ``W``; keep the
+names), so the ``\\base*`` macros and this figure come from the same models. Labels are
+the release (Parquet) labels, i.e. what a user loading the Parquet trains on.
 
 Metrics, all at the paper's binary cut (disordered at G >= G_DIS, style_paper) for AUC:
 * per residue: Spearman rho and ROC AUC pooled over all scored test residues;
@@ -92,7 +96,8 @@ assert tuple(TESTS) == sp.TEST_SPLITS
 DATA_SUBDIR = "suppfigs_b_data"  # under --out-dir
 FIG5_SUBDIR = "fig5_data"  # Fig. 5c source data, under --out-dir
 COLUMNS = ["id", "entry_id", "sequence", "is_bound", "gscores", "zscores", "k", "ph", "temperature",
-           "split", "train_tier"]  # fmt: skip
+           "split", "train_tier", "test_component"]  # fmt: skip
+COMPONENTS_CACHE = sp.TMP / "paper_figs" / "chezod117_components.json"
 
 _LUT = np.full(256, 20, dtype=np.int64)
 for _i, _a in enumerate(AA):
@@ -164,7 +169,7 @@ def predictions(df: pd.DataFrame) -> dict:
         recs = []
         sub = df[df.split == split]
         for i, s, gs in zip(sub["id"], sub["sequence"], sub["gscores"]):
-            g = np.asarray(gs, float)
+            g = sp.arr(gs)
             m = ~np.isnan(g)
             X, a = feats(s)
             recs.append((i, X[m], g[m], a[m], np.flatnonzero(m)))
@@ -182,7 +187,7 @@ def predictions(df: pd.DataFrame) -> dict:
         ysum = np.zeros(21)
         ycnt = np.zeros(21)
         for s, gs in zip(tr.sequence, tr.gscores):
-            g = np.asarray(gs, float)
+            g = sp.arr(gs)
             m = ~np.isnan(g)
             X, a = feats(s)
             X, y, aa = X[m], g[m], a[m]
@@ -271,9 +276,9 @@ def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
             reps = [x for x in g.to_dict("records") if x["entry_id"] != r.entry_id]
             rng.shuffle(reps)
             reps = [x for x in reps if frozenset((r["id"], x["id"])) not in redep]
-            y = np.asarray(r.gscores, float)
+            y = sp.arr(r.gscores)
             for x in reps[:cap]:
-                p = np.asarray(x["gscores"], float)
+                p = sp.arr(x["gscores"])
                 m = ~np.isnan(y) & ~np.isnan(p)
                 if m.sum() < s7.MIN_PAIR_RES:
                     continue
@@ -305,10 +310,60 @@ def test_ceilings(
 
 # ----------------------------------------------------------------------------------
 # Fig. 5c: Spearman rho of both baselines per training tier against the replicate
-# ceiling sqrt(rho_rep) of each test set, with 95 % bootstrap CIs over test chains
+# ceiling sqrt(rho_rep) of each test set, with 95 % bootstrap CIs over homology components
 # ----------------------------------------------------------------------------------
 N_BOOT = 1000
 BOOT_SEED = 0
+
+
+def _chezod117_components(rows: list[dict]) -> dict:
+    """``{id: component}`` of the CheZOD117 chains under the leakage rule, by the code that
+    sets the TriZOD test set's ``test_component``
+    (``trizod.dataset.residual_similarity.test_components``; MMseqs2 of the build). The
+    cache is keyed by the chains, the MMseqs2 version and the source of the three modules
+    that compute the components."""
+    from trizod.dataset import ids
+    from trizod.dataset import mmseqs as mm
+    from trizod.dataset import residual_similarity as rsim
+
+    exe, version = sp.pc.build_mmseqs(sp.B)
+    rows = sorted(({"id": r["id"], "sequence": r["sequence"]} for r in rows), key=str)
+    inputs = {"chains": rows, "mmseqs": version,
+              "code": sp.pc.code_digest(rsim, mm, ids)}  # fmt: skip
+
+    def run():
+        with sp.pc.mmseqs_on_path(exe, version):
+            tagged = [{**r, "split": rsim.TEST_SPLIT} for r in rows]
+            return {f"chezod117:{k}": v for k, v in rsim.test_components(tagged)["ids"].items()}  # fmt: skip
+
+    out = sp.pc.keyed_json(COMPONENTS_CACHE, inputs, run)
+    return {k.removeprefix("chezod117:"): f"chezod117:{v}" for k, v in out.items()}
+
+
+def resample_units(df: pd.DataFrame) -> dict:
+    """``{test chain id: resampling unit}``: the homology component of the chain under the
+    leakage rule, the unit the release says to resample (``test_component``). The TriZOD
+    test set carries it in the Parquet; CheZOD117 does not, so its components are computed
+    with the same rule (:func:`_chezod117_components`, cached)."""
+    tz, cz = sp.TEST_SPLITS
+    t = df[df.split == tz]
+    if t["test_component"].isna().any():
+        raise SystemExit("TriZOD test chains without test_component in the Parquet")
+    units = {i: f"trizod:{c}" for i, c in zip(t["id"], t["test_component"])}
+    c = df[df.split == cz]
+    units |= _chezod117_components(c[["id", "sequence"]].to_dict("records"))
+    return units
+
+
+def unit_groups(ids: list, items: list, units: dict | None) -> list[list]:
+    """``items`` (one per id, in order) grouped by the resampling unit of their id, in the
+    order of first appearance; one group per id when ``units`` is None."""
+    if units is None:
+        return [[x] for x in items]
+    by: dict = {}
+    for i, x in zip(ids, items):
+        by.setdefault(units[i], []).append(x)
+    return list(by.values())
 
 
 def _pooled_rho(ys: list, ps: list) -> float:
@@ -323,8 +378,9 @@ def _pooled_rho(ys: list, ps: list) -> float:
 def boot_rho(groups: list[list[tuple]], n_boot: int, seed: int) -> np.ndarray:
     """Pooled residue-level Spearman rho of ``n_boot`` resamples of the groups.
 
-    ``groups``: one list of (y, p) arrays per resampled unit (a test chain; for the
-    ceiling, all pairs of one test chain). Units are drawn with replacement.
+    ``groups``: one list of (y, p) arrays per resampled unit (a homology component of the
+    test set, :func:`unit_groups`; for the ceiling, all pairs of its test chains). Units
+    are drawn with replacement.
     """
     rng = np.random.default_rng(seed)
     n = len(groups)
@@ -337,134 +393,114 @@ def boot_rho(groups: list[list[tuple]], n_boot: int, seed: int) -> np.ndarray:
     return out
 
 
-def main_panel_data(preds: dict, pairs: dict, n_boot: int = N_BOOT) -> pd.DataFrame:
-    """Rows of Fig. 5c: both baselines per tier and the sqrt(rho) ceiling, per test set."""
-    rows = []
+def _ceiling_groups(pairs: list, units: dict | None) -> tuple[list, list]:
+    """The ceiling's pairs grouped by test chain (``(test ids, [[(y, p, pos), ...]])``), then
+    by resampling unit (:func:`unit_groups`) as lists of the test chains' pairs."""
+    by_test: dict = {}
+    for tid, _, y, p, pos in pairs:
+        by_test.setdefault(tid, []).append((y, p, pos))
+    tids = list(by_test)
+    groups = unit_groups(tids, [by_test[t] for t in tids], units)
+    return tids, [[x for g in grp for x in g] for grp in groups]
+
+
+def _ridge_groups(v: dict, pairs: list, units: dict | None) -> list:
+    """The ridge predictions ``v`` (one tier, one test set) on exactly the residue pairs
+    behind the ceiling, grouped as :func:`_ceiling_groups` groups ``pairs``:
+    ``[[(y, p), ...], ...]``, one list per resampling unit."""
+    at = {i: (c, pos) for i, c, pos in zip(v["ids"], v["chains"], v["scored"])}
+    on_pairs = []
+    for tid, rep, y, _, pos in pairs:
+        (y_all, p_all), scored = at[tid]
+        k = np.searchsorted(scored, pos)
+        assert np.array_equal(scored[k], pos) and np.allclose(y_all[k], y)
+        on_pairs.append((tid, rep, y, p_all[k], pos))
+    return [[(y, p) for y, p, _ in g] for g in _ceiling_groups(on_pairs, units)[1]]
+
+
+def _pooled(groups: list) -> float:
+    return _pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
+
+
+REP_KIND = "one-hot ridge, ceiling's residue pairs"  # kind of the like-for-like rows
+GAP_KIND = "ceiling minus ridge, ceiling's residue pairs"  # kind of the paired-gap rows
+
+
+def _replicate_rows(
+    preds: dict, pairs: list, name: str, n_boot: int, units: dict | None
+) -> tuple[dict, list, list]:
+    """Test set ``name``: the ceiling row and, per training tier, the like-for-like and the
+    gap row (:func:`replicate_rows`)."""
+    tids, cg = _ceiling_groups(pairs, units)
+    ceil = [[(y, p) for y, p, _ in g] for g in cg]
+    rho_rep = _pooled(ceil)
+    ceil_bs = np.sqrt(np.clip(boot_rho(ceil, n_boot, BOOT_SEED), 0, None))
+    lo, hi = np.nanpercentile(ceil_bs, [2.5, 97.5])
+    size = {"n_chains": len(tids), "n_units": len(ceil),
+            "n_res": int(sum(len(y) for g in ceil for y, _ in g)), "n_pairs": len(pairs)}  # fmt: skip
+    ceil_row = {"test_set": name, "kind": "replicate ceiling", "train_tier": "",
+                "rho": float(np.sqrt(rho_rep)), "lo": lo, "hi": hi, **size,
+                "rho_rep": rho_rep}  # fmt: skip
+    rep, gap = [], []
+    for t in sp.TIERS:
+        groups = _ridge_groups(preds[(t, "one-hot ridge", name)], pairs, units)
+        rho_t = _pooled(groups)
+        bs = boot_rho(groups, n_boot, BOOT_SEED)  # the ceiling's units, so its draws
+        lo, hi = np.nanpercentile(bs, [2.5, 97.5])
+        rep.append({"test_set": name, "kind": REP_KIND, "train_tier": t, "rho": rho_t,
+                    "lo": lo, "hi": hi, **size})  # fmt: skip
+        lo, hi = np.nanpercentile(ceil_bs - bs, [2.5, 97.5])
+        gap.append({"test_set": name, "kind": GAP_KIND, "train_tier": t,
+                    "rho": float(np.sqrt(max(rho_rep, 0.0)) - rho_t), "lo": lo, "hi": hi,
+                    **size})  # fmt: skip
+    return ceil_row, rep, gap
+
+
+def replicate_rows(
+    preds: dict, pairs: dict, n_boot: int = N_BOOT, units: dict | None = None
+) -> pd.DataFrame:
+    """Fig. 5c rows on the test chains with replicates, per test set: the replicate ceiling
+    sqrt(rho) (``units`` resampled with all replicate pairs of their test chains; sqrt is
+    monotone); per training tier the ridge rho on exactly the residue pairs behind it (kind
+    :data:`REP_KIND`, each test chain weighted by its number of replicate pairs, the
+    ``\\baseRidgeRhoOnRep*`` macros) and the ceiling minus that rho (kind :data:`GAP_KIND`,
+    column ``rho`` holds the gap, the ``\\ceilGapOnRep*`` macros). One bootstrap per group
+    set, all with the ceiling's units and seed, so the gap's CI is paired."""
+    out = [_replicate_rows(preds, pairs[n], n, n_boot, units) for n in TESTS.values()]
+    ceil, rep, gap = zip(*out)
+    return pd.DataFrame(
+        [*ceil, *(r for x in rep for r in x), *(r for x in gap for r in x)]
+    )
+
+
+def main_panel_data(
+    preds: dict, pairs: dict, n_boot: int = N_BOOT, units: dict | None = None
+) -> pd.DataFrame:
+    """Rows of Fig. 5c: per test set both baselines per tier and the sqrt(rho) ceiling, then
+    the like-for-like and the gap rows (:func:`replicate_rows`).
+
+    ``units`` (:func:`resample_units`) are the bootstrap units; None resamples single test
+    chains (the figure before v0.4.3)."""
+    rows, rep, gap = [], [], []
     for name in TESTS.values():
-        # baselines: resample test chains (one group = one chain), same draws for all models
+        # baselines: resample units with all their chains, same draws for all models
         for (t, model, nm), v in preds.items():
             if nm != name:
                 continue
-            groups = [[c] for c in v["chains"]]
+            groups = unit_groups(v["ids"], v["chains"], units)
             rho = _pooled_rho([y for y, _ in v["chains"]], [p for _, p in v["chains"]])
             bs = boot_rho(groups, n_boot, BOOT_SEED)
             lo, hi = np.nanpercentile(bs, [2.5, 97.5])
             rows.append({"test_set": name, "kind": model, "train_tier": t, "rho": rho,
-                         "lo": lo, "hi": hi, "n_chains": len(groups),
+                         "lo": lo, "hi": hi, "n_chains": len(v["chains"]),
+                         "n_units": len(groups),
                          "n_res": int(sum(len(y) for y, _ in v["chains"])),
                          "n_pairs": np.nan})  # fmt: skip
-        # ceiling: resample test chains with all their replicate pairs; sqrt is monotone
-        by_test: dict = {}
-        for tid, _, y, p, _ in pairs[name]:
-            by_test.setdefault(tid, []).append((y, p))
-        groups = list(by_test.values())
-        rho = _pooled_rho(
-            [y for g in groups for y, _ in g], [p for g in groups for _, p in g]
-        )
-        bs = np.sqrt(np.clip(boot_rho(groups, n_boot, BOOT_SEED), 0, None))
-        lo, hi = np.nanpercentile(bs, [2.5, 97.5])
-        rows.append({"test_set": name, "kind": "replicate ceiling", "train_tier": "",
-                     "rho": float(np.sqrt(rho)), "lo": lo, "hi": hi, "n_chains": len(groups),
-                     "n_res": int(sum(len(y) for g in groups for y, _ in g)),
-                     "n_pairs": len(pairs[name]), "rho_rep": rho})  # fmt: skip
-    return pd.DataFrame(rows)
-
-
-def ridge_on_replicate_chains(preds: dict, pairs: dict) -> dict:
-    """A like-for-like check of the ceiling: the ridge rho on exactly the residue pairs
-    behind it (each test chain weighted by its number of replicate pairs, co-scored
-    residues only), per training tier."""
-    out = {}
-    for name in TESTS.values():
-        for t in sp.TIERS:
-            v = preds[(t, "one-hot ridge", name)]
-            at = {i: (c, pos) for i, c, pos in zip(v["ids"], v["chains"], v["scored"])}
-            ys, ps = [], []
-            for tid, _, y, _, pos in pairs[name]:
-                (y_all, p_all), scored = at[tid]
-                k = np.searchsorted(scored, pos)
-                assert np.array_equal(scored[k], pos) and np.allclose(y_all[k], y)
-                ys.append(y)
-                ps.append(p_all[k])
-            out[f"{name} | {t}"] = round(_pooled_rho(ys, ps), 3)
-    return out
-
-
-REP_KIND = "one-hot ridge, ceiling's residue pairs"  # kind of the like-for-like rows
-
-
-def ridge_on_replicate_rows(
-    preds: dict, pairs: dict, n_boot: int = N_BOOT
-) -> pd.DataFrame:
-    """Fig. 5c like-for-like rows: per test set and tier, the ridge rho on exactly the
-    residue pairs behind the ceiling, with a 95 % CI from the ceiling's own bootstrap (test
-    chains resampled with all their pairs; same seed, so the same draws). The values and
-    CIs are those of the ``\\baseRidgeRhoOnRep*`` macros (make_numbers.sec_review_science)."""
-    rows = []
-    for name in TESTS.values():
-        by_test: dict = {}
-        for tid, _, y, _, pos in pairs[name]:
-            by_test.setdefault(tid, []).append((y, pos))
-        for t in sp.TIERS:
-            v = preds[(t, "one-hot ridge", name)]
-            at = {i: (c, pos) for i, c, pos in zip(v["ids"], v["chains"], v["scored"])}
-            groups = []
-            for tid, g in by_test.items():
-                (y_all, p_all), scored = at[tid]
-                grp = []
-                for y, pos in g:
-                    k = np.searchsorted(scored, pos)
-                    assert np.array_equal(scored[k], pos) and np.allclose(y_all[k], y)
-                    grp.append((y, p_all[k]))
-                groups.append(grp)
-            rho = _pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
-            lo, hi = np.nanpercentile(boot_rho(groups, n_boot, BOOT_SEED), [2.5, 97.5])
-            rows.append({"test_set": name, "kind": REP_KIND, "train_tier": t, "rho": rho,
-                         "lo": lo, "hi": hi, "n_chains": len(groups),
-                         "n_res": int(sum(len(y) for g in groups for y, _ in g)),
-                         "n_pairs": len(pairs[name])})  # fmt: skip
-    return pd.DataFrame(rows)
-
-
-GAP_KIND = "ceiling minus ridge, ceiling's residue pairs"  # kind of the paired-gap rows
-
-
-def ceiling_gap_rows(preds: dict, pairs: dict, n_boot: int = N_BOOT) -> pd.DataFrame:
-    """Fig. 5c gap strip: per test set and tier, the replicate ceiling sqrt(rho) minus the
-    ridge rho on the same residue pairs (column ``rho`` holds the gap), with a paired 95 % CI
-    from the same bootstrap draws for both (test chains resampled with all their pairs; the
-    ceiling's seed). The definition of the ``\\ceilGapOnRep*`` macros
-    (make_numbers.sec_review_science)."""
-    rows = []
-    for name in TESTS.values():
-        by_test: dict = {}
-        for tid, _, y, p, pos in pairs[name]:
-            by_test.setdefault(tid, []).append((y, p, pos))
-        ceil_groups = [[(y, p) for y, p, _ in g] for g in by_test.values()]
-        rho_ceil = _pooled_rho([y for g in ceil_groups for y, _ in g], [p for g in ceil_groups for _, p in g])  # fmt: skip
-        ceil_bs = np.sqrt(np.clip(boot_rho(ceil_groups, n_boot, BOOT_SEED), 0, None))
-        for t in sp.TIERS:
-            v = preds[(t, "one-hot ridge", name)]
-            at = {i: (c, pos) for i, c, pos in zip(v["ids"], v["chains"], v["scored"])}
-            groups = []
-            for tid, g in by_test.items():
-                (y_all, p_all), scored = at[tid]
-                grp = []
-                for y, _, pos in g:
-                    k = np.searchsorted(scored, pos)
-                    assert np.array_equal(scored[k], pos) and np.allclose(y_all[k], y)
-                    grp.append((y, p_all[k]))
-                groups.append(grp)
-            rho_t = _pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
-            lo, hi = np.nanpercentile(
-                ceil_bs - boot_rho(groups, n_boot, BOOT_SEED), [2.5, 97.5]
-            )
-            rows.append({"test_set": name, "kind": GAP_KIND, "train_tier": t,
-                         "rho": float(np.sqrt(max(rho_ceil, 0.0)) - rho_t), "lo": lo, "hi": hi,
-                         "n_chains": len(groups),
-                         "n_res": int(sum(len(y) for g in groups for y, _ in g)),
-                         "n_pairs": len(pairs[name])})  # fmt: skip
-    return pd.DataFrame(rows)
+        c, r, g = _replicate_rows(preds, pairs[name], name, n_boot, units)
+        rows.append(c)
+        rep += r
+        gap += g
+    return pd.DataFrame(rows + rep + gap)
 
 
 # Fig. 5c layout (mm). Simplified on 2 Dec 2026 (author's note: the panel was
@@ -497,8 +533,7 @@ def draw_main(M: pd.DataFrame):
 
     W, H = W_C, H_C
     fig = sp.figure(W, H)
-    ax = fig.add_axes([AX_X0 / W, 1 - AX_BOT / H, (AX_X1 - AX_X0) / W,
-                       (AX_BOT - AX_TOP) / H])  # fmt: skip
+    ax = sp.axes_mm(fig, AX_X0, AX_TOP, AX_X1 - AX_X0, AX_BOT - AX_TOP)
     ax.axvline(0, color=sp.CAT["light"], lw=0.5, zorder=1)  # rho = 0
 
     def y_fig(y):  # data row -> figure fraction
@@ -581,9 +616,6 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
     W, H = sp.W_DOUBLE, 92.0
     fig = sp.figure(W, H)
 
-    def ax_mm(left, top, w, h):
-        return fig.add_axes([left / W, 1 - (top + h) / H, w / W, h / H])
-
     # Spearman rho per residue (pooled) is main Fig. 5c (draw_main) since 12 Nov 2026;
     # S10 keeps the other three metrics (story blueprint 6.6)
     cols = [("auc_res", f"AUC, G ≥ {sp.G_DIS:.2f}\nper residue", "AUC"),
@@ -601,7 +633,7 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
     y = np.arange(len(sp.TIERS))
     for i, name in enumerate(TESTS.values()):
         for j, (col, lab, xl) in enumerate(cols):
-            ax = ax_mm(left0 + j * (pw + gap), tops[i], pw, ph)
+            ax = sp.axes_mm(fig, left0 + j * (pw + gap), tops[i], pw, ph)
             cs = C.set_index("tier")
             lo, hi = cs.loc["unfiltered", col], cs.loc["strict", col]
             ax.axvspan(min(lo, hi), max(lo, hi), color=band, lw=0, zorder=0)
@@ -690,18 +722,21 @@ def main():
     (DATA_DIR / "S10_summary.json").write_text(json.dumps(summ, indent=2))
     out = sp.save(plot(B, C, TC), "S10")
     # Fig. 5c and its source data
-    M = pd.concat([main_panel_data(preds, pairs, args.n_boot),
-                   ridge_on_replicate_rows(preds, pairs, args.n_boot),
-                   ceiling_gap_rows(preds, pairs, args.n_boot)], ignore_index=True)  # fmt: skip
+    units = resample_units(df)
+    M = main_panel_data(preds, pairs, args.n_boot, units)
     fig5 = sp.out_dir(FIG5_SUBDIR)
     fig5.mkdir(parents=True, exist_ok=True)
     M.to_csv(fig5 / "fig5c_rho.csv", index=False)
     (fig5 / "fig5c_numbers.json").write_text(json.dumps({
         "metric": "pooled residue-level Spearman rho between prediction and the test chains' "
                   "released G-scores; ceiling = sqrt(rho) of test chain vs its replicates",
-        "ci": f"95 % percentile bootstrap over test chains ({args.n_boot} resamples, seed "
-              f"{BOOT_SEED}); for the ceiling a test chain is resampled with all its pairs",
-        "ridge_rho_on_replicate_test_chains": ridge_on_replicate_chains(preds, pairs),
+        "ci": f"95 % percentile bootstrap over homology components of the test sets "
+              f"({args.n_boot} resamples, seed {BOOT_SEED}; TriZOD test set: test_component, "
+              "CheZOD117: the same leakage-rule components); a component is resampled with all "
+              "its chains, for the ceiling with all their replicate pairs",
+        "n_units": {n: len({units[i] for i in df.loc[df.split == s, "id"]}) for s, n in TESTS.items()},
+        "ridge_rho_on_replicate_test_chains": {f"{r.test_set} | {r.train_tier}": round(r.rho, 3)
+                                               for r in M[M.kind == REP_KIND].itertuples()},
         "rows": M.round(4).to_dict("records"),
     }, indent=1))  # fmt: skip
     out_c = sp.save(draw_main(M), "fig5c_baselines")

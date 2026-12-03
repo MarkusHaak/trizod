@@ -12,9 +12,10 @@ builds PeptoneDB-CS on TriZOD and imports::
 ``BBATNS`` -> ``BACKBONE_ATOMS``, ``getpredshifts`` -> ``get_pred_shifts``,
 ``compute_pscores`` -> ``compute_gscores``, ``get_offset_corrected_wSCS`` ->
 ``get_offset_corrected_shifts`` -- so they break the day develop reaches main.
-Three are plain aliases. ``get_offset_corrected_wSCS`` cannot be: the new
-function runs LACS by default and returns a tenth value (the LACS offsets), and
-PeptoneBench unpacks nine. It is a wrapper that keeps the old contract.
+Two are plain aliases. ``getpredshifts`` is a wrapper with the old signature
+(``usephcor``, ``pkacsvfile``, ``identifier``). ``get_offset_corrected_wSCS``
+is one too: the new function runs LACS by default and returns a tenth value
+(the LACS offsets), and PeptoneBench unpacks nine.
 """
 
 import numpy as np
@@ -39,10 +40,26 @@ def test_bbatns_is_backbone_atoms():
     assert BBATNS is BACKBONE_ATOMS
 
 
-def test_getpredshifts_is_get_pred_shifts():
+def test_getpredshifts_keeps_the_old_signature():
+    """``usephcor`` (keyword or 5th positional), ``pkacsvfile`` and
+    ``identifier`` as in upstream POTENCI; the new name, re-exported too."""
+    from trizod.potenci import getpredshifts as reexported
     from trizod.potenci.potenci import get_pred_shifts, getpredshifts
 
-    assert getpredshifts is get_pred_shifts
+    assert reexported is getpredshifts
+    args = (SEQ, 298.0, 5.0, 0.1)
+    plain = get_pred_shifts(*args, use_ph_corr=False)
+    assert getpredshifts(*args, usephcor=False) == plain
+    assert getpredshifts(*args, False, None, "x") == plain
+    assert getpredshifts(*args) == get_pred_shifts(*args)
+    assert getpredshifts(*args) != plain
+
+
+def test_get_pred_shifts_refuses_an_unknown_keyword():
+    from trizod.potenci.potenci import get_pred_shifts
+
+    with pytest.raises(TypeError):
+        get_pred_shifts(SEQ, 298.0, 5.0, 0.1, usephcor=False)
 
 
 def test_compute_pscores_is_compute_gscores():
@@ -105,7 +122,7 @@ def test_wscs_wrapper_is_the_potenci_only_mode_of_the_new_function(inputs):
     new = get_offset_corrected_shifts(
         SEQ, shifts, predshifts, rereference_mode="potenci-only"
     )
-    assert len(new) == 10
+    assert len(new) == 12
     for got, want in zip(old, new[:9]):
         if isinstance(want, dict):
             assert got == want

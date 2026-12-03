@@ -1,0 +1,8 @@
+# Chains left without a design_class although another chain of their sequence has
+# one, on purpose. Any other sequence whose chains carry different classes stops
+# the Parquet build and `trizod dataset finalize` (trizod/dataset/designed.py,
+# inconsistent_sequences): add the entity to designed_entities.tsv or the chain here.
+# reason: class_undecided = reviewed, its class is not yet decided
+chain_id	reason	note	date
+16877_1_2_2	class_undecided	cyclic peptide mimic of HIV-1 Tat with the sequence of 7367 (redesigned, on a designed template)	2026-12-02
+18506_1_1_1	class_undecided	deposited as Toxoplasma MIC5 but holds the kalata B1 graft sequence of 18536 (redesigned)	2026-12-02

@@ -7,7 +7,7 @@ from .constants import (
     PKA_WINDOW_HALF,
     REFERENCE_PKA,
 )
-from .potenci import BB_ATOMS, get_pred_shifts
+from .potenci import BB_ATOMS, get_pred_shifts, getpredshifts, uses_ph_corr
 
 __all__ = [
     "BB_ATOMS",
@@ -19,4 +19,6 @@ __all__ = [
     "PKA_WINDOW_HALF",
     "REFERENCE_PKA",
     "get_pred_shifts",
+    "getpredshifts",
+    "uses_ph_corr",
 ]

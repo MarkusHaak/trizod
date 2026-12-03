@@ -15,11 +15,9 @@ exists: a value of 900-1,100 deposited as "bar" is read as hPa (bmr25704,
 "1013 bar").
 """
 
-import json
 import math
 
 import numpy as np
-import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
@@ -27,27 +25,26 @@ from tests._stubs import (
     Entry,
     Sample,
     condition_frame,
+    emit_scores_json,
     fill,
     fill_real,
     prefilter_tier,
+    sample_conditions,
+    scored_frame,
 )
 from tests.conftest import requires_bmrb_data
-from trizod.bmrb.bmrb import SampleConditions
 from trizod.cli.main import app
 from trizod.pipeline import print_filter_losses
-from trizod.trizod import filter_defaults, output_dataset
+from trizod.trizod import filter_defaults
 
 ATM = 1.01325
 
 
 def _conditions(val, unit):
-    cond = SampleConditions.__new__(SampleConditions)
-    cond.id = "1"
-    cond.ionic_strength = (None, None)
-    cond.pH = (None, None)
-    cond.temperature = (None, None)
-    cond.pressure = (val, unit)
-    return cond
+    """A condition list with one pressure row, or none when ``val`` is None."""
+    if val is None:
+        return sample_conditions()
+    return sample_conditions(("pressure", val, unit))
 
 
 # --------------------------------------------------------------------------- #
@@ -182,64 +179,8 @@ def test_absent_pressure_is_nan_not_a_default():
 # --------------------------------------------------------------------------- #
 
 
-def _scored_frame(pressures):
-    seq = "AGAGA"
-    n = len(seq)
-    rows = []
-    for i, p in enumerate(pressures):
-        rows.append(
-            {
-                "entryID": str(10000 + i),
-                "stID": "1",
-                "entity_assemID": "1",
-                "entityID": "1",
-                "entity_name": "peptide",
-                "exp_method": "NMR",
-                "exp_method_subtype": "solution",
-                "sample_state_evidence": "solution",
-                "physical_state": "native",
-                "cosolvent_evidence": False,
-                "membrane_mimetic": None,
-                "membrane_mimetic_sample": False,
-                "citation_DOI": None,
-                "citation_title": None,
-                "ionic_strength": 0.1,
-                "pH": 7.0,
-                "temperature": 298.0,
-                "temperature_placeholder": False,
-                "pressure_bar": p,
-                "bbshift_positions_post": n,
-                "bbshift_types_post": 3,
-                "total_bbshifts": 3 * n,
-                "seq": seq,
-                "k": [3] * n,
-                "zscores": [0.5] * n,
-                "pass_post": True,
-            }
-        )
-    frame = pd.DataFrame(rows)
-    from trizod.offsets import OFFSET_COLUMNS
-
-    for column in OFFSET_COLUMNS:
-        frame[column] = 0.0
-    return frame
-
-
 def test_scores_json_carries_pressure_bar(tmp_path):
-    output_dataset(
-        _scored_frame([2500.0, np.nan]),
-        tmp_path / "scores",
-        "json",
-        ["zscores"],
-        4,
-        include_shifts=False,
-        no_shift_averaging=False,
-    )
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "scores.json").read_text().splitlines()
-        if line.strip()
-    ]
+    records = emit_scores_json(scored_frame(pressure_bar=[2500.0, np.nan]), tmp_path)
     assert records[0]["pressure_bar"] == pytest.approx(2500.0)
     assert records[1]["pressure_bar"] is None
 

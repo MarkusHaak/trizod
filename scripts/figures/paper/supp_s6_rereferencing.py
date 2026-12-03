@@ -4,7 +4,11 @@
 a  Distribution of the per-chain LACS offsets and of the residual POTENCI/AIC offsets
    (``off_<A>_sigma`` x sigma(n), in ppm), per nucleus, over all released chains. CA and
    CB share one 13C LACS offset, so they form one panel. Zeros (no offset applied) are
-   counted, not drawn.
+   counted, not drawn. The residual offsets are those of the unfiltered run (the bundle's
+   ``scores/unfiltered/scores.json``, :func:`with_unfiltered_offsets`): the Parquet row
+   holds the record of the tier that selected the chain, and a tolerant record nulls an
+   offset above 3 sigma, so the largest offsets would drop out. The LACS offsets are the
+   Parquet's (never null, the same in every tier).
 b  The LACS reimplementation against the LACS reports distributed by the BMRB
    (``data/external/bmrb_lacs/bmr<ID>_LACS.str``, parsed with
    ``scripts/compare_lacs_bmrb.py:parse_bmrb_lacs_file``), for entries with exactly one
@@ -34,14 +38,16 @@ d  The re-referencing ablation: replicate agreement of the unfiltered labels per
 Agreement with PANAV, panel b until 11 Nov 2026, is Supplementary Fig. S18
 (``fig2b_panav.py``); it is no longer drawn here.
 
-Inputs (read-only): release Parquets, BMRB LACS reports, the ablation folder (panel d).
+Inputs (read-only): release Parquets, the bundle's unfiltered ``scores.json`` (panel a),
+BMRB LACS reports, the ablation folder (panel d).
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s6_rereferencing.py \
         --out-dir <draft>/Figures/paper
 Outputs: ``<out-dir>/S6.pdf`` and ``<out-dir>/suppfigs_c_data/S6*.csv`` (named by panel
 letter); prints every plotted statistic. ``--recompute`` reruns the recovery experiment
-(cached otherwise in ``tmp/paper_figs/s6_recovery.json``).
+(cached otherwise in ``<cache>/paper_figs/s6_recovery.json``, keyed by the release Parquets,
+the scoring code, this code and the settings).
 """
 
 from __future__ import annotations
@@ -126,6 +132,28 @@ DATA_SUBDIR = "suppfigs_c_data"  # under --out-dir
 # --------------------------------------------------------------------------------
 # a: offset distributions
 # --------------------------------------------------------------------------------
+def with_unfiltered_offsets(df: pd.DataFrame, records: dict) -> pd.DataFrame:
+    """``df`` with its ``off_<A>_sigma`` columns taken from ``records`` (``{ID: record}``
+    of the unfiltered run, :func:`style_paper.load_tier_scores`). The Parquet nulls an
+    offset that the row's tolerant record rejected (> 3 sigma); the unfiltered run, which
+    rejects nothing, keeps it. A chain without an unfiltered record raises ``KeyError``."""
+    missing = [i for i in df.id if i not in records]
+    if missing:
+        raise KeyError(f"no unfiltered record for {len(missing)} chains: {missing[:5]}")
+    out = df.copy()
+    for a in ATOMS:
+        c = off_sigma_col(a)
+        out[c] = [
+            np.nan if records[i][c] is None else float(records[i][c]) for i in df.id
+        ]
+    return out
+
+
+def unfiltered_records() -> dict:
+    """``{ID: {off_<A>_sigma: value}}`` of the bundle's unfiltered ``scores.json``."""
+    return sp.load_tier_scores("unfiltered", fields=[off_sigma_col(a) for a in ATOMS])
+
+
 def offset_table(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for a, _, _ in DIST:
@@ -163,9 +191,10 @@ def bmrb_lacs_reports() -> pd.DataFrame:
         if not m:
             continue
         off = parse_bmrb_lacs_file(p.read_text())
-        rows.append(
-            {"entry_id": m.group(1), **{f"bmrb_{k}": v for k, v in off.items()}}
-        )
+        # per atom a dict with the offset (BMRB sign), the points and the line ends
+        rows.append({"entry_id": m.group(1),
+                     **{f"bmrb_{k}": v["offset"] if isinstance(v, dict) else v
+                        for k, v in off.items()}})  # fmt: skip
     return pd.DataFrame(rows)
 
 
@@ -177,17 +206,17 @@ def lacs_comparison(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     rows = []
     for a, L, _ in LACS_CMP:
         x = -pd.to_numeric(M[f"bmrb_{a}"], errors="coerce").to_numpy(float)
-        y = M[lacs_off_ppm_col(a)].to_numpy(float)
+        y = sp.widen(M[lacs_off_ppm_col(a)].to_numpy())  # float32 as stored
         m = np.isfinite(x) & np.isfinite(y)
-        d = np.abs(x[m] - y[m])
+        d = sp.abs_diff(x[m], y[m])  # rounded: a difference of 0.10 ppm is within 0.1
         rows.append(
             {
                 "nucleus": a,
                 "n_entries": int(m.sum()),
                 "pearson": float(np.corrcoef(x[m], y[m])[0, 1]),
                 "median_abs_diff_ppm": float(np.median(d)),
-                "share_within_0p1_ppm": float((d <= 0.1 + 1e-9).mean()),
-                "share_within_0p25_ppm": float((d <= 0.25 + 1e-9).mean()),
+                "share_within_0p1_ppm": float((d <= 0.1).mean()),
+                "share_within_0p25_ppm": float((d <= 0.25).mean()),
                 "n_outside_window": int(
                     ((np.abs(x[m]) > L) | (np.abs(y[m]) > L)).sum()
                 ),
@@ -282,7 +311,7 @@ job = json.load(open(sys.argv[1]))
 res = []
 for cid, c in job["chains"].items():
     try:
-        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], c["pH"] != 7.0)
+        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], potenci.uses_ph_corr(c["pH"]))
     except Exception:
         continue
     for pert, nuclei in (("13C", ["C", "CA", "CB"]), ("15N", ["N"])):
@@ -301,9 +330,23 @@ json.dump(res, open(sys.argv[2], "w"))
 
 
 def run_recovery(recompute: bool) -> tuple[pd.DataFrame, dict]:
-    if REC_CACHE.exists() and not recompute:
-        d = json.loads(REC_CACHE.read_text())
-        return pd.DataFrame(d["rows"]), d["info"]
+    """The offset-recovery experiment of panel c, cached in ``REC_CACHE`` and reused only
+    for the same release Parquets, scoring code (``trizod.provenance.
+    scoring_cache_version``), code of this experiment and settings
+    (``paper_config.keyed_json``); ``recompute`` reruns it."""
+    from trizod.provenance import scoring_cache_version
+
+    inputs = {
+        "release": pc.release_digest(sp.B),
+        "scoring": scoring_cache_version(),
+        "code": pc.code_digest(_WORKER, recovery_sample, _recovery),
+        "settings": [REC_SEED, REC_N_CHAINS, REC_MIN_SCORED, REC_DELTAS, REC_MODES],
+    }
+    d = pc.keyed_json(REC_CACHE, inputs, _recovery, refresh=recompute)
+    return pd.DataFrame(d["rows"]), d["info"]
+
+
+def _recovery() -> dict:
     sample = recovery_sample()
     REC_CACHE.parent.mkdir(parents=True, exist_ok=True)
     job = REC_CACHE.with_suffix(".job.json")
@@ -328,10 +371,9 @@ def run_recovery(recompute: bool) -> tuple[pd.DataFrame, dict]:
         "min_scored": REC_MIN_SCORED,
         "deltas": REC_DELTAS,
     }
-    REC_CACHE.write_text(json.dumps({"rows": rows, "info": info}))
     for p in (job, out, code):
         p.unlink()
-    return pd.DataFrame(rows), info
+    return {"rows": rows, "info": info}
 
 
 def recovery_summary(R: pd.DataFrame) -> pd.DataFrame:
@@ -408,11 +450,6 @@ FIG_W, FIG_H = sp.W_DOUBLE, 127.0
 FIG_H_D = 161.0  # with panel d
 
 
-def _ax(fig, left, top, w, h):
-    fw, fh = fig.get_size_inches() / sp.MM
-    return fig.add_axes([left / fw, 1 - (top + h) / fh, w / fw, h / fh])
-
-
 def plot_ablation(fig, abl: dict, top: float) -> None:
     """Panel d: replicate r per re-referencing mode (left) and its paired difference to no
     re-referencing (right), same-condition pairs: all, 13C offset, 15N offset only, neither."""
@@ -436,7 +473,7 @@ def plot_ablation(fig, abl: dict, top: float) -> None:
         ax.plot(x, y, ls="", marker="o", ms=3.6, mfc=mfc, mec=col, mew=0.7, zorder=3)
 
     # left: r per mode (dot plot, y from 0.6 as in Fig. 4b: position, not length, encodes r)
-    ax = _ax(fig, 14.0, top, 64.0, h)
+    ax = sp.axes_mm(fig, 14.0, top, 64.0, h)
     off = np.linspace(-0.27, 0.27, len(ABL_MODES))
     for gi, g in enumerate(ABL_GROUPS):
         for mi, m in enumerate(ABL_MODES):
@@ -452,7 +489,7 @@ def plot_ablation(fig, abl: dict, top: float) -> None:
     ax.set_ylabel("Replicate $\\mathit{r}$")
 
     # right: paired difference to no re-referencing
-    ax2 = _ax(fig, 94.0, top, 64.0, h)
+    ax2 = sp.axes_mm(fig, 94.0, top, 64.0, h)
     off2 = np.linspace(-0.2, 0.2, len(ABL_CONTRASTS))
     for gi, g in enumerate(ABL_GROUPS):
         for ci, c in enumerate(ABL_CONTRASTS):
@@ -482,7 +519,7 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     # ---- a: offset distributions (five 24 mm panels across the 160 mm width) -----
     w, gap, top, h = 24.0, 6.2, 11.0, 22.0
     for j, (a, L, lab) in enumerate(DIST):
-        ax = _ax(fig, 12.5 + j * (w + gap), top, w, h)
+        ax = sp.axes_mm(fig, 12.5 + j * (w + gap), top, w, h)
         bins = np.linspace(-L, L, 41)
         for stage, col in (("lacs", c_lacs), ("residual", c_res)):
             if stage == "lacs":
@@ -533,9 +570,9 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     L_info = LC.set_index("nucleus")
     top_b = 48.0
     for j, (a, L, labc) in enumerate(LACS_CMP):
-        ax = _ax(fig, 14.0 + j * 48.0, top_b, 30.0, 30.0)
+        ax = sp.axes_mm(fig, 14.0 + j * 48.0, top_b, 30.0, 30.0)
         x = -pd.to_numeric(M_lacs[f"bmrb_{a}"], errors="coerce").to_numpy(float)
-        y = M_lacs[lacs_off_ppm_col(a)].to_numpy(float)
+        y = sp.widen(M_lacs[lacs_off_ppm_col(a)].to_numpy())
         m = np.isfinite(x) & np.isfinite(y)
         x, y = x[m], y[m]
         out = (np.abs(x) > L) | (np.abs(y) > L)
@@ -572,7 +609,7 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     nz = [d for d in REC_DELTAS if d != 0.0]
     top_c = 94.0
     for j, (pert, a, labd) in enumerate(panels):
-        ax = _ax(fig, 14.0 + j * 40.0, top_c, 32.0, 20.0)
+        ax = sp.axes_mm(fig, 14.0 + j * 40.0, top_c, 32.0, 20.0)
         for mode in REC_MODES:
             col, _ = MODE_STYLE[mode]
             g = S_rec[
@@ -627,6 +664,9 @@ def main() -> None:
         + [off_sigma_col(a) for a in ATOMS]
     )
     df["entry_id"] = df.entry_id.astype(str)
+    # residual offsets of the unfiltered run: the Parquet nulls those a tolerant record
+    # rejected at 3 sigma (panel a; lacs_comparison reads only the LACS columns)
+    df = with_unfiltered_offsets(df, unfiltered_records())
     T_off = offset_table(df)
     print("a: offsets per nucleus (non-zero chains of", len(df), ")")
     print(T_off.round(3).to_string(index=False))

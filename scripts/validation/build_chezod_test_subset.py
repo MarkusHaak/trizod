@@ -21,32 +21,16 @@ from __future__ import annotations
 import json
 
 from trizod import paths
+from trizod.figures.chezod import NA, load_chezod
 
 CHEZOD = paths.EXT_CHEZOD_1325
 BASELINE = paths.INTERIM_CHEZOD_VERIFICATION / "repro_baseline.json"
 BMRB = paths.RAW_BMRB
 OUT = paths.ROOT / "tests" / "reference" / "chezod_zscores_subset.json"
 
-NA = 999.0
 SELECT_TOL = 0.03  # margin below the test's atol=0.1
 MIN_VALID = 20
 TARGET = 30
-
-
-def load_chezod():
-    out = {}
-    for sl, scl in zip(
-        [x.rstrip() for x in (CHEZOD / "allseqs1325.txt").open() if x.strip()],
-        [x.rstrip() for x in (CHEZOD / "allscores1325newest.txt").open() if x.strip()],
-    ):
-        p = sl.split(None, 1)
-        if len(p) < 2 or not p[0].isdigit():
-            continue
-        seq = p[1].replace(" ", "")
-        vals = [float(v) for v in scl.strip().strip("[]").split(",") if v.strip()]
-        if len(vals) == len(seq):
-            out[p[0]] = {"seq": seq, "z": vals}  # keep 999 sentinels
-    return out
 
 
 def load_baseline():
@@ -62,7 +46,7 @@ def load_baseline():
 
 
 def main():
-    chez, base = load_chezod(), load_baseline()
+    chez, base = load_chezod(CHEZOD), load_baseline()
     selected = {}
     for eid in sorted(chez, key=int):
         if not (BMRB / f"bmr{eid}").is_dir():
@@ -75,11 +59,13 @@ def main():
         diffs = [
             abs(rec["z"][i] - cv)
             for i, cv in enumerate(cz["z"])
-            if cv != NA and i < len(rec["z"]) and rec["z"][i] is not None
+            if cv is not None and i < len(rec["z"]) and rec["z"][i] is not None
         ]
         if len(diffs) < MIN_VALID or max(diffs) > SELECT_TOL:
             continue
-        selected[eid] = {"seq": cz["seq"], "zscores": cz["z"]}
+        # the fixture keeps CheZOD's 999 sentinels
+        z = [NA if v is None else v for v in cz["z"]]
+        selected[eid] = {"seq": cz["seq"], "zscores": z}
         if len(selected) >= TARGET:
             break
 

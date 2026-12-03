@@ -21,8 +21,9 @@ Panels
   d  Ubiquitin entry 18611 (45 % methanol, 2,500 bar; ``physical_state`` unfolded)
      and the two chains of entry 18610 (2,500 bar, 258 K; native and denatured), one per
      row, each against the native ubiquitin reference (median and interquartile band of
-     non-bound, solution, ``native`` chains of the same 76-residue sequence from other
-     entries). The tiers at which each chain is scored are printed and written to
+     non-bound chains of the same 76-residue sequence from other entries, deposited
+     ``native`` and not perturbed: no cosolvent, membrane mimetic, solid state or high
+     pressure, ``style_paper.is_perturbed``). The tiers at which each chain is scored are printed and written to
      S12_summary.json (``ubiquitin_tiers``).
 
 Panel b labels each chain by its BMRB entry number; backbone atoms are written in Greek
@@ -70,12 +71,13 @@ UBQ_CHAIN = "18611_1_1_1"
 UBQ_HP = ["18610_1_1_1", "18610_2_2_1"]
 COLUMNS = ["id", "entry_id", "sequence", "is_bound", "gscores", "k", "split", "train_tier",
            "physical_state", "ph", "temperature", "sample_state_evidence", "cosolvent_evidence",
+           "membrane_mimetic", "membrane_mimetic_sample", "pressure_bar",
            "bbshift_types_post", "n_scored", *[lacs_off_ppm_col(a) for a in NUCLEI]]  # fmt: skip
 
 
 # ------------------------------------------------------------------------- panel a
 def all_zero(df: pd.DataFrame):
-    G = [np.asarray(g, float) for g in df.gscores]
+    G = [sp.arr(g) for g in df.gscores]
     K = [np.asarray(k, float) for k in df.k]
     az = np.array([np.isfinite(g).any() and np.all(g[np.isfinite(g)] == 0) for g in G])
     k_az = np.concatenate([K[i][np.isfinite(G[i])] for i in np.flatnonzero(az)])
@@ -140,9 +142,12 @@ def profiles(df: pd.DataFrame):
     myo = df[df.sequence == myo_seq].copy()
     ubq_seq = df.loc[df.id == UBQ_CHAIN, "sequence"].iloc[0]
     ubq = df[df.sequence == ubq_seq]
+    # native solution samples: the paper's one rule (style_paper.is_perturbed) plus a
+    # deposited "native" state
     ref = ubq[~ubq.is_bound.astype(bool) & (ubq.physical_state == "native")
-              & (ubq.sample_state_evidence == "solution") & ~ubq.entry_id.isin(["18610", "18611"])]  # fmt: skip
-    R = np.vstack([np.asarray(g, float) for g in ref.gscores])
+              & (ubq.sample_state_evidence == "solution") & ~sp.is_perturbed(ubq)
+              & ~ubq.entry_id.isin(["18610", "18611"])]  # fmt: skip
+    R = np.vstack([sp.arr(g) for g in ref.gscores])
     with np.errstate(all="ignore"):
         q = np.nanpercentile(R, [25, 50, 75], axis=0)
     return myo, ubq, ref, q
@@ -162,13 +167,10 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     W, H = sp.W_DOUBLE, 134.0
     fig = sp.figure(W, H)
 
-    def ax_mm(left, top, w, h):
-        return fig.add_axes([left / W, 1 - (top + h) / H, w / W, h / H])
-
     ink = "#333333"
 
     # a ---------------------------------------------------------------
-    axa = ax_mm(13, 8, 44, 44)
+    axa = sp.axes_mm(fig, 13, 8, 44, 44)
     bins = np.arange(0.5, 22.5, 1)
     axa.hist(k_all, bins=bins, density=True, histtype="step", color="#8C8C8C", lw=0.9,
              label="all released residues")  # fmt: skip
@@ -186,7 +188,7 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     # b ---------------------------------------------------------------
     # one nucleus per row; the y labels name entry, tier and nucleus, so the marks need
     # no colour: open = deposited, filled = re-referenced, arrow = the LACS correction
-    axb = ax_mm(88, 8, 70, 60)
+    axb = sp.axes_mm(fig, 88, 8, 70, 60)
     # tier of a training representative, else its split
     order = {"strict": 0, "moderate": 1, "tolerant": 2, "unfiltered": 3, "excluded": 4}
     E = E.copy()
@@ -230,12 +232,12 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     # c ---------------------------------------------------------------
     # training chain in bluish green, excluded chain in dashed light grey (the removed
     # entity of style_paper.ENTITY; vermillion is CheZOD117)
-    axc = ax_mm(13, 81, 66, 41)
+    axc = sp.axes_mm(fig, 13, 81, 66, 41)
     myo = myo.copy()
-    myo["meanG"] = [np.nanmean(np.asarray(g, float)) for g in myo.gscores]
+    myo["meanG"] = [np.nanmean(sp.arr(g)) for g in myo.gscores]
     split_word = {"train": "training", "excluded": "excluded", "redundant": "redundant"}
     for _, r in myo.sort_values("meanG").iterrows():
-        g = np.asarray(r.gscores, float)
+        g = sp.arr(r.gscores)
         x = np.arange(1, len(g) + 1)
         if r.id == MYO_CHAIN:
             col = sp.CAT["train"] if r.split == "train" else sp.CAT["neutral"]
@@ -268,11 +270,11 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     x = np.arange(1, q.shape[1] + 1)
     dl, dw, dh, dgap, dtop = 95.0, 63.0, 11.0, 4.0, 81.0
     for i, (cid, what) in enumerate(rows):
-        ax = ax_mm(dl, dtop + i * (dh + dgap), dw, dh)
+        ax = sp.axes_mm(fig, dl, dtop + i * (dh + dgap), dw, dh)
         ax.fill_between(x, q[0], q[2], color="#D9D9D9", lw=0)
         ax.plot(x, q[1], color="#8C8C8C", lw=0.8)
         r = um.loc[cid]
-        g = np.asarray(r.gscores, float)
+        g = sp.arr(r.gscores)
         ax.plot(np.arange(1, len(g) + 1), g, color="black", lw=0.9, zorder=3)
         ax.axhline(sp.G_DIS, **sp.CUT_KW)
         ax.set_xlim(0, 77)
@@ -325,12 +327,12 @@ def main():
             "nucleus_rows_moved_away_from_archive_median": E.loc[~E.repaired, ["id", "nucleus", "dev_deposited", "dev_rereferenced"]].round(2).to_dict("records"),
         },
         "myoglobin_group": [{"id": r.id, "physical_state": r.physical_state, "ph": float(r.ph), "split": r.split,
-                             "train_tier": r.train_tier, "meanG": round(float(np.nanmean(np.asarray(r.gscores, float))), 3),
+                             "train_tier": r.train_tier, "meanG": round(float(np.nanmean(sp.arr(r.gscores))), 3),
                              "n_scored": int(r.n_scored)} for _, r in myo.iterrows()],
         "ubiquitin_reference_chains": int(len(ref)),
         "ubiquitin_18611_scored_tiers": [t for t in sp.TIERS if UBQ_CHAIN in tier_ids[t]],
         "ubiquitin_tiers": {c: [t for t in sp.TIERS if c in tier_ids[t]] for c in [*UBQ_HP, UBQ_CHAIN]},
-        "ubiquitin_18611_meanG": round(float(np.nanmean(np.asarray(ubq.set_index("id").loc[UBQ_CHAIN, "gscores"], float))), 3),
+        "ubiquitin_18611_meanG": round(float(np.nanmean(sp.arr(ubq.set_index("id").loc[UBQ_CHAIN, "gscores"]))), 3),
         "ubiquitin_reference_median_meanG": round(float(np.nanmean(q[1])), 3),
     }  # fmt: skip
     (DATA_DIR / "S12_summary.json").write_text(json.dumps(summ, indent=2, default=str))

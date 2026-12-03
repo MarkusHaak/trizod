@@ -5,9 +5,14 @@ Panels
   a  Every released shift by class (backbone = the 12 atom IDs the scorer reads; side
      chain = everything else) x nucleus, stacked by ``offset_source``: which estimators
      contributed the referencing offset subtracted from the row (``lacs_only``,
-     ``lacs+potenci``, ``potenci_only``), a measured zero offset (``none``), or no
-     transferable offset, so no corrected value is published (``not_transferable``:
-     every side-chain 1H and 15N, and side-chain 13C on the chains with |LACS CA| > 5 ppm).
+     ``lacs+potenci``, ``potenci_only``), or none. ``none`` is drawn as two classes
+     (:func:`source_class`): a zero offset (``offset_applied_ppm`` 0.0, the shift read
+     uncorrected) and no offset known (``none_unknown``: ``offset_applied_ppm`` null, so no
+     corrected value; a backbone slot the scorer kept no value of, an atom type the row's
+     tier masked, or a side-chain carbon of a chain without a LACS carbon fit). The last
+     class has an offset that does not transfer, so no corrected value is published either
+     (``not_transferable``: every side-chain 1H and 15N, and side-chain 13C on the chains
+     with |LACS CA| > 5 ppm).
   b  Side-chain completeness per residue type and cumulative tier: observed side-chain
      H/C/N atoms divided by the expected ones over every canonical residue of the
      sequence (the "all residues, full expected set" definition of
@@ -53,17 +58,27 @@ from trizod.constants import AA1TO3  # noqa: E402
 
 TIERS = sp.TIERS
 DATA_SUBDIR = "suppfigs_a_data"  # under --out-dir
-SOURCES = ["lacs_only", "lacs+potenci", "potenci_only", "none", "not_transferable"]
+# offset_source, with "none" split by whether an offset is known (source_class)
+SOURCES = [
+    "lacs_only",
+    "lacs+potenci",
+    "potenci_only",
+    "none",
+    "none_unknown",
+    "not_transferable",
+]
 SRC_LABEL = {
     "lacs_only": "LACS only",
     "lacs+potenci": "LACS + POTENCI/AIC",
     "potenci_only": "POTENCI/AIC only",
     "none": "zero offset",
+    "none_unknown": "no offset known",
     "not_transferable": "raw only",
 }
 # Method colours as in Supplementary Fig. S6 (LACS sky blue, POTENCI/AIC dark grey); both
 # methods = sky blue hatched in dark grey, so no two corrected classes share a grey. No
-# correction: zero offset white (grey outline), raw only light grey. The entity colours
+# correction: zero offset white (grey outline), no offset known white dotted in grey, raw
+# only light grey. The entity colours
 # (style_paper.ENTITY: blue test set, vermillion CheZOD117, green training, grey
 # CheZOD1325) are not used here.
 SRC_STYLE = {  # facecolor, edgecolor (also the hatch colour), hatch
@@ -71,8 +86,11 @@ SRC_STYLE = {  # facecolor, edgecolor (also the hatch colour), hatch
     "lacs+potenci": (sp.CAT["lacs"], sp.CAT["neutral"], "//////"),
     "potenci_only": (sp.CAT["neutral"], "white", None),
     "none": ("white", "#8C8C8C", None),
+    "none_unknown": ("white", "#8C8C8C", "....."),
     "not_transferable": ("#C4C4C4", "white", None),
 }
+# classes whose legend patch keeps the outline colour (white or hatched faces)
+OUTLINED = ("none", "none_unknown", "lacs+potenci")
 # plain element symbols: mathtext mass numbers would be lifted to the 6 pt floor and
 # inflate the base glyph (the caption names 1H, 13C and 15N)
 NUC_LABEL = {"H": "H", "C": "C", "N": "N"}
@@ -91,6 +109,15 @@ def fmt(n) -> str:
     return f"{int(n):,}"
 
 
+def source_class(sh) -> np.ndarray:
+    """Panel a's class of each row: ``offset_source``, with ``none`` split into a zero
+    offset (``none``: ``offset_applied_ppm`` 0.0) and no offset known (``none_unknown``:
+    ``offset_applied_ppm`` null)."""
+    src = sh.offset_source.astype(str).to_numpy()
+    unknown = (src == "none") & sh.offset_applied_ppm.isna().to_numpy()
+    return np.where(unknown, "none_unknown", src)
+
+
 def load():
     sh = pq.read_table(
         sp.PQ_SHIFTS,
@@ -102,6 +129,7 @@ def load():
             "atom_type",
             "is_backbone",
             "offset_source",
+            "offset_applied_ppm",
         ],
     ).to_pandas()
     for c in ("id", "comp_id", "atom_id", "atom_type", "offset_source"):
@@ -147,7 +175,7 @@ def main():
 
     # ---- a: class x nucleus x offset_source ----------------------------------------
     sh["cls"] = np.where(sh.is_backbone, "backbone", "side chain")
-    ct = pd.crosstab([sh.cls, sh.atom_type.astype(str)], sh.offset_source.astype(str))
+    ct = pd.crosstab([sh.cls, sh.atom_type.astype(str)], source_class(sh))
     ct = ct.reindex(columns=SOURCES, fill_value=0)
     summ["class_nucleus_source"] = {
         f"{a} {b}": r.to_dict() for (a, b), r in ct.iterrows()
@@ -233,11 +261,8 @@ def main():
     W, H = sp.W_DOUBLE, 107.0
     fig = sp.figure(W, H)
 
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / W, 1 - (y_top + h) / H, w / W, h / H])
-
     # a stacked bars
-    ax = ax_mm(20, 17, 52, 31)
+    ax = sp.axes_mm(fig, 20, 17, 52, 31)
     rows = [
         ("backbone", "H"),
         ("backbone", "C"),
@@ -293,7 +318,7 @@ def main():
     ax.set_xlabel("Shifts (millions)")
     ax.legend(
         handles=[
-            Patch(facecolor=SRC_STYLE[s_][0], edgecolor=SRC_STYLE[s_][1] if s_ in ("none", "lacs+potenci") else SRC_STYLE[s_][0],
+            Patch(facecolor=SRC_STYLE[s_][0], edgecolor=SRC_STYLE[s_][1] if s_ in OUTLINED else SRC_STYLE[s_][0],
                   hatch=SRC_STYLE[s_][2], lw=0.4, label=SRC_LABEL[s_])
             for s_ in SOURCES
         ],
@@ -316,7 +341,7 @@ def main():
     labels = [f"{aa.capitalize()} ({scc.EXPECTED_N[scc.AA_IDX[aa]]})" for aa in aas] + [
         "all"
     ]
-    ax = ax_mm(93, 13, 28, 84)
+    ax = sp.axes_mm(fig, 93, 13, 28, 84)
     ax.imshow(mat, aspect="auto", cmap="Greys", vmin=0, vmax=0.8)
     for i in range(mat.shape[0]):
         for j in range(mat.shape[1]):
@@ -359,7 +384,7 @@ def main():
     sp.fig_label(fig, "b", 78, 1)
 
     # c methyl + aromatic coverage
-    ax = ax_mm(137, 13, 19, 84)
+    ax = sp.axes_mm(fig, 137, 13, 19, 84)
     items = [("Methyls", meth, "overall")] + [
         (lab, meth, aa) for aa, lab in METHYL_LABEL
     ]
@@ -400,7 +425,7 @@ def main():
     sp.fig_label(fig, "c", 122, 1)
 
     # d side-chain shifts per chain ECDF
-    ax = ax_mm(20, 64, 52, 33)
+    ax = sp.axes_mm(fig, 20, 64, 52, 33)
     for t in TIERS:
         ids = [i for i in main_df.id if i in tids[t]]
         v = np.sort(n_sc.loc[ids].to_numpy()) + 1

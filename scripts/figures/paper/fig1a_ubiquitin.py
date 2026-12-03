@@ -15,8 +15,8 @@ chain is *native* unless its sample is perturbed, i.e. the samples behind its
 shift list contain a denaturant or alcohol cosolvent (``PERTURBANTS``), the
 condition list of its shift list records a pressure of at least 400 bar, its
 deposited physical state is non-native, it is a solid-state sample or its sample holds a
-membrane mimetic (``style_paper.is_perturbed``, the one rule of the paper; cosolvent and
-pressure come from the raw file, the rest from the release columns). Native chains are coloured by their
+membrane mimetic (``style_paper.is_perturbed``, the one rule of the paper; the cosolvent
+comes from the raw file, the rest, pressure included, from the release columns). Native chains are coloured by their
 median per-residue shift count k (classes <= 6, 7-15, 16-21; sp.K_CMAP, as
 everywhere in the paper). Since the story-blueprint redesign (12 Nov 2026) the
 perturbed chains (denaturant, alcohol, high pressure, non-native state, solid state,
@@ -24,9 +24,9 @@ membrane mimetic) are not
 drawn in Fig. 3c; they move to Supplementary Fig. S8, and ``plot(...,
 draw_perturbed=True)`` still draws them thin and light grey behind (the
 Supplementary agent may import ``load_ubiquitin``, ``select_chains``,
-``condition_label`` and ``_profiles`` from here). Pressure is not a release column, so it is read from the
-raw NMR-STAR file of each entry, following the chain's own shift list
-(``st_id``) to its sample-condition list.
+``condition_label`` and ``_profiles`` from here). The sample components are read from the
+raw NMR-STAR file of each entry, following the chain's own shift list (``st_id``) to its
+samples; the pressure is the release's ``pressure_bar`` (read the same way by the pipeline).
 
 The right-hand strip summarises the folded core (residues 2-71) of the native
 chains: the median (bar) and interquartile range (box) of all core residues in
@@ -39,7 +39,7 @@ high-pressure chains) is printed as a sensitivity check only.
 
 Inputs (read-only): the release Parquet, the per-tier ``scores.json`` IDs of the
 release bundle (strictest tier, Source Data only), and ``data/raw/bmrb_entries/``
-(pressure and sample components of the ubiquitin entries only).
+(sample components of the ubiquitin entries only).
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig1a_ubiquitin.py \\
@@ -52,8 +52,6 @@ chain and residue, all non-bound chains, with the ``native`` flag) and
 
 from __future__ import annotations
 
-import json
-import re
 import sys
 from pathlib import Path
 
@@ -84,17 +82,21 @@ NATIVE_RULE = (
     "400 bar, is deposited in a native physical state, is not a solid-state sample and "
     "contains no membrane mimetic"
 )
-PERTURBANTS = {  # lower-case component-name token -> display name
-    "urea": "urea",
+PERTURBANTS = {  # lower-case component-name token -> display name; longest token first
+    "trifluoroethanol": "TFE",
+    "dimethyl sulfoxide": "DMSO",
+    "dimethylsulfoxide": "DMSO",
+    "hexafluoro": "HFIP",
     "guanidin": "guanidinium",
     "methanol": "methanol",
     "ethanol": "ethanol",
-    "trifluoroethanol": "TFE",
-    "tfe": "TFE",
-    "hexafluoro": "HFIP",
+    "urea": "urea",
     "dmso": "DMSO",
-    "dimethyl sulfoxide": "DMSO",
+    "tfe": "TFE",
 }
+# component names that hold a token but are no cosolvent: the reductant 2-mercaptoethanol
+# and the buffers ethanolamine / triethanolamine
+NOT_PERTURBANTS = ("mercapto", "ethanolamine")
 T_NOTE_RANGE = (
     273.0,
     323.0,
@@ -124,25 +126,9 @@ PLAN = {
 # ----------------------------------------------------------------------------------
 # data
 # ----------------------------------------------------------------------------------
-def _to_bar(value: float, unit: str):
-    u = unit.lower().strip("'\" ")
-    factor = {
-        "bar": 1.0,
-        "bars": 1.0,
-        "atm": 1.01325,
-        "mpa": 10.0,
-        "kpa": 0.01,
-        "pa": 1e-5,
-        "mbar": 1e-3,
-        "mmhg": 1.01325 / 760,
-        "torr": 1.01325 / 760,
-        "psi": 0.0689476,
-    }.get(u)
-    return None if factor is None else value * factor
-
-
 def sample_record(entry_id: str, st_id: str) -> dict:
-    """Pressure (bar) and perturbing components of the sample behind one shift list."""
+    """Perturbing components of the samples behind one shift list (``perturbants``:
+    sorted ``(display name, concentration, unit)``)."""
     import pynmrstar
 
     path = sp.RAW_BMRB / f"bmr{entry_id}" / f"bmr{entry_id}_3.str"
@@ -155,22 +141,6 @@ def sample_record(entry_id: str, st_id: str) -> dict:
     if len(shift_lists) != 1:
         raise RuntimeError(f"{entry_id}: shift list {st_id} not found uniquely")
     sl = shift_lists[0]
-    # pressure from the shift list's own sample-condition list
-    pressure = None
-    cond_id = str(sl.get_tag("Sample_condition_list_ID")[0])
-    for cond in ent.get_saveframes_by_category("sample_conditions"):
-        if str(cond.get_tag("ID")[0]) != cond_id:
-            continue
-        loop = cond.get_loop("_Sample_condition_variable")
-        for typ, val, unit in loop.get_tag(["Type", "Val", "Val_units"]):
-            if "press" not in str(typ).lower():
-                continue
-            try:
-                bar = _to_bar(float(val), str(unit))
-            except ValueError:
-                bar = None
-            if bar is not None:
-                pressure = bar if pressure is None else max(pressure, bar)
     # components of the samples measured for this shift list: the shift list's own
     # Sample_IDs, else the samples of its experiments, else every sample of the entry
     sample_ids = set()
@@ -197,35 +167,13 @@ def sample_record(entry_id: str, st_id: str) -> dict:
             ["Mol_common_name", "Concentration_val", "Concentration_val_units"]
         ):
             low = str(name).lower()
-            if "mercapto" in low:  # 2-mercaptoethanol is a reductant, not a cosolvent
+            if any(x in low for x in NOT_PERTURBANTS):
                 continue
             for token, disp in PERTURBANTS.items():
                 if token in low:
                     perturbants.append((disp, str(conc), str(unit)))
                     break
-    return {"pressure_bar": pressure, "perturbants": sorted(set(perturbants))}
-
-
-_ID_RE = re.compile(r'^\{"ID":\s*"([^"]+)"')
-
-
-def tier_ids_fast() -> dict:
-    """``{tier: set(IDs)}`` from the bundle's per-tier scores.json, reading only the ID.
-
-    Same result as ``style_paper.load_tier_ids()`` without JSON-parsing ~140 MB of
-    per-residue arrays (falls back to ``json`` for a line that does not start with ID).
-    """
-    ids = {}
-    for t in sp.TIERS:
-        s = set()
-        with open(sp.BUNDLE / "scores" / t / "scores.json") as fh:
-            for line in fh:
-                if not line.strip():
-                    continue
-                m = _ID_RE.match(line)
-                s.add(m.group(1) if m else json.loads(line)["ID"])
-        ids[t] = s
-    return ids
+    return {"perturbants": sorted(set(perturbants))}
 
 
 COLUMNS = [  # release columns select_chains() and the Source Data need
@@ -241,7 +189,8 @@ COLUMNS = [  # release columns select_chains() and the Source Data need
     "physical_state",
     "sample_state_evidence",
     "membrane_mimetic",
-    "membrane_mimetic_sample",  # all-null before the 2026-11-17 build (style_paper.load_main)
+    "membrane_mimetic_sample",
+    "pressure_bar",
     "temperature",
     "ph",
 ]
@@ -253,28 +202,27 @@ def select_chains(df: pd.DataFrame) -> pd.DataFrame:
     ``df`` is the release table (one row per chain, e.g. ``style_paper.load_main()`` or
     make_numbers' ``C.df``) with at least the ``COLUMNS`` above. Returns those chains with
     ``median_k`` (over scored residues), ``mean_g``, ``k_class`` (``style_paper.K_CLASSES``),
-    ``pressure_bar`` and ``perturbants`` (raw NMR-STAR), ``perturbed`` and ``native``
+    ``perturbants`` (raw NMR-STAR), ``pressure_bar`` (release, float64), ``perturbed`` and
+    ``native``
     (= not perturbed; ``NATIVE_RULE``). ``native`` is the chain set the figure colours and
     summarises, and the one make_numbers.py quotes; both import it from here.
     """
     u = df[(df.sequence == UBQ) & ~df.is_bound.astype(bool)].copy()
     u = u.reset_index(drop=True)
-    G = np.vstack([np.asarray(x, float) for x in u.gscores])
+    G = np.vstack([sp.arr(x) for x in u.gscores])
     M = np.vstack([np.asarray(x, bool) for x in u["mask"]])
-    K = np.vstack([np.asarray(x, float) for x in u.k])
+    K = np.vstack([sp.arr(x) for x in u.k])
     u["median_k"] = [np.median(k[m]) for k, m in zip(K, M)]
     u["mean_g"] = np.nanmean(G, axis=1)
     bins = [0] + [hi for _, hi in sp.K_CLASSES.values()]  # (0, 6], (6, 15], (15, 21]
     u["k_class"] = pd.cut(u.median_k, bins, labels=list(sp.K_CLASSES)).astype(str)
     rec = [sample_record(str(e), str(s)) for e, s in zip(u.entry_id, u.st_id)]
-    u["pressure_bar"] = [r["pressure_bar"] for r in rec]
+    u["pressure_bar"] = sp.widen(u["pressure_bar"].to_numpy())
     u["perturbants"] = [r["perturbants"] for r in rec]
     u["membrane"] = sp.membrane_sample(u)
-    # the shared rule (style_paper.is_perturbed), with the cosolvent and pressure evidence
-    # of the chain's own shift list in the raw file
-    u["perturbed"] = sp.is_perturbed(
-        u, cosolvent=u.perturbants.map(bool), pressure_bar=u.pressure_bar
-    )
+    # the shared rule (style_paper.is_perturbed), with the cosolvent evidence of the
+    # chain's own samples in the raw file
+    u["perturbed"] = sp.is_perturbed(u, cosolvent=u.perturbants.map(bool))
     u["native"] = ~u.perturbed
     return u
 
@@ -288,7 +236,7 @@ def load_ubiquitin() -> tuple[pd.DataFrame, dict]:
         "bound": int(all_ubq.is_bound.sum()),
     }
     u = select_chains(df)
-    u["tier"] = u.id.map(sp.strictest_tier(tier_ids_fast()))
+    u["tier"] = u.id.map(sp.strictest_tier(sp.load_tier_ids()))
     counts["nonbound_chains"] = len(u)
     counts["nonbound_entries"] = u.entry_id.nunique()
     u["label"] = [condition_label(r) if r.perturbed else "" for r in u.itertuples()]
@@ -305,7 +253,7 @@ def condition_label(r) -> str:
             parts.append(f"{float(conc):g} {unit} {name}")
         else:
             parts.append(name)
-    if r.pressure_bar is not None and r.pressure_bar >= sp.HIGH_PRESSURE_BAR:
+    if pd.notna(r.pressure_bar) and r.pressure_bar >= sp.HIGH_PRESSURE_BAR:
         parts.append(f"{r.pressure_bar:,.0f} bar")
     if not (T_NOTE_RANGE[0] <= r.temperature <= T_NOTE_RANGE[1]):
         parts.append(f"{r.temperature:.0f} K")
@@ -322,8 +270,8 @@ def condition_label(r) -> str:
 
 def core_summary(u: pd.DataFrame, keep: np.ndarray) -> pd.DataFrame:
     """Median and IQR of all core residues per k class over the chains in ``keep``."""
-    Z = np.vstack([np.asarray(x, float) for x in u.zscores])
-    G = np.vstack([np.asarray(x, float) for x in u.gscores])
+    Z = np.vstack([sp.arr(x) for x in u.zscores])
+    G = np.vstack([sp.arr(x) for x in u.gscores])
     rows = []
     for cl in sp.K_CLASSES:
         m = keep & (u.k_class.values == cl)
@@ -355,7 +303,7 @@ def spearman_core(u: pd.DataFrame) -> tuple[float, float, int]:
     core = np.zeros(76, bool)
     core[CORE] = True
     for g, z, k, m in zip(u.gscores, u.zscores, u.k, u["mask"]):
-        g, z, k, m = (np.asarray(x, float) for x in (g, z, k, m))
+        g, z, k, m = (sp.arr(x) for x in (g, z, k, m))
         m = m.astype(bool)
         o = m & core[: len(m)]
         rows.append(
@@ -405,11 +353,6 @@ CUT_KW = {**sp.CUT_KW, "zorder": 0.5}
 GREY, GREY_LW = "#DCDCDC", 0.45  # perturbed samples (S8 only): light and thin, behind
 NATIVE_LW = 0.7
 BOX_HALF = 0.32  # half width of the side-summary boxes (x units = k classes)
-
-
-def _axes(fig, box):
-    left, top, w, h = box
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
 
 
 def _mm_to_fig(x_mm, y_mm_from_top):
@@ -482,7 +425,7 @@ def plot(
     from matplotlib.lines import Line2D
 
     fig = sp.figure(FIG_W, FIG_H)
-    az, ag = _axes(fig, BOX_Z), _axes(fig, BOX_G)
+    az, ag = sp.axes_mm(fig, *BOX_Z), sp.axes_mm(fig, *BOX_G)
     _profiles(az, u, "zscores", Z_LIM, native, draw_perturbed)
     _profiles(ag, u, "gscores", G_LIM, native, draw_perturbed)
     az.tick_params(axis="x", labelbottom=False)
@@ -498,7 +441,7 @@ def plot(
     ag.set_xlabel("Ubiquitin residue")
 
     # side summary: folded-core median and IQR per k class (same y scale as the profiles)
-    sz, sg = _axes(fig, BOX_SZ), _axes(fig, BOX_SG)
+    sz, sg = sp.axes_mm(fig, *BOX_SZ), sp.axes_mm(fig, *BOX_SG)
     _summary(sz, S, "z", Z_LIM, show_x=False)
     _summary(sg, S, "g", G_LIM, show_x=True)
     sz.set_yticks([0, 5, 10, 15])

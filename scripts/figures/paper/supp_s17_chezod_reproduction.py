@@ -46,13 +46,11 @@ import style_paper as sp  # noqa: E402
 
 sys.path.insert(0, str(sp.REPO))
 from trizod.figures.chezod import (  # noqa: E402
-    ATOMS,
-    best,
     classify,
-    load_chezod,
+    load_chezod,  # make_numbers reads it as s17.load_chezod
+    load_trizod,
     stats,
 )
-from trizod.offsets import legacy_off_col, off_sigma_col  # noqa: E402
 
 PO = sp.CHEZOD_VER / "trizod_potenci_only.json"
 BOTH = sp.BUNDLE / "scores" / "unfiltered" / "scores.json"
@@ -64,35 +62,6 @@ CAT_LABEL = {
     "offset_shift": "offset shift",
     "genuine": "genuine",
 }
-
-
-def load_trizod(path):
-    """``trizod.figures.chezod.load_trizod`` that also reads the pre-rename offset names.
-
-    A potenci-only run scored before 2026-08-11 (the June 2026 run) predates the
-    ``off_<atom>_sigma`` rename and spells the POTENCI/AIC offset ``off_<atom>`` (same quantity, sigma units; see
-    ``trizod.offsets.legacy_off_col``). A record with neither spelling raises.
-    """
-    by = {}
-    for line in Path(path).open():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        vals = []
-        for a in ATOMS:
-            if off_sigma_col(a) in r:
-                v = r[off_sigma_col(a)]
-            elif legacy_off_col(a) in r:
-                v = r[legacy_off_col(a)]
-            else:
-                raise KeyError(f"no POTENCI offset column for {a} in {path}")
-            if v is not None:
-                vals.append(abs(v))
-        off = max(vals) if vals else 0.0
-        by.setdefault(str(r["entryID"]), []).append(
-            {"seq": r["seq"] or "", "z": r["zscores"] or [], "off": off}
-        )
-    return by
 
 
 def per_entry(chezod, trizod, mode):
@@ -121,16 +90,9 @@ def per_entry(chezod, trizod, mode):
 
 
 def profile(chezod, trizod, eid):
-    cz = chezod[eid]
-    rec, off = best(cz, trizod[eid])
-    pos, a, b = [], [], []
-    for k, cv in enumerate(cz["z"]):
-        m = k + off
-        if 0 <= m < len(rec["z"]) and cv is not None and rec["z"][m] is not None:
-            pos.append(k + 1)
-            a.append(cv)
-            b.append(rec["z"][m])
-    return np.array(pos), np.array(a), np.array(b)
+    """(CheZOD residue numbers, CheZOD Z, TriZOD Z) of the residues ``stats`` compares."""
+    s = stats(chezod[eid], trizod[eid])
+    return s["pos"], s["cz"], s["tz"]
 
 
 def main():

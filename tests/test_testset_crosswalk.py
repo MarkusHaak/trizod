@@ -194,6 +194,13 @@ def test_default_specs_name_every_published_set(tmp_path):
     assert names == ["trizod2024_348", "v0.2.0_344", "v0.3.0_365", "v0.4.0_400"]
 
 
+def test_the_v040_set_is_the_test_set_up_to_v042(tmp_path):
+    """v0.4.1 and v0.4.2 kept the v0.4.0 test set; v0.4.3 dropped a chain, so
+    the v0.4.0 rows are an earlier set, not the current one."""
+    desc = {name: d for name, _, d in cw.default_set_specs(tmp_path)}
+    assert "v0.4.0 to v0.4.2" in desc["v0.4.0_400"]
+
+
 def test_run_writes_outputs(sets, release, tmp_path):
     out = tmp_path / "cw"
     res = cw.run(sets, release, out, release_source={"path": "x", "sha256": "0"})

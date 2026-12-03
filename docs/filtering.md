@@ -6,6 +6,13 @@ for all filters at one of four stringency levels: `unfiltered`, `tolerant`,
 `moderate`, and `strict`. Individual filters can be overridden with their
 respective CLI arguments.
 
+A list option takes one value per flag; repeat the flag for several values
+(`--keywords-blacklist denatur --keywords-blacklist unfold`). An empty value
+(`--keywords-blacklist ""`) clears a keyword, cosolvent or physical-state list;
+for the two experiment-method lists `""` is a sentinel (see their rows below).
+Each keyword and cosolvent token is a filter of its own, with its own column
+(`keyword:<kw>`, `cosolvent:<token>`), whatever its spelling.
+
 ## Filter Descriptions
 
 | Filter                       | Description                                                                                                                                                                                 |
@@ -13,21 +20,21 @@ respective CLI arguments.
 | temperature-range            | Minimum and maximum temperature in Kelvin.                                                                                                                                                  |
 | ionic-strength-range         | Minimum and maximum ionic strength in Mol.                                                                                                                                                  |
 | pH-range                     | Minimum and maximum pH.                                                                                                                                                                     |
-| unit-assumptions             | Assume units for Temp., Ionic str. and pH if they are not given and exclude entries instead.                                                                                                |
-| unit-corrections             | Correct values for Temp., Ionic str. and pH if units are most likely wrong.                                                                                                                 |
-| default-conditions           | Assume standard conditions if pH (7), ionic strength (0.1 M) or temperature (298 K) are missing and exclude entries instead.                                                                |
-| peptide-length-range         | Minimum (and optionally maximum) peptide sequence length.                                                                                                                                   |
+| unit-assumptions             | Assume units for temperature and ionic strength if they are not given; if off, such entries are excluded.                                                                                   |
+| unit-corrections             | Correct temperature and ionic strength values if the unit is most likely wrong.                                                                                                             |
+| default-conditions           | Assume standard conditions if pH (7), ionic strength (0.1 M) or temperature (298 K) are missing; if off, such entries are excluded.                                                        |
+| peptide-length-range         | Minimum peptide sequence length; given twice, minimum and maximum (`--peptide-length-range 5 --peptide-length-range 100`).                                                                 |
 | min-backbone-shift-types     | Minimum number of different backbone shift types (max 7).                                                                                                                                   |
 | min-backbone-shift-positions | Minimum number of positions with at least one backbone shift.                                                                                                                               |
 | min-backbone-shift-fraction  | Minimum fraction of positions with at least one backbone shift.                                                                                                                             |
-| max-noncanonical-fraction    | Maximum fraction of non-canonical amino acids (X count as arbitrary canonical) in the amino acid sequence.                                                                                  |
+| max-noncanonical-fraction    | Maximum fraction of non-canonical amino acids (X count as arbitrary canonical) in the amino acid sequence, inclusive (1 in 40 passes 0.025).                                               |
 | max-x-fraction               | Maximum fraction of X letters (arbitrary canonical amino acid) in the amino acid sequence.                                                                                                  |
 | keywords-blacklist           | Exclude entries with any of these keywords as a substring of one of the searched free-text fields, case ignored. See "Keyword search scope" below — the search is field-scoped, not a scan of the whole BMRB file. `unfold`/`denatur` skip the phrases "intrinsically/natively unfolded", "non-denaturing" and "no/without/absence of denaturant" (see "Negated and IDP phrases"). |
 | keyword-search-scope         | Which free-text fields `keywords-blacklist` searches: `sample` (default) or `all`. See "Keyword search scope".                                                                              |
 | physical-state-blacklist     | Exclude entries whose `_Entity_assembly.Physical_state` **exactly equals** one of these values (case ignored, whitespace stripped), resolved to the entity assembly of the row being filtered. Four ambiguous values are denied only where the entry independently names a perturbing cosolvent. See "Physical state". |
 | perturbing-cosolvents        | Exclude entries naming any of these chemicals, case ignored, in the samples the scored shift table references: `_Sample_component.Mol_common_name` of components that are not the studied polymer itself (no `Entity_ID`), `_Sample.Solvent_system` and `_Sample.Details`. Renamed from `chemical-denaturants` — see "Perturbing cosolvents" and "Where the filter looks". Distinct from `cosolvent_evidence`, which is broader and never filters. |
-| exp-method-whitelist         | Include only entries with any of these keywords as substring of the experiment subtype, case ignored. `""` is a sentinel meaning "accept a *missing* subtype", never a search term.          |
-| exp-method-blacklist         | Exclude entries with any of these keywords as substring of the experiment subtype, case ignored.                                                                                            |
+| exp-method-whitelist         | Include only entries with any of these keywords as substring of the experiment subtype, case ignored. `""` is a sentinel meaning "accept a *missing* subtype", never a search term. The tiers use `structure`, which also matches the singular `NMR, 1 STRUCTURE` (until 0.4.2 `structures`, which did not). |
+| exp-method-blacklist         | Exclude entries with any of these keywords as substring of the experiment subtype, case ignored. `""` is a sentinel meaning "reject a *missing* subtype", even where the whitelist's `""` admits one (a `require-solution` re-admission still applies), never a search term. Unlike for the keyword, cosolvent and physical-state lists, `--exp-method-blacklist ""` does not clear the list: it replaces the tier's list with that sentinel. |
 | method-fallback              | What to do about entries with no `_Entry.Experimental_method_subtype` at all: `off`, `reject-solid` or `require-solution`. See "Undeclared experimental method".                            |
 | exclude-paramagnetic         | Exclude entries flagged as paramagnetic in the BMRB assembly or entity metadata. Paramagnetic samples cause massive chemical shift perturbations that make Z-score computation meaningless. |
 | max-pressure-bar             | Exclude entries whose scored shift table's sample condition list records a pressure **at or above** this value, in bar (`pressure_bar`). A pressure that is not recorded passes as ambient. See "Condition rules (2026-11)". |
@@ -146,11 +153,10 @@ The argument is emphatically *not* "TFE is not a denaturant": Buck 1998 (Q Rev
 Biophys **31**:297) opens by noting that alcohol cosolvents "have been used for
 many decades to denature proteins".
 
-**Compatibility.** `--chemical-denaturants` still works as a deprecated alias of
-`--perturbing-cosolvents` for one release and warns when used. The
-`filter_defaults` key (`"perturbing-cosolvents"`) and the emitted column
-(`cosolvent_evidence`) are breaking changes with no alias; v0.3.0 of the released
-dataset keeps the old column name at its own Zenodo version.
+**Compatibility.** The deprecated alias `--chemical-denaturants` was removed in
+0.4.3. The `filter_defaults` key (`"perturbing-cosolvents"`) and the emitted column
+(`cosolvent_evidence`) never had an alias; v0.3.0 of the released dataset keeps the
+old column name at its own Zenodo version.
 
 The token values themselves (`urea`, `guanidin`, `TFE`, `DMSO`, `HFIP`, …) and
 the per-chemical boolean columns in `scores.json`, which are named after the
@@ -201,8 +207,7 @@ says which sample was used then.
 (0.5 % methanol from an oleate stock in 19921; 1.7 % DMSO-d6 from a ligand stock).
 Solvent_system pick-list values can be wrong: 19202 selects
 `trifluoroethanol/water` while its Details and components describe 90 % H2O/10 %
-D2O. Organic solvents outside the token list — acetonitrile (`CD3CN`, `ACN`),
-chloroform (`CDCl3`), dioxane — are still not filtered.
+D2O. A solvent that is not in the token list is not filtered.
 
 ## Physical State
 
@@ -249,7 +254,7 @@ but a statement about what was in the tube:
 
 | | |
 | :-- | :-- |
-| tokens | `guanidin*`, `gdm*`, `hexafluoroisopropanol*`, `hexafluoro-2-propanol*` (prefixes, so `guanidine`/`guanidinium`/`GdmCl` and the `-d2` spellings all match), the whole words `urea`, `TFE`, `trifluoroethanol`, `HFIP`, `DMSO`, `SDS`, `Gdn-HCl`, `GdnCl`, `CD3OH`, `CD3OD`, `MeOH`, `EtOH`, and the patterns shared with the tier filter (`sample_state.COSOLVENT_PATTERNS`): spelling-tolerant trifluoroethanol and the substituent-guarded `methanol`/`ethanol` |
+| tokens | `guanidin*`, `gdm*`, `hexafluoroisopropanol*`, `hexafluoro-2-propanol*` (prefixes, so `guanidine`/`guanidinium`/`GdmCl` and the `-d2` spellings all match), the whole words `urea`, `TFE`, `HFIP`, `DMSO`, `dimethyl sulfoxide`, `dimethylsulfoxide`, `SDS`, `Gdn-HCl`, `GdnCl`, the spelling-tolerant trifluoroethanol, and every alcohol and organic solvent of the tier filter (`sample_state.ORGANIC_SOLVENT_TOKENS`), matched by the same rules |
 | matching | word-boundary anchored and case-insensitive, so `urea` cannot fire on `urease` |
 | searched | entry title & details, assembly name & details, entity name & details, and for every referenced sample its name, details, `_Sample.Solvent_system` and **all** `_Sample_component.Mol_common_name` values — including components that carry an `Entity_ID`, unlike the `perturbing-cosolvents` filter |
 
@@ -267,7 +272,7 @@ The shipped rule therefore costs **39 / 12 / 4** rows that nothing else removes,
 was built for: the rows it uniquely removes are dominated by `molten globule` (18
 tolerant, 10 moderate), i.e. 5158 and its siblings.
 
-**What it retains, in the released tiers** (`data/interim/scored/<tier>/scores.json`):
+**What it retains**, in the tiers of the 2026-08 build:
 
 | | unfiltered | tolerant | moderate | strict |
 | :------------------------------------------ | ---------: | -------: | -------: | -----: |
@@ -286,11 +291,11 @@ records are the ones the dataset exists for — at tolerant they include α-synu
 ### Values that can never be denied
 
 `PHYSICAL_STATE_KEEP` lists the values that no tier may ever deny;
-`intrinsically disordered` (224 records in the released unfiltered tier) and
+`intrinsically disordered` (224 records in the unfiltered tier of the 2026-08 build) and
 `partially disordered` (50) are the signal the dataset exists to capture. The vocabulary
 is depositor free text with a long tail (47 distinct non-null values), so any value that
 is unknown to all three vocabularies and occurs on five or more rows is logged as a
-warning rather than silently ignored. On the current corpus nothing warns: only
+warning rather than silently ignored. On that corpus nothing warns: only
 `microcrystalline` (3 records) and `solid state` (1) are unaccounted for, and both
 describe the *physical form* of the sample, which `sample_state_evidence` handles
 instead.
@@ -316,7 +321,8 @@ five samples `_Sample.Type = solid`) stayed a moderate-tier training chain.
 
 The fallback never applies to a subtype that is present but uninformative: doing so would
 walk `X-RAY DIFFRACTION` and `THEORETICAL` rows into the tiers on `_Sample.Type ==
-'solution'`.
+'solution'`. A bare `NMR` subtype (BMRB 16206, 19185) is therefore rejected from
+tolerant up, although its sample evidence may say solution.
 
 Bicelles, micelles and liquid crystals count as **solution** — they are isotropic
 solution NMR. The solid verdict is the *refined* veto: solid evidence **and** no
@@ -352,8 +358,8 @@ an absent tag before.
 | keyword-search-scope         | sample      | sample                                  | sample                                  | sample                                                                                         |
 | physical-state-blacklist     | []          | tolerant deny list (see "Physical state") | + unfolded / intermediate             | + bound / reconstituted                                                                        |
 | ↳ ambiguous values           | —           | corroborated only                       | corroborated only                       | corroborated only                                                                              |
-| perturbing-cosolvents        | []          | `COSOLVENT_TOKENS` (all 17, below)      | `COSOLVENT_TOKENS` (all 17, below)      | `COSOLVENT_TOKENS` (all 17, below)                                                             |
-| exp-method-whitelist         | ['', '.']   | ['','solution', 'structures']           | ['','solution', 'structures']           | ['solution', 'structures']                                                                     |
+| perturbing-cosolvents        | []          | `COSOLVENT_TOKENS` (below)              | `COSOLVENT_TOKENS` (below)              | `COSOLVENT_TOKENS` (below)                                                                     |
+| exp-method-whitelist         | ['', '.']   | ['','solution', 'structure']            | ['','solution', 'structure']            | ['solution', 'structure']                                                                      |
 | exp-method-blacklist         | []          | ['solid']                               | ['solid']                               | ['solid']                                                                                      |
 | method-fallback              | off         | reject-solid                            | reject-solid                            | require-solution                                                                               |
 | exclude-paramagnetic         | No          | Yes                                     | Yes                                     | Yes                                                                                            |
@@ -365,7 +371,7 @@ an absent tag before.
 ### The cosolvent token list
 
 `COSOLVENT_TOKENS` (`trizod/trizod.py`) is **identical at tolerant, moderate and
-strict**; `unfiltered` filters nothing. All 18 tokens, matched case-insensitively
+strict**; `unfiltered` filters nothing. The tokens, matched case-insensitively
 against the fields listed under "Where the filter looks":
 
 | family | tokens | why several spellings |
@@ -376,24 +382,29 @@ against the fields listed under "Where the filter looks":
 | HFIP | `hexafluoroisopropanol`, `hexafluoro-2-propanol`, `HFIP` | three tokens rather than a bare `hexafluoro`, which also matches bmr7375's `tetrakis(acetonitrile)copper(I) hexafluorophosphate` (1.8 mM, a Cu(I) source) |
 | DMSO | `DMSO`, `dimethyl sulfoxide`, `dimethylsulfoxide` | never a bare `dimethyl`: it matches DSS, the shift reference standard |
 | alcohols | `methanol`, `ethanol`, `CD3OH`, `CD3OD`, `MeOH`, `EtOH` | added 2026-10: melittin in 100 % methanol (26334) and ubiquitin in 45 % methanol at 2,500 bar (18611) passed every check. The deuterated and abbreviated spellings contain no `methanol`/`ethanol` (15323 `CD3OH` 100 %, 25162 `CD3OD` 33 %, 5580 `MeOH` 37 %, 51165 `EtOH`); `EtOH` is a whole word, so it does not fire inside "acetohydroxamic acid" |
+| propanols | `isopropanol`, `2-propanol`, `isopropyl alcohol`, `isoPrOH`, `iPrOH`, `i-PrOH`, `IPA`, `n-propanol`, `1-propanol` | bmr17810 (`isopropyl alcohol`, 25 %), bmr50767 (`isoPrOH`, 50 %), bmr15380 (`15% IPA`); whole words, so `isopropanol` does not fire inside hexafluoroisopropanol |
+| acetonitrile | `acetonitrile`, `CD3CN`, `ACN` | a spelling-tolerant pattern that also reaches `acetonitril`, `d3-acetonitrile` and `2:1acetonitrile-d3`, but not the ligand of bmr7375's copper(I) salt; `CD3CN` and `ACN` are whole words, so `ACN` does not fire inside NaCN |
+| chloroform | `chloroform`, `CDCl3`, `CHCl3` | whole words |
+| alkanes | `hexane`, `pentane` | patterns that reject DSS (`sila-pentane`) and the diols (bmr30088 `methyl-2,4-pentane diol`) |
+| dioxane | `dioxane` | only where the text gives it as at least 1 % of the solvent: at 1–13 mM it is the shift reference (bmr15447, 15565) |
 
-The alcohols are matched as **whole words** with a substituent guard
-(`sample_state.alcohol_pattern`): `ethanol` must not fire on 2-mercaptoethanol,
-ethanolamine or trifluoroethanol, nor on the spaced spellings the reducing agent
-is really deposited under — `2-mercapto ethanol` (30782), `B mercapto ethanol`
-(27165), `beta-mercapto-ethanol` (26700) — nor on a bracketed ligand name such as
-`(3-methylphenyl)methanol`. The same patterns serve `cosolvent_evidence`, so the
+`methanol`, `ethanol` and the propanols named `n-`, `1-` or `2-propanol` are matched as
+**whole words** with a substituent guard (`sample_state.alcohol_pattern`): `ethanol`
+must not fire on 2-mercaptoethanol, ethanolamine or trifluoroethanol, nor on the spaced
+spellings the reducing agent is really deposited under — `2-mercapto ethanol` (30782),
+`B mercapto ethanol` (27165), `beta-mercapto-ethanol` (26700) — nor on a bracketed ligand
+name such as `(3-methylphenyl)methanol`. The same patterns serve `cosolvent_evidence`, so the
 annotation and the filter agree on what methanol is.
 
-Two further tokens are matched as **whole words** rather than as substrings
-(`WORD_BOUNDARY_COSOLVENTS`): `urea`, because as a substring it fires on
-"palmitate, la**urea**te, and stearate" (bmr50434) and on "bis-pyridyl**urea**
+The other alcohols and organic solvents without a pattern are plain **whole words**
+(`WORD_BOUNDARY_COSOLVENTS`), and so are two other tokens: `urea`, because as a substring
+it fires on "palmitate, la**urea**te, and stearate" (bmr50434) and on "bis-pyridyl**urea**
 inhibitor" (bmr26598) — word-boundary matching readmits exactly those two entries
 (+2 tolerant rows, +2 moderate, +1 strict) — and `hfip`, where all 14 corpus
 components containing it are genuine HFIP so the boundary costs nothing, but a
 four-letter acronym is precisely the token class where a substring match goes
-wrong. The rest stay substrings: `guanidin` must reach `guanidinium`, `TFE` must
-reach `TFE-d2`.
+wrong. The rest (guanidinium, TFE, spelled-out HFIP, DMSO) stay substrings: `guanidin`
+must reach `guanidinium`, `TFE` must reach `TFE-d2`.
 
 **HFIP was added at tolerant and above.** It is a *stronger* helix inducer than TFE
 (Hirota, Mizuno & Goto 1998, JMB **275**:365); 22 entries deposit it and not one
@@ -458,7 +469,7 @@ membrane mimetic if any non-polymer `_Sample_component` is
 - **(a) a bilayer lipid or assembly, at any concentration**: diacyl/ether PC, PG, PE,
   PS or PA with chains ≥ C10 (acronyms such as DMPC/POPC/DPhPC, the IUPAC
   `…glycero-3-phospho…` names, `14:0 PC`), cardiolipin, lipid extracts/asolectin,
-  bicelles, nanodiscs/MSP, liposomes/vesicles, amphipols;
+  bicelles, nanodiscs/MSP, liposomes/vesicles, amphipols, lipopolysaccharide (LPS);
 - **(b) a dedicated micelle former, at any concentration**: SDS; alkylphosphocholines
   (DPC incl. the deposited misspellings, FC-10/12/14/16); lysophospholipids (LMPG, LPPG,
   lyso-PC); short-chain phospholipids (DHPC 06:0, 07:0, 08:0); LDAO; lauroyl sarcosine;
@@ -470,7 +481,9 @@ membrane mimetic if any non-polymer `_Sample_component` is
 or is of `_Sample.Type` "liquid crystal" without phospholipid — the CnEm/n-alkanol RDC
 alignment media (31134 C12E5/hexanol, 25324 C8E5/octanol). Bile-acid ligands
 (cholate, glycochenodeoxycholate), acyl-CoA, lysozyme and lipid II are never matched;
-a mixture deposited as one name ("DMPC/DHPC", "DMPC+CHAPS") is classified part by part.
+a mixture deposited as one name ("DMPC/DHPC", "DMPC+CHAPS", "DMPC:DHPC") is classified
+part by part. A `:` separates parts only between letters; between digits it is part of a
+lipid name (`14:0 PC`).
 
 Why three classes and not one CMC test: CMCs span three orders of magnitude, sub-CMC
 SDS already induces helix in disordered chains, and a CMC test on a classic mimetic
@@ -500,8 +513,10 @@ bare ratios (w/w, eq) or no value count as "no convertible concentration". Only 
 | digitonin    | — (always counts) | 1229       |
 
 Water CMCs are upper bounds for ionic detergents (they fall in salt). For reference, the
-(b) micelle formers' CMCs (not used by the rule): LPPG 0.018, FC-16 0.013, FC-14 0.12,
-LMPG 0.16, LDAO 1.0, DH7PC 1.4, DPC 1.5, SDS 8.2, FC-10 11, DHPC 15 mM. Columns:
+(b) micelle formers' CMCs in water in the class table (not used by the rule): FC-16 0.013,
+FC-14 0.12, LPPG 0.60, LDAO 1.0, DH7PC 1.4, DPC 1.5, LMPG 3.0, SDS 8.2, FC-10 11, DHPC
+15 mM. In buffer LPPG and LMPG lie at 0.018 and 0.16 mM (Stafford et al. 1989,
+[doi:10.1021/bi00438a031](https://doi.org/10.1021/bi00438a031)). Columns:
 `membrane_mimetic_sample` (the verdict) and `membrane_mimetic` (every class recognised,
 counted or not).
 
@@ -519,7 +534,7 @@ test chains. Now:
   the depositor liked, so it counts only when its name holds an **explicit** mimetic
   token (`EXPLICIT_MIMETIC`): micelle, bicelle, nanodisc, liposome, *membrane scaffold
   protein*, SDS, DPC, DHPC, LPPG, LMPG, LDAO, dodecylphosphocholine, dodecyl sulfate, a
-  phospholipid acronym (DMPC, POPC, DOPS …) or a nanodisc scaffold (MSP1D1, MSP1E3D1,
+  phospholipid acronym (DMPC, POPC, DOPS …), LPS or a nanodisc scaffold (MSP1D1, MSP1E3D1,
   MSPdH5, MSP2N2). Acronyms must not touch another letter or digit, so the protein
   names that contain a class pattern do not count: merozoite surface proteins
   ("MSP1-19", "MSP2"), Sds3 ("Sds3 CTD"), lipid-transfer and lipid-binding proteins,
@@ -533,25 +548,46 @@ test chains. Now:
   membrane film, nanodisc; **not** "reverse micelle", which encapsulates a soluble
   protein in a water pool and labels two PEG/hexanol alignment media, nor "liquid
   crystal") or when `_Sample.Details`, `_Sample.Solvent_system` or `_Sample.Name` holds
-  an explicit mimetic token that is not negated ("absence of", "without", "-free"):
-  "in DPC micelles" (11049), solvent system "SDS" (15853), "Ost4 reconstituted in POPC
-  and POPE" (52090). A sample whose every experiment is anisotropic, next to one that
-  is not, is an RDC alignment sample and is **not** judged by this fallback (30410's
-  bicelle samples serve only the IPAP-HSQC; the shifts were assigned in the isotropic
-  sample); when every experiment of the entry is marked anisotropic (34738) none is
-  set apart. The component rule is unchanged for alignment samples.
-- **Reviewed title-only entries.** Titles are never matched automatically. Entries
-  whose only evidence is the title (or the assembly name, the sample-condition details
-  or the structure keywords) were reviewed against the raw NMR-STAR files of the
-  2026-11-11 snapshot; the genuine ones are listed, with the class and the quoted
-  evidence, in `trizod/dataset/data/membrane_overrides.tsv` (41 rows: 40 entries and one
-  chain, `6857_3_1_1`, whose entry also holds an aqueous shift list). Two-state entries
-  whose chain was measured in buffer (16514, 19253, 6068, 7233, …) are not listed; the
-  file header names every entry reviewed and rejected.
+  an explicit mimetic token that is not negated: "in DPC micelles" (11049), solvent
+  system "SDS" (15853), "Ost4 reconstituted in POPC and POPE" (52090). A token is
+  negated by "absence of", "without", "free of", "no" or "not containing" before it,
+  with up to three words between but no `,` `;` `:` `.` or bracket and no word that
+  opens another phrase ("in", "with", "and" …): "without salt, 50 mM SDS" and "free of
+  NaCl in DPC micelles" still count. A number may stand only right after the negation
+  ("absence of 50 mM SDS" is negated); after another word it opens the next phrase, so
+  "without salt 50 mM SDS" and "no detergent 100 mM DPC" still count. It is also
+  negated by "-free" or " free" just after it ("SDS-free", "SDS free buffer").
+  "SDS-PAGE" names the gel and is no evidence.
+- **Alignment samples.** A sample whose every experiment is anisotropic, next to one
+  that is not, is an RDC alignment sample. When the chain's shift table also cites
+  another sample, the alignment sample is **not** judged at all, neither by its
+  components nor by the fallback: it describes the alignment medium, not the medium the
+  shifts were measured in (30410's bicelle samples serve only the IPAP-HSQC; the shifts
+  were assigned in the isotropic sample). A chain that cites only alignment samples is
+  judged by them: 19867's shift lists cite only the PISEMA of its oriented POPC/POPG
+  film. When every experiment of the entry is marked anisotropic (34738) no sample is
+  set apart. Entries deposited without `_Experiment.Sample_state` cannot mark an
+  alignment sample, so a bicelle sample beside the aqueous ones still flags a shift
+  table that cites no sample. The reviewed cases are `aqueous` overrides (below): 4577
+  and 5396; 5813, whose sample is typed "bicell_solution" with no lipid deposited; and
+  4831, whose shift list cites the aqueous sample 1, the only 13C-labelled one, and the
+  [U-15N] bicelle sample 2 of its RDC list.
+- **Reviewed entries.** Titles are never matched automatically. Entries the rule cannot
+  see were reviewed against the raw NMR-STAR files of the 2026-11-11 snapshot: the
+  mimetic named only outside the sample (title, assembly name, entry details,
+  sample-condition details, citation, keywords); a detergent outside the class table;
+  or an integral membrane protein measured by solution NMR whose deposition names no
+  mimetic (class `unnamed mimetic`, marked probable). The genuine ones are listed, with
+  the class and the quoted evidence, in `trizod/dataset/data/membrane_overrides.tsv`, by
+  entry or, where the entry also holds a shift list without the mimetic, by chain
+  (`6857_3_1_1`). Two-state entries whose chain was measured in buffer (16514, 19253,
+  6068, 7233, …) are not listed; the file header names every entry reviewed and rejected.
+  The same file lists reviewed false positives under class `aqueous`, which clears the
+  verdict and keeps the recognised labels in `membrane_mimetic`.
 
-Effect on the 2026-11-17 build: 119 moderate chains (19 of them strict) become membrane
-samples — by their 2026-11-17 split, 47 training representatives, 12 redundant, 55 excluded and 5 TriZOD test chains
-(18817, 19941, 30170, 30761, 30834, which leave strict and are retired).
+When these fields were added, on the 2026-11-17 build, 119 moderate chains (19 of them
+strict) became membrane samples, among them 5 chains of the test set of that time
+(18817, 19941, 30170, 30761, 30834), which are not in the pinned list.
 
 **Known limits.** A mimetic named only in free text the rule does not read (a citation,
 a bare "detergent"), or only in a title not yet reviewed (titles of tolerant and
@@ -562,7 +598,11 @@ IPAP-HSQC, without an n-alkanol).
 ### Ionic strength — strict `ionic-strength-range` [0, 0.5] M
 
 Strict now caps the ionic strength at 0.5 M (was 3 M); moderate (≤ 5 M) and tolerant
-(≤ 7 M, inert) are unchanged, and deposited values are used as they are. This is a
+(≤ 7 M, inert) are unchanged, and deposited values are used as they are, except a 0
+deposited without a unit ("Not defined"): that is the deposition form's placeholder and
+is read as not deposited (0.1 M where the tier imputes). Values below 1 mM deposited in
+mM are kept as deposited and listed in `known_issues.tsv` where the sample components
+contradict them. This is a
 **convention, not a correction**: POTENCI's only ionic-strength term is a
 Debye–Hückel screening of the side-chain charges, and same-sequence replicates at
 0.5–5 M show no G-score difference from low-salt ones. The cap keeps the
@@ -589,37 +629,26 @@ is imputed). The rule lives in `SampleConditions.get_temperature()`, so it chang
 
 ## Measured Impact
 
-The tables below are dated measurements (the 2026-08 build against v0.3.0, and the pre-filter frame of that time); they predate the 2026-11 condition rules and are not the tier sizes of any later release, which each release's `CHANGELOG.md` states.
+The table below is a dated measurement on the pre-filter frame of 2026-08. It predates the
+2026-10 cosolvent and keyword changes and the 2026-11 condition rules and is not the tier
+sizes of any release, which each release's `CHANGELOG.md` states. How the released records
+of the 2026-08 build moved against v0.3.0 is in
+[dataset-construction.md](dataset/dataset-construction.md) §1.
 
-Two different populations are counted below; mixing them up is the commonest way to
-misread these numbers.
-
-**Per released record — what actually shipped.** Comparing the `2026-08` release against
-`2026-07` (v0.3.0) by record `ID`, over `data/interim/scored/<tier>/scores.json`:
-
-| tier       | v0.3.0 | 2026-08 | removed | added |     net |
-| :--------- | -----: | ------: | ------: | ----: | ------: |
-| unfiltered | 16,851 |  16,851 |       0 |     0 |       0 |
-| tolerant   | 15,446 |  15,193 |     273 |    20 |    −253 |
-| moderate   | 11,306 |  11,175 |     198 |    67 |    −131 |
-| strict     |  3,514 |   4,113 |     285 |   884 |    +599 |
-
-`unfiltered` is the identical record set, ID for ID: every new policy is empty or `off`
-there. Strict grows because `--method-fallback require-solution` re-admits entries whose
-method-subtype tag is merely absent, and because `interacti` no longer fires on
-paper-topic metadata; it also loses the three genuine solid-state rows (25289 ×2, 27211)
-that were in the v0.3.0 strict tier.
-
-**Per pre-filter row — the pipeline's own filter-loss report.** The table below is the
-`Pre-computation filtering results` block that `print_filter_losses()` prints, for all
-four tiers of the current defaults. The frame is **17,843 candidate rows over 15,885
-entries** — one row per `(shift table, entity assembly, entity)`, before scoring.
+It is the `Pre-computation filtering results` block that `print_filter_losses()` prints,
+for all four tiers of the defaults of that time. The frame is **17,843 candidate rows over
+15,885 entries** — one row per `(shift table, entity assembly, entity)`, before scoring.
 Each cell is `filtered (unique)`:
 
 - **filtered** — rows in the whole frame that this criterion rejects, *regardless of
   whether anything else also rejects them*. Criteria overlap heavily, so these do not sum.
-- **unique** — rows that **only** this criterion rejects. This is the marginal cost of
-  the criterion: drop it and the tier gains exactly this many rows.
+- **unique** — rows that **only** this criterion rejects. The report of that time did not
+  count the missing-value gate as a criterion, so a row that also lacked a required value
+  counted as unique, and a row whose method could not be judged was in no row. The
+  `unique` values below are therefore upper bounds on the rows a tier gains when the
+  criterion is dropped. Since v0.4.3 the report lists the gate as `missing values`,
+  counts it against every other criterion, and counts a criterion it cannot judge as a
+  rejection, so `unique` is that gain.
 
 | criterion                       | unfiltered  | tolerant    | moderate      | strict        |
 | :------------------------------ | :---------- | :---------- | :------------ | :------------ |
@@ -659,36 +688,38 @@ tier-independent — only `unique`, the marginal cost, is tier-specific.
 tolerant tier, the 2026-10 alcohol tokens, the Solvent_system/Details search and
 the keyword negation**, so they show `DMSO` as moderate-and-above, count only
 `_Sample_component` hits, and carry no HFIP, alcohol or spelled-out-DMSO rows at
-all. Treat them as a lower bound
-on the family until the report is re-run; the per-token impact of the additions is
-quoted under "The cosolvent token list" above. Every other row is current.
+all. Treat them as a lower bound on the family; the per-token impact of the additions is
+quoted under "The cosolvent token list" above. The strict ionic-strength row is for the
+former 3 M cap.
 
 Two reading notes:
 
 - The pre-filter is not the release. Scoring and the offset post-filter reduce these
-  further: 16,867 → 16,851 at unfiltered, and 5,442 → 4,113 at strict, where
+  further: in that run 16,867 → 16,851 at unfiltered, and 5,442 → 4,113 at strict, where
   `--max-offset 2` is the dominant additional loss.
 - `missing required values` jumps to 6,895 at strict only because strict drops the `""`
   whitelist sentinel, so a row with no method subtype is no longer treated as having
   complete metadata. The `--method-fallback require-solution` re-admission is applied
   before this count, which is why the strict method criterion itself rejects only 461.
 
-The single largest strict-only cost is the **ionic-strength window** (1,807 rows removed
-by nothing else), followed by **pH** (908) and the **backbone-shift-fraction** minimum
-(609) — all three larger than every state, keyword and cosolvent policy combined.
+The single largest strict-only cost was the **ionic-strength window** (1,807 rows removed
+by no other criterion), followed by **pH** (908) and the **backbone-shift-fraction** minimum
+(609). These are upper bounds: the 6,895 strict rows with a missing value overlap them,
+and the overlap was not measured.
 
 ## Annotation Columns
 
 The scoring pipeline emits these on **every** row at **every** tier. `physical_state`
-(via `physical-state-blacklist`), `pressure_bar` (`max-pressure-bar`) and
+(via `physical-state-blacklist`, with `cosolvent_evidence` for the ambiguous states),
+`sample_state_evidence` (`method-fallback`), `pressure_bar` (`max-pressure-bar`) and
 `membrane_mimetic_sample` (`exclude-membrane-mimetic`) feed filters; the rest never
-remove anything on their own.
+remove anything.
 
 | column                  | meaning                                                                                                      |
 | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
 | `physical_state`        | `_Entity_assembly.Physical_state` for this row's entity assembly, verbatim (lower-cased, stripped), or null   |
-| `cosolvent_evidence`    | bool — does the entry independently name a perturbing cosolvent (in its title/details, assembly/entity text, or the referenced samples' name, details, solvent system and components)? Gates the four ambiguous physical states; see "Physical state". Called `denaturant_evidence` before 2026-08; reads methanol/ethanol and `_Sample.Solvent_system` since 2026-10 |
-| `pressure_bar`          | float — sample pressure in bar from the scored shift table's own condition list (as `pH`/`temperature`), converted from the deposited unit (bar, atm, Pa, hPa, kPa, MPa, mbar, mmHg, Torr, psi; `ambient` = 1 atm; 900–1,100 deposited as `bar` read as hPa). Null when not recorded or the unit is missing/unknown — never a default (the 89 condition lists depositing `1 Pa` read 1e-5 bar). Read by `max-pressure-bar`; the Parquet adds `high_pressure` (≥ 400 bar) |
+| `cosolvent_evidence`    | bool — does the entry independently name a perturbing cosolvent (in its title/details, assembly/entity text, or the referenced samples' name, details, solvent system and components)? Gates the four ambiguous physical states; see "Physical state". Called `denaturant_evidence` before 2026-08; reads the alcohols, the organic solvents and `_Sample.Solvent_system` since 2026-10 and 2026-11, and "dimethyl sulfoxide" / "dimethylsulfoxide" since v0.4.3 |
+| `pressure_bar`          | float — sample pressure in bar from the scored shift table's own condition list (as `pH`/`temperature`), converted from the deposited unit (bar, atm, Pa, hPa, kPa, MPa, mbar, mmHg, Torr, psi; `ambient` = 1 atm; 900–1,100 deposited as `bar` read as hPa). Null when not recorded or the unit is missing/unknown — never a default (the 89 condition lists depositing `1 Pa` read 1e-5 bar). Read by `max-pressure-bar`; the Parquet has no separate flag since v0.4.1 (filter on `pressure_bar >= 400`) |
 | `sample_state_evidence` | `solution` / `solid` / `unknown` — see "Undeclared experimental method"                                       |
 | `membrane_mimetic`      | every membrane-mimetic class recognised in the chain's samples (`phospholipid`, `bicelle`, `SDS`, `DPC`, `DHPC`, `CHAPS`, `DDM`, …), `;`-joined in class-table order, or null — counted or not, so a sub-CMC CHAPS is still named and an SDS micelle stays distinguishable from DDM solubilisation |
 | `membrane_mimetic_sample` | bool — the class rule's verdict (see "Condition rules"); read by `exclude-membrane-mimetic` |
@@ -710,14 +741,15 @@ tolerant, where `membrane_mimetic_sample` marks them.
 ### Assembly-composition columns
 
 These come from `trizod dataset build` (`trizod/dataset/composition.py`), not from the
-scoring pre-filter, and reach the release Parquet. They are annotation except for
-`is_bound`, which drives bound-complex removal at build time.
+scoring pre-filter, and reach the release Parquet (`n_entity_assembly_rows` only until
+v0.4.0). They are annotation except for `is_bound`, which drives bound-complex removal at
+build time.
 
 | column                                          | meaning                                                                              |
 | :---------------------------------------------- | :------------------------------------------------------------------------------------ |
-| `n_entities`, `multi_protein_assembly`          | distinct entities in the assembly, and whether more than one *protein* entity is present |
-| `n_entity_assembly_rows`                        | raw count of `_Entity_assembly` rows referencing this entity — no interpretation      |
-| `n_copies`                                      | conservative copy count, in priority order: the largest `Magnetic_equivalence_group_code` group when every row has one; else 1 if the rows span more than one `Physical_state` (alternative states, not copies); else 1 if a row name or Details carries a conformer word (cis/trans, major/minor, form A/B, folded/unfolded); else the raw row count |
+| `n_entities`, `multi_protein_assembly`          | distinct entities of the entry, and whether an assembly holds more than one distinct entity other than water — protein or not |
+| `n_entity_assembly_rows`                        | raw count of the entry's `_Entity_assembly` rows — no interpretation                  |
+| `n_copies`                                      | conservative copy count (a lower bound), in priority order: the largest `Magnetic_equivalence_group_code` group when every row has a code and a group holds at least two rows, where rows of one group named as different conformers count as one copy; else 1 if the rows span more than one `Physical_state` (alternative states, not copies); else, when a row NAME holds a conformer word (cis, trans, major, minor, folded, unfolded, conformer, conformation, isomer, rotamer; "form" only with a label, as in "form A") or the Details hold a conformer noun, the rows of each conformer are its copies and the largest count is taken (rows that differ only by a copy label such as "chain 1" are copies of one conformer); else the raw row count |
 | `has_conformational_isomer`                     | the deposited `_Entity_assembly.Conformational_isomer` tag is `yes`. Reported, but deliberately **not** a demotion trigger for `n_copies` on its own — genuine oligomers (bmr7091 GroES heptamer, bmr53193 PF4 tetramer) set it too |
 | `has_metal`, `has_metal_ion`, `has_metal_cofactor`, `metal_comp_ids` | metal content, derived from `_Chem_comp.Formula` via `_Entity.Nonpolymer_comp_ID`. A bare metal formula is an *ion*; a metal-bearing compound (HEM, FES, SF4, …) is a *cofactor* |
 | `has_non_polymer`, `has_other_ligand`, `ligand_comp_ids`, `ligand_names` | non-polymer content and its PDB chem-comp identities                                   |

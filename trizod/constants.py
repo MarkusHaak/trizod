@@ -2,13 +2,12 @@ BACKBONE_ATOMS = ["C", "CA", "CB", "HA", "H", "N", "HB"]
 # Deprecated pre-2026-04 name, kept for PeptoneBench (trizod_gscores.py imports
 # it from here). The same list object, not a copy.
 BBATNS = BACKBONE_ATOMS
-# Expected RMSD of secondary chemical shifts (observed - POTENCI predicted) for
-# intrinsically disordered residues, in ppm. These are the POTENCI-updated
-# equivalents of the sigma values in Eq. 2 of Nielsen & Mulder 2016
-# (doi:10.3389/fmolb.2016.00004), computed on a 117-entry IDP reference set
-# (13,069 residues) using POTENCI instead of ncIDP as the random coil predictor.
-# Values taken from the original CheZOD source code:
-# https://github.com/protein-nmr/CheZOD/blob/master/chezod1_1.py
+# Per-atom scale of the secondary chemical shifts (observed - POTENCI
+# predicted) in ppm: the role of the sigma values in Eq. 2 of Nielsen & Mulder
+# 2016 (doi:10.3389/fmolb.2016.00004). The numbers are the constants of the
+# CheZOD program (`refined_weights` in
+# https://github.com/protein-nmr/CheZOD/blob/master/chezod1_1.py); how they
+# were derived is not documented.
 REFINED_WEIGHTS = {
     "C": 0.1846,
     "CA": 0.1982,

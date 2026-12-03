@@ -29,9 +29,12 @@ Right, the direction of confident label switches (``direction_analysis``). Pairs
 of identical sequence from different entries; re-depositions (>= 90 % of >= 20 shared
 backbone shifts within 0.005 ppm) and pairs with fewer than 10 co-scored residues are
 dropped. Bound-unbound pairs need a non-trivial partner (BMRB entity records), both samples
-native, |dpH| <= 0.5 and |dT| <= 5 K; a residue counts when its shift count k differs by at
-most 2 between the chains. A residue switches when G >= 0.70 in one chain and G < 0.15 in
-the other. Each sequence counts once, by the sign of its mean net switches over its pairs:
+native, pH and temperature deposited for both chains (``paper_raw_scan.chain_deposited``,
+as in Fig. 4a: the release fills a missing value with a default) with |dpH| <= 0.5 and
+|dT| <= 5 K; a residue counts when its shift count k differs by at most 2 between the
+chains, and a pair without such a residue compares nothing and is dropped. A residue
+switches when G >= 0.70 in one chain and G < 0.15 in the other. Each sequence counts once,
+by the sign of its mean net switches over its pairs:
 the bars count the sequences with a net switch by its direction from the free to the bound
 chain; with no effect of binding the two directions would be equally frequent. Unbound replicate pairs oriented at random (one draw, seed
 20261127) are even by construction, so they are computed (``null``, Supplementary Note 8) but
@@ -44,13 +47,15 @@ harden_C03 + verify_C03_rev/v3.py, archive_A/01-02 for the partner taxonomy, har
 the partner classes). ``scripts/manuscript/bound_numbers.py`` imports the analysis functions,
 so prose and artwork quote one analysis.
 
-Inputs: the release Parquet pair (``TRIZOD_RELEASE_DIR``), the raw BMRB snapshot of the build
+Inputs: the release Parquet pair, the raw BMRB snapshot of the build
 (``TRIZOD_RAW_BMRB``, default ``<root>/data/raw/bmrb_entries_2026-11-11``) and MMseqs2
-(``TRIZOD_MMSEQS``, default ``<root>/tools/mmseqs-18-8cc5c``, else PATH). Caches go to
-``$TRIZOD_CACHE_DIR/bound_numbers`` (default ``tmp/bound_numbers``); ``--refresh`` drops them.
+(``paper_config.mmseqs_exe``: ``TRIZOD_MMSEQS``, else ``tools/mmseqs-18-8cc5c``, else PATH;
+it must be the build's version). Caches go to ``$TRIZOD_CACHE_DIR/bound_numbers`` (default
+``tmp/bound_numbers``), keyed by their inputs; ``--refresh`` drops them.
 
-Run (code worktree root):
-    TRIZOD_RELEASE_DIR=<release> uv run --extra figures --with pyarrow python \
+Run (code worktree root; another build than the build of record: README.md, "Selecting the
+build"):
+    uv run --extra figures --with pyarrow python \
         scripts/figures/paper/fig4d_bound.py --out-dir <draft>/Figures/paper
 Outputs: <out-dir>/fig4d_bound.pdf (named so it does not replace the draft's fig4d.pdf, the
 Supplementary flags figure until that include points at S19.pdf); <out-dir>/fig4_data/
@@ -59,7 +64,7 @@ fig4d_*.csv and fig4d_numbers.json. A PNG preview only with TRIZOD_FIG_PREVIEW_D
 
 from __future__ import annotations
 
-import difflib
+import functools
 import glob
 import hashlib
 import json
@@ -75,6 +80,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paper_raw_scan as rs  # noqa: E402
 import style_paper as sp  # noqa: E402
 
 from trizod.offsets import off_sigma_col  # noqa: E402
@@ -82,11 +88,8 @@ from trizod.offsets import off_sigma_col  # noqa: E402
 # ----------------------------------------------------------------------------------
 # constants
 # ----------------------------------------------------------------------------------
-G_ORD, G_BIN, G_CONF = (
-    0.15,
-    0.35,
-    0.70,
-)  # ordered below, binary cut, confidently disordered
+# ordered below, binary cut, confidently disordered (paper_config, the one place)
+G_ORD, G_BIN, G_CONF = sp.G_ORD, sp.G_DIS, sp.G_CONF
 BLOCK, NBOOT, CASE_SEED = 9, 10_000, 0  # circular block bootstrap of the case drops
 FUS_BLOCK, FUS_NBOOT, FUS_SEED = (
     BLOCK,
@@ -106,10 +109,7 @@ RAW_BMRB = Path(
     os.environ.get("TRIZOD_RAW_BMRB")
     or (_root_raw if _root_raw.is_dir() else sp.RAW_BMRB)
 )
-_mm_local = sp.ROOT / "tools" / "mmseqs-18-8cc5c" / "mmseqs" / "bin" / "mmseqs"
-MMSEQS = os.environ.get("TRIZOD_MMSEQS") or (
-    str(_mm_local) if _mm_local.exists() else "mmseqs"
-)
+MMSEQS = sp.pc.mmseqs_exe(sp.ROOT)
 
 INK, INK_SOFT = "#000000", "#4D4D4D"
 REGION = "#DADADA"  # the area between the free and the bound profile
@@ -138,8 +138,10 @@ class Case:
     panel: bool  # drawn in Fig. 4d
 
 
-# UniProt numbering: gapped placement of the chain on the UniProt sequence (difflib, checked
-# 2026-11-28 against the harden_C01/cache FASTAs). ``span`` runs from the first to the last
+# UniProt numbering: placement of the chain on the UniProt sequence by the local alignment
+# (``trizod.align.local_align``), checked 2026-12-02 against data/external/uniprot/2026-12-02;
+# RCAN1 against isoform P53805-2 of the harden_C01/cache FASTAs, as that file holds canonical
+# sequences only (the other five equal it). ``span`` runs from the first to the last
 # residue that matches UniProt in both chains, so expression tags (4E-BP1 41-42, RCAN1
 # 125-127, NTAIL 475-476 and 506, ProTalpha GP) fall outside it and are neither drawn nor
 # compared. ProTalpha lacks UniProt residue 40, hence two segments. Regions: the residues
@@ -223,10 +225,6 @@ def is_redeposition(sa, sb) -> tuple[bool, int]:
     return bool((np.abs(j.a - j.b) <= REDEP_TOL).mean() >= REDEP_FRAC), len(j)
 
 
-def garr(v) -> np.ndarray:
-    return np.asarray([np.nan if x is None else x for x in v], float)
-
-
 def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
     if n == 0:
         return (np.nan, np.nan)
@@ -296,36 +294,37 @@ def raw_entry_file(entry: str) -> Path | None:
 
 
 def mmseqs_label() -> str:
-    """MMseqs2 label without local paths: the tools folder name (``mmseqs-18-8cc5c`` ->
-    ``MMseqs2 18-8cc5c``), else the first 7 characters of ``mmseqs version``."""
-    exe = Path(shutil.which(MMSEQS) or MMSEQS)
-    for d in exe.parents:
-        if d.name.startswith("mmseqs-"):
-            return f"MMseqs2 {d.name.removeprefix('mmseqs-')}"
-    try:
-        v = subprocess.run(
-            [str(exe), "version"], capture_output=True, text=True, check=True
-        )
-        return f"MMseqs2 {v.stdout.strip()[:7]}"
-    except (OSError, subprocess.CalledProcessError):
-        return "MMseqs2 (version unknown)"
+    """MMseqs2 label without local paths (``paper_config.mmseqs_label``)."""
+    return sp.pc.mmseqs_label(MMSEQS)
+
+
+@functools.cache
+def mmseqs_version() -> str:
+    """``mmseqs version`` of :data:`MMSEQS`; stops unless it is the build's MMseqs2
+    (``paper_config.build_mmseqs``). Checked once per run."""
+    return sp.pc.build_mmseqs(sp.B, MMSEQS)[1]
 
 
 def run_mmseqs(args: list, log: Path) -> None:
-    exe = shutil.which(MMSEQS) or MMSEQS
-    with open(log, "a") as fh:
-        subprocess.run([exe, *args], check=True, stdout=fh, stderr=subprocess.STDOUT)
+    """Run :data:`MMSEQS` (checked by :func:`mmseqs_version`) with ``args``; output to
+    ``log``."""
+    mmseqs_version()
+    sp.pc.run_mmseqs(args, log, MMSEQS)
+
+
+CLU50_OPTS = ["--min-seq-id", "0.5", "-c", "0.8", "--alignment-mode", "3", "--cov-mode", "0",
+              "-s", "7.5", "--comp-bias-corr", "0", "--mask", "0", "--threads", "1"]  # fmt: skip
 
 
 def cluster50(seqs: dict, tag: str, refresh: bool = False) -> dict:
     """MMseqs2 clusters at 50 % identity and 80 % coverage: ``{sequence_group: rep}``.
 
-    The options of harden_C15/census_c15.py (threads 1). ``seqs`` maps id -> sequence."""
+    The options of harden_C15/census_c15.py (threads 1). ``seqs`` maps id -> sequence. The
+    cache is keyed by the sequences, the options and the MMseqs2 version."""
+    fasta = "".join(f">{k}\n{v}\n" for k, v in sorted(seqs.items()))
+    key = text_key(fasta, " ".join(CLU50_OPTS), mmseqs_version())
     d = CACHE / f"clu50_{tag}"
     tsv = d / "clu50_cluster.tsv"
-    key = hashlib.sha256(
-        "".join(f">{k}\n{v}\n" for k, v in sorted(seqs.items())).encode()
-    ).hexdigest()[:16]
     stale = (
         not (tsv.exists() and (d / "key").exists()) or (d / "key").read_text() != key
     )
@@ -337,8 +336,7 @@ def cluster50(seqs: dict, tag: str, refresh: bool = False) -> dict:
                 fh.write(f">{k}\n{v}\n")
         run_mmseqs(
             ["easy-cluster", str(d / "all_seqs.fasta"), str(d / "clu50"), str(d / "tmp"),
-             "--min-seq-id", "0.5", "-c", "0.8", "--alignment-mode", "3", "--cov-mode", "0",
-             "-s", "7.5", "--comp-bias-corr", "0", "--mask", "0", "--threads", "1"],
+             *CLU50_OPTS],
             d / "mmseqs.log",
         )  # fmt: skip
         shutil.rmtree(d / "tmp", ignore_errors=True)
@@ -364,7 +362,7 @@ out = {}
 for key, c in job.items():
     rows = [tuple(r[:7]) + (np.nan if r[7] is None else r[7], r[8]) for r in c["rows"]]
     try:
-        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], c["pH"] != 7.0)
+        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], potenci.uses_ph_corr(c["pH"]))
         ret = scoring.get_offset_corrected_shifts(c["seq"], rows, pred, rereference_mode="both")
         if ret is None:
             out[key] = None
@@ -427,14 +425,15 @@ def _rescore(jobs: dict, refresh: bool = False) -> dict:
     return json.loads(out.read_text())
 
 
-def _job(r, sh: pd.DataFrame, keep: set | None, positions: set) -> dict:
+def _job(r, sh: pd.DataFrame, keep: set | None) -> dict:
     """Scoring job of chain ``r``; with ``keep``, only rows (seq_id, atom1) in it survive
-    at the compared positions (verify_C01_stats/verify.py, class Keep)."""
+    at the positions of the sequence (verify_C01_stats/verify.py, class Keep)."""
     s = sh[sh.id == r.id]
     if keep is not None:
+        n = len(r.sequence)
         s = s[
             [
-                (int(q.seq_id), q.atom1) in keep or int(q.seq_id) not in positions
+                (int(q.seq_id), q.atom1) in keep or not 1 <= int(q.seq_id) <= n
                 for q in s.itertuples()
             ]
         ]
@@ -445,8 +444,8 @@ def _job(r, sh: pd.DataFrame, keep: set | None, positions: set) -> dict:
         for q in s.itertuples()
     ]  # fmt: skip
     reject = [a for a in BACKBONE if pd.isna(getattr(r, off_sigma_col(a)))]
-    return {"seq": r.sequence, "T": float(r.temperature), "pH": float(r.ph),
-            "ion": float(r.ionic_strength), "rows": rows, "reject": reject}  # fmt: skip
+    return {"seq": r.sequence, "T": float(sp.widen(r.temperature)), "pH": float(sp.widen(r.ph)),
+            "ion": float(sp.widen(r.ionic_strength)), "rows": rows, "reject": reject}  # fmt: skip
 
 
 def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -462,50 +461,39 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
               "val_err_ppm", "ambiguity_code"),
     )  # fmt: skip
     sh["atom1"] = sh.atom_id.map(lambda a: ATOM1.get(a, a))
-    jobs, meta = {}, {}
+    jobs = {}
     for c in CASES:
         f, b = df.loc[c.free], df.loc[c.bound]
-        sm = difflib.SequenceMatcher(None, f.sequence, b.sequence, autojunk=False)
-        pairs = [
-            (m.a + i, m.b + i) for m in sm.get_matching_blocks() for i in range(m.size)
-        ]
         assert f.sequence == b.sequence, f"{c.key}: free and bound constructs differ"
-        pos_f, pos_b = {i + 1 for i, _ in pairs}, {j + 1 for _, j in pairs}
-        af = set(zip(sh[sh.id == c.free].seq_id.astype(int), sh[sh.id == c.free].atom1))
-        ab = set(
-            zip(sh[sh.id == c.bound].seq_id.astype(int), sh[sh.id == c.bound].atom1)
-        )
-        kf, kb = set(), set()
-        for i, j in pairs:
-            for a in CARBONS:
-                if (i + 1, a) in af and (j + 1, a) in ab:
-                    kf.add((i + 1, a))
-                    kb.add((j + 1, a))
+        # one sequence, so residue i of the free chain is residue i of the bound one: the
+        # carbon shifts deposited for both
+        af, ab = ({*zip(sh[sh.id == x].seq_id.astype(int), sh[sh.id == x].atom1)}
+                  for x in (c.free, c.bound))  # fmt: skip
+        keep = {(p, a) for p, a in af & ab if a in CARBONS}
         fr, br = _row(f, c.free), _row(b, c.bound)
-        jobs[f"{c.key}|carbon|free"] = _job(fr, sh, kf, pos_f)
-        jobs[f"{c.key}|carbon|bound"] = _job(br, sh, kb, pos_b)
-        jobs[f"{c.key}|all|free"] = _job(fr, sh, None, pos_f)
-        jobs[f"{c.key}|all|bound"] = _job(br, sh, None, pos_b)
-        meta[c.key] = pairs
+        jobs[f"{c.key}|carbon|free"] = _job(fr, sh, keep)
+        jobs[f"{c.key}|carbon|bound"] = _job(br, sh, keep)
+        jobs[f"{c.key}|all|free"] = _job(fr, sh, None)
+        jobs[f"{c.key}|all|bound"] = _job(br, sh, None)
     res = _rescore(jobs, refresh)
     rows, prof = [], []
     for c in CASES:
         f, b = df.loc[c.free], df.loc[c.bound]
-        gf, gb = garr(f.gscores), garr(b.gscores)
+        gf, gb = sp.arr(f.gscores), sp.arr(b.gscores)
         L = len(gf)
         num = uniprot_numbers(c, L)
         span = np.isfinite(num)
         ok = np.isfinite(gf) & np.isfinite(gb) & span
         d = gf[ok] - gb[ok]
         lo, hi = circ_block_ci(d)
-        gfc = garr(res[f"{c.key}|carbon|free"] or [None] * L)
-        gbc = garr(res[f"{c.key}|carbon|bound"] or [None] * L)
+        gfc = sp.arr(res[f"{c.key}|carbon|free"] or [None] * L)
+        gbc = sp.arr(res[f"{c.key}|carbon|bound"] or [None] * L)
         okc = np.isfinite(gfc) & np.isfinite(gbc) & span
         dc = gfc[okc] - gbc[okc]
         loc, hic = circ_block_ci(dc) if len(dc) > 3 else (np.nan, np.nan)
         repro = []
         for side, g in (("free", gf), ("bound", gb)):
-            ga = garr(res[f"{c.key}|all|{side}"] or [None] * L)
+            ga = sp.arr(res[f"{c.key}|all|{side}"] or [None] * L)
             m = np.isfinite(g) & np.isfinite(ga)
             repro.append(float(np.max(np.abs(g[m] - ga[m]))) if m.any() else np.nan)
         inreg = np.zeros(L, bool)
@@ -523,8 +511,8 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
             "n_carbon": int(okc.sum()), "dG_carbon": float(dc.mean()) if len(dc) else np.nan,
             "dG_carbon_lo": loc, "dG_carbon_hi": hic,
             "rescore_maxdiff_free": repro[0], "rescore_maxdiff_bound": repro[1],
-            "same_study": bool(same_study), "dpH": float(b.ph - f.ph),
-            "dT": float(b.temperature - f.temperature), "split": f"{f.split}/{b.split}",
+            "same_study": bool(same_study), "dpH": float(sp.widen(b.ph) - sp.widen(f.ph)),
+            "dT": float(sp.widen(b.temperature) - sp.widen(f.temperature)), "split": f"{f.split}/{b.split}",
             "region": ", ".join(f"{a}-{z}" for a, z in c.regions) or "-",
             "region_src": c.region_src, "panel": c.panel,
         })  # fmt: skip
@@ -552,7 +540,10 @@ def fus_analysis() -> dict:
     assert s == df.loc[FUS["zn"], "sequence"], "FUS constructs differ"
     num = np.full(len(s), -1)
     num[: FUS["n_mapped"]] = np.arange(FUS["n_mapped"]) + FUS["offset"] + 1
-    gf, gb = garr(df.loc[FUS["free"], "gscores"]), garr(df.loc[FUS["zn"], "gscores"])
+    gf, gb = (
+        sp.arr(df.loc[FUS["free"], "gscores"]),
+        sp.arr(df.loc[FUS["zn"], "gscores"]),
+    )
     ok = np.isfinite(gf) & np.isfinite(gb)
     d = gf - gb
     z0, z1 = FUS["znf"]
@@ -934,7 +925,7 @@ def orient(cand: pd.DataFrame, seed: int = DIR_SEED) -> pd.DataFrame:
 
 def direction_pairs(refresh: bool = False):
     """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
-    cols = ["id", "entry_id", "entity_id", "entity_name", "sequence", "gscores", "k", "mask",
+    cols = ["id", "entry_id", "st_id", "entity_id", "entity_name", "sequence", "gscores", "k", "mask",
             "ph", "temperature", "physical_state", "cosolvent_evidence",
             "membrane_mimetic_sample", "pressure_bar", "sample_state_evidence", "is_bound",
             "sequence_group", "sequence_group_size", "citation_doi", "cluster_repr",
@@ -947,6 +938,10 @@ def direction_pairs(refresh: bool = False):
     df["nonnative"] = (df.physical_state.isin(NONNATIVE) | (df.cosolvent_evidence == True)  # noqa: E712
                        | (df.membrane_mimetic_sample == True) | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)  # noqa: E712
                        | (df.sample_state_evidence == "solid"))  # fmt: skip
+    # pH and temperature deposited by the chain's own condition list (the release holds a
+    # default otherwise): the paper's one definition, as for the pairs of Fig. 4a
+    dep = rs.chain_deposited(df.entry_id, df.st_id)
+    df["cond_deposited"] = [d["ph"] and d["temperature"] for d in dep]
     cand = candidate_pairs(df)
     sh = load_shifts(set(cand.a) | set(cand.b)).drop_duplicates(
         ["id", "seq_id", "atom_id"]
@@ -968,8 +963,8 @@ def direction_pairs(refresh: bool = False):
     ]
     n_redep = cand.groupby("kind").redep.sum().to_dict()
     cand = cand[~cand.redep].copy()
-    G = {i: garr(v) for i, v in zip(df.id, df.gscores)}
-    K = {i: garr(v) for i, v in zip(df.id, df.k)}
+    G = {i: sp.arr(v) for i, v in zip(df.id, df.gscores)}
+    K = {i: sp.arr(v) for i, v in zip(df.id, df.k)}
     M = {i: np.asarray(v, bool) for i, v in zip(df.id, df["mask"])}
     cand["n_co"] = [int((M[a] & M[b]).sum()) for a, b in zip(cand.a, cand.b)]
     cand = cand[cand.n_co >= MIN_COSCORED].reset_index(drop=True)
@@ -977,10 +972,14 @@ def direction_pairs(refresh: bool = False):
     di = df.set_index("id")
     for s in "ab":
         for c in ["entry_id", "ph", "temperature", "nonnative", "partner_class", "trivial",
-                  "citation_doi", "physical_state"]:  # fmt: skip
+                  "citation_doi", "physical_state", "cond_deposited"]:  # fmt: skip
             cand[f"{s}_{c}"] = di.loc[cand[s], c].values
-    cand["cond_ok"] = ((cand.a_ph - cand.b_ph).abs() <= 0.5) & (
-        (cand.a_temperature - cand.b_temperature).abs() <= 5
+    # an imputed pH or temperature is treated like a missing one: never "matched"
+    cand["cond_ok"] = (
+        cand.a_cond_deposited.astype(bool)
+        & cand.b_cond_deposited.astype(bool)
+        & (sp.abs_diff(cand.a_ph, cand.b_ph) <= 0.5)
+        & (sp.abs_diff(cand.a_temperature, cand.b_temperature) <= 5)
     )
     cand["both_native"] = ~(
         cand.a_nonnative.astype(bool) | cand.b_nonnative.astype(bool)
@@ -1012,12 +1011,19 @@ def _flips(r: pd.DataFrame, g_ord: float = G_ORD) -> pd.DataFrame:
 
 
 def _seq_table(pr, res, pids, mask, g_ord: float = G_ORD) -> pd.DataFrame:
+    """Per sequence: mean forward / reverse switches over its pairs (``F``, ``R``, ``net``).
+
+    Only pairs with at least one comparable residue (``mask``, e.g. |dk| <= 2) count: a
+    pair without one compares nothing, so it is not a pair without a switch, and a
+    sequence without such a pair is not compared. ``s.attrs["n_pairs_compared"]`` counts
+    the pairs that are."""
     r = res[mask & res.pid.isin(pids)]
-    pc = _flips(r, g_ord).reindex(pids, fill_value=0)
-    pc = pc.join(pr.set_index("pid")[["sg", "clu"]])
-    s = pc.groupby("sg").agg(F=("f", "mean"), R=("r", "mean"), npair=("f", "size"),
-                             clu=("clu", "first"))  # fmt: skip
+    t = _flips(r, g_ord)  # one row per pair with a comparable residue
+    t = t.join(pr.set_index("pid")[["sg", "clu"]])
+    s = t.groupby("sg").agg(F=("f", "mean"), R=("r", "mean"), npair=("f", "size"),
+                            clu=("clu", "first"))  # fmt: skip
     s["net"] = s.F - s.R
+    s.attrs["n_pairs_compared"] = len(t)
     return s
 
 
@@ -1084,7 +1090,8 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
     seqtab = {}
     for lab, pids, kind in (("primary", ctl_bf, "bf"), ("null", ctl_ff, "ff")):
         s = _seq_table(pr, res, np.asarray(pids), dk2)
-        out[lab] = {"n_pairs": len(pids), **_summary(s)}
+        out[lab] = {"n_pairs": len(pids), "n_pairs_compared": s.attrs["n_pairs_compared"],
+                    **_summary(s)}  # fmt: skip
         seqtab[lab] = s.assign(kind=kind)
     out["primary"] |= _switch_lengths(seqtab["primary"])
     # the same with the binary cut (G < 0.35) as the lower cut of a switch
@@ -1093,11 +1100,11 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
     # seed sensitivity of the null: the same pairs re-oriented with seeds 0-49. A pair whose
     # flip differs from the DIR_SEED draw swaps its forward and reverse switches.
     base = P.ff_flip.to_numpy()
-    fl = _flips(res[dk2 & res.pid.isin(ctl_ff)]).reindex(ctl_ff, fill_value=0)
+    fl = _flips(res[dk2 & res.pid.isin(ctl_ff)])  # the compared pairs (_seq_table)
     shares, flips = [], []
     for sd in range(50):
         o = orient(pr[["kind", "a", "b"]].copy(), sd).ff_flip.to_numpy()
-        sw = pd.Series(o != base, index=P.index).loc[ctl_ff].to_numpy()
+        sw = pd.Series(o != base, index=P.index).loc[fl.index].to_numpy()
         t = fl.copy()
         t["f"], t["r"] = np.where(sw, fl.r, fl.f), np.where(sw, fl.f, fl.r)
         t = t.join(pr.set_index("pid")[["sg"]])

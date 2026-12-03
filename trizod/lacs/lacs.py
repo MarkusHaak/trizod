@@ -1,11 +1,22 @@
 """
-LACS — Linear Analysis of Chemical Shifts (Python reimplementation).
+LACS — Linear Analysis of Chemical Shifts, a port of the BMRB MATLAB program.
 
 Detects and quantifies chemical shift referencing errors by exploiting
 the linear relationship between secondary shifts.  The reference-independent
 quantity (δCA − δCB)_obs − (δCA − δCB)_rc is plotted on the X-axis; the
 secondary shift of each target atom on the Y-axis.  A non-zero Y-intercept
 reveals the referencing offset.
+
+Port of ord.m (13C, 1HA) and ordN.m (15N, 1HN) of github.com/bmrb-io/LACS,
+with MATLAB's ``robustfit`` and ``mahal``. Two differences remain, each with
+its reason in docs/lacs.md:
+
+* the pH >= 4 random-coil table at every pH;
+* no post-fit constant for 15N and 1HN (issue #20).
+
+The offset keeps TriZOD's sign (+intercept: subtract it to correct). Where
+MATLAB stops with an error (a non-standard residue in the 13C input, too few
+points left), the port skips the residue or returns no offset.
 
 Based on:
   Wang L et al. (2005) J Biomol NMR 32:13-22  (13C, 1HA)
@@ -16,9 +27,9 @@ Based on:
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial.distance import mahalanobis
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +37,9 @@ logger = logging.getLogger(__name__)
 # Reference tables
 # ---------------------------------------------------------------------------
 
-# Amino acid order matching the MATLAB code (1-indexed codes 1-20).
-# Index in these arrays corresponds to the single-letter code via _AA_TO_IDX.
-_AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
-_AA_TO_IDX = {aa: i for i, aa in enumerate(_AA_ORDER)}
-
-# Random coil shifts at pH ≥ 4 (Wishart et al. 1995, as used in LACS).
-# Columns: CA, CB, HA, CO, H, N, (CA-CB)
+# Random coil shifts at pH >= 4 (Wishart et al. 1995), the `refCACACB` table of
+# ord.m / ordN.m. ordN.m also lists Cys (reduced), Gly and Pro. The pH < 4 set of
+# the MATLAB program is not used (docs/lacs.md).
 # fmt: off
 _RC_SHIFTS = {
     #       CA     CB     HA     CO      H      N
@@ -66,9 +73,21 @@ _RC_CO = 3
 _RC_H = 4
 _RC_N = 5
 
-# Pre-proline corrections (from LACS ord.m / ordN.m).
-# Applied to residue i when residue i+1 is Pro.
-# Columns: CA, CB, HA, CO, H, N
+# The (CA-CB) random-coil column of ordN.m's table (column 8). ordN.m takes the
+# 15N/1HN regressor from it, not from CA minus CB of the table above; the two
+# differ by up to 0.5 ppm (Trp 27.4 against 27.9). ord.m builds its 13C/1HA
+# regressor from the CA and CB columns, so this column serves 15N/1HN only.
+# fmt: off
+_RC_CACB = {
+    "A": 33.6, "C": 30.2, "D": 13.3, "E": 26.6, "F": 18.4, "G": 45.1, "H": 26.1,
+    "I": 22.4, "K": 23.4, "L": 13.0, "M": 23.0, "N": 14.5, "P": 31.1, "Q": 26.6,
+    "R": 25.5, "S": -5.2, "T": -8.0, "V": 29.4, "W": 27.4, "Y": 19.3,
+}
+# fmt: on
+
+# Pre-proline corrections (`procorr` of ord.m / ordN.m), added to residue i
+# when residue i+1 is Pro. ord.m's table lacks Cys, Gly and Pro, which its 13C
+# analysis drops anyway. Columns: CA, CB, HA, CO, H, N
 # fmt: off
 _PRE_PRO = {
     "A": ( 2.0,  1.0, -0.30,  1.9,  0.05, -1.2),
@@ -94,22 +113,16 @@ _PRE_PRO = {
 }
 # fmt: on
 
-# Preceding-residue correction for 15N / 1HN, derived from the BMRB ordN.m
-# `Ncorr` table (github.com/bmrb-io/LACS/ordN.m). ordN.m subtracts a documented
-# systematic offset from the raw table before use (Ncorr_N -= 1.486,
-# Ncorr_HN -= 0.005); `_NCORR` reproduces that subtraction in code so the raw
-# published values are the single source of truth and the offsets are named once
-# (this is exactly the hand-transcription that issue #17 got wrong: a prior table
-# had Ala N = +1.114 vs -1.486 here). An independent transcription of the raw
-# table is machine-checked against `_NCORR` in tests/test_lacs.py::TestNCorrProvenance.
+# Preceding-residue correction for 15N / 1HN, the `Ncorr` table of ordN.m.
+# ordN.m subtracts a fixed amount from the raw table before use
+# (Ncorr_N -= 1.486, Ncorr_HN -= 0.005); `_NCORR` does that subtraction in code,
+# so the raw published values are the single source of truth (issue #17: a
+# hand-transcribed table had Ala N = +1.114 instead of -1.486). An independent
+# transcription is checked against `_NCORR` in
+# tests/test_lacs.py::TestNCorrProvenance.
 #
-# On 600 BMRB entries the ordN.m values roughly halve the residual N-offset bias,
-# improve agreement with PANAV (r 0.94->0.96), and remove a composition-dependent
-# artifact (see tests/test_lacs.py). This preceding-residue table is separate from
-# the post-fit `systematic_corr` constant, which was a DIFFERENT ordN.m addition:
-# that constant (issue #20) has since been dropped from _compute_n_offset because it
-# is unpublished and empirically induced a ~0.47 ppm N bias vs PANAV -- do NOT
-# conflate the two.
+# This table is not the post-fit constant of ordN.m (+0.465 ppm N, +0.049 ppm
+# HN), which TriZOD drops (issue #20, see `_fit_n`).
 _NCORR_SYSTEMATIC_N = 1.486
 _NCORR_SYSTEMATIC_HN = 0.005
 # Raw ordN.m Ncorr table, AA order ACDEFGHIKLMNPQRSTVWY. Columns: (N_raw, HN_raw).
@@ -131,164 +144,284 @@ _NCORR = {
 _NCORR_H = 0
 _NCORR_N = 1
 
-# Minimum residues required for LACS analysis
+# Minimum counts (ord.m, ordN.m). 13C/1HA: more than _MIN_RESIDUES residues
+# with CA, CB and the target shift (Cys, Gly and Pro included), and at least
+# _MIN_RESIDUES once those three are dropped. 15N/1HN: more than _MIN_RESIDUES
+# residue pairs. No count is checked after the |X| filter or outlier removal.
 _MIN_RESIDUES = 20
-# Minimum points per regression line in two-line fit
-_MIN_POINTS_PER_LINE = 10
+# ord.m fits a line only through more than 10 points.
+_MIN_POINTS_PER_LINE = 11
+# Points with |X| above this are dropped (ord.m, ordN.m).
+_MAX_ABS_X = 10.0
 
-# Atoms excluded from the 13C analysis (ord.m)
+# Residues dropped from the 13C/1HA analysis (ord.m).
 _EXCLUDE_13C = {"C", "G", "P"}
-# Atoms excluded from the 15N Y-axis (ordN.m): Pro has no HN/N
-# Also exclude Gly and His as preceding residues for N/HN
+# Gly and His are not used as the preceding residue for 15N/1HN (ordN.m).
 _EXCLUDE_PRECEDING_N = {"G", "H"}
 
+# Mahalanobis rules. ord.m marks points whose squared distance exceeds 0.80 of
+# the largest (reported only). ordN.m removes points above 0.99 of the largest,
+# pass after pass, until more than 2 % of the points are gone.
+_MAHAL_FRAC_13C = 0.80
+_MAHAL_FRAC_N = 0.99
+_MAHAL_STOP_FRAC_N = 0.02
+# ordN.m drops the lowest-weight point while its robust weight is below this.
+_LOW_WEIGHT = 0.2
+
+# ordN.m slope rule: (expected slope, tolerance, bounds of the constrained fit).
+_N_SLOPE = {
+    "N": (-0.4, 0.1, (-0.45, -0.35)),
+    "H": (-0.07, 0.02, (-0.08, -0.06)),
+}
+_INTERCEPT_BOUNDS = (-10.0, 10.0)  # lsqcurvefit bounds of ordN.m
+_STRAND_HELIX_X = 2.0  # points with X < -2 (strand) and X > 2 (helix)
+_MIN_SIDE_SHARE = 0.15  # constrain if either side holds under 15 % of the points
+_MIN_POINTS_FREE_SLOPE = 66  # constrain if fewer points than this
+
+
+def _round_offset(value: float) -> float:
+    """Round to 0.01 ppm, halves away from zero, as MATLAB's round()."""
+    return float(np.sign(value) * np.floor(abs(value) * 100 + 0.5) / 100)
+
 
 # ---------------------------------------------------------------------------
-# Robust regression (bisquare / Tukey biweight IRLS)
+# Robust regression: MATLAB robustfit (statrobustfit), bisquare
 # ---------------------------------------------------------------------------
 
 
-# Relative coefficient tolerance, matching MATLAB statrobustfit's ``D``.
+# Relative coefficient tolerance, MATLAB statrobustfit's ``D``.
 _ROBUSTFIT_TOL = float(np.sqrt(np.finfo(float).eps))
+_BISQUARE_TUNE = 4.685
+# MATLAB robustfit's iteration limit (``iterlim``).
+_ROBUSTFIT_ITERLIM = 50
 
 
 def _robustfit(
     x: np.ndarray,
     y: np.ndarray,
-    max_iter: int = 200,
+    max_iter: int = _ROBUSTFIT_ITERLIM,
     tol: float = _ROBUSTFIT_TOL,
 ):
-    """Iteratively reweighted least squares with bisquare weight function.
+    """MATLAB ``robustfit(x, y)`` with the default bisquare weight function.
 
-    Mimics MATLAB's ``robustfit(x, y)`` returning (intercept, slope, weights).
+    Returns (intercept, slope, weights). Follows MATLAB's statrobustfit:
 
-    Convergence is tested on the *coefficients*, as MATLAB's ``statrobustfit``
-    does: stop once ``|b - b_prev| <= tol * max(|b|, |b_prev|)`` elementwise.
-    The earlier criterion tested the raw weight vector instead, which failed on
-    two counts (issue #22): bisquare weights can oscillate near the solution
-    without the fit itself moving, and a fit whose weights were still settling
-    returned whichever iterate the cap stopped on. On a 2,873-chain scoring run
-    157 of 23,448 fits exhausted the old 50-iteration cap, one of them 0.13 ppm
-    away from its converged intercept -- 13x the 0.01 ppm step the published
-    offset is rounded to.
+    1. ordinary least squares start;
+    2. leverage h from the unweighted design, at most 0.9999, computed once;
+    3. per iteration, residuals adjusted by 1 / sqrt(1 - h);
+    4. scale s = median of the absolute adjusted residuals without the
+       smallest (rank - 1) of them, over 0.6745, but at least 1e-6 * std(y);
+    5. bisquare weights of r_adj / (4.685 s), weighted least squares refit;
+    6. stop once every coefficient moved by at most ``tol`` relative to its
+       size, or after ``max_iter`` iterations (MATLAB: 50). ``weights`` are
+       those of the last refit (MATLAB's ``stats.w``).
+
+    Most fits converge within ten iterations. A fit whose iterations never
+    settle returns its 50th iterate, as MATLAB does.
     """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
     n = len(x)
+    design = np.column_stack([np.ones(n), x])
     if n < 3:
-        # Too few points for robust fit; fall back to OLS
-        X = np.column_stack([np.ones(n), x])
-        beta, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
-        return beta[0], beta[1], np.ones(n)
+        beta = np.linalg.lstsq(design, y, rcond=None)[0]
+        return float(beta[0]), float(beta[1]), np.ones(n)
 
-    X = np.column_stack([np.ones(n), x])
+    q, r = np.linalg.qr(design)
+    if abs(r[1, 1]) <= abs(r[0, 0]) * n * np.finfo(float).eps:
+        # All x equal: no slope to fit (MATLAB warns of a rank-deficient fit).
+        beta = np.linalg.lstsq(design, y, rcond=None)[0]
+        return float(beta[0]), float(beta[1]), np.ones(n)
+    beta = np.linalg.solve(r, q.T @ y)
 
-    # Initial OLS fit
-    beta, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
+    hat = np.minimum(0.9999, np.sum(q**2, axis=1))
+    adjust = 1.0 / np.sqrt(1.0 - hat)
+    tiny_s = 1e-6 * np.std(y, ddof=1)
+    if tiny_s == 0:
+        tiny_s = 1.0
 
-    tune = 4.685  # bisquare tuning constant (MATLAB default)
-    reg = 1e-10  # regularisation for near-singular matrices
-
+    rank = 2
     weights = np.ones(n)
     for _ in range(max_iter):
-        r = y - X @ beta
-        # Robust scale estimate (MAD)
-        s = np.median(np.abs(r)) / 0.6745
-        if s < 1e-12:
-            break
-        # Leverage via lstsq (robust to near-singular weighted design matrix)
-        XtWX = X.T @ (X * weights[:, None]) + reg * np.eye(2)
-        try:
-            hat = np.sum(X * np.linalg.solve(XtWX, X.T).T, axis=1)
-        except np.linalg.LinAlgError:
-            break
-        hat = np.clip(hat, 0, 1 - 1e-12)
-        # Adjusted residuals
-        u = r / (tune * s * np.sqrt(1 - hat))
-        # Bisquare weights
+        r_adj = (y - design @ beta) * adjust
+        abs_sorted = np.sort(np.abs(r_adj))
+        s = np.median(abs_sorted[max(1, rank) - 1 :]) / 0.6745
+        u = r_adj / (max(s, tiny_s) * _BISQUARE_TUNE)
         weights = np.where(np.abs(u) < 1, (1 - u**2) ** 2, 0.0)
-        # Weighted least squares: scale rows by sqrt(w) so lstsq minimizes
-        # sum(w * r^2) (as MATLAB robustfit does), not sum(w^2 * r^2).
+        # Weighted least squares: rows scaled by sqrt(w) minimise sum(w r^2).
         sqrt_w = np.sqrt(weights)
         beta_prev = beta
-        beta, _, _, _ = np.linalg.lstsq(X * sqrt_w[:, None], sqrt_w * y, rcond=None)
+        beta, _, rank, _ = np.linalg.lstsq(
+            design * sqrt_w[:, None], sqrt_w * y, rcond=None
+        )
         if np.all(
             np.abs(beta - beta_prev)
             <= tol * np.maximum(np.abs(beta), np.abs(beta_prev))
         ):
             break
 
-    return beta[0], beta[1], weights  # intercept, slope, weights
+    return float(beta[0]), float(beta[1]), weights
 
 
 # ---------------------------------------------------------------------------
-# Mahalanobis outlier removal
+# Mahalanobis distance (MATLAB mahal of a sample to itself)
 # ---------------------------------------------------------------------------
 
 
-def _mahalanobis_outlier_removal(
-    X: np.ndarray,
-    Y: np.ndarray,
-    threshold_frac: float = 0.80,
-    max_outlier_frac: float = 0.02,
-):
-    """Remove outliers based on Mahalanobis distance.
+def _mahal_sq(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Squared Mahalanobis distance of each (x, y) to the sample's mean, with
+    the sample covariance (n - 1), as MATLAB ``mahal([x y], [x y])``.
 
-    Parameters
-    ----------
-    X, Y : arrays of coordinates
-    threshold_frac : fraction of max distance above which points are outliers
-    max_outlier_frac : stop if total outliers exceed this fraction of inliers
-
-    Returns
-    -------
-    mask : boolean array, True = inlier
+    Returns zeros when the covariance is singular (MATLAB would warn).
     """
-    data = np.column_stack([X, Y])
+    data = np.column_stack([x, y]).astype(float)
     n = len(data)
-    mask = np.ones(n, dtype=bool)
-
     if n < 3:
-        return mask
+        return np.zeros(n)
+    centred = data - data.mean(axis=0)
+    _, r = np.linalg.qr(centred)
+    if abs(r[1, 1]) <= abs(r[0, 0]) * n * np.finfo(float).eps:
+        return np.zeros(n)
+    solved = np.linalg.solve(r.T, centred.T)
+    return np.sum(solved**2, axis=0) * (n - 1)
 
-    cov = np.cov(data[mask].T)
-    # Regularise to avoid singular covariance
-    cov += np.eye(2) * 1e-10
-    cov_inv = np.linalg.inv(cov)
-    mean = np.mean(data[mask], axis=0)
 
-    dists = np.array([mahalanobis(data[i], mean, cov_inv) for i in range(n)])
-    dists[~mask] = 0
+def _trim_ordn(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """ordN.m's outlier passes. Each pass removes the points whose squared
+    Mahalanobis distance exceeds 0.99 of the largest, with mean and covariance
+    recomputed from the points left; passes repeat until more than 2 % of the
+    points are gone.
 
-    sorted_idx = np.argsort(dists)
-    max_dist = dists[sorted_idx[-1]]
-    if max_dist < 1e-12:
-        return mask
+    Returns two masks: the points kept, and the points at the start of the
+    last pass. ordN.m copies its points to ``X, Y`` at the start of each pass
+    and never again, so the second mask is the ``X, Y`` it hands to its
+    bounded refit."""
+    n = len(x)
+    keep = np.ones(n, dtype=bool)
+    last_pass = keep.copy()
+    removed = 0
+    while removed <= _MAHAL_STOP_FRAC_N * n:
+        last_pass = keep.copy()
+        idx = np.where(keep)[0]
+        d2 = _mahal_sq(x[idx], y[idx])
+        if not np.all(np.isfinite(d2)) or d2.max() <= 0:
+            break  # degenerate points: MATLAB would stop with an error
+        out = idx[d2 > _MAHAL_FRAC_N * d2.max()]
+        keep[out] = False
+        removed += len(out)
+    return keep, last_pass
 
-    # Find first point exceeding threshold and remove everything from there
-    threshold = threshold_frac * max_dist
-    total_removed = 0
-    for i in reversed(range(n)):
-        idx = sorted_idx[i]
-        if dists[idx] > threshold:
-            mask[idx] = False
-            total_removed += 1
+
+# ---------------------------------------------------------------------------
+# Shared input handling
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class LacsFit:
+    """One LACS fit, with what LACS.m prints for it.
+
+    ``x``, ``y`` and ``index`` (0-based residue position) hold every point that
+    passed the input filters. ``outlier``: 13C/1HA, the Mahalanobis flag, which
+    ord.m only reports; 15N/1HN, the points ordN.m removes (Mahalanobis passes
+    and low weights) before its robust fit. A bounded refit still sees some of
+    them (see ``_fit_ordn_line``).
+    ``lines``: 13C/1HA, (intercept, slope) of the line through X < t and of the
+    line through X > -t, None where a line has too few points; 15N/1HN, the one
+    line. ``offset``: rounded to 0.01 ppm, positive = observed too high, None
+    without a line.
+    """
+
+    x: np.ndarray
+    y: np.ndarray
+    index: np.ndarray
+    outlier: np.ndarray
+    lines: tuple
+    constrained: bool
+    offset: float | None
+
+
+def _apply_pre_pro(seq, seq_nums, ca, cb, target, target_rc_col):
+    """Copies of CA, CB and the target shifts with the pre-proline correction
+    added to each residue directly followed by Pro (ord.m, ordN.m)."""
+    ca, cb, target = ca.copy(), cb.copy(), target.copy()
+    for i in range(len(seq) - 1):
+        corr = _PRE_PRO.get(seq[i])
+        if corr is None or seq[i + 1] != "P" or seq_nums[i + 1] != seq_nums[i] + 1:
+            continue
+        # NaN stays NaN, as ord.m resets its missing values to -100
+        ca[i] += corr[_RC_CA]
+        cb[i] += corr[_RC_CB]
+        target[i] += corr[target_rc_col]
+    return ca, cb, target
+
+
+# ---------------------------------------------------------------------------
+# 13C / 1HA offset: two lines (ord.m)
+# ---------------------------------------------------------------------------
+
+
+def _two_line_fit(x: np.ndarray, y: np.ndarray, threshold: float):
+    """ord.m `twolines`: one robust line through X < t, one through X > -t,
+    each only with more than 10 points."""
+    lines = []
+    for sel in (x < threshold, x > -threshold):
+        if sel.sum() >= _MIN_POINTS_PER_LINE:
+            intercept, slope, _ = _robustfit(x[sel], y[sel])
+            lines.append((intercept, slope))
         else:
-            break
-
-    # Cap at max_outlier_frac
-    max_removable = max(1, int(max_outlier_frac * mask.sum()))
-    if total_removed > max_removable:
-        # Re-add the least extreme outliers
-        outlier_indices = sorted_idx[mask == False]  # noqa: E712
-        outlier_indices_sorted = outlier_indices[np.argsort(dists[outlier_indices])]
-        for idx in outlier_indices_sorted[: total_removed - max_removable]:
-            mask[idx] = True
-
-    return mask
+            lines.append(None)
+    return tuple(lines)
 
 
-# ---------------------------------------------------------------------------
-# 13C / 1HA offset: two-line robust regression (ord.m)
-# ---------------------------------------------------------------------------
+def _fit_13c(
+    seq: str,
+    seq_nums: np.ndarray,
+    obs_ca: np.ndarray,
+    obs_cb: np.ndarray,
+    obs_target: np.ndarray,
+    target_rc_col: int,
+    two_line_threshold: float = 1.0,
+) -> LacsFit | None:
+    """ord.m for one 13C or 1HA atom type; None if too few residues.
+
+    X = (CA - CB)_obs - (CA - CB)_rc, Y = target_obs - target_rc. Residues that
+    are not one of the 20 standard amino acids are skipped (MATLAB cannot take
+    them). The two-line split ``two_line_threshold`` is ord.m's ``ths``: 1 ppm
+    for CA and CB, 6 ppm for HA and C'.
+    """
+    ca, cb, target = _apply_pre_pro(
+        seq, seq_nums, obs_ca, obs_cb, obs_target, target_rc_col
+    )
+    known = np.array([aa in _RC_SHIFTS for aa in seq], dtype=bool)
+    present = known & ~(np.isnan(ca) | np.isnan(cb) | np.isnan(target))
+    if present.sum() <= _MIN_RESIDUES:
+        logger.debug(
+            "LACS: %d residues, more than %d needed", present.sum(), _MIN_RESIDUES
+        )
+        return None
+    used = present & np.array([aa not in _EXCLUDE_13C for aa in seq], dtype=bool)
+    if used.sum() < _MIN_RESIDUES:
+        logger.debug("LACS: %d residues without Cys/Gly/Pro", used.sum())
+        return None
+
+    idx = np.where(used)[0]
+    rc = np.array([_RC_SHIFTS[seq[i]] for i in idx])
+    # ord.m's order of operations, so a point at exactly +-t or +-10 ppm falls
+    # on the same side as in MATLAB
+    x = ca[idx] - cb[idx] - rc[:, _RC_CA] + rc[:, _RC_CB]
+    y = target[idx] - rc[:, target_rc_col]
+    inside = np.abs(x) <= _MAX_ABS_X
+    x, y, idx = x[inside], y[inside], idx[inside]
+
+    d2 = _mahal_sq(x, y)
+    outlier = d2 > _MAHAL_FRAC_13C * d2.max() if len(d2) else np.zeros(0, bool)
+
+    lines = _two_line_fit(x, y, two_line_threshold)
+    intercepts = [line[0] for line in lines if line is not None]
+    # Positive offset = observed too high; subtract it to correct.
+    offset = _round_offset(np.mean(intercepts)) if intercepts else None
+    return LacsFit(x, y, idx, outlier, lines, False, offset)
 
 
 def _compute_13c_offset(
@@ -300,104 +433,151 @@ def _compute_13c_offset(
     target_rc_col: int,
     two_line_threshold: float = 1.0,
 ) -> float | None:
-    """Compute referencing offset for a 13C or 1HA atom type.
+    """Referencing offset of a 13C or 1HA atom type (ord.m), or None."""
+    fit = _fit_13c(
+        seq, seq_nums, obs_ca, obs_cb, obs_target, target_rc_col, two_line_threshold
+    )
+    return None if fit is None else fit.offset
 
-    Uses the two-line robust regression approach from LACS ord.m.
-    The X-axis is (CA-CB)_secondary = (CA-CB)_obs - (CA-CB)_rc.
-    The Y-axis is the secondary shift of the target atom.
 
-    Parameters
-    ----------
-    seq : protein sequence (1-letter codes)
-    seq_nums : residue numbers (1-based, sequential)
-    obs_ca, obs_cb, obs_target : observed shifts (NaN where missing)
-    target_rc_col : index into _RC_SHIFTS tuple (0=CA, 1=CB, 2=HA, 3=CO)
+# ---------------------------------------------------------------------------
+# 15N / 1HN offset: one line, slope held in a band (ordN.m)
+# ---------------------------------------------------------------------------
 
-    Returns
-    -------
-    offset in ppm, or None if insufficient data
+
+def _bounded_line_fit(
+    x: np.ndarray,
+    y: np.ndarray,
+    slope_bounds: tuple[float, float],
+    intercept_bounds: tuple[float, float] = _INTERCEPT_BOUNDS,
+) -> tuple[float, float]:
+    """Least-squares line with box bounds on intercept and slope, solved
+    exactly: ordN.m's ``lsqcurvefit(@myLine, ...)``. The objective is a convex
+    quadratic, so the optimum lies in the interior, on an edge or in a corner
+    of the box; every candidate is checked."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    a_lo, a_hi = intercept_bounds
+    b_lo, b_hi = slope_bounds
+    candidates = []
+    design = np.column_stack([np.ones(len(x)), x])
+    candidates.append(tuple(np.linalg.lstsq(design, y, rcond=None)[0]))
+    for b in (b_lo, b_hi):
+        candidates.append((float(np.mean(y - b * x)), b))
+    sxx = float(np.sum(x * x))
+    for a in (a_lo, a_hi):
+        if sxx > 0:
+            candidates.append((a, float(np.sum((y - a) * x) / sxx)))
+        candidates.extend([(a, b_lo), (a, b_hi)])
+    tol = 1e-12
+    feasible = [
+        (float(a), float(b))
+        for a, b in candidates
+        if a_lo - tol <= a <= a_hi + tol and b_lo - tol <= b <= b_hi + tol
+    ]
+    return min(feasible, key=lambda ab: float(np.sum((y - ab[0] - ab[1] * x) ** 2)))
+
+
+def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
+    """ordN.m `findoffset` on its points: Mahalanobis passes, then the lowest
+    robust weight removed while it is below 0.2 (refit each time), then the
+    slope rule. Returns (intercept, slope, keep, constrained), or None if the
+    removal would leave fewer than three points (MATLAB's robustfit would
+    fail).
+
+    The slope rule counts the points left at the end. The bounded refit runs,
+    as in ordN.m, on the points at the start of the last Mahalanobis pass:
+    the points that pass removed and the low-weight points are still in.
     """
-    n = len(seq)
+    keep, last_pass = _trim_ordn(x, y)
+    while True:
+        idx = np.where(keep)[0]
+        intercept, slope, weights = _robustfit(x[idx], y[idx])
+        worst = int(np.argmin(weights))
+        if weights[worst] >= _LOW_WEIGHT:
+            break
+        if len(idx) <= 3:
+            return None
+        keep[idx[worst]] = False
 
-    # Work on copies for pre-Pro correction
-    ca = obs_ca.copy()
-    cb = obs_cb.copy()
-    target = obs_target.copy()
+    expected, tolerance, bounds = _N_SLOPE[target_type]
+    x_kept = x[keep]
+    n_kept = len(x_kept)
+    n_strand = int(np.sum(x_kept < -_STRAND_HELIX_X))
+    n_helix = int(np.sum(x_kept > _STRAND_HELIX_X))
+    constrained = bool(
+        abs(slope - expected) > tolerance
+        and (
+            min(n_strand, n_helix) < _MIN_SIDE_SHARE * n_kept
+            or n_kept < _MIN_POINTS_FREE_SLOPE
+        )
+    )
+    if constrained:
+        intercept, slope = _bounded_line_fit(x[last_pass], y[last_pass], bounds)
+    return intercept, slope, keep, constrained
 
-    # Apply pre-Pro corrections
-    for i in range(n - 1):
-        if (
-            seq[i] in _PRE_PRO
-            and i + 1 < n
-            and seq[i + 1] == "P"
-            and seq_nums[i + 1] == seq_nums[i] + 1
-        ):
-            corr = _PRE_PRO[seq[i]]
-            if not np.isnan(ca[i]):
-                ca[i] += corr[_RC_CA]
-            if not np.isnan(cb[i]):
-                cb[i] += corr[_RC_CB]
-            if not np.isnan(target[i]):
-                target[i] += corr[target_rc_col]
 
-    # Filter: valid data, known AA, exclude C/G/P for 13C analysis
-    valid = np.ones(n, dtype=bool)
-    rc_cacb = np.zeros(n)
-    rc_target = np.zeros(n)
+def _fit_n(
+    seq: str,
+    seq_nums: np.ndarray,
+    obs_ca: np.ndarray,
+    obs_cb: np.ndarray,
+    obs_target: np.ndarray,
+    target_type: str,
+) -> LacsFit | None:
+    """ordN.m for 15N (``target_type`` "N") or 1HN ("H"); None if too few
+    residue pairs.
 
-    for i in range(n):
-        aa = seq[i]
-        if aa not in _RC_SHIFTS or aa in _EXCLUDE_13C:
-            valid[i] = False
+    X: CA - CB of the preceding residue minus ordN.m's (CA-CB) random-coil
+    value of that residue. Y: the target's secondary shift minus the
+    preceding-residue correction ``_NCORR``. A pair needs consecutive residue
+    numbers, CA and CB before, the target shift, a current residue other than
+    Pro, a preceding residue other than Gly and His, and |X| <= 10.
+    """
+    target_rc_col = _RC_H if target_type == "H" else _RC_N
+    ncorr_col = _NCORR_H if target_type == "H" else _NCORR_N
+    ca, cb, target = _apply_pre_pro(
+        seq, seq_nums, obs_ca, obs_cb, obs_target, target_rc_col
+    )
+
+    xs, ys, index = [], [], []
+    for i in range(1, len(seq)):
+        prev, curr = seq[i - 1], seq[i]
+        if seq_nums[i] != seq_nums[i - 1] + 1:
             continue
-        if np.isnan(ca[i]) or np.isnan(cb[i]) or np.isnan(target[i]):
-            valid[i] = False
+        if prev not in _RC_SHIFTS or curr not in _RC_SHIFTS or curr == "P":
             continue
-        rc = _RC_SHIFTS[aa]
-        rc_cacb[i] = rc[_RC_CA] - rc[_RC_CB]
-        rc_target[i] = rc[target_rc_col]
+        if prev in _EXCLUDE_PRECEDING_N:
+            continue
+        if np.isnan(ca[i - 1]) or np.isnan(cb[i - 1]) or np.isnan(target[i]):
+            continue
+        x_val = ca[i - 1] - cb[i - 1] - _RC_CACB[prev]
+        if abs(x_val) > _MAX_ABS_X:
+            continue
+        xs.append(x_val)
+        ys.append(target[i] - _RC_SHIFTS[curr][target_rc_col] - _NCORR[prev][ncorr_col])
+        index.append(i)
 
-    idx = np.where(valid)[0]
-    if len(idx) < _MIN_RESIDUES:
-        logger.debug("LACS: fewer than %d valid residues, skipping", _MIN_RESIDUES)
+    if len(xs) <= _MIN_RESIDUES:
+        logger.debug("LACS N/HN: %d pairs, more than %d needed", len(xs), _MIN_RESIDUES)
         return None
-
-    # Compute X and Y
-    X = (ca[idx] - cb[idx]) - rc_cacb[idx]
-    Y = target[idx] - rc_target[idx]
-
-    # Mahalanobis outlier removal
-    inlier_mask = _mahalanobis_outlier_removal(X, Y, threshold_frac=0.80)
-    X_clean = X[inlier_mask]
-    Y_clean = Y[inlier_mask]
-
-    if len(X_clean) < _MIN_RESIDUES:
+    x, y = np.array(xs), np.array(ys)
+    result = _fit_ordn_line(x, y, target_type)
+    if result is None:
         return None
-
-    # Two-line robust regression
-    # MATLAB LACS uses atom-specific thresholds: ths = [1 1 1 6 6 6 6]
-    # indexed via ths(x_original): CA=1, CB=1, HA=6, CO=6
-    threshold = two_line_threshold
-    sel1 = X_clean < threshold
-    sel2 = X_clean > -threshold
-
-    if sel1.sum() < _MIN_POINTS_PER_LINE or sel2.sum() < _MIN_POINTS_PER_LINE:
-        # Fall back to single robust fit
-        intercept, slope, _ = _robustfit(X_clean, Y_clean)
-        offset = round(intercept * 100) / 100
-        return offset
-
-    intercept1, slope1, _ = _robustfit(X_clean[sel1], Y_clean[sel1])
-    intercept2, slope2, _ = _robustfit(X_clean[sel2], Y_clean[sel2])
-
-    # Offset = mean intercept (positive means obs is too high → subtract to correct)
-    offset = round(np.mean([intercept1, intercept2]) * 100) / 100
-    return offset
-
-
-# ---------------------------------------------------------------------------
-# 15N / 1HN offset: single robust regression with constraints (ordN.m)
-# ---------------------------------------------------------------------------
+    intercept, slope, keep, constrained = result
+    # Positive offset = observed too high; subtract it to correct. ordN.m adds
+    # +0.465 ppm (N) / +0.049 ppm (HN) after the fit; that constant appears in
+    # no LACS publication and biased N against PANAV, so it is dropped (#20).
+    return LacsFit(
+        x,
+        y,
+        np.array(index),
+        ~keep,
+        ((intercept, slope),),
+        constrained,
+        _round_offset(intercept),
+    )
 
 
 def _compute_n_offset(
@@ -408,173 +588,9 @@ def _compute_n_offset(
     obs_target: np.ndarray,
     target_type: str,
 ) -> float | None:
-    """Compute referencing offset for 15N or 1HN.
-
-    Uses the preceding-residue correlation from LACS ordN.m.
-    X-axis: (CA-CB)_secondary of residue i-1.
-    Y-axis: secondary shift of N or HN at residue i, corrected for
-    preceding-residue effect.
-
-    Parameters
-    ----------
-    seq : protein sequence
-    seq_nums : residue numbers (1-based)
-    obs_ca, obs_cb : observed CA/CB shifts (for preceding residue)
-    obs_target : observed H or N shifts
-    target_type : "H" or "N"
-
-    Returns
-    -------
-    offset in ppm, or None if insufficient data
-    """
-    n = len(seq)
-    target_rc_col = _RC_H if target_type == "H" else _RC_N
-    ncorr_col = _NCORR_H if target_type == "H" else _NCORR_N
-
-    # Work on copies for pre-Pro correction
-    ca = obs_ca.copy()
-    cb = obs_cb.copy()
-    target = obs_target.copy()
-
-    # Apply pre-Pro corrections
-    for i in range(n - 1):
-        if (
-            seq[i] in _PRE_PRO
-            and i + 1 < n
-            and seq[i + 1] == "P"
-            and seq_nums[i + 1] == seq_nums[i] + 1
-        ):
-            corr = _PRE_PRO[seq[i]]
-            if not np.isnan(ca[i]):
-                ca[i] += corr[_RC_CA]
-            if not np.isnan(cb[i]):
-                cb[i] += corr[_RC_CB]
-            if not np.isnan(target[i]):
-                target[i] += corr[_RC_H if target_type == "H" else _RC_N]
-
-    # Build X (preceding residue CA-CB secondary) and Y (target secondary - Ncorr)
-    X_list = []
-    Y_list = []
-    indices = []
-
-    for i in range(1, n):
-        aa_curr = seq[i]
-        aa_prev = seq[i - 1]
-
-        # Skip if not sequential
-        if seq_nums[i] != seq_nums[i - 1] + 1:
-            continue
-        # Skip if either AA unknown
-        if aa_curr not in _RC_SHIFTS or aa_prev not in _RC_SHIFTS:
-            continue
-        # Skip Pro at current position (no HN/N)
-        if aa_curr == "P":
-            continue
-        # Skip Gly and His as preceding residues (ordN.m filter)
-        if aa_prev in _EXCLUDE_PRECEDING_N:
-            continue
-        # Need CA, CB at i-1 and target at i
-        if np.isnan(ca[i - 1]) or np.isnan(cb[i - 1]) or np.isnan(target[i]):
-            continue
-
-        rc_prev = _RC_SHIFTS[aa_prev]
-        x_val = (ca[i - 1] - cb[i - 1]) - (rc_prev[_RC_CA] - rc_prev[_RC_CB])
-
-        # Filter extreme X values
-        if abs(x_val) > 10:
-            continue
-
-        rc_curr = _RC_SHIFTS[aa_curr]
-        y_raw = target[i] - rc_curr[target_rc_col]
-
-        # Apply preceding-residue correction
-        ncorr = _NCORR.get(aa_prev, (0.0, 0.0))[ncorr_col]
-        y_val = y_raw - ncorr
-
-        X_list.append(x_val)
-        Y_list.append(y_val)
-        indices.append(i)
-
-    if len(X_list) < _MIN_RESIDUES:
-        logger.debug("LACS N/HN: fewer than %d valid pairs, skipping", _MIN_RESIDUES)
-        return None
-
-    X = np.array(X_list)
-    Y = np.array(Y_list)
-
-    # Phase A: Mahalanobis outlier removal (stricter threshold: 0.99)
-    inlier_mask = _mahalanobis_outlier_removal(X, Y, threshold_frac=0.99)
-    X_clean = X[inlier_mask]
-    Y_clean = Y[inlier_mask]
-
-    if len(X_clean) < _MIN_RESIDUES:
-        return None
-
-    # Phase B: Robust fit with weight-based outlier removal
-    intercept, slope, weights = _robustfit(X_clean, Y_clean)
-
-    # Iteratively remove points with weight < 0.2
-    mask_b = np.ones(len(X_clean), dtype=bool)
-    for _ in range(len(X_clean)):
-        if weights[mask_b].size == 0:
-            break
-        min_w_idx = np.argmin(weights[mask_b])
-        if weights[mask_b][min_w_idx] >= 0.2:
-            break
-        # Find the actual index in X_clean
-        active_indices = np.where(mask_b)[0]
-        mask_b[active_indices[min_w_idx]] = False
-        if mask_b.sum() < _MIN_RESIDUES:
-            break
-        intercept, slope, weights_new = _robustfit(X_clean[mask_b], Y_clean[mask_b])
-        # Map new weights back to full array
-        weights = np.zeros(len(X_clean))
-        weights[mask_b] = weights_new
-
-    # Constrained slope check
-    n_clean = mask_b.sum()
-    ec = np.sum(X_clean[mask_b] < -2)  # strand count
-    hc = np.sum(X_clean[mask_b] > 2)  # helix count
-
-    if target_type == "N":
-        expected_slope = -0.4
-        slope_tol = 0.1
-        slope_bounds = (-0.45, -0.35)
-    else:  # H
-        expected_slope = -0.07
-        slope_tol = 0.02
-        slope_bounds = (-0.08, -0.06)
-
-    needs_constraint = abs(slope - expected_slope) > slope_tol and (
-        min(ec, hc) < 0.15 * n_clean or n_clean < 66
-    )
-
-    if needs_constraint and n_clean >= _MIN_RESIDUES:
-        # Constrained fit: fix slope within bounds, solve for intercept
-        # Simplified version of lsqcurvefit: grid search over slope range
-        best_rss = np.inf
-        best_intercept = intercept
-        X_fit = X_clean[mask_b]
-        Y_fit = Y_clean[mask_b]
-        for test_slope in np.linspace(slope_bounds[0], slope_bounds[1], 100):
-            test_intercept = np.mean(Y_fit - test_slope * X_fit)
-            rss = np.sum((Y_fit - test_intercept - test_slope * X_fit) ** 2)
-            if rss < best_rss:
-                best_rss = rss
-                best_intercept = test_intercept
-        intercept = best_intercept
-
-    # Positive offset = obs too high → subtract to correct.
-    #
-    # NOTE (issue #20): the reference ordN.m added a fixed post-fit constant
-    # here (+0.465 ppm for N, +0.049 for HN). That constant appears in no LACS
-    # publication — Wang & Markley 2009 defines the offset as the bare (negative)
-    # intercept — and an empirical check on 2000 BMRB entries showed it *induces*
-    # a bias: the aligned N offset vs PANAV sits at -0.489 ppm with the constant
-    # and collapses to -0.024 ppm without it. It is therefore dropped, matching
-    # the published definition.
-    offset = round(intercept * 100) / 100
-    return offset
+    """Referencing offset of 15N or 1HN (ordN.m), or None."""
+    fit = _fit_n(seq, seq_nums, obs_ca, obs_cb, obs_target, target_type)
+    return None if fit is None else fit.offset
 
 
 # ---------------------------------------------------------------------------
@@ -594,9 +610,8 @@ def compute_lacs_offsets(
     seq : str
         Protein sequence (single-letter amino acid codes, length n).
     seq_nums : np.ndarray
-        Residue numbers (1-based, shape (n,)).  Must be sequential where
-        residues are consecutive in the chain (gaps indicated by non-unit
-        increments).
+        Residue numbers (shape (n,)). Residues count as neighbours only where
+        the numbers differ by one.
     obs_shifts : dict
         Observed chemical shifts keyed by atom type.  Each value is a
         float array of shape (n,) with NaN for missing assignments.
@@ -607,14 +622,14 @@ def compute_lacs_offsets(
     dict mapping atom type ("CA", "CB", "C", "HA", "H", "N", "HB") to
     offset in ppm (positive = observed too high), or None if insufficient
     data.  The offset should be **subtracted** from observed shifts to
-    correct them.
+    correct them. Every offset is returned as fitted; which of them the
+    scorer applies is decided in ``trizod.scoring``.
 
     Notes
     -----
-    CA and CB offsets should be identical (shared 13C reference).
-    HB has no direct LACS relationship, but it is a 1H nucleus like HA,
-    so any 1H referencing error detected via HA applies equally to HB.
-    The HB offset is therefore set equal to the HA offset.
+    CA and CB offsets are nearly equal (shared 13C reference and regressor).
+    HB is always None: no LACS relation covers HB. The key stays for callers.
+    The pH >= 4 random-coil table is used at every pH.
 
     Examples
     --------
@@ -637,41 +652,30 @@ def compute_lacs_offsets(
         "HB": None,
     }
 
-    # 13C and HA analysis requires both CA and CB
-    if ca is not None and cb is not None:
-        # CA offset
-        offsets["CA"] = _compute_13c_offset(seq, seq_nums, ca, cb, ca, _RC_CA)
-        # CB offset
-        offsets["CB"] = _compute_13c_offset(seq, seq_nums, ca, cb, cb, _RC_CB)
-
-        # CO (C') offset — uses wider threshold (6 ppm) per MATLAB LACS
-        co = obs_shifts.get("C")
-        if co is not None:
-            offsets["C"] = _compute_13c_offset(
-                seq, seq_nums, ca, cb, co, _RC_CO, two_line_threshold=6.0
-            )
-
-        # HA offset — uses wider threshold (6 ppm) per MATLAB LACS
-        ha = obs_shifts.get("HA")
-        if ha is not None:
-            offsets["HA"] = _compute_13c_offset(
-                seq, seq_nums, ca, cb, ha, _RC_HA, two_line_threshold=6.0
-            )
-
-        # H (amide) offset — uses preceding residue correlation
-        h = obs_shifts.get("H")
-        if h is not None:
-            offsets["H"] = _compute_n_offset(seq, seq_nums, ca, cb, h, "H")
-
-        # N offset — uses preceding residue correlation
-        n_shifts = obs_shifts.get("N")
-        if n_shifts is not None:
-            offsets["N"] = _compute_n_offset(seq, seq_nums, ca, cb, n_shifts, "N")
-
-        # HB — no direct LACS relationship, but HB is a 1H nucleus like HA,
-        # so any 1H referencing error detected via HA applies equally to HB.
-        offsets["HB"] = offsets["HA"]
-    else:
+    # Every LACS regressor needs both CA and CB
+    if ca is None or cb is None:
         logger.debug("LACS: CA and CB both required; skipping entry")
+        return offsets
+
+    offsets["CA"] = _compute_13c_offset(seq, seq_nums, ca, cb, ca, _RC_CA)
+    offsets["CB"] = _compute_13c_offset(seq, seq_nums, ca, cb, cb, _RC_CB)
+
+    # C' and HA: two-line split at 6 ppm (ord.m `ths`)
+    co = obs_shifts.get("C")
+    if co is not None:
+        offsets["C"] = _compute_13c_offset(
+            seq, seq_nums, ca, cb, co, _RC_CO, two_line_threshold=6.0
+        )
+    ha = obs_shifts.get("HA")
+    if ha is not None:
+        offsets["HA"] = _compute_13c_offset(
+            seq, seq_nums, ca, cb, ha, _RC_HA, two_line_threshold=6.0
+        )
+
+    # H (amide) and N: preceding-residue regressor (ordN.m)
+    for atom in ("H", "N"):
+        shifts = obs_shifts.get(atom)
+        if shifts is not None:
+            offsets[atom] = _compute_n_offset(seq, seq_nums, ca, cb, shifts, atom)
 
     return offsets

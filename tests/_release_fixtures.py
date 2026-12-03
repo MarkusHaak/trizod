@@ -20,6 +20,8 @@ SCRIPT = paths.ROOT / "scripts" / "build_parquet_dataset.py"
 TIERS = ("unfiltered", "tolerant", "moderate", "strict")
 FRAMEWORK_COMMIT = {"commit": "f" * 40, "dirty": False}
 BUILD_COMMIT = {"commit": "c" * 40, "dirty": False}
+#: The MANIFEST of the synthetic UniProt file.
+UNIPROT_MANIFEST = {"release": "2030_01", "retrieved": "2030-01-01T00:00:00Z"}
 
 
 def load_builder():
@@ -141,8 +143,10 @@ def write_bundle(root: Path) -> Path:
         + "".join(f"{c}\t{c}\tFalse\tstrict\t30\n" for c in TEST)
     )
     manifest = {
-        "version": "0.4.2",
+        "version": "0.4.3",
         "pipeline_version": "trizod-cccccc",
+        # the scored tiers' SCORED_BY.json stamp: scored by the same commit
+        "scoring": {"pipeline_version": "trizod-cccccc", "tiers": {}},
         "leakage": {"rule": "either", "gate": "passed", "min_bits": 27.0},
         "tiers": {
             t: {"scored_records": counts[t], "training_reps": len(REPS[t])}
@@ -200,7 +204,12 @@ def results_json(cuts=(0.15, 0.35, 0.7), release=None) -> dict:
         },
         "inputs": {"release": str(release) if release else None},
         "input_sha256": {"release": "e" * 64},
-        "analysis_set": {"chains": 30, "fit_chains": 25, "test_chains": 5},
+        "analysis_set": {
+            "chains": 30,
+            "fit_chains": 25,
+            "test_chains": 5,
+            "fit_chains_near_test": 2,
+        },
         "calibration": {
             "estimators": {
                 "interp": {
@@ -291,6 +300,18 @@ def write_snapshot(
     return directory
 
 
+def scored_dir(root: Path, ids=("1_1_1_1",)) -> Path:
+    """Scored tiers: ``<root>/<tier>/scores.json`` of every tier, one record
+    per chain ID."""
+    root = Path(root)
+    for tier in TIERS:
+        (root / tier).mkdir(parents=True)
+        (root / tier / "scores.json").write_text(
+            "".join(json.dumps({"ID": i}) + "\n" for i in ids)
+        )
+    return root
+
+
 def write_shifts(path: Path) -> Path:
     """A minimal shift table (pyarrow required)."""
     import pyarrow as pa
@@ -312,12 +333,25 @@ def write_shifts(path: Path) -> Path:
 
 
 def build_release_parquet(
-    bundle: Path, out: Path, *, snapshot_dir=None, results_dir=None, overlaps=None
+    bundle: Path,
+    out: Path,
+    *,
+    snapshot_dir=None,
+    results_dir=None,
+    overlaps=None,
+    uniprot: bool = True,
 ) -> Path:
-    """The release Parquet of the synthetic bundle, with release metadata."""
+    """The release Parquet of the synthetic bundle, with release metadata;
+    ``uniprot``: mapped to a UniProt file (empty, held in memory: the synthetic
+    chains declare no cross-references, so nothing is searched)."""
+    from trizod.bmrb import uniprot_source as us
     from trizod.dataset import release_info as ri
+    from trizod.dataset.uniprot_search import UniProtMapping
 
     builder = load_builder()
+    mapping = None
+    if uniprot:
+        mapping = UniProtMapping(us.UniProtSequences({}, UNIPROT_MANIFEST))
     builder.build(
         bundle,
         out,
@@ -328,5 +362,6 @@ def build_release_parquet(
             ri.read_calibration(results_dir, FRAMEWORK_COMMIT) if results_dir else None
         ),
         commit=BUILD_COMMIT,
+        uniprot=mapping,
     )
     return out

@@ -1,12 +1,15 @@
-"""Fast checks of ``scripts/manuscript/bound_numbers.py`` and ``fig4d_bound.py``.
+"""Fast checks of the manuscript number generators (``scripts/manuscript``:
+``bound_numbers``, ``make_numbers`` helpers, ``texmacros``, ``cys_numbers``) and of the
+figure code they share (``fig4d_bound``, ``supp_s23_bound_trend``, ``paper_raw_scan``,
+``scripts/rbmrb/rbmrb_common``).
 
-No release data are needed: the tests cover the macro writer (format of
-``numbers_bound.tex``), the number formatters and the small statistics helpers that the
-figure and the numbers share. The full run needs the release and is done by hand
+No release data are needed: the tests cover the macro writers, the number formatters and
+the small helpers. The full runs need the release and are done by hand
 (``scripts/figures/paper/README.md``).
 """
 
 import importlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -26,6 +29,8 @@ def _import(sub: str, mod: str):
 
 @pytest.fixture(scope="module")
 def bn():
+    # bound_numbers takes its cytochrome c search options from supp_s8_replicate_gallery
+    pytest.importorskip("matplotlib")
     return _import("scripts/manuscript", "bound_numbers")
 
 
@@ -44,7 +49,6 @@ def test_macro_writer_format(bn):
     M = bn.Macros()
     M.add("nDirSeqFwd", "48", "sequences towards the bound chain | src: test")
     M.add("caseFUSdGIn", "0.46", "drop inside the zinc finger | src: test")
-    M.miss(r"\pctDeutDisLacs", "no traceable definition")
     tex = M.tex("unit test")
     lines = tex.splitlines()
     assert lines[0] == (
@@ -55,8 +59,7 @@ def test_macro_writer_format(bn):
     assert len(body) == 2
     pat = re.compile(r"^\\newcommand\{\\[A-Za-z]+\}\{[^\n]*\}  % \S.*$")
     assert all(pat.match(ln) for ln in body)
-    assert "% MISSING:" in tex
-    assert tex.rstrip().splitlines()[-1].startswith(r"%   \pctDeutDisLacs -- ")
+    assert tex.endswith("src: test\n")
 
 
 def test_macro_writer_rejects_bad_names(bn):
@@ -204,3 +207,457 @@ def test_redeposition_rule(fb):
     assert (
         fb.is_redeposition(a.iloc[:19], a.iloc[:19])[0] is False
     )  # < 20 shared shifts
+
+
+# ----------------------------------------------------------------------------------
+# the other numbers_*.tex generators of scripts/manuscript
+# ----------------------------------------------------------------------------------
+def test_texmacros_writer(tmp_path):
+    tm = _import("scripts/manuscript", "texmacros")
+    assert tm.I(16851) == "16{,}851" and tm.I(-1234) == r"\ensuremath{-}1{,}234"
+    assert tm.F(0.4408) == "0.44" and tm.F(-0.0061, 3) == r"\ensuremath{-}0.006"
+    assert tm.F(-0.002) == "0.00"  # no negative zero
+    out = tmp_path / "sub" / "numbers_x.tex"
+    tm.write_macros(out, ["% header"], {"nX": ("1{,}2", "a count")}, "src: here")
+    assert (
+        out.read_text() == "% header\n\\newcommand{\\nX}{1{,}2} % a count | src: here\n"
+    )
+
+
+def test_cys_redox_classes():
+    """Supplementary Note 7: oxidized at 35 < CB <= 50 ppm, reduced below 32 ppm; a CB far
+    outside the cysteine range (serine-like 63-64 ppm, misassigned) is no oxidized cysteine."""
+    cys = _import("scripts/manuscript", "cys_numbers")
+    cb = np.array([28.0, 32.0, 33.5, 35.0, 35.1, 47.5, 50.0, 50.1, 63.9])
+    assert cys.redox_state(cb).tolist() == [
+        "reduced", "undetermined", "undetermined", "undetermined", "oxidized",
+        "oxidized", "oxidized", "implausible", "implausible",
+    ]  # fmt: skip
+
+
+def test_missed_partners_follow_known_issues(bn):
+    """Supplementary Note 7 cites known_issues.tsv for the chains whose partner is named only
+    as a sample component: the macros count exactly the file's is_bound_partner_not_listed rows."""
+    import pandas as pd
+
+    ki = pd.DataFrame({
+        "chain_id": ["1_1_1_1", "2_1_1_1", "3_1_1_1", "3_1_1_1", "4_1_1_1"],
+        "issue": ["is_bound_partner_not_listed"] * 3 + ["few_scored_residues", "is_bound_cap_only"],
+        "evidence": ["x"] * 5,
+    })  # fmt: skip
+    df = pd.DataFrame({
+        "id": ["1_1_1_1", "2_1_1_1", "3_1_1_1", "4_1_1_1"],
+        "entry_id": ["1", "2", "3", "4"],
+        "split": ["train", "redundant", "excluded", "train"],
+    })  # fmt: skip
+    mp = bn.missed_partners(ki, df)
+    assert (mp["chains"], mp["entries"], mp["train_chains"]) == (3, 3, 1)
+    assert mp["split"] == {"train": 1, "redundant": 1, "excluded": 1}
+
+
+def test_leak_counts_by_direction(bn):
+    """Bound chains meeting the leakage criterion in either search direction; the forward
+    search (bound chains as queries) is the build's orientation."""
+    import pandas as pd
+
+    from trizod.dataset import mmseqs
+
+    H = mmseqs.LeakageHit
+    kw = {"pident": 50.0, "evalue": 1e-9, "bits": 60.0, "train_cov": 0.9, "test_cov": 0.9, "train_len": 100, "test_len": 100}  # fmt: skip
+    hits = [
+        H("sgB1", "sgT1", direction=mmseqs.FORWARD, **kw),
+        H("sgB2", "sgT1", direction=mmseqs.REVERSE, **kw),
+        H(
+            "sgB3", "sgT2", direction=mmseqs.FORWARD, **{**kw, "bits": 20.0}
+        ),  # below the floor
+        H("sgB3", "sgC1", direction=mmseqs.FORWARD, **kw),
+    ]
+    b = pd.DataFrame({"sequence_group": ["sgB1", "sgB2", "sgB3", "sgB1"]})
+    test = pd.DataFrame({
+        "sequence_group": ["sgT1", "sgT2", "sgC1"],
+        "split": ["test_trizod", "test_trizod", "test_chezod117"],
+    })  # fmt: skip
+    out = bn.leak_counts(hits, b, test)
+    assert out["test_trizod"] == {"bound_chains": 3, "test_seqs_hit": 1, "bound_chains_build_dir": 2,
+                                  "test_seqs_hit_build_dir": 1, "test_seqs": 2}  # fmt: skip
+    assert out["test_chezod117"]["bound_chains"] == 1 and out["any_test"] == 4
+
+
+def _fake_mmseqs(d: Path, version: str) -> str:
+    """A stand-in MMseqs2 binary that prints ``version``. It is not named ``mmseqs``, as a
+    TRIZOD_MMSEQS binary need not be."""
+    d.mkdir(parents=True, exist_ok=True)
+    exe = d / "mmseqs_build"
+    exe.write_text(f"#!/bin/sh\necho {version}\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def _leak_stub(tmp_path, exe: str, version: str):
+    """fig4d_bound stand-in for :func:`bound_numbers.leakage`: its MMseqs2 binary and the
+    version that the MANIFEST check returns."""
+    import hashlib
+
+    class FB:
+        CACHE = tmp_path / "cache"
+        MMSEQS = exe
+
+        @staticmethod
+        def text_key(*parts):
+            return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()[:16]
+
+        @staticmethod
+        def mmseqs_version():
+            return version
+
+    return FB
+
+
+def _leak_chains():
+    import pandas as pd
+
+    return pd.DataFrame({
+        "id": ["b1", "t1", "c1"], "is_bound": [True, False, False], "n_scored": [20] * 3,
+        "split": ["train", "test_trizod", "test_chezod117"],
+        "sequence_group": ["sb", "st", "sc"], "sequence": ["MKVLA", "MKVLC", "MKVLD"],
+    })  # fmt: skip
+
+
+def test_leakage_runs_the_build_mmseqs(bn, tmp_path, monkeypatch):
+    """The bound-chain leakage search runs the build's MMseqs2 (fig4d_bound.MMSEQS, checked
+    against the MANIFEST), not whatever mmseqs is first on PATH. Its cache is keyed by the
+    version that ran."""
+    import os
+
+    from trizod.dataset import mmseqs
+
+    runs = []
+
+    def search(train_fa, test_fa, out_tsv, tmp, log, **kw):
+        runs.append((Path(out_tsv).parent.name, mmseqs.mmseqs_version()))
+        Path(out_tsv).write_text("")
+        mmseqs.reverse_hits_path(out_tsv).write_text("")
+        return []
+
+    monkeypatch.setattr(bn.mmseqs, "search_both_directions", search)
+    path0 = os.environ.get("PATH", "")
+    exe = _fake_mmseqs(tmp_path / "tools18", "18-8cc5c")
+    out = bn.leakage(_leak_stub(tmp_path, exe, "18-8cc5c"), _leak_chains())
+    assert out["n_bound_scored10"] == 1 and out["any_test"] == 0
+    bn.leakage(_leak_stub(tmp_path, exe, "18-8cc5c"), _leak_chains())  # cached
+    assert [v for _, v in runs] == ["18-8cc5c"]
+    assert os.environ.get("PATH", "") == path0
+    # another MMseqs2 version is another cache entry
+    exe20 = _fake_mmseqs(tmp_path / "tools20", "20-ae60e")
+    bn.leakage(_leak_stub(tmp_path, exe20, "20-ae60e"), _leak_chains())
+    assert len(runs) == 2 and runs[1][0] != runs[0][0] and runs[1][1] == "20-ae60e"
+
+
+def test_leakage_stops_unless_the_build_mmseqs_runs(bn, tmp_path, monkeypatch):
+    """No search when the binary is not the build's MMseqs2, or when the mmseqs that would
+    run is another version than the checked one."""
+
+    def search(*a, **k):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(bn.mmseqs, "search_both_directions", search)
+    FB = _leak_stub(tmp_path, _fake_mmseqs(tmp_path / "t", "20-ae60e"), "18-8cc5c")
+    with pytest.raises(SystemExit, match="20-ae60e"):
+        bn.leakage(FB, _leak_chains())
+
+    def wrong():
+        raise SystemExit("MMseqs2 x is 20-ae60e, the build used 18-8cc5c")
+
+    FB.mmseqs_version = staticmethod(wrong)
+    with pytest.raises(SystemExit, match="the build used"):
+        bn.leakage(FB, _leak_chains())
+
+
+def test_main_checks_the_build_before_the_analysis(bn, tmp_path, monkeypatch):
+    """bound_numbers.main runs the figures' build checks (one build, current version) and
+    stops on another dataset version than the code's, before any analysis."""
+    calls = []
+
+    class PC:
+        @staticmethod
+        def require_one_build(b):
+            calls.append(("one_build", b))
+
+        @staticmethod
+        def require_current(b, v):
+            calls.append(("current", b, v))
+
+        @staticmethod
+        def current_version():
+            return "0.4.3"
+
+    class SP:
+        B, pc = "build", PC
+        version = "0.4.2"
+
+        @classmethod
+        def release_version(cls):
+            return cls.version
+
+    class FB:
+        sp = SP
+
+        @staticmethod
+        def compute(refresh):
+            raise AssertionError("analysis reached")
+
+    monkeypatch.setattr(bn, "paper", lambda mod: FB)
+    with pytest.raises(SystemExit, match="0.4.2"):
+        bn.main(["--out-dir", str(tmp_path)])
+    assert calls == [("one_build", "build"), ("current", "build", "0.4.2")]
+    SP.version = "0.4.3"
+    with pytest.raises(AssertionError, match="analysis reached"):
+        bn.main(["--out-dir", str(tmp_path)])
+
+
+def test_rbmrb_takes_the_released_lacs_offsets_as_fitted():
+    """The release applies every fitted LACS offset, N and HN included, so its
+    lacs_off_<A>_ppm is the fit; the comparison with rBMRB keeps it and only marks
+    as unfitted (NaN) a released 0.0 whose re-run (tzt_<A>) fitted nothing."""
+    import pandas as pd
+
+    rc = _import("scripts/rbmrb", "rbmrb_common")
+    assert not hasattr(rc, "applies_nh_rule")
+    nan = float("nan")
+    df = pd.DataFrame({"tz_N": [0.0, 0.0, 1.2, 0.3], "tzt_N": [0.0, nan, 1.2, 0.3],
+                       "tz_H": [0.0, 0.05, -0.3, 0.0], "tzt_H": [nan, 0.05, -0.3, 0.0],
+                       "tz_CA": [0.0, 0.4, 0.0, 0.0], "tzt_CA": [0.05, 0.4, nan, 0.0]})  # fmt: skip
+    np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "N"), [0.0, nan, 1.2, 0.3])
+    np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "H"), [nan, 0.05, -0.3, 0.0])
+    np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "CA"), [0.0, 0.4, nan, 0.0])
+
+
+def test_cytc_cache_follows_the_search_options(bn, tmp_path, monkeypatch):
+    """The cytochrome c search is cached per inputs: a change of its MMseqs2 options must
+    not reuse hits found with the old ones (bug98)."""
+    import hashlib
+
+    import pandas as pd
+
+    runs = []
+
+    class FB:
+        CACHE = tmp_path
+
+        @staticmethod
+        def text_key(*parts):
+            return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()[:16]
+
+        @staticmethod
+        def mmseqs_version():
+            return "18-8cc5c"
+
+        @staticmethod
+        def run_mmseqs(args, log):
+            runs.append(Path(args[3]).parent.name)
+            Path(args[3]).write_text("")
+
+    df = pd.DataFrame(
+        {
+            "id": ["25640_1_1_1", "1_1_1_1"],
+            "entry_id": ["25640", "1"],
+            "sequence": ["GDVEKGKKIFVQKCAQCHTVEK", "MKV"],
+            "is_bound": [False, False],
+            "split": ["train", "excluded"],
+        }
+    )
+    monkeypatch.setattr(bn.pd, "read_csv", lambda *a, **k: pd.DataFrame(
+        columns=["q", "t", "fid", "qcov", "tcov", "e", "aln", "ql", "tl"]))  # fmt: skip
+    bn.cytc(FB, df)
+    bn.cytc(FB, df)  # cached: no second search
+    monkeypatch.setattr(bn, "CYTC_SEARCH", [*bn.CYTC_SEARCH[:-1], "1e-5"])
+    bn.cytc(FB, df)
+    assert len(runs) == 2 and runs[0] != runs[1]
+
+
+# ----------------------------------------------------------------------------------
+# make_numbers helpers (no build needed)
+# ----------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def mn():
+    pytest.importorskip("pynmrstar")
+    return _import("scripts/manuscript", "make_numbers")
+
+
+RAW_ENTRY = """data_99999
+
+save_entry_information
+   _Entry.Sf_category   entry_information
+   _Entry.ID   99999
+   _Entry.Submission_date   2024-05-17
+save_
+
+save_sample_conditions_1
+   _Sample_condition_list.Sf_category   sample_conditions
+   _Sample_condition_list.ID   1
+   loop_
+      _Sample_condition_variable.Type
+      _Sample_condition_variable.Val
+      _Sample_condition_variable.Val_err
+      _Sample_condition_variable.Val_units
+      pH            6.5    .   pH
+      temperature   298    .   K
+      pressure      1      .   atm
+   stop_
+save_
+
+save_assigned_chem_shift_list_1
+   _Assigned_chem_shift_list.Sf_category   assigned_chemical_shifts
+   _Assigned_chem_shift_list.ID   1
+   _Assigned_chem_shift_list.Sample_condition_list_ID   1
+save_
+
+save_natural_source
+   _Entity_natural_src_list.Sf_category   natural_source
+   loop_
+      _Entity_natural_src.ID
+      _Entity_natural_src.Entity_ID
+      _Entity_natural_src.Organism_name_scientific
+      _Entity_natural_src.Organism_name_common
+      1   1   'Saccharomyces cerevisiae'   'baker's yeast'
+      2   2   .                            .
+   stop_
+save_
+"""
+
+
+@pytest.fixture(scope="module")
+def rs():
+    pytest.importorskip("pynmrstar")
+    return _import("scripts/figures/paper", "paper_raw_scan")
+
+
+def test_raw_scan_reads_date_conditions_and_organisms(rs, tmp_path):
+    """One pass over an NMR-STAR file gives what make_numbers and the figures read: the
+    submission date, the condition list behind each shift list, and the organisms. 'baker's
+    yeast' (bmr16659): in NMR-STAR a quote closes only before white space, so the apostrophe
+    is part of the value; a shell-style split failed and dropped the whole loop."""
+    f = tmp_path / "bmr99999" / "bmr99999_3.str"
+    f.parent.mkdir()
+    f.write_text(RAW_ENTRY)
+    eid, rec = rs.scan_file(str(f))
+    assert eid == "99999" and rec["errors"] == []
+    assert rec["sub"] == "2024-05-17"
+    assert rec["st"] == {"1": "1"}
+    assert rec["cond"]["1"]["ph"] == 6.5 and rec["cond"]["1"]["temp"] == 298.0
+    assert rec["cond"]["1"]["pressure_raw"] == ["1", "atm"]
+    assert rec["org"] == {"1": "Saccharomyces cerevisiae", "2": "."}
+
+
+def test_raw_scan_records_an_unparseable_loop(rs, tmp_path):
+    """A loop pynmrstar cannot read is an error of the entry, never 'no rows'."""
+    f = tmp_path / "bmr99998" / "bmr99998_3.str"
+    f.parent.mkdir()
+    f.write_text(
+        RAW_ENTRY.replace("   stop_\nsave_\n\nsave_assigned", "save_\n\nsave_assigned")
+    )
+    _, rec = rs.scan_file(str(f))
+    assert rec["errors"] == ["_Sample_condition_variable loop without stop_"]
+    assert rec["cond"]["1"]["ph"] is None and rec["sub"] == "2024-05-17"
+
+
+def test_registry_rejects_non_numbers(mn):
+    R = mn.Registry()
+    R.add("nGood", "1{,}2", "d", "s", "r1")
+    assert R.value("nGood") == "1,2"
+    with pytest.raises(ValueError):
+        R.add("nBad", "nan", "d", "s", "r1")
+    with pytest.raises(ValueError):
+        R.add("nGood", "3", "d", "s", "r1")  # duplicate
+
+
+def test_figure_tables_go_to_the_figure_directory(mn, tmp_path):
+    """The fig3_data tables of make_numbers go to the figure directory (the generators'
+    --out-dir, <manuscript>/Figures/paper), not into the numbers/ directory."""
+    ms = tmp_path / "manuscript"
+    assert mn.figure_dir(ms / "numbers", None) == ms / "Figures" / "paper"
+    assert mn.figure_dir(ms / "numbers", tmp_path / "f") == tmp_path / "f"
+    assert mn.figure_dir(tmp_path / "out", tmp_path / "f") == tmp_path / "f"
+    with pytest.raises(SystemExit, match="--fig-dir"):
+        mn.figure_dir(tmp_path / "out", None)
+
+
+def test_chezod_run_is_release_code_only_with_its_code_versions(mn, tmp_path):
+    """A CheZOD reproduction run counts as scored by the release code (STABLE) only when
+    its RUN_INFO.json records the scoring and parser versions of the current code and the
+    SHA-256 of the scores, as reproduce_chezod.py --score writes them. A record field alone
+    (temperature_placeholder) is no proof: the scoring changed after the 2026-11-28 run."""
+    from trizod import provenance as pv
+
+    rc = _import("scripts/validation", "reproduce_chezod")
+    run = tmp_path / "chezod" / "snapshot" / "trizod_potenci_only.json"
+    run.parent.mkdir(parents=True)
+    run.write_text('{"temperature_placeholder": false}\n')
+    assert not mn.chezod_release_run(run)  # no RUN_INFO.json
+    parent = run.parent.parent / "RUN_INFO.json"
+    parent.write_text('{"date": "2026-11-28", "scoring_cache_version": "000000000000"}')
+    assert not mn.chezod_release_run(run)  # older scoring code
+    (run.parent / "RUN_INFO.json").write_text('{"note": "kept"}')
+    rc.record_run_info(run)
+    info = json.loads((run.parent / "RUN_INFO.json").read_text())
+    assert info["note"] == "kept"
+    assert info["scoring_cache_version"] == pv.scoring_cache_version()
+    assert info["bmrb_parser_version"] == pv.bmrb_parser_version()
+    assert info["potenci_only_sha256"] == pv.file_sha256(run)
+    assert mn.chezod_release_run(run)  # the folder's record wins over the parent's
+    stamped = run.read_text()
+    run.write_text('{"temperature_placeholder": true}\n')
+    assert not mn.chezod_release_run(run)  # scores replaced after the stamp
+    run.write_text(stamped)
+    assert mn.chezod_release_run(run)
+    info.pop("potenci_only_sha256")
+    (run.parent / "RUN_INFO.json").write_text(json.dumps(info))
+    assert not mn.chezod_release_run(run)  # a stamp without the scores' hash
+    info["potenci_only_sha256"] = pv.file_sha256(run)
+    info["bmrb_parser_version"] = "000000000000"
+    (run.parent / "RUN_INFO.json").write_text(json.dumps(info))
+    assert not mn.chezod_release_run(run)  # another parser reads other conditions
+
+
+def test_dropped_before_dedup_counts_every_screen(mn):
+    """sec_tiers' exclusion identity counts every screen before deduplication, the curated
+    exclusion table included (unfiltered tier of the v0.4.3 build: 2 chains)."""
+    f = {"initial_rows": 17466, "dropped_withdrawn": 0, "dropped_short": 1407,
+         "dropped_bound": 4348, "dropped_placeholder": 105, "dropped_excluded": 2,
+         "kept_rows_after_filters": 11604}  # fmt: skip
+    assert (
+        mn.dropped_before_dedup(f) == f["initial_rows"] - f["kept_rows_after_filters"]
+    )
+    # a build from before the withdrawn, placeholder and exclusion screens
+    assert mn.dropped_before_dedup({"dropped_short": 5, "dropped_bound": 7}) == 12
+
+
+def test_first_exclusion_reason(mn):
+    """Bound > short > placeholder > curated (exclusion table) > test copy > pool copy >
+    homolog: a curated chain is never counted as a duplicate or a test homologue."""
+    import pandas as pd
+
+    ex = pd.DataFrame({
+        "id": ["b", "s", "p", "c", "cb", "t", "q", "h"],
+        "is_bound": [True, False, False, False, True, False, None, False],
+        "length": [50, 10, 50, 50, 50, 50, 50, 50],
+        "sequence": ["B", "S", "P", "T", "C", "T", "Q", "H"],
+    })  # fmt: skip
+    r = mn.first_exclusion_reason(
+        ex, tests_seq={"T"}, pool_seq={"Q", "T"}, placeholder={"p"}, curated={"c", "cb"}
+    )
+    assert r.tolist() == ["bound", "short", "placeholder", "curated", "bound",
+                          "testdup", "pooldup", "homolog"]  # fmt: skip
+
+
+def test_main_needs_the_data_root(mn, tmp_path, monkeypatch):
+    """The four build variables alone are not a build: without --root or TRIZOD_DATA_ROOT
+    the data root (pickles, raw snapshot, CheZOD run) would be the build of record's."""
+    for v in mn.cfg.BUILD_VARS:
+        monkeypatch.setenv(v, str(tmp_path / v))
+    monkeypatch.delenv("TRIZOD_DATA_ROOT", raising=False)
+    args = ["--out-dir", str(tmp_path / "numbers"), "--work-dir", str(tmp_path / "w")]
+    with pytest.raises(SystemExit, match="TRIZOD_DATA_ROOT"):
+        mn.main(args)
+    with pytest.raises(OSError):  # past the check: the release Parquet is missing
+        mn.main([*args, "--root", str(tmp_path)])

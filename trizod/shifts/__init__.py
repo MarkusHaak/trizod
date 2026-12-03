@@ -9,10 +9,11 @@ and the terminal or lipid groups. A release build counts them
 table's ``not_covered`` and ``counts`` metadata.
 
 This package attaches TriZOD's re-referencing to the rows that remain
-(:mod:`trizod.shifts.correct`, where the per-nucleus transfer policy and the
-ppm/sigma unit contract live), flags far-outlier backbone shifts against a
-frozen median/MAD reference (:mod:`trizod.shifts.outliers`) and writes the
-released table ``trizod_shifts.parquet``.
+(:mod:`trizod.shifts.correct`, where the per-nucleus transfer policy, the
+ppm/sigma unit contract and the rule for NULL corrected values live), flags
+far-outlier backbone shifts against a frozen median/MAD reference
+(:mod:`trizod.shifts.outliers`) and writes the released table
+``trizod_shifts.parquet``.
 """
 
 from .correct import (
@@ -35,7 +36,6 @@ from .extract import (
 from .outliers import MAD_K, annotate_mad, load_mad_reference
 from .parquet import (
     PARQUET_METADATA,
-    RELEASE_KEYS,
     SHIFT_PARQUET_COLUMNS,
     ShiftTableStats,
     iter_file_frames,
@@ -48,7 +48,6 @@ __all__ = [
     "MAD_K",
     "OFFSET_SOURCES",
     "PARQUET_METADATA",
-    "RELEASE_KEYS",
     "SHIFTS_PARQUET_NAME",
     "SHIFT_PARQUET_COLUMNS",
     "SIDECHAIN_CARBON_LACS_ATOM",

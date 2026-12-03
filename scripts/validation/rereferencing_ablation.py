@@ -517,7 +517,10 @@ def main(argv=None) -> None:
                                         "c13_minus_rest": inter_c13,
                                         "c13_pairs_both_chains_flagged": int((both13 & c13).sum()),
                                         "c13_pairs_one_chain_flagged": int((~both13 & c13).sum())},
-            "n_large_offset_chains": int(len(set(T.loc[flag, "a"]) | set(T.loc[flag, "b"]))),
+            # chains that carry a LACS offset >= LARGE_PPM (their partners need not)
+            "n_large_offset_chains": int(len(set(T.loc[flag & (T.lacs_max_a >= LARGE_PPM), "a"])
+                                             | set(T.loc[flag & (T.lacs_max_b >= LARGE_PPM), "b"]))),
+            "n_chains_in_large_offset_pairs": int(len(set(T.loc[flag, "a"]) | set(T.loc[flag, "b"]))),
         }  # fmt: skip
         results["verification"][f"{name}_boot_equals_boot_pooled"] = chk
         for B, lab in ((B_all, "all pairs"), (B_big, f"either chain LACS >= {LARGE_PPM:g} ppm"),

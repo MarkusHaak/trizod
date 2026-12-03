@@ -1,358 +1,267 @@
-"""
-Compare our LACS Python reimplementation against BMRB's pre-computed LACS reports.
+"""Compare TriZOD's LACS port with BMRB's own LACS reports.
 
-Downloads LACS validation reports from bmrb.io, parses the offsets, runs our
-implementation on the same entries, and produces a comparison summary.
+BMRB ran its MATLAB LACS on the NMR-STAR 2.1 files and published one report
+per entry, for CA, CB, C' and HA (no 15N or HN). Each report lists the points
+(X, Y per residue, outliers marked), the two fitted lines and the offset.
+Two comparisons, per atom type:
+
+* fit: the report's own points go through the port's two-line fit. The input
+  is the same, so a difference comes from the fit alone, or from the print:
+  the points are printed to 0.01 ppm, and a point printed at exactly +-t
+  (the split of the two lines) may have lain on either side in MATLAB,
+  whose X carried floating-point noise or more digits than the print.
+  "fit, no tie" leaves out the reports with such a point.
+* end-to-end: the port runs on the chain parsed from the BMRB snapshot. Input
+  differences (entries remediated since, a different chain) add to the fit
+  differences. Only entries with one chain (one shift list, one entity) are
+  used. "Same input" counts the entries whose report points all match ours.
+
+BMRB prints -intercept; TriZOD keeps +intercept, so BMRB's values are negated.
+Fetch the reports first with scripts/download_lacs_reports.py.
 
 Usage:
-    uv run python scripts/compare_lacs_bmrb.py [--max-entries N] [--cache-dir DIR]
+    uv run python scripts/compare_lacs_bmrb.py [--max-entries N] [--workers N]
+        [--bmrb-dir DIR] [--lacs-dir DIR] [--lacs-module PATH] [--out NPZ]
+
+``--lacs-module`` runs another lacs.py (for example an older version saved
+with ``git show <rev>:trizod/lacs/lacs.py``) end-to-end beside the current one.
 """
 
 from __future__ import annotations
 
 import argparse
-import logging
-import pickle
+import importlib.util
 import re
 import sys
-import urllib.request
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 
 from trizod import paths
 
-logging.basicConfig(level=logging.WARNING)
-logger = logging.getLogger(__name__)
-
-# Backbone atom column order in bbshifts_arr from get_valid_bbshifts()
-# Must match trizod.constants.BACKBONE_ATOMS
-_BB_COLS = {"C": 0, "CA": 1, "CB": 2, "HA": 3, "H": 4, "N": 5, "HB": 6}
+#: Report saveframe atom -> TriZOD atom, and ord.m's two-line split (ppm).
+ATOMS = {"CA": ("CA", 1.0), "CB": ("CB", 1.0), "HA": ("HA", 6.0), "CO": ("C", 6.0)}
+_RC_COL = {"CA": 0, "CB": 1, "HA": 2, "C": 3}
+_ATOM_ORDER = [atom for atom, _ in ATOMS.values()]
 
 
-def parse_bmrb_lacs_file(text: str) -> dict[str, float | None]:
-    """Extract per-atom offsets from a BMRB LACS .str file.
-
-    Returns dict with keys CA, CB, HA, C (CO) mapping to offset values.
-    """
-    offsets = {"CA": None, "CB": None, "HA": None, "C": None}
-
-    # Map BMRB saveframe atom names to our atom names
-    atom_map = {"CA": "CA", "CB": "CB", "HA": "HA", "CO": "C"}
-
-    for sf_atom, our_atom in atom_map.items():
-        # Find the saveframe for this atom
-        pattern = rf"save_LACS_CACB_{sf_atom}_output(.*?)save_"
-        match = re.search(pattern, text, re.DOTALL)
+def parse_bmrb_lacs_file(text: str) -> dict[str, dict]:
+    """Per TriZOD atom: ``offset`` (BMRB sign), ``points`` (residue number,
+    x, y, designator 0 outlier / 1 normal) and ``ends`` (line end points)."""
+    out = {}
+    for sf_atom, (atom, _) in ATOMS.items():
+        match = re.search(
+            rf"save_LACS_CACB_{sf_atom}_output(.*?)\n\s*save_\s*\n", text, re.DOTALL
+        )
         if not match:
             continue
-
         block = match.group(1)
-        # Extract the offset value
-        offset_match = re.search(
-            r"_LACS_plot\.Y_axis_chem_shift_offset\s+([-\d.]+)", block
-        )
-        if offset_match:
-            val = offset_match.group(1)
-            parsed = float(val) if val not in ("", ".") else None
-            if parsed is not None:
-                offsets[our_atom] = parsed
-
-    return offsets
-
-
-def get_available_lacs_ids(lacs_dir: Path) -> set[str]:
-    """Get the set of BMRB IDs that have LACS reports.
-
-    Uses the locally cached .str files as the source of truth. If an index
-    file exists, reads that instead (faster than globbing thousands of files).
-    To refresh: delete _available_ids.txt and re-run.
-    """
-    index_path = lacs_dir / "_available_ids.txt"
-    if index_path.exists():
-        return set(index_path.read_text().splitlines())
-
-    # Build index from locally cached files
-    ids = set()
-    for p in lacs_dir.glob("bmr*_LACS.str"):
-        m = re.match(r"bmr(\d+)_LACS\.str", p.name)
-        if m:
-            ids.add(m.group(1))
-
-    if ids:
-        index_path.write_text("\n".join(sorted(ids, key=int)))
-        print(f"Built index from {len(ids)} cached LACS reports")
-    else:
-        # No local files — try fetching the directory listing from BMRB
-        print("No cached LACS reports found. Fetching BMRB directory listing...")
-        url = "https://bmrb.io/ftp/pub/bmrb/validation_reports/LACS/"
-        try:
-            with urllib.request.urlopen(url, timeout=60) as resp:
-                html = resp.read().decode("utf-8")
-            ids = set(re.findall(r"bmr(\d+)_LACS\.str", html))
-            index_path.write_text("\n".join(sorted(ids, key=int)))
-            print(f"Found {len(ids)} LACS reports on BMRB")
-        except Exception as e:
-            print(f"Warning: could not fetch LACS listing: {e}")
-
-    return ids
+        offset = re.search(r"_LACS_plot\.Y_axis_chem_shift_offset\s+(\S+)", block)
+        if offset is None or offset.group(1) in (".", "?"):
+            continue
+        ends = {}
+        for tag, val in re.findall(
+            r"_LACS_plot\.(Line_\d_terminator_val_[xy]_\d)\s+(\S+)", block
+        ):
+            if val not in (".", "?"):
+                ends[tag] = float(val)
+        points = [
+            (int(m[0]), float(m[2]), float(m[3]), int(m[4]))
+            for m in re.findall(
+                r"^\s*(\d+)\s+([A-Z]{3})\s+(-?[\d.]+)\s+(-?[\d.]+)\s+([01])\s*$",
+                block,
+                re.MULTILINE,
+            )
+        ]
+        out[atom] = {"offset": float(offset.group(1)), "points": points, "ends": ends}
+    return out
 
 
-def download_lacs_report(entry_id: str, cache_dir: Path) -> str | None:
-    """Download a LACS report from BMRB FTP, with local caching."""
-    cache_path = cache_dir / f"bmr{entry_id}_LACS.str"
-    if cache_path.exists():
-        return cache_path.read_text()
+def chain_inputs(entry_id: str, bmrb_dir: Path):
+    """(seq, observed shifts) of the entry's only chain, or None when the entry
+    has no chain or more than one (one shift list, one entity)."""
+    from trizod.bmrb import bmrb
+    from trizod.constants import BACKBONE_ATOMS
 
-    url = f"https://bmrb.io/ftp/pub/bmrb/validation_reports/LACS/bmr{entry_id}_LACS.str"
+    entry_dir = bmrb_dir / f"bmr{entry_id}"
+    if not entry_dir.is_dir():
+        return None
     try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
-            text = resp.read().decode("utf-8")
-        cache_path.write_text(text)
-        return text
+        entry = bmrb.BmrbEntry(entry_id, entry_dir)
+        peptide_shifts = entry.get_peptide_shifts()
     except Exception:
         return None
-
-
-def extract_shifts_for_lacs(entry, st_id, ea_id, e_id):
-    """Extract per-atom shift arrays from a BmrbEntry for LACS analysis.
-
-    Returns (seq, seq_nums, obs_shifts) or None if extraction fails.
-    """
-    from trizod.bmrb import bmrb
-
-    peptide_shifts = entry.get_peptide_shifts()
-    key = (st_id, ea_id, e_id)
-    if key not in peptide_shifts:
+    if len(peptide_shifts) != 1:
         return None
-
-    shifts_data, cond_id, assem_id, sample_ids = peptide_shifts[key]
-    entity = entry.entities[e_id]
-    seq = entity.seq
+    ((key, value),) = peptide_shifts.items()
+    seq = getattr(entry.entities.get(key[2]), "seq", None)
     if not seq:
         return None
-
-    result = bmrb.get_valid_bbshifts(shifts_data, seq)
-    if result is None:
+    ret = bmrb.get_valid_bbshifts(value[0], seq)
+    if ret is None:
         return None
+    arr, mask = ret
+    obs = {}
+    for atom in ("C", "CA", "CB", "HA", "H", "N"):
+        col = BACKBONE_ATOMS.index(atom)
+        obs[atom] = np.where(mask[:, col], arr[:, col], np.nan)
+    return seq, obs
 
-    bbshifts_arr, bbshifts_mask = result
-    n = len(seq)
 
-    # Build per-atom arrays with NaN for missing
-    obs_shifts = {}
-    for atom, col_idx in _BB_COLS.items():
-        if atom == "HB":
-            continue  # LACS doesn't use HB directly
-        arr = np.full(n, np.nan)
-        for i in range(n):
-            if bbshifts_mask[i, col_idx]:
-                arr[i] = bbshifts_arr[i, col_idx]
-        obs_shifts[atom] = arr
+def _load_module(path: str | None):
+    if path is None:
+        return None
+    spec = importlib.util.spec_from_file_location("lacs_other", path)
+    module = importlib.util.module_from_spec(spec)
+    # dataclasses under `from __future__ import annotations` look their module up
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
-    seq_nums = np.arange(1, n + 1)
-    return seq, seq_nums, obs_shifts
+
+def _same_points(ours, printed) -> bool:
+    """True if every printed point is one of ours to the printed 0.01 ppm, one
+    to one (matched by value: residue numbers of the 2.1 files can differ)."""
+    if len(ours) != len(printed):
+        return False
+    free = np.ones(len(ours), dtype=bool)
+    for x, y in printed:
+        hit = np.where(
+            free & (np.abs(ours[:, 0] - x) < 0.0051) & (np.abs(ours[:, 1] - y) < 0.0051)
+        )[0]
+        if not len(hit):
+            return False
+        free[hit[0]] = False
+    return True
+
+
+def compare_entry(job):
+    """All comparisons of one entry:
+    {atom: (bmrb, fit, e2e, other, same_input, tie)}."""
+    entry_id, lacs_dir, bmrb_dir, other_path = job
+    from trizod.lacs import lacs
+
+    text = (Path(lacs_dir) / f"bmr{entry_id}_LACS.str").read_text()
+    reports = parse_bmrb_lacs_file(text)
+    if not reports:
+        return entry_id, {}
+    inputs = chain_inputs(entry_id, Path(bmrb_dir))
+    other = _load_module(other_path)
+    result = {}
+    for atom, rep in reports.items():
+        threshold = dict(ATOMS.values())[atom]
+        bmrb_value = -rep["offset"]
+
+        pts = np.array([(x, y) for _, x, y, _ in rep["points"]]).reshape(-1, 2)
+        fit = None
+        # A point printed at exactly +-t may lie on either side of the split
+        # in MATLAB (floating-point noise, or more digits than the print).
+        tie = bool(np.any(np.isclose(np.abs(pts[:, 0]), threshold, atol=1e-9)))
+        if len(pts):
+            lines = lacs._two_line_fit(pts[:, 0], pts[:, 1], threshold)
+            intercepts = [line[0] for line in lines if line is not None]
+            fit = lacs._round_offset(np.mean(intercepts)) if intercepts else None
+
+        e2e = other_value = None
+        same_input = False
+        if inputs is not None:
+            seq, obs = inputs
+            nums = np.arange(1, len(seq) + 1)
+            ours = lacs._fit_13c(
+                seq, nums, obs["CA"], obs["CB"], obs[atom], _RC_COL[atom], threshold
+            )
+            if ours is not None:
+                e2e = ours.offset
+                same_input = _same_points(np.column_stack([ours.x, ours.y]), pts)
+            if other is not None:
+                other_value = other.compute_lacs_offsets(seq, nums, obs)[atom]
+        result[atom] = (bmrb_value, fit, e2e, other_value, same_input, tie)
+    return entry_id, result
+
+
+def summarise(label: str, bmrb_vals, our_vals) -> None:
+    pairs = [(b, o) for b, o in zip(bmrb_vals, our_vals) if o is not None]
+    missing = len(bmrb_vals) - len(pairs)
+    if not pairs:
+        print(f"  {label:<14} no data")
+        return
+    b, o = np.array(pairs).T
+    diff = np.abs(o - b)
+    r = np.corrcoef(b, o)[0, 1] if np.std(b) > 0 and np.std(o) > 0 else np.nan
+    print(
+        f"  {label:<14} n={len(pairs):>5} (no value {missing:>4})  "
+        f"median|d|={np.median(diff):.3f}  mean|d|={np.mean(diff):.4f}  "
+        f"<=0.01 {np.mean(diff <= 0.0101):6.1%}  <=0.1 {np.mean(diff <= 0.1001):6.1%}"
+        f"  <=0.3 {np.mean(diff <= 0.3001):6.1%}  max={diff.max():.2f}  r={r:.4f}"
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--max-entries",
-        type=int,
-        default=500,
-        help="Maximum number of entries to compare (default: 500)",
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument(
-        "--bmrb-dir",
-        type=str,
-        default=str(paths.RAW_BMRB),
-        help="Directory with raw BMRB entries",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        type=str,
-        default="tmp",
-        help="Cache directory with pickled BmrbEntry objects",
-    )
-    parser.add_argument(
-        "--lacs-dir",
-        type=str,
-        default=str(paths.EXT_BMRB_LACS),
-        help="Directory to cache downloaded LACS reports",
-    )
+    parser.add_argument("--max-entries", type=int, default=None)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--bmrb-dir", default=str(paths.RAW_BMRB))
+    parser.add_argument("--lacs-dir", default=str(paths.EXT_BMRB_LACS))
+    parser.add_argument("--lacs-module", default=None)
+    parser.add_argument("--out", default=str(paths.LACS_COMPARISON))
     args = parser.parse_args()
 
-    cache_dir = Path(args.cache_dir)
     lacs_dir = Path(args.lacs_dir)
-    lacs_dir.mkdir(parents=True, exist_ok=True)
+    ids = sorted(
+        (
+            m.group(1)
+            for p in lacs_dir.glob("bmr*_LACS.str")
+            if (m := re.match(r"bmr(\d+)_LACS\.str", p.name))
+        ),
+        key=int,
+    )
+    if not ids:
+        raise SystemExit(f"no LACS reports in {lacs_dir}: run download_lacs_reports.py")
+    ids = ids[: args.max_entries]
+    jobs = [(i, str(lacs_dir), args.bmrb_dir, args.lacs_module) for i in ids]
+    with get_context("spawn").Pool(args.workers) as pool:
+        results = dict(pool.imap_unordered(compare_entry, jobs, chunksize=16))
 
-    # Find available pickled entries
-    pkl_dir = cache_dir / "bmrb_entries"
-    if not pkl_dir.exists():
-        print(f"Error: pickle cache directory not found: {pkl_dir}")
-        sys.exit(1)
+    rows = {atom: [] for atom in _ATOM_ORDER}
+    for entry_id in ids:
+        for atom, values in results.get(entry_id, {}).items():
+            rows[atom].append((entry_id, *values))
 
-    pkl_files = sorted(pkl_dir.glob("*.pkl"))
-    available_ids = {p.stem for p in pkl_files}
-    print(f"Found {len(available_ids)} cached BMRB entries")
-
-    # Get IDs that actually have LACS reports (avoids thousands of 404s)
-    lacs_ids = get_available_lacs_ids(lacs_dir)
-    overlap_ids = available_ids & lacs_ids
-    print(f"LACS reports available on BMRB: {len(lacs_ids)}")
-    print(f"Overlap with our entries:       {len(overlap_ids)}")
-
-    # Import our LACS after setup to avoid slow import at argparse time
-    from trizod.lacs import compute_lacs_offsets
-
-    # Process entries
-    atoms = ["CA", "CB", "HA", "C"]
-    bmrb_offsets_all = {a: [] for a in atoms}
-    our_offsets_all = {a: [] for a in atoms}
-    entry_ids_compared = []
-
-    n_downloaded = 0
-    n_parse_fail = 0
-    n_extract_fail = 0
-    n_compared = 0
-
-    # Only iterate over IDs that have LACS reports — no wasted 404s
-    sorted_ids = sorted(overlap_ids, key=int)
-
-    for entry_id in sorted_ids:
-        if n_compared >= args.max_entries:
-            break
-
-        # Download BMRB LACS report (cached after first download)
-        text = download_lacs_report(entry_id, lacs_dir)
-        if text is None:
+    print(f"LACS reports: {len(ids)}")
+    for atom in _ATOM_ORDER:
+        data = rows[atom]
+        print(f"\n{atom}: {len(data)} reports with an offset")
+        if not data:
             continue
-        n_downloaded += 1
+        bmrb_vals = [d[1] for d in data]
+        summarise("fit", bmrb_vals, [d[2] for d in data])
+        no_tie = [d for d in data if not d[6]]
+        summarise("fit, no tie", [d[1] for d in no_tie], [d[2] for d in no_tie])
+        summarise("end-to-end", bmrb_vals, [d[3] for d in data])
+        same = [d for d in data if d[5]]
+        summarise("same input", [d[1] for d in same], [d[3] for d in same])
+        if args.lacs_module:
+            summarise("other e2e", bmrb_vals, [d[4] for d in data])
+            summarise("other same in", [d[1] for d in same], [d[4] for d in same])
 
-        # Parse BMRB offsets
-        bmrb_offsets = parse_bmrb_lacs_file(text)
-        if all(v is None for v in bmrb_offsets.values()):
-            n_parse_fail += 1
-            continue
-
-        # Load our parsed entry
-        pkl_path = pkl_dir / f"{entry_id}.pkl"
-        try:
-            with open(pkl_path, "rb") as f:
-                entry = pickle.load(f)
-        except Exception:
-            n_parse_fail += 1
-            continue
-
-        # Get peptide shifts — try first available (stID, eaID, eID) combo
-        try:
-            peptide_shifts = entry.get_peptide_shifts()
-        except Exception:
-            n_extract_fail += 1
-            continue
-
-        if not peptide_shifts:
-            n_extract_fail += 1
-            continue
-
-        # Use the first peptide
-        key = next(iter(peptide_shifts))
-        result = extract_shifts_for_lacs(entry, *key)
-        if result is None:
-            n_extract_fail += 1
-            continue
-
-        seq, seq_nums, obs_shifts = result
-
-        # Run our LACS
-        try:
-            our_offsets = compute_lacs_offsets(seq, seq_nums, obs_shifts)
-        except Exception as e:
-            logger.debug("LACS failed for %s: %s", entry_id, e)
-            n_extract_fail += 1
-            continue
-
-        # Collect pairs where both have a value
-        has_any = False
-        for atom in atoms:
-            bval = bmrb_offsets.get(atom)
-            oval = our_offsets.get(atom)
-            if bval is not None and oval is not None:
-                # BMRB LACS uses the MATLAB convention: offset = -intercept
-                # (negative = add to correct, i.e., obs is too low)
-                # Our convention: offset = +intercept (positive = too high, subtract)
-                # So BMRB_offset = -our_offset → negate BMRB for comparison
-                bmrb_offsets_all[atom].append(-bval)
-                our_offsets_all[atom].append(oval)
-                has_any = True
-
-        if has_any:
-            entry_ids_compared.append(entry_id)
-            n_compared += 1
-
-        if n_compared % 100 == 0 and n_compared > 0:
-            print(f"  ... compared {n_compared}/{args.max_entries} entries")
-
-    # --- Report ---
-    print(f"\n{'=' * 70}")
-    print("LACS Comparison Report")
-    print(f"{'=' * 70}")
-    print(f"Entries with cached pickles:  {len(available_ids)}")
-    print(f"Overlapping LACS reports:     {len(overlap_ids)}")
-    print(f"LACS reports fetched:         {n_downloaded}")
-    print(f"Parse/extract failures:       {n_parse_fail + n_extract_fail}")
-    print(f"Entries compared:             {n_compared}")
-    print()
-
-    for atom in atoms:
-        bmrb_arr = np.array(bmrb_offsets_all[atom])
-        our_arr = np.array(our_offsets_all[atom])
-        if len(bmrb_arr) == 0:
-            print(f"{atom:>3}: no data")
-            continue
-
-        diff = our_arr - bmrb_arr
-        abs_diff = np.abs(diff)
-
-        # Correlation
-        if len(bmrb_arr) > 2 and np.std(bmrb_arr) > 1e-6 and np.std(our_arr) > 1e-6:
-            corr = np.corrcoef(bmrb_arr, our_arr)[0, 1]
-        else:
-            corr = float("nan")
-
-        print(
-            f"{atom:>3}:  n={len(bmrb_arr):>5}  "
-            f"r={corr:+.4f}  "
-            f"mean_diff={np.mean(diff):+.3f}  "
-            f"median_|diff|={np.median(abs_diff):.3f}  "
-            f"90th_|diff|={np.percentile(abs_diff, 90):.3f}  "
-            f"max_|diff|={np.max(abs_diff):.3f}"
-        )
-
-    # Agreement breakdown
-    print(f"\n{'=' * 70}")
-    print("Agreement breakdown (|our - BMRB| thresholds)")
-    print(f"{'=' * 70}")
-    for threshold in [0.1, 0.25, 0.5, 1.0, 2.0]:
-        print(f"\n  Within {threshold} ppm:")
-        for atom in atoms:
-            bmrb_arr = np.array(bmrb_offsets_all[atom])
-            our_arr = np.array(our_offsets_all[atom])
-            if len(bmrb_arr) == 0:
-                continue
-            within = np.sum(np.abs(our_arr - bmrb_arr) <= threshold)
-            pct = 100 * within / len(bmrb_arr)
-            print(f"    {atom:>3}: {within:>5}/{len(bmrb_arr)} ({pct:.1f}%)")
-
-    # Save raw data for further analysis
-    out_path = paths.LACS_COMPARISON
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    save_dict = {"entry_ids": np.array(entry_ids_compared)}
-    for atom in atoms:
-        save_dict[f"bmrb_{atom}"] = np.array(bmrb_offsets_all[atom])
-        save_dict[f"ours_{atom}"] = np.array(our_offsets_all[atom])
-    np.savez(out_path, **save_dict)
-    print(f"\nRaw data saved to {out_path}")
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    nan = np.nan
+    save = {}
+    for atom in _ATOM_ORDER:
+        data = rows[atom]
+        save[f"{atom}_entry"] = np.array([d[0] for d in data])
+        for j, name in enumerate(["bmrb", "fit", "e2e", "other"], start=1):
+            save[f"{atom}_{name}"] = np.array(
+                [nan if d[j] is None else d[j] for d in data], dtype=float
+            )
+        save[f"{atom}_same_input"] = np.array([d[5] for d in data], dtype=bool)
+        save[f"{atom}_tie"] = np.array([d[6] for d in data], dtype=bool)
+    np.savez(out, **save)
+    print(f"\nPer-entry values: {out}")
 
 
 if __name__ == "__main__":

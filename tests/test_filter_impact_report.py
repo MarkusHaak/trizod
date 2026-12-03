@@ -22,7 +22,7 @@ import pandas as pd
 import pytest
 
 from trizod import paths
-from trizod.pipeline import prefilter_dataframe
+from trizod.pipeline import flag_column, prefilter_dataframe
 from trizod.trizod import create_peptide_dataframe, filter_defaults
 
 SCRIPT = paths.ROOT / "scripts" / "filter_impact_report.py"
@@ -181,9 +181,9 @@ def _frame(tier, rows):
         "sample_state_evidence": "unknown",
     }
     for keyword in defaults["keywords-blacklist"]:
-        base[keyword] = False
+        base[flag_column("keyword", keyword)] = False
     for token in defaults["perturbing-cosolvents"]:
-        base[token] = False
+        base[flag_column("cosolvent", token)] = False
     df = pd.DataFrame([{**base, **row} for row in rows])
     # same dtypes create_peptide_dataframe() ends on: an object column of None
     # breaks ~str.contains(), the nullable "string" dtype yields pd.NA
@@ -272,3 +272,17 @@ def test_unfiltered_tier_denies_no_physical_state():
     results, _total, passing = report.analyse_tier(df, "unfiltered")
     assert passing == 1
     assert not [label for label in _labels(results) if label.startswith("physical")]
+
+
+def test_missing_value_gate_is_reported_and_never_credited_to_a_filter():
+    """``prefilter_dataframe`` also rejects a row with a missing value, so disabling
+    another filter would not admit it: that filter's "unique" must not count it. A
+    missing exp_method (an NA selection) must still appear in the report."""
+    df = _frame("strict", [{}, {"ionic_strength": np.nan}, {"exp_method": None}])
+    results, total, passing = report.analyse_tier(df, "strict")
+    assert (total, passing) == (3, 1)
+    rows = {r["filter"]: r for r in results}
+    assert rows["missing values"]["filtered"] == 2
+    assert all(r["unique"] == 0 for r in results), results
+    method = next(r for r in results if r["filter"].startswith("method"))
+    assert method["filtered"] == 1

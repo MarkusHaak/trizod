@@ -33,9 +33,14 @@ figures share one look and one set of inputs:
   checks only.
 
 Data are read from the build that :func:`paper_config.resolve` selects: by default the build
-of record (the 2026-11-11 snapshot rebuild, ``trizod-a481315``); the ``TRIZOD_*`` variables
-select another build and ``$TRIZOD_CACHE_DIR`` moves the caches (``README.md``, "Selecting
-the build"). ``scripts/manuscript/make_numbers.py`` resolves its paths with the same code.
+of record (dataset v0.4.2, bundle ``trizod-2db6457``); the ``TRIZOD_*`` variables select
+another build and ``$TRIZOD_CACHE_DIR`` moves the caches (``README.md``, "Selecting the
+build"). A default build that is not the current dataset version stops :func:`parse_args`.
+``scripts/manuscript/make_numbers.py`` resolves its paths with the same code.
+
+Float32 columns of the release (G-scores, pH, temperature, offsets) are read with
+:func:`widen` / :func:`arr`, which give back the stored decimal value, so a G stored as
+0.35 passes ``G >= G_DIS``; condition differences go through :func:`abs_diff`.
 
 Run generators from the code checkout with
 ``uv run --extra figures --with pyarrow python scripts/figures/paper/<script>.py --out-dir <draft>/Figures/paper``
@@ -50,7 +55,6 @@ import json
 import os
 import re
 import sys
-import warnings
 from pathlib import Path
 
 import matplotlib
@@ -67,29 +71,26 @@ from matplotlib import ticker as mticker  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc  # noqa: E402
 
+from trizod.io.fasta import read_fasta  # noqa: E402, F401 (sp.read_fasta)
+
 REPO = pc.REPO  # the code checkout: scripts/, docs/, trizod/
-# git-ignored caches of the generators (raw scan, mmseqs, PANAV loops); the raw-file scans,
-# the PANAV loop map and the entry authors are keyed by their inputs (paper_config.keyed_json).
-# The S6d recovery, S8 case search, S3 groups, fig1c and fig3c keep their own keys, so give a
-# new build its own $TRIZOD_CACHE_DIR or pass their --refresh / --recompute
+# git-ignored caches of the generators (raw scan, mmseqs, PANAV loops, recovery runs); each
+# is keyed by its inputs (paper_config.keyed_json / input_key: snapshot, build or release
+# digest, code digest, command and MMseqs2 version), so one cache folder serves every build
 TMP = pc.cache_root()
 B = pc.resolve()  # the build of record unless TRIZOD_* variables select another
 ROOT = B.root
 _L = B.layout
 DATA = _L.data
-BUILD = B.build
 PQ_DIR = B.release
 PQ_MAIN = B.pq_main
 PQ_SHIFTS = B.pq_shifts
 BUNDLE = B.bundle
 REBUILD_LOG = B.log
 PKL_DIR = B.pkl
-# the pre-fix 2026-10 build; its split predates rebuild fix (a)
-FROZEN_PIPELINE = pc.FROZEN_BUILD
 _MANIFEST = pc.read_manifest(B)
 RELEASE = _MANIFEST.get("version", "2026-11")  # release label, e.g. "2026-11"
 PIPELINE = _MANIFEST.get("pipeline_version", pc.BUILD_OF_RECORD)
-IS_FROZEN = PIPELINE == FROZEN_PIPELINE  # True only for the pre-fix 2026-10 split
 CHEZOD_VER = B.chezod_ver  # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
 CHEZOD = _L.ext_chezod
 CHEZOD_1325 = _L.ext_chezod_1325
@@ -139,10 +140,22 @@ def cli(doc: str | None) -> argparse.ArgumentParser:
 
 
 def parse_args(ap: argparse.ArgumentParser, argv=None) -> argparse.Namespace:
-    """Parse ``argv`` with ``ap`` (from :func:`cli`) and set the output directory."""
+    """Parse ``argv`` with ``ap`` (from :func:`cli`), check the build and set the output
+    directory."""
     args = ap.parse_args(argv)
+    pc.require_one_build(B)
+    pc.require_current(B, release_version())
     set_out_dir(args.out_dir)
     return args
+
+
+def release_version() -> str | None:
+    """``dataset_version`` of the release Parquet's metadata (None when it records none)."""
+    import pyarrow.parquet as pq
+
+    md = pq.read_schema(PQ_MAIN).metadata or {}
+    v = md.get(b"dataset_version")
+    return v.decode() if v else None
 
 
 # ----------------------------------------------------------------------------------
@@ -169,48 +182,33 @@ HIGH_PRESSURE_BAR = 400.0  # bar; the writing plan's "high pressure" cut (Append
 def membrane_sample(df):
     """Boolean Series: the chain's sample is a membrane mimetic.
 
-    From the 2026-11-17 build on, the release says so in ``membrane_mimetic_sample`` (the
-    class rule of ``trizod/bmrb/membrane.py``: bilayer lipids and micelle formers at any
-    concentration, additive detergents only at or above their CMC), and ``membrane_mimetic``
-    names every class found, a sub-CMC additive included, so ``membrane_mimetic`` not null no
-    longer means a membrane sample. A release without the column (the 2026-11-11 build of
-    record; :func:`load_main` adds it as all-null) or a row whose verdict is null (a record
-    that predates the rule) falls back to the old meaning, ``membrane_mimetic`` not null."""
-    import pandas as pd
-
-    old = (
-        df["membrane_mimetic"].notna()
-        if "membrane_mimetic" in df
-        else pd.Series(False, index=df.index)
-    )
-    if "membrane_mimetic_sample" not in df:
-        return old.astype(bool)
-    return df["membrane_mimetic_sample"].astype("boolean").fillna(old).astype(bool)
+    The release says so in ``membrane_mimetic_sample`` (the class rule of
+    ``trizod/bmrb/membrane.py``: bilayer lipids and micelle formers at any concentration,
+    additive detergents only at or above their CMC). ``membrane_mimetic`` names every class
+    found, a sub-CMC additive included, so it is not the verdict. A null verdict counts as
+    no membrane mimetic (none in v0.4.2)."""
+    return df["membrane_mimetic_sample"].astype("boolean").fillna(False).astype(bool)
 
 
-def is_perturbed(df, cosolvent=None, pressure_bar=None, states: bool = True):
+def is_perturbed(df, cosolvent=None, states: bool = True):
     """Boolean Series: the chain's sample is perturbed, i.e. it holds a cosolvent, was
     measured at >= :data:`HIGH_PRESSURE_BAR`, is deposited in one of
     :data:`NON_NATIVE_STATES`, is a solid-state sample or is a membrane-mimetic sample
     (:func:`membrane_sample`).
 
     ``df`` holds the release columns ``physical_state``, ``sample_state_evidence``,
-    ``membrane_mimetic`` and ``membrane_mimetic_sample``, plus ``cosolvent_evidence`` and
-    ``pressure_bar`` unless
-    ``cosolvent`` / ``pressure_bar`` give that evidence from elsewhere (Fig. 3a reads both
-    from the chain's own shift list in the raw NMR-STAR file). A missing value counts as
-    not perturbed (ambient pressure, no cosolvent, solution state). ``states=False`` drops
-    the physical-state criterion, for analyses that match the state instead (the
+    ``membrane_mimetic``, ``membrane_mimetic_sample`` and ``pressure_bar``, plus
+    ``cosolvent_evidence`` unless ``cosolvent`` gives that evidence from elsewhere (Fig. 1a
+    reads it from the chain's own samples in the raw NMR-STAR file). A missing value counts
+    as not perturbed (ambient pressure, no cosolvent, solution state). ``states=False``
+    drops the physical-state criterion, for analyses that match the state instead (the
     single-study pairs of ``fig3_replicates.one_factor_pairs``)."""
     import pandas as pd
 
-    def col(x, name):
-        x = df[name] if x is None else x
-        return pd.Series(x, index=df.index)
-
     state = df["physical_state"].fillna("").astype(str).str.lower()
-    cos = col(cosolvent, "cosolvent_evidence").fillna(False).astype(bool)
-    press = pd.to_numeric(col(pressure_bar, "pressure_bar"), errors="coerce").fillna(0)
+    cos = df["cosolvent_evidence"] if cosolvent is None else cosolvent
+    cos = pd.Series(cos, index=df.index).fillna(False).astype(bool)
+    press = pd.to_numeric(df["pressure_bar"], errors="coerce").fillna(0)
     out = (
         cos
         | (press >= HIGH_PRESSURE_BAR)
@@ -242,44 +240,23 @@ HATCH = "////"  # hatching of removed / excluded areas (hatch colour = edgecolor
 DASH_REMOVED = (0, (3.0, 1.5))  # the line counterpart of the hatching
 
 
-class _Palette(dict):
-    """``CAT``: a dict that warns when a legacy, ambiguous key is read."""
-
-    ALIASES = {"chezod": "chezod1325"}
-
-    def __getitem__(self, key):
-        if key in self.ALIASES:
-            warnings.warn(
-                f"style_paper.CAT[{key!r}] is ambiguous: use CAT['chezod1325'] (grey, "
-                "the CheZOD1325 set and the CheZOD method) or CAT['chezod117'] "
-                "(vermillion, the CheZOD117 test set)",
-                stacklevel=2,
-            )
-        return super().__getitem__(key)
-
-
-CAT = _Palette(
-    {
-        # entities (story blueprint 6.8); their second cue (marker, fill, line) is in ENTITY
-        "release": INK,  # TriZOD release, all chains: black, filled
-        "chezod1325": GREY_CHEZOD,  # CheZOD1325 (and "run as CheZOD"): grey, open
-        "chezod117": OKABE_ITO["vermillion"],  # CheZOD117 test set: vermillion triangle
-        "test": OKABE_ITO["blue"],  # TriZOD test set: blue circle
-        "train": OKABE_ITO["green"],  # training representatives: bluish green
-        "removed": GREY_REMOVED,  # removed / excluded: light grey + HATCH / DASH_REMOVED
-        "lacs": OKABE_ITO["skyblue"],  # LACS offset source (Supplementary Figs. 6, 15)
-        # neutrals, not entities
-        "neutral": INK_SOFT,  # secondary ink
-        "light": "#BDBDBD",  # recessive guides: zero lines, links, card borders
-        # cut-off lines (G = G_ORD / G_DIS / G_CONF, k = 8): 4.5:1 on white, so a thin
-        # dotted cut still reads (dataviz review 2026-12; #BDBDBD was 1.9:1). Not #8C8C8C,
-        # which is CheZOD1325.
-        "cut": "#767676",
-        # legacy alias, kept so old call sites still run (warns): the CheZOD method /
-        # CheZOD1325. New code names the set: chezod1325 or chezod117.
-        "chezod": GREY_CHEZOD,
-    }
-)
+CAT = {
+    # entities (story blueprint 6.8); their second cue (marker, fill, line) is in ENTITY
+    "release": INK,  # TriZOD release, all chains: black, filled
+    "chezod1325": GREY_CHEZOD,  # CheZOD1325 (and "run as CheZOD"): grey, open
+    "chezod117": OKABE_ITO["vermillion"],  # CheZOD117 test set: vermillion triangle
+    "test": OKABE_ITO["blue"],  # TriZOD test set: blue circle
+    "train": OKABE_ITO["green"],  # training representatives: bluish green
+    "removed": GREY_REMOVED,  # removed / excluded: light grey + HATCH / DASH_REMOVED
+    "lacs": OKABE_ITO["skyblue"],  # LACS offset source (Supplementary Figs. 6, 15)
+    # neutrals, not entities
+    "neutral": INK_SOFT,  # secondary ink
+    "light": "#BDBDBD",  # recessive guides: zero lines, links, card borders
+    # cut-off lines (G = G_ORD / G_DIS / G_CONF, k = 8): 4.5:1 on white, so a thin
+    # dotted cut still reads (dataviz review 2026-12; #BDBDBD was 1.9:1). Not #8C8C8C,
+    # which is CheZOD1325.
+    "cut": "#767676",
+}
 
 # One style for every cut-off line (the G and Z cuts, the shift-count cut, the
 # far-outlier flag): thin, dotted, CAT["cut"]. Callers add zorder / ymax as needed.
@@ -532,7 +509,19 @@ apply_style()
 
 def figure(width_mm: float = W_DOUBLE, height_mm: float = 100.0, **kw):
     """A figure of the given size in millimetres (constrained layout off by default)."""
-    return plt.figure(figsize=(width_mm * MM, height_mm * MM), **kw)
+    fig = plt.figure(figsize=(width_mm * MM, height_mm * MM), **kw)
+    fig._size_mm = (
+        width_mm,
+        height_mm,
+    )  # for axes_mm: the exact numbers, no round trip
+    return fig
+
+
+def axes_mm(fig, left: float, top: float, w: float, h: float, **kw):
+    """Axes placed in millimetres, ``top`` measured from the top edge of ``fig`` (a figure
+    of :func:`figure`)."""
+    W, H = fig._size_mm
+    return fig.add_axes([left / W, 1 - (top + h) / H, w / W, h / H], **kw)
 
 
 def panel_label(ax, letter: str, x: float = -0.18, y: float = 1.06, **kw) -> None:
@@ -925,9 +914,31 @@ def save(fig, name: str, preview: bool = True, min_text: bool = True) -> Path:
 # ----------------------------------------------------------------------------------
 # small data helpers
 # ----------------------------------------------------------------------------------
+def widen(v) -> np.ndarray:
+    """``v`` as a float64 array. A float32 value becomes the float64 of its shortest decimal
+    form, the value that was stored: float32 0.35 reads 0.35, not 0.3499999940, so it passes
+    ``G >= G_DIS`` like the same G read from ``scores.json``. Float64 input is unchanged."""
+    a = np.asarray(v)
+    if a.dtype == np.float32:
+        return a.astype(str).astype(np.float64)
+    return a.astype(np.float64)
+
+
 def arr(v) -> np.ndarray:
-    """List with None -> float array with NaN."""
-    return np.array([np.nan if x is None else x for x in v], dtype=float)
+    """List or array with None -> float64 array with NaN; float32 values as :func:`widen`."""
+    if isinstance(v, np.ndarray) and v.dtype != object:
+        return widen(v)
+    vals = [np.nan if x is None else x for x in v]
+    if any(isinstance(x, np.float32) for x in vals):
+        return widen(np.array(vals, dtype=np.float32))
+    return np.array(vals, dtype=float)
+
+
+def abs_diff(a, b, decimals: int = 6) -> np.ndarray:
+    """``|a - b|`` of two stored values (pH, temperature), rounded to ``decimals``: pH 6.8
+    and 6.6 are 0.2 apart, so ``|dpH| <= 0.2`` holds at its edge whatever the float32 or
+    float64 rounding of the two values. NaN stays NaN."""
+    return np.round(np.abs(widen(a) - widen(b)), decimals)
 
 
 _TABLES: dict = {}
@@ -943,35 +954,24 @@ def _main_table():
     return _TABLES[PQ_MAIN]
 
 
-# Bool columns the 2026-11-17 build appends (tier-rule provenance). An older release, such as
-# the 2026-11-11 build of record, lacks them; load_main then adds them as all-null ("not
-# recorded", the reading of a record that predates the rule), so the same code runs on both.
-LATE_COLUMNS = ("membrane_mimetic_sample", "temperature_placeholder")
-
-
 def load_main(columns=None):
     """The one-row-per-chain release Parquet as pandas (object strings, not arrow).
 
     pandas >= 3 maps strings to pyarrow-backed columns; element-wise Python access to those
-    (map, iterrows, groupby lambdas) is ~100x slower, so strings become object columns.
-    A :data:`LATE_COLUMNS` column the release lacks comes back all-null (nullable bool)."""
+    (map, iterrows, groupby lambdas) is ~100x slower, so strings become object columns. A
+    column the release lacks raises ``KeyError``."""
     import pandas as pd
 
     t = _main_table()
-    have = set(t.column_names)
     want = list(t.column_names) if columns is None else list(columns)
-    absent = [c for c in want if c not in have]
-    unknown = [c for c in absent if c not in LATE_COLUMNS]
+    unknown = [c for c in want if c not in set(t.column_names)]
     if unknown:
         raise KeyError(f"columns not in {PQ_MAIN}: {unknown}")
-    df = t.select([c for c in want if c in have]).to_pandas()
+    df = t.select(want).to_pandas()
     for col in df.columns:
         if pd.api.types.is_string_dtype(df[col]) and df[col].dtype != object:
             df[col] = df[col].astype(object)
-    for col in LATE_COLUMNS if columns is None else absent:
-        if col not in df:
-            df[col] = pd.Series(pd.NA, index=df.index, dtype="boolean")
-    return df if columns is None else df[want]
+    return df
 
 
 def load_tier_scores(tier: str, fields=("gscores", "zscores", "k")) -> dict:
@@ -988,17 +988,28 @@ def load_tier_scores(tier: str, fields=("gscores", "zscores", "k")) -> dict:
     return out
 
 
+_ID_RE = re.compile(r'^\{"ID":\s*"([^"]+)"')
+_TIER_IDS: dict = {}
+
+
 def load_tier_ids() -> dict:
-    """``{tier: set(IDs scored at that tier)}`` from the bundle's per-tier scores.json."""
-    ids = {}
-    for t in TIERS:
-        s = set()
-        with open(BUNDLE / "scores" / t / "scores.json") as fh:
-            for line in fh:
-                if line.strip():
-                    s.add(json.loads(line)["ID"])
-        ids[t] = s
-    return ids
+    """``{tier: set(IDs scored at that tier)}`` from the bundle's per-tier scores.json.
+
+    Reads only the leading ID of each line (``json`` for a line that does not start with
+    it), not the per-residue arrays; read once per process, every caller gets copies."""
+    if BUNDLE not in _TIER_IDS:
+        ids = {}
+        for t in TIERS:
+            s = set()
+            with open(BUNDLE / "scores" / t / "scores.json") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    m = _ID_RE.match(line)
+                    s.add(m.group(1) if m else json.loads(line)["ID"])
+            ids[t] = frozenset(s)
+        _TIER_IDS[BUNDLE] = ids
+    return {t: set(v) for t, v in _TIER_IDS[BUNDLE].items()}
 
 
 def strictest_tier(tier_ids: dict) -> dict:
@@ -1008,32 +1019,3 @@ def strictest_tier(tier_ids: dict) -> dict:
         for i in tier_ids[t]:
             out[i] = t
     return out
-
-
-def read_fasta(path) -> dict:
-    out, key = {}, None
-    for line in open(path):
-        line = line.strip()
-        if line.startswith(">"):
-            key = line[1:].split()[0]
-            out[key] = ""
-        elif key is not None:
-            out[key] += line
-    return out
-
-
-def tier_legend_handles(tiers=TIERS, marker=True):
-    from matplotlib.lines import Line2D
-
-    return [
-        Line2D(
-            [],
-            [],
-            color=TIER_COLORS[t],
-            marker=TIER_MARKERS[t] if marker else None,
-            lw=0.8,
-            ms=3,
-            label=t,
-        )
-        for t in tiers
-    ]

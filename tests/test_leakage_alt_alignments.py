@@ -22,21 +22,22 @@ from __future__ import annotations
 
 import json
 import random
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import (
+    AA,
+    fake_run,
+    leakage_row,
+    rand_seq,
+    requires_mmseqs,
+)
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import package_release, redundancy
 from trizod.io.fasta import write_fasta
 
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-
-AA = "ACDEFGHIKLMNPQRSTVWY"
 TRAIN_ID = "51068_9_9_9"
 TEST_ID = "51080_9_9_9"
 OTHER_TEST = "1_1_1_1"
@@ -45,22 +46,15 @@ OTHER_TEST = "1_1_1_1"
 def _second_alignment_pair(seed: int = 20261120) -> tuple[str, str]:
     rng = random.Random(seed)
 
-    def rand(n: int) -> str:
-        return "".join(rng.choice(AA) for _ in range(n))
-
-    train = rand(80)
+    train = rand_seq(rng, 80)
     exact = train[25:55]  # 30 aa verbatim: the best alignment, 38 % of train
     # the whole training chain at 40 % identity (positions 0 and 2 of every 5)
     mutated = "".join(
         c if i % 5 in (0, 2) else AA[(AA.index(c) + 7) % len(AA)]
         for i, c in enumerate(train)
     )
-    test = rand(40) + exact + rand(60) + mutated + rand(40)
+    test = rand_seq(rng, 40) + exact + rand_seq(rng, 60) + mutated + rand_seq(rng, 40)
     return train, test
-
-
-def _row(**kw) -> str:
-    return "\t".join(str(kw[c]) for c in mm.LEAKAGE_FORMAT.split(",")) + "\n"
 
 
 # --------------------------------------------------------------------------- #
@@ -95,18 +89,10 @@ def test_the_rule_record_says_every_alignment_counts(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
-def _fake_run(forward_rows: str, reverse_rows: str):
-    def run(cmd, log, append=False):
-        out = Path(cmd[4])
-        out.write_text(forward_rows if "train" in Path(cmd[2]).name else reverse_rows)
-
-    return run
-
-
 def test_find_leaks_applies_the_rule_to_a_second_alignment(tmp_path, monkeypatch):
     # 51068_1_1_1 ~ 51080_1_1_1 as mmseqs reported it with --alt-ali 10: the
     # best alignment covers 49 % of the training chain, the second 84 %
-    best = _row(
+    best = leakage_row(
         query="R",
         target="T",
         pident=61.5,
@@ -119,7 +105,7 @@ def test_find_leaks_applies_the_rule_to_a_second_alignment(tmp_path, monkeypatch
         tend=237,
         tlen=252,
     )
-    second = _row(
+    second = leakage_row(
         query="R",
         target="T",
         pident=43.1,
@@ -132,7 +118,7 @@ def test_find_leaks_applies_the_rule_to_a_second_alignment(tmp_path, monkeypatch
         tend=72,
         tlen=252,
     )
-    monkeypatch.setattr(mm, "run", _fake_run(best + second, ""))
+    monkeypatch.setattr(mm, "run", fake_run(best + second, ""))
     (tmp_path / "train.fa").write_text(">R\n" + "A" * 51 + "\n")
     (tmp_path / "test.fa").write_text(">T\n" + "A" * 252 + "\n")
     hits = mm.find_leaks(
@@ -276,9 +262,6 @@ def _rejected_best_pair(seed: int = 20261117) -> tuple[str, str]:
     rng = random.Random(seed)
     alphabet = "".join(CONSERVATIVE)
 
-    def rand(n: int) -> str:
-        return "".join(rng.choice(AA) for _ in range(n))
-
     train = "".join(rng.choice(alphabet) for _ in range(100))
     best = "".join(
         c if i % 11 in (0, 4, 8) else CONSERVATIVE[c] for i, c in enumerate(train)
@@ -287,7 +270,9 @@ def _rejected_best_pair(seed: int = 20261117) -> tuple[str, str]:
         c if i % 5 in (0, 2) else AA[(AA.index(c) + 7) % len(AA)]
         for i, c in enumerate(train)
     )
-    return train, rand(30) + best + rand(40) + alternative + rand(30)
+    return train, rand_seq(rng, 30) + best + rand_seq(rng, 40) + alternative + rand_seq(
+        rng, 30
+    )
 
 
 def test_the_search_computes_alternatives_behind_a_rejected_best_alignment(
@@ -338,7 +323,7 @@ def test_the_within_test_check_applies_its_own_identity_floor(pident, dup):
 
 def test_find_leaks_counts_an_alternative_behind_a_rejected_best(tmp_path, monkeypatch):
     # 36490_1_1_1 ~ 53299_1_1_1 as mmseqs reports it with --min-seq-id 0
-    best = _row(
+    best = leakage_row(
         query="R",
         target="T",
         pident=25.8,
@@ -351,7 +336,7 @@ def test_find_leaks_counts_an_alternative_behind_a_rejected_best(tmp_path, monke
         tend=185,
         tlen=191,
     )
-    second = _row(
+    second = leakage_row(
         query="R",
         target="T",
         pident=32.9,
@@ -364,7 +349,7 @@ def test_find_leaks_counts_an_alternative_behind_a_rejected_best(tmp_path, monke
         tend=78,
         tlen=191,
     )
-    monkeypatch.setattr(mm, "run", _fake_run(best + second, ""))
+    monkeypatch.setattr(mm, "run", fake_run(best + second, ""))
     (tmp_path / "train.fa").write_text(">R\n" + "A" * 94 + "\n")
     (tmp_path / "test.fa").write_text(">T\n" + "A" * 191 + "\n")
     hits = mm.find_leaks(

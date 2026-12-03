@@ -27,7 +27,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 # Ensure the project root is importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -36,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pandarallel import pandarallel
 
 from trizod import paths
+from trizod.pipeline import uniquely_filtered
 from trizod.trizod import (
     create_peptide_dataframe,
     filter_defaults,
@@ -160,44 +160,24 @@ def build_dataframes(input_dir, cache_dir, tiers):
 def analyse_tier(df, tier):
     """Run prefilter for a given tier and return per-filter impact stats."""
     _result = prefilter_dataframe(df.copy(), **tier_prefilter_kwargs(tier))
-    (
-        df_filtered,
-        missing_vals,
-        sels_pre,
-        sels_kws,
-        sels_cosolvent,
-        sels_paramag,
-        sels_all,
-    ) = _result
-
-    # Collect all filter selections into one dict
-    all_filters = {}
-    for (name, crit), sel in sels_pre.items():
-        label = f"{name} {crit}".strip()
-        all_filters[label] = sel
-    for name, sel in sels_kws.items():
-        all_filters[f"keyword: {name}"] = sel
-    for name, sel in sels_cosolvent.items():
-        all_filters[f"cosolvent: {name}"] = sel
-    for name, sel in sels_paramag.items():
-        all_filters[name] = sel
+    # every criterion of prefilter_dataframe, the missing-value gate included,
+    # which counts against every other filter's "unique"
+    df_filtered, all_filters = _result[0], _result[6]
 
     # Compute per-filter: total filtered, uniquely filtered
     results = []
-    for name, sel in all_filters.items():
-        filtered = int((~sel).sum())
-        # Unique: entries filtered ONLY by this filter. index=sel.index, else the
-        # fresh RangeIndex misaligns against the index-aligned selections.
-        others_pass = pd.Series(np.full(len(sel), True), index=sel.index)
-        for other_name, other_sel in all_filters.items():
-            if other_name != name:
-                others_pass &= other_sel
-        unique = int((~sel & others_pass).sum())
+    for (kind, name), sel in all_filters.items():
+        label = (
+            f"{kind}: {name}"
+            if kind in ("keyword", "cosolvent")
+            else f"{kind} {name}".strip()
+        )
+        unique = uniquely_filtered((kind, name), sel, all_filters)
         results.append(
             {
-                "filter": name,
-                "filtered": filtered,
-                "unique": unique,
+                "filter": label,
+                "filtered": int((~sel).sum()),
+                "unique": int(unique.sum()),
             }
         )
 
@@ -215,7 +195,8 @@ def format_markdown(all_results, total_entries):
         "",
         "Each table shows how many entries a filter removes (filtered) and how many",
         "are removed *only* by that filter (unique — would pass if that filter were",
-        "disabled).",
+        "disabled). 'missing values': the method, temperature, ionic strength, pH,",
+        "sequence or backbone-shift count is missing.",
         "",
     ]
 

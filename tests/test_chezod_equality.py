@@ -62,8 +62,9 @@ def _potenci_only_triplet_zscores(entry, shifts, condID, seq):
     temperature = conds.get_temperature()
     pH = conds.get_pH()
     ion = conds.get_ionic_strength()
-    use_ph_corr = pH != 7.0
-    predshiftdct = potenci.get_pred_shifts(seq, temperature, pH, ion, use_ph_corr)
+    predshiftdct = potenci.get_pred_shifts(
+        seq, temperature, pH, ion, potenci.uses_ph_corr(pH)
+    )
     ret = scoring.get_offset_corrected_shifts(
         seq, shifts, predshiftdct, rereference_mode="potenci-only"
     )

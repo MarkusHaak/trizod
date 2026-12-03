@@ -41,7 +41,6 @@ def subprocess_env(**extra) -> dict:
 
 
 TESTS_DIR = Path(__file__).resolve().parent
-DATA_DIR = paths.DATA
 BMRB_DIR = paths.RAW_BMRB
 SUBSET_DIR = TESTS_DIR / "bmrb_subset"
 SUBSET_IDS_FILE = TESTS_DIR / "quick_subset_ids.txt"

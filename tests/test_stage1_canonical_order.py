@@ -16,36 +16,26 @@ function of the records alone.
 from __future__ import annotations
 
 import random
-import shutil
 from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import AA, rand_seq, requires_mmseqs
 from trizod.dataset import redundancy
 from trizod.io.fasta import read_fasta, write_fasta
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-
-AA = "ACDEFGHIKLMNPQRSTVWY"
-
-
-def _rand(rng: random.Random, n: int) -> str:
-    return "".join(rng.choice(AA) for _ in range(n))
 
 
 def _records(seed: int = 7):
     rng = random.Random(seed)
     targets = {
-        "19482_1_1_1": _rand(rng, 91),  # CheZOD117 as released
-        "hmbdi": _rand(rng, 82),  # an original CheZOD117 name
-        "6078": _rand(rng, 70),
-        "100_1_1_1": _rand(rng, 120),  # TriZOD test
-        "52047_1_1_1": _rand(rng, 103),  # a file of its own in one grouping
-        "9_1_1_1": _rand(rng, 60),
+        "19482_1_1_1": rand_seq(rng, 91),  # CheZOD117 as released
+        "hmbdi": rand_seq(rng, 82),  # an original CheZOD117 name
+        "6078": rand_seq(rng, 70),
+        "100_1_1_1": rand_seq(rng, 120),  # TriZOD test
+        "52047_1_1_1": rand_seq(rng, 103),  # a file of its own in one grouping
+        "9_1_1_1": rand_seq(rng, 60),
     }
-    training = {f"{n}_1_1_1": _rand(rng, 90) for n in (12, 3, 200, 45, 7, 1000)}
+    training = {f"{n}_1_1_1": rand_seq(rng, 90) for n in (12, 3, 200, 45, 7, 1000)}
     return targets, training
 
 
@@ -161,7 +151,7 @@ def _path_fixture(seed: int = 1):
     a representative, nothing when it picks Y -- a tie that input order
     breaks."""
     rng = random.Random(seed)
-    t = _rand(rng, 100)
+    t = rand_seq(rng, 100)
     idx = list(range(100))
     rng.shuffle(idx)
     a, b = set(idx[:45]), set(idx[45:90])
@@ -175,7 +165,7 @@ def _path_fixture(seed: int = 1):
 def test_stage1_removes_the_same_chains_however_the_inputs_are_ordered(tmp_path):
     targets, training = _path_fixture()
     # an unrelated target in a second file, so the grouping can change too
-    targets2 = {"8_1_1_1": _rand(random.Random(11), 80)}
+    targets2 = {"8_1_1_1": rand_seq(random.Random(11), 80)}
     removed = []
     for i, (train_order, files) in enumerate(
         [

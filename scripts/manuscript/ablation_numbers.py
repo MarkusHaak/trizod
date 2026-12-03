@@ -35,6 +35,8 @@ import argparse
 import json
 from pathlib import Path
 
+from texmacros import F, I, write_macros
+
 MODES = {"none": "None", "potenci-only": "PotOnly", "lacs": "Lacs", "both": "Both"}
 CONTRASTS = {
     "both - none": "BothVsNone",
@@ -70,17 +72,6 @@ SET_TXT = {
 }
 
 
-def num(x: float, nd: int = 3) -> str:
-    s = f"{x:.{nd}f}"
-    if float(s) == 0:  # no "-0.000"
-        return f"{0:.{nd}f}"
-    return s.replace("-", r"\ensuremath{-}") if s.startswith("-") else s
-
-
-def intcomma(x) -> str:
-    return f"{int(x):,}".replace(",", "{,}")
-
-
 def pct(x: float, nd: int = 1) -> str:
     return f"{100 * x:.{nd}f}\\%"
 
@@ -104,15 +95,15 @@ def main() -> None:
     par = R["parameters"]
     m: dict[str, tuple[str, str]] = {
         "nAblChains": (
-            intcomma(R["chains"]["scored_in_every_mode"]),
+            I(R["chains"]["scored_in_every_mode"]),
             "release chains (unfiltered tier) scored in all four re-referencing modes",
         ),
         "nAblChainsRelease": (
-            intcomma(R["chains"]["release"]),
+            I(R["chains"]["release"]),
             "release chains of the unfiltered tier",
         ),
         "nAblBootstrap": (
-            intcomma(par["n_boot"]),
+            I(par["n_boot"]),
             "bootstrap resamples of sequences, shared by all modes (paired)",
         ),
         "ablLargeOffsetPpm": (
@@ -125,7 +116,7 @@ def main() -> None:
             continue
         Md = MODES[r["mode"]]
         m[f"absdgAblLabelShift{Md}"] = (
-            num(r["mean_absdg_vs_both"]),
+            F(r["mean_absdg_vs_both"], 3),
             f"mean |G({r['mode']}) - G(both)| over all residues of the release chains",
         )
         m[f"pctAblLabelFlip{Md}"] = (
@@ -136,49 +127,49 @@ def main() -> None:
         P = R["pair_sets"][ps]
         acc, txt0 = P["accounting"], SET_TXT[ps]
         m[f"nAblPaperPairs{S}"] = (
-            intcomma(acc["n_paper_pairs"]),
+            I(acc["n_paper_pairs"]),
             f"{txt0} as the paper draws them (release labels)",
         )
         m[f"nAblDroppedPairs{S}"] = (
-            intcomma(acc["n_paper_pairs"] - acc["n_fixed_pairs"]),
+            I(acc["n_paper_pairs"] - acc["n_fixed_pairs"]),
             f"{txt0} dropped from the fixed set (a chain unscored in some mode, or "
             "< 10 residues co-scored in every mode)",
         )
         m[f"nAblLargeChains{S}"] = (
-            intcomma(P["n_large_offset_chains"]),
+            I(P["n_large_offset_chains"]),
             f"chains with a LACS offset >= 1 ppm among the {txt0}",
         )
         oc = P["offset_classes_post_hoc"]
         m[f"nAblCarbonPairsBothChains{S}"] = (
-            intcomma(oc["c13_pairs_both_chains_flagged"]),
+            I(oc["c13_pairs_both_chains_flagged"]),
             f"{txt0} with a 13C LACS offset >= 1 ppm in both chains",
         )
         for sub in SUBS_BY_SET[ps]:
             Sb, _, wtxt = SUBS[sub]
             G, txt = group(P, sub), txt0 + wtxt
-            m[f"nAblPairs{S}{Sb}"] = (intcomma(G["n_pairs"]), f"{txt}: pairs")
-            m[f"nAblSeqs{S}{Sb}"] = (intcomma(G["n_sequences"]), f"{txt}: sequences")
+            m[f"nAblPairs{S}{Sb}"] = (I(G["n_pairs"]), f"{txt}: pairs")
+            m[f"nAblSeqs{S}{Sb}"] = (I(G["n_sequences"]), f"{txt}: sequences")
             m[f"nAblRes{S}{Sb}"] = (
-                intcomma(G["n_residues"]),
+                I(G["n_residues"]),
                 f"{txt}: residue pairs co-scored in every mode",
             )
             for mode, Md in MODES.items():
                 v = G["modes"][mode]
                 for k, (pre, _, what) in METRICS.items():
-                    m[f"{pre}{S}{Sb}{Md}"] = (num(v[k]), f"{txt}: {what}, mode {mode}")
-                    m[f"{pre}{S}{Sb}{Md}Lo"] = (num(v[f"{k}_lo"]), "95 % CI, lower")
-                    m[f"{pre}{S}{Sb}{Md}Hi"] = (num(v[f"{k}_hi"]), "95 % CI, upper")
+                    m[f"{pre}{S}{Sb}{Md}"] = (F(v[k], 3), f"{txt}: {what}, mode {mode}")
+                    m[f"{pre}{S}{Sb}{Md}Lo"] = (F(v[f"{k}_lo"], 3), "95 % CI, lower")
+                    m[f"{pre}{S}{Sb}{Md}Hi"] = (F(v[f"{k}_hi"], 3), "95 % CI, upper")
             for c, Ct in CONTRASTS.items():
                 for k, (_, pre, what) in METRICS.items():
                     if k != "r" and not c.endswith(" - none"):
                         continue  # |dG| differences: against none only
                     v = G["contrasts"][c][k]
                     m[f"{pre}{S}{Sb}{Ct}"] = (
-                        num(v["diff"]),
+                        F(v["diff"], 3),
                         f"{txt}: paired difference in {what}, {c}",
                     )
-                    m[f"{pre}{S}{Sb}{Ct}Lo"] = (num(v["lo"]), "paired 95 % CI, lower")
-                    m[f"{pre}{S}{Sb}{Ct}Hi"] = (num(v["hi"]), "paired 95 % CI, upper")
+                    m[f"{pre}{S}{Sb}{Ct}Lo"] = (F(v["lo"], 3), "paired 95 % CI, lower")
+                    m[f"{pre}{S}{Sb}{Ct}Hi"] = (F(v["hi"], 3), "paired 95 % CI, upper")
         for tag, inter, what in (
             ("LargeMinusRest", P["large_minus_rest"], "large-offset minus other pairs"),
             ("CarbonMinusRest", oc["c13_minus_rest"], "13C-offset minus other pairs (post hoc)"),
@@ -186,19 +177,17 @@ def main() -> None:
             for c, Ct in CONTRASTS.items():
                 v = inter[c]["r"]
                 m[f"drAbl{S}{tag}{Ct}"] = (
-                    num(v["large_minus_rest"]),
+                    F(v["large_minus_rest"], 3),
                     f"{txt0}: r difference ({c}), {what} (joint sequence bootstrap)",
                 )
-                m[f"drAbl{S}{tag}{Ct}Lo"] = (num(v["lo"]), "95 % CI, lower")
-                m[f"drAbl{S}{tag}{Ct}Hi"] = (num(v["hi"]), "95 % CI, upper")
-    out = [
+                m[f"drAbl{S}{tag}{Ct}Lo"] = (F(v["lo"], 3), "95 % CI, lower")
+                m[f"drAbl{S}{tag}{Ct}Hi"] = (F(v["hi"], 3), "95 % CI, upper")
+    header = [
         "% numbers_ablation.tex -- GENERATED by scripts/manuscript/ablation_numbers.py; do not edit.",
         "% Re-referencing ablation: replicate agreement of the unfiltered labels per --rereference-mode,",
         f"% from data/interim/{a.src.name}/ (scripts/validation/rereferencing_ablation.py).",
     ]
-    out += [rf"\newcommand{{\{k}}}{{{v}}} % {c} | {src}" for k, (v, c) in m.items()]
-    a.draft.mkdir(parents=True, exist_ok=True)
-    (a.draft / "numbers_ablation.tex").write_text("\n".join(out) + "\n")
+    write_macros(a.draft / "numbers_ablation.tex", header, m, src)
     print(f"wrote {len(m)} macros into {a.draft / 'numbers_ablation.tex'}")
 
 

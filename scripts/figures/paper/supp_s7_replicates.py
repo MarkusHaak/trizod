@@ -27,22 +27,24 @@ Panels (12 Nov 2026 layout, story blueprint 6.5 and 6.7):
 The figure draws ONE replicate definition, that of Fig. 4 (``fig3_replicates.py``:
 non-bound chains, consensus of the replicates from OTHER entries, tier-specific labels;
 scope "fig3" below). The all-chains definition (scope "all_chains": all chains, bound
-or not, consensus of all other chains of the sequence; the ``\\repDevCum*``,
-``\\repDevExcl*`` and ``\\rRepResidue*`` macros of make_numbers.py) is still computed
-and written to the data files, but not drawn. Layout: rows of tiers as in Fig. 4c
+or not, consensus of all other chains of the sequence) is still computed and written to
+the data files, but not drawn. make_numbers.py has no replicate analysis of its own: it
+writes the Fig. 4 definition through ``fig3_replicates.py`` (``\\repDevFig*``), the
+paired shift-count test through ``fig2a_kpaired.py`` (``\\kpair*``) and the headroom
+through ``supp_s10_baselines.tier_ceilings``, whose pairs are :func:`replicate_pairs`.
+Layout: rows of tiers as in Fig. 4c
 (a-c, e), tier x shift-count maps (d), condition rows as in Fig. 4a (g), and h/i styled
 as Fig. 3b (ordered residues black filled circles, disordered open squares, same y
 label and Delta-k bins). ``supp_s10_baselines.py`` imports ``replicate_pairs``,
-``PAIR_CAP`` and ``MIN_PAIR_RES``; make_numbers.py imports ``SEED`` (keep the names).
+``PAIR_CAP`` and ``MIN_PAIR_RES``; make_numbers.py reads ``SEED`` and ``PAIR_CAP`` (keep
+the names).
 
 Shift-count classes of panel d: chain median k <= 12, 13-17 and 18-21 (``K_LABELS``),
 NOT the classes of Fig. 3c (<= 6, 7-15, 16-21): these are the strata that Methods and
 the Supplementary Notes quote (``\\repDevFig*KLow/KMid/KHigh``, from
 ``fig3_replicates.K_BINS``), and no strict chain has a median k of 6 or less.
 
-Definitions of the all-chains scope (identical to ``scripts/manuscript/make_numbers.py``,
-which writes the ``\\repDev*``, ``\\rRepResidue*`` and ``\\kpair*`` macros, so the data
-files and the prose quote the same numbers) and of the leave-pair-out test:
+Definitions of the all-chains scope (data files only) and of the leave-pair-out test:
 
 * **Tier membership.** A chain's *strictest tier* is the strictest tier whose
   ``scores/<tier>/scores.json`` scores it. *Cumulative* tier t (what a user selecting t
@@ -90,7 +92,6 @@ Outputs: <out-dir>/S7.pdf and <out-dir>/suppfigs_b_data/S7_*.csv / S7_summary.js
 
 from __future__ import annotations
 
-import itertools
 import json
 import random
 import sys
@@ -103,11 +104,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig3_replicates as fr  # noqa: E402
 import style_paper as sp  # noqa: E402
 
-SEED = 0
+SEED = fr.SEED  # 0
 N_BOOT = 1000
 MIN_LOO_RES = 5
-MIN_PAIR_RES = 10
-PAIR_CAP = 20
+MIN_PAIR_RES = fr.MIN_PAIR_RES  # 10
+PAIR_CAP = fr.PAIR_CAP  # 20
 CAPS = [5, 10, 20, 50, None]
 # chain median k classes of panel d = fig3_replicates.K_BINS (quoted in Methods and the
 # Supplementary Notes); they differ from the Fig. 3c classes (<= 6, 7-15, 16-21)
@@ -150,8 +151,8 @@ def loo_table(df: pd.DataFrame, tier_labels: dict | None = None) -> pd.DataFrame
     rows = []
     grp = df.groupby("sequence").filter(lambda g: g.entry_id.nunique() >= 3)
     for seq, g in grp.groupby("sequence"):
-        G = np.vstack([np.asarray(x, float) for x in g.gscores])
-        K = np.vstack([np.asarray(x, float) for x in g.k])
+        G = np.vstack([sp.arr(x) for x in g.gscores])
+        K = np.vstack([sp.arr(x) for x in g.k])
         ids = list(g["id"])
         for j in range(len(g)):
             others = np.delete(G, j, axis=0)
@@ -249,8 +250,9 @@ def k_table(defs: dict) -> pd.DataFrame:
 
 # -------------------------------------------------------------- residue-level pairs
 def replicate_pairs(df: pd.DataFrame, cap: int | None = PAIR_CAP):
-    """Pairs as in make_numbers.py (non-bound, different entries, seeded shuffle,
-    re-depositions dropped, cap).
+    """The residue-level replicate pairs (non-bound, different entries, the seeded
+    candidate order of ``fig3_replicates``, re-depositions dropped, cap); also the
+    headroom sample of ``supp_s10_baselines``.
 
     Returns a list of dicts with the co-scored residues and the strictest tier both
     chains share."""
@@ -261,32 +263,23 @@ def replicate_pairs(df: pd.DataFrame, cap: int | None = PAIR_CAP):
     for seq, sub in nb.groupby("sequence"):
         if sub["entry_id"].nunique() < 2:
             continue
-        rows_ = sub.to_dict("records")
-        cand = [
-            (a, b)
-            for ia, a in enumerate(rows_)
-            for b in rows_[ia + 1 :]
-            if a["entry_id"] != b["entry_id"]
-        ]
-        rng.shuffle(cand)
-        # re-depositions leave the drawn order before the cap (the seeded stream is unchanged)
-        cand = [(a, b) for a, b in cand if frozenset((a["id"], b["id"])) not in redep]
+        rec = {r["id"]: r for r in sub.to_dict("records")}
+        # the candidate order and draw of fig3_replicates (re-depositions leave the drawn
+        # order before the cap, so the seeded stream is unchanged)
+        cand = [(rec[a], rec[b]) for a, b in fr._seq_pairs(sub, rng, redep)]
         for a, b in cand if cap is None else cand[:cap]:
-            ga, gb = np.asarray(a["gscores"], float), np.asarray(b["gscores"], float)
+            ga, gb = sp.arr(a["gscores"]), sp.arr(b["gscores"])
             m = ~np.isnan(ga) & ~np.isnan(gb)
             if m.sum() < MIN_PAIR_RES:
                 continue
             both = min(a["trank"], b["trank"])
-            same = (
-                abs(a["ph"] - b["ph"]) <= 0.2
-                and abs(a["temperature"] - b["temperature"]) <= 2
-            )
-            diff = (
-                abs(a["ph"] - b["ph"]) >= 1
-                or abs(a["temperature"] - b["temperature"]) >= 10
+            cond = fr.condition_class(
+                float(sp.abs_diff(a["ph"], b["ph"])),
+                float(sp.abs_diff(a["temperature"], b["temperature"])),
             )
             out.append({"sequence": seq, "a": a["id"], "b": b["id"], "both": int(both),
-                        "x": ga[m], "y": gb[m], "same": bool(same), "diff": bool(diff)})  # fmt: skip
+                        "x": ga[m], "y": gb[m], "same": cond == "same",
+                        "diff": cond == "different"})  # fmt: skip
     return out
 
 
@@ -425,38 +418,19 @@ def kpaired_lpo(df: pd.DataFrame) -> pd.DataFrame:
     Re-deposition pairs are dropped like same-entry pairs, after the seeded draw."""
     nb = df[~df["is_bound"].astype(bool)]
     redep = fr.redeposition_pairs(df)
-    rng = random.Random(SEED)
     out = []
-    for _seq, g in nb.groupby("sequence"):
-        if g.entry_id.nunique() < 2:
-            continue
-        G = np.vstack([np.asarray(x, float) for x in g.gscores])
-        Z = np.vstack([np.asarray(x, float) for x in g.zscores])
-        K = np.vstack([np.asarray(x, float) for x in g.k])
-        with np.errstate(all="ignore"):
-            cons = np.nanmedian(G, axis=0)
-        pairs = list(itertools.combinations(range(len(g)), 2))
-        if len(pairs) > KP_MAX_PAIRS:
-            pairs = rng.sample(pairs, KP_MAX_PAIRS)
-        ent, cid = g.entry_id.values, g["id"].values
-        for a, b in pairs:
-            if ent[a] == ent[b] or frozenset((cid[a], cid[b])) in redep:
-                continue
-            m = ~np.isnan(G[a]) & ~np.isnan(G[b]) & ~np.isnan(Z[a]) & ~np.isnan(Z[b])
-            if m.sum() == 0:
-                continue
-            rest = [i for i in range(len(g)) if i not in (a, b)]
-            if rest:
-                with np.errstate(all="ignore"):
-                    cons_lpo = np.nanmedian(G[rest], axis=0)
-            else:
-                cons_lpo = np.full(G.shape[1], np.nan)
-            hi = np.where(K[a] >= K[b], a, b)
-            lo = np.where(K[a] >= K[b], b, a)
-            ix = np.where(m)[0]
-            out.append(pd.DataFrame({"dk": np.abs(K[a, ix] - K[b, ix]), "dZ": Z[hi[ix], ix] - Z[lo[ix], ix],
-                                     "dG": G[hi[ix], ix] - G[lo[ix], ix], "cons": cons[ix],
-                                     "cons_lpo": cons_lpo[ix]}))  # fmt: skip
+    for G, Z, K, cons, a, b, ix, hi, lo in fr.iter_kpairs(
+        nb, redep, KP_MAX_PAIRS, SEED
+    ):
+        rest = [i for i in range(len(G)) if i not in (a, b)]
+        if rest:
+            with np.errstate(all="ignore"):
+                cons_lpo = np.nanmedian(G[rest], axis=0)
+        else:
+            cons_lpo = np.full(G.shape[1], np.nan)
+        out.append(pd.DataFrame({"dk": np.abs(K[a, ix] - K[b, ix]), "dZ": Z[hi[ix], ix] - Z[lo[ix], ix],
+                                 "dG": G[hi[ix], ix] - G[lo[ix], ix], "cons": cons[ix],
+                                 "cons_lpo": cons_lpo[ix]}))  # fmt: skip
     R = pd.concat(out, ignore_index=True)
     R["dkbin"] = pd.cut(R.dk, KP_EDGES, labels=KP_LABELS)
     return R
@@ -535,8 +509,7 @@ def _nice_hi(v: float, step: float) -> float:
 
 
 def _dot_axes(fig, left: float, top: float, show_labels: bool):
-    W, H = sp.W_DOUBLE, FIG_H
-    ax = fig.add_axes([left / W, 1 - (top + DOT_H) / H, DOT_W / W, DOT_H / H])
+    ax = sp.axes_mm(fig, left, top, DOT_W, DOT_H)
     n = len(sp.TIERS)
     ax.set_ylim(n - 0.45, -0.55)
     ax.set_yticks(range(n))
@@ -606,8 +579,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     KTf = KT[KT["scope"] == "fig3"]
     for i, (mode, title) in enumerate((("exclusive", "Exclusive stratum"),
                                        ("cumulative", "Cumulative tier"))):  # fmt: skip
-        ax = fig.add_axes([HM_LEFT[i] / W, 1 - (TOP2 + DOT_H + 4.0) / H, HM_W / W,
-                           (DOT_H + 4.0) / H])  # fmt: skip
+        ax = sp.axes_mm(fig, HM_LEFT[i], TOP2, HM_W, DOT_H + 4.0)
         T = KTf[KTf["mode"] == mode]
         M = T.pivot(index="tier", columns="kbin", values="median_dev").loc[
             sp.TIERS, K_LABELS
@@ -674,7 +646,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     sp.fig_label(fig, "e", X_DOT[2] - 16.0, TOP2 - 5.0)
 
     # ---- row 3: f cap sensitivity
-    axf = fig.add_axes([X_DOT[0] / W, 1 - (TOP3 + H3) / H, 38.0 / W, H3 / H])
+    axf = sp.axes_mm(fig, X_DOT[0], TOP3, 38.0, H3)
     caps = [str(c) for c in CS["cap"].unique()]
     for t in sp.TIERS:
         d = CS[CS.tier == t]
@@ -691,7 +663,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     sp.fig_label(fig, "f", 0.0, TOP3 - 5.0)
 
     # ---- row 3: g residue-level r of the condition classes (as Fig. 4a, r instead of |dG|)
-    axg = fig.add_axes([G_LEFT / W, 1 - (TOP3 + H3) / H, G_W / W, H3 / H])
+    axg = sp.axes_mm(fig, G_LEFT, TOP3, G_W, H3)
     Ci = CR.set_index(["block", "cond"])
     y, ys, labels, heads = 0.0, [], [], {}
     for bk, _, rows in COND_BLOCKS:
@@ -727,7 +699,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     hi_w = 52.0
     axes = {}
     for unit, left in boxes.items():
-        ax = fig.add_axes([left / W, 1 - (TOP4 + H4) / H, hi_w / W, H4 / H])
+        ax = sp.axes_mm(fig, left, TOP4, hi_w, H4)
         axes[unit] = ax
         ax.axhline(0, color="0.75", lw=0.5, zorder=0)
         for var, (ls, _) in VARIANTS.items():

@@ -218,8 +218,8 @@ def deposited_check(row: pd.Series) -> str:
         import paper_raw_scan as prs
     except ImportError:  # pragma: no cover
         return "raw-scan module not importable; check skipped"
-    if not prs.CACHE.exists():
-        return f"raw-scan cache {prs.CACHE} missing; check skipped"
+    if not prs.cache_file("raw_scan").exists():
+        return f"raw-scan cache {prs.cache_file('raw_scan')} missing; check skipped"
     raw = prs.scan_raw()
     c = prs.chain_conditions(raw, row["entry_id"], row["st_id"])
     if c is None:
@@ -282,13 +282,6 @@ TRACKS = {
 # the residue axis, 65.0 mm from the top; panel c puts its count axis on the same line
 AXIS_BOTTOM = TRACKS["g"][0] + TRACKS["g"][1]
 LETTER_BASELINE = 2.5  # mm from the top, as the letters of panels a and c
-# which release table each track comes from, right-aligned on its header line (grey)
-SOURCES = {
-    "bb": "shift table",
-    "sc": "shift table",
-    "k": "chain table",
-    "g": "chain table",
-}
 HEADERS = {
     "bb": "Scoring-atom shifts",  # the seven atom types the G-score uses (Cβ, Hβ too)
     "sc": "Side-chain shifts",

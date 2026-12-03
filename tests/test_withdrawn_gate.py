@@ -20,9 +20,11 @@ from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import write_chezod117
 from tests._stubs import run_build as _run_build
 from tests._stubs import scored_record
 from trizod.dataset import build, withdrawn
+from trizod.dataset import excluded as excl
 from trizod.dataset.testset import load_tier_pools, resolve_pinned_testset
 from trizod.io.fasta import read_fasta
 
@@ -222,6 +224,118 @@ def test_default_build_never_touches_the_network(tmp_path, monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", _no_network)
     _run_build(tmp_path, _nested({"strict": [_record("100_1_1_1", SEQ_C)]}))
+
+
+# --------------------------------------------------------------------------- #
+# chains kept out of training by hand (trizod/dataset/data/excluded_chains.tsv)
+# --------------------------------------------------------------------------- #
+
+
+def _excluded_list(path: Path, *chains: str) -> Path:
+    path.write_text(
+        "chain_id\treason\tevidence\tdate\n"
+        + "".join(f"{c}\twrong_shifts\tfolded peaks\t2030-01-01\n" for c in chains)
+    )
+    return path
+
+
+def test_committed_exclusion_table_holds_the_folded_13c_chains():
+    table = excl.load_excluded()
+    assert set(table) == {"5179_1_1_1", "18951_1_1_1"}
+    assert {e.reason for e in table.values()} == {"wrong_shifts"}
+    assert excl.EXCLUDED_TSV.parent == Path(excl.__file__).parent / "data"
+
+
+def test_no_excluded_chain_is_a_pinned_test_chain():
+    from trizod.dataset.paths import resolve_paths
+
+    pinned = read_fasta(resolve_paths().pinned_testset)
+    assert not set(excl.load_excluded()) & set(pinned)
+
+
+def test_unknown_exclusion_reason_is_rejected(tmp_path):
+    path = tmp_path / "x.tsv"
+    path.write_text("chain_id\treason\tevidence\tdate\n1_1_1_1\tugly\t-\t2030\n")
+    with pytest.raises(ValueError, match="ugly"):
+        excl.load_excluded(path)
+
+
+def test_an_excluded_chain_enters_no_pool_and_is_summarised(tmp_path, capsys):
+    """The chain leaves every tier pool (split 'excluded' in the release); an
+    identical sequence of another entry takes over as representative."""
+    final = _run_build(
+        tmp_path,
+        _nested(
+            {
+                "strict": [
+                    _record("5179_1_1_1", SEQ_A, n_bb_pos=33),
+                    _record("777_1_1_1", SEQ_A, n_bb_pos=20),
+                    _record("100_1_1_1", SEQ_C),
+                ]
+            }
+        ),
+        "--excluded-list",
+        str(_excluded_list(tmp_path / "x.tsv", "5179_1_1_1", "9999_1_1_1")),
+    )
+    assert "5179_1_1_1" not in _all_pool_ids(final)
+    for tier in TIERS:
+        assert read_fasta(final / tier / f"{tier}.fasta") == {
+            "777_1_1_1": SEQ_A,
+            "100_1_1_1": SEQ_C,
+        }
+    summary = json.loads((final / "final_dataset_summary.json").read_text())
+    assert summary["excluded_list"]["n_chains"] == 2
+    assert summary["excluded_ids"] == ["5179_1_1_1"]
+    assert summary["excluded_not_scored"] == ["9999_1_1_1"]
+    assert summary["global_dropped_excluded"] == 4  # one chain in four tiers
+    assert summary["tiers"]["strict"]["dropped_excluded"] == 1
+    assert "9999_1_1_1" in capsys.readouterr().out
+
+
+def test_the_committed_exclusion_table_is_the_default(tmp_path):
+    final = _run_build(
+        tmp_path,
+        _nested(
+            {"strict": [_record("18951_1_1_1", SEQ_B), _record("100_1_1_1", SEQ_C)]}
+        ),
+    )
+    assert "18951_1_1_1" not in _all_pool_ids(final)
+    assert "100_1_1_1" in _all_pool_ids(final)
+
+
+@pytest.mark.parametrize("same", ["id", "sequence"])
+def test_excluding_a_pinned_test_chain_stops_the_build(tmp_path, same):
+    from trizod.dataset.paths import resolve_paths
+
+    pin_id, pin_seq = next(iter(read_fasta(resolve_paths().pinned_testset).items()))
+    chain = pin_id if same == "id" else "424242_1_1_1"
+    with pytest.raises(SystemExit, match="pinned TriZOD test set"):
+        _run_build(
+            tmp_path,
+            _nested({"strict": [_record(chain, pin_seq), _record("100_1_1_1", SEQ_C)]}),
+            "--excluded-list",
+            str(_excluded_list(tmp_path / "x.tsv", chain)),
+        )
+
+
+def test_excluding_a_chezod117_chain_stops_the_build(tmp_path):
+    """CheZOD117 is the fixed external benchmark: the release labels its
+    chains test_chezod117 whatever the exclusion table says."""
+    write_chezod117(tmp_path / "root", {"15711_1_1_1": SEQ_A}, None)
+    with pytest.raises(SystemExit, match="CheZOD117"):
+        _run_build(
+            tmp_path,
+            _nested(
+                {
+                    "strict": [
+                        _record("15711_1_1_1", SEQ_A),
+                        _record("100_1_1_1", SEQ_C),
+                    ]
+                }
+            ),
+            "--excluded-list",
+            str(_excluded_list(tmp_path / "x.tsv", "15711_1_1_1")),
+        )
 
 
 # --------------------------------------------------------------------------- #

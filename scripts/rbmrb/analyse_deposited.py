@@ -23,6 +23,7 @@ Inputs
 
 Definitions
 -----------
+* Paths and release: ``rbmrb_common.py``.
 * Universe: the 7,682 rBMRB lists matched to a TriZOD chain (``match_status ==
   'matched'``); atoms H, N, CA, CB, C from ``noref`` (rBMRB raw, 5-SD-masked), HA from
   ``panav`` (PANAV v1; rBMRB has HA nowhere else).
@@ -39,22 +40,19 @@ Definitions
 
 from __future__ import annotations
 
-import os
 import json
 import shutil
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pynmrstar
+from rbmrb_common import BASE, MATCH, RB_DIR, SNAP
 
-ROOT = Path(os.environ.get("TRIZOD_DATA_ROOT") or Path(__file__).resolve().parents[2])
-RB_DIR = ROOT / "data/external/rbmrb-zenodo-24023681/processed/data/rBMRB"
-SNAP = ROOT / "data/raw/bmrb_entries_2026-11-11"
-MATCH = ROOT / "data/interim/rbmrb-compare-2026-11-27/match"
-OUT = ROOT / "data/interim/rbmrb-compare-2026-11-27/deposited"
-STATS_SRC = ROOT / "data/interim/rbmrb-compare-2026-11-27/makeshift_src/bmrb_stats.csv"
+from trizod.constants import AA3TO1 as THREE
+
+OUT = BASE / "deposited"
+STATS_SRC = BASE / "makeshift_src/bmrb_stats.csv"
 STATS_COPY = OUT / "makeshift_bmrb_stats.csv"
 
 ATOMS5 = ["H", "N", "CA", "CB", "C"]
@@ -62,28 +60,6 @@ ATOMS6 = ATOMS5 + ["HA"]
 EXACT = 1e-6
 LOOSE = 5e-4
 N_STD = 5
-THREE = {
-    "ALA": "A",
-    "ARG": "R",
-    "ASN": "N",
-    "ASP": "D",
-    "CYS": "C",
-    "GLN": "Q",
-    "GLU": "E",
-    "GLY": "G",
-    "HIS": "H",
-    "ILE": "I",
-    "LEU": "L",
-    "LYS": "K",
-    "MET": "M",
-    "PHE": "F",
-    "PRO": "P",
-    "SER": "S",
-    "THR": "T",
-    "TRP": "W",
-    "TYR": "Y",
-    "VAL": "V",
-}
 
 RES: dict = {}
 LOG: list[str] = []
@@ -345,6 +321,18 @@ def main() -> int:
     RES["totals_6atoms"] = totals(ATOMS6)
     log(f"5 atoms: {RES['totals_5atoms']}")
     log(f"6 atoms: {RES['totals_6atoms']}")
+    # the representative-chain view (tz_chain) over H, N, CA, CB, C: the paper's number
+    cv = Counter()
+    for a in ATOMS5:
+        cv.update(per_atom[a]["chain_view"])
+    cv = dict(cv)
+    cv["frac_exact_of_both"] = cv["exact_1e-6"] / max(cv["both"], 1)
+    R5c = R[R.atom.isin(ATOMS5) & R.rb.notna() & R.tz_chain.notna()]
+    cv["lists_with_a_differing_cell"] = int(
+        R5c[(R5c.rb - R5c.tz_chain).abs() >= EXACT].key.nunique()
+    )
+    RES["totals_5atoms_chain_view"] = cv
+    log(f"5 atoms, representative chain: {cv}")
 
     # per list: all cells exact?
     R["exact"] = (R.rb - R.tz).abs() < EXACT

@@ -17,33 +17,22 @@ from __future__ import annotations
 
 import json
 import random
-import shutil
 from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import (
+    AA,
+    rand_seq,
+    requires_mmseqs,
+    substitute,
+    write_chezod117,
+)
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import testset
+from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import TEST_SET_NAME
 from trizod.io.fasta import read_fasta, write_fasta
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
-
-AA = "ACDEFGHIKLMNPQRSTVWY"
-
-
-def _rand(rng: random.Random, n: int) -> str:
-    return "".join(rng.choice(AA) for _ in range(n))
-
-
-def _mutate(seq: str, every: int) -> str:
-    """Substitute every ``every``-th residue (identity 1 - 1/every)."""
-    s = list(seq)
-    for i in range(0, len(s), every):
-        s[i] = AA[(AA.index(s[i]) + 7) % len(AA)]
-    return "".join(s)
 
 
 def _hit(a: str, b: str, pident: float = 90.0) -> mm.LeakageHit:
@@ -161,18 +150,18 @@ KEPT = "100_1_1_1"
 
 def _chains():
     rng = random.Random(20261117)
-    chezod_released = _rand(rng, 91)
-    hmbdi = _rand(rng, 82)
-    long_chain = _rand(rng, 258)
-    near = _rand(rng, 136)
+    chezod_released = rand_seq(rng, 91)
+    hmbdi = rand_seq(rng, 82)
+    long_chain = rand_seq(rng, 258)
+    near = rand_seq(rng, 136)
     chains = {
-        KEPT: _rand(rng, 120),
-        OVERLAP_RELEASED: _rand(rng, 30) + chezod_released + _rand(rng, 38),
-        OVERLAP_ORIGINAL: "G" + _mutate(hmbdi, 10),
+        KEPT: rand_seq(rng, 120),
+        OVERLAP_RELEASED: rand_seq(rng, 30) + chezod_released + rand_seq(rng, 38),
+        OVERLAP_ORIGINAL: "G" + substitute(hmbdi, range(0, len(hmbdi), 10)),
         LONG: long_chain,
         SHORT: long_chain[60:177],
         NEAR_A: near,
-        NEAR_B: _mutate(near, 8) + _rand(rng, 32),
+        NEAR_B: substitute(near, range(0, len(near), 8)) + rand_seq(rng, 32),
         DISTANT: "".join(
             c if i % 9 in (0, 1, 2, 3) else AA[(AA.index(c) + 5) % 20]
             for i, c in enumerate(near)
@@ -203,18 +192,13 @@ def _setup(tmp_path: Path, pinned_ids, strict_ids=None, tolerant_extra=()):
         d = wd / "final_dataset" / tier
         d.mkdir(parents=True)
         write_fasta({k: chains[k] for k in ids}, d / f"{tier}.fasta")
-    ext = root / "data" / "external"
-    (ext / "chezod117").mkdir(parents=True)
-    write_fasta(released, ext / "chezod117" / "CheZOD117_test_set.fasta")
-    (ext / "chezod" / "seth_github").mkdir(parents=True)
-    write_fasta(
-        original, ext / "chezod" / "seth_github" / "CheZOD117_test_set_sequences.fasta"
-    )
+    write_chezod117(root, released, original)
     return root, wd, chains
 
 
 def _run(root, wd):
-    testset.main(["--work-dir", str(wd), "--root", str(root)])
+    pin = root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
+    testset.main(["--work-dir", str(wd), "--root", str(root), "--pin", str(pin)])
 
 
 CLEAN = (KEPT, LONG, NEAR_B, DISTANT)
@@ -334,13 +318,6 @@ def test_every_problem_is_reported_at_once(tmp_path):
 @requires_mmseqs
 def test_the_checks_need_the_original_chezod117_sequences(tmp_path):
     root, wd, _ = _setup(tmp_path, CLEAN)
-    (
-        root
-        / "data"
-        / "external"
-        / "chezod"
-        / "seth_github"
-        / "CheZOD117_test_set_sequences.fasta"
-    ).unlink()
+    resolve_paths(root=root).chezod117_original.unlink()
     with pytest.raises(SystemExit, match="CheZOD117"):
         _run(root, wd)

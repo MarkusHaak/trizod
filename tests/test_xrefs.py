@@ -3,7 +3,8 @@
 The BMRB records three kinds of external link, with very different reliability:
 
 * ``_Related_entries`` rows whose relationship is the *BMRB Entry Tracking
-  System*: the PDB entry deposited together with this BMRB entry (``exact``);
+  System*: the PDB entry deposited together with this BMRB entry (``exact``
+  for BMRB IDs above 15000, ``unspecified`` before);
 * ``_Entity_db_link`` / ``_Assembly_db_link`` rows with ``Author_supplied=yes``
   and author-typed ``_Related_entries`` rows (``author``);
 * ``_Entity_db_link`` rows with ``Author_supplied=no``: BMRB annotator BLAST
@@ -18,6 +19,8 @@ import pynmrstar
 import pytest
 
 from trizod.bmrb import xrefs as xr
+
+from ._uniprot_fixtures import uniprot_link
 
 ENTRY = """\
 data_99999
@@ -164,12 +167,33 @@ def test_database_codes_map_to_uniprot_or_pdb_only(code, db):
         ("B2MG_HUMAN", None),  # an entry NAME, not an accession
         ("NP_000043.3", None),  # RefSeq typed into a UniProt field
         ("301555", None),
+        ("Q05086H", None),  # a typo is no accession
         (".", None),
         ("", None),
         (None, None),
     ],
 )
 def test_uniprot_accessions_are_validated(raw, acc):
+    assert xr.normalize_uniprot(raw) == acc
+
+
+@pytest.mark.parametrize(
+    "raw, acc",
+    [
+        ("Q9U556_BOMMO", "Q9U556"),  # a TrEMBL entry name holds the accession
+        ("P9WKD3[43 - 307]", "P9WKD3"),  # a residue range after it
+        ("Q64512|1491-1579", "Q64512"),
+        ("C5H617 (C5H617_9ROSI)", "C5H617"),  # the same accession twice
+        ("DDX4_HUMAN (Q9NQ10)", "Q9NQ10"),
+        ("UniProtKB accession: P37840", "P37840"),
+        ("P03313 * POLG_CXB3N", "P03313"),
+        ("Q7A1E8-STAAW", "Q7A1E8"),
+        ("P12345 / Q67890", None),  # two accessions: not one chain's
+    ],
+)
+def test_an_accession_inside_a_longer_string_is_found(raw, acc):
+    # 160 deposited UniProt values of the 2026-11-11 snapshot are no bare
+    # accession; the one accession-shaped word of the value is used
     assert xr.normalize_uniprot(raw) == acc
 
 
@@ -203,6 +227,39 @@ def test_tracking_system_pdb_is_exact_and_other_related_entries_are_author(parse
     # BMRB-to-BMRB links and empty accessions are not cross-references
     assert all(x.db in (xr.UNIPROT, xr.PDB) for x in parsed.entry)
     assert all(x.raw_accession not in ("", ".") for x in parsed.entry)
+
+
+def test_tracking_system_pdb_of_an_older_entry_is_unspecified():
+    """BMRB's README: only for BMRB IDs above 15000 did the BMRB and PDB
+    depositions come from one ADIT-NMR session. Before that the link was
+    supplied by the author or an annotator, which is 'unspecified' here, as
+    for the BMRB match file (``xref_sources``)."""
+    old = xr.parse_xrefs(pynmrstar.Entry.from_string(ENTRY.replace("99999", "4999")))
+    (track,) = [
+        x for x in old.entry if x.accession == "1ABC" and x.origin == "Related_entries"
+    ]
+    assert track.source == "unspecified"
+    assert xr.is_tracking_link(track)
+    # it is still the entry's own structure: pdb_ids keep it, first
+    assert xr.confident_pdb_ids(old.for_entity("1")) == ["1ABC", "2XYZ", "3DEF"]
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "source"), [("15000", "unspecified"), ("15001", "exact")]
+)
+def test_the_adit_session_cut_is_above_15000(entry_id, source):
+    parsed = xr.parse_xrefs(pynmrstar.Entry.from_string(ENTRY), entry_id=entry_id)
+    (track,) = [
+        x
+        for x in parsed.entry
+        if x.accession == "1ABC" and x.origin == "Related_entries"
+    ]
+    assert track.source == source
+
+
+def test_only_tracking_system_rows_are_tracking_links(parsed):
+    tracking = [x.accession for x in parsed.entry if xr.is_tracking_link(x)]
+    assert tracking == ["1ABC"]
 
 
 def test_assembly_links_keep_their_author_flag(parsed):
@@ -322,6 +379,202 @@ def test_uniprot_ids_are_empty_without_a_qualifying_link(parsed):
     assert xr.uniprot_ids(homolog) == ([], None)
 
 
+def test_the_entitys_own_author_accession_outranks_sifts_and_entry_links():
+    own = uniprot_link("P00001", "author", "Entity_db_link")
+    shared = uniprot_link("P00002", "author", "Assembly_db_link")
+    sifts = [
+        uniprot_link(acc, "sifts", "sifts", 100.0, 100.0)
+        for acc in ("P00003", "P00001")
+    ]
+    assert xr.uniprot_ids([shared, own, *sifts]) == (["P00001"], "author")
+    # without any SIFTS link the author's accession cannot be checked and stays
+    assert xr.uniprot_ids([shared, own]) == (["P00001"], "author")
+
+
+def test_an_author_accession_sifts_does_not_name_is_listed_with_sifts():
+    """No list of live UniProt accessions is local, so a retired or secondary
+    author accession cannot be recognised. SIFTS lists one accession per PDB
+    chain, so its silence is no evidence either: a live, strain-specific
+    author accession (25856_1_1_1: P65118, S. aureus Mu50) may sit beside
+    SIFTS's accession of another strain (Q2FW28). When SIFTS names none of the
+    author's accessions, both are listed in one tier, unranked, so a join on
+    any of them hits (review 2026-12-02, X3)."""
+    author = uniprot_link("P65118", "author", "Entity_db_link")
+    sifts = uniprot_link("Q2FW28", "sifts", "sifts", 100.0, 100.0)
+    assert xr.uniprot_ids([author, sifts]) == (["P65118", "Q2FW28"], "author")
+    # only the best SIFTS matches join the author's
+    ortholog = uniprot_link("Q9XYZ2", "sifts", "sifts", 96.0, 100.0)
+    assert xr.uniprot_ids([author, sifts, ortholog]) == (
+        ["P65118", "Q2FW28"],
+        "author",
+    )
+    # an entry-level author accession does not join: it may name a partner
+    shared = uniprot_link("P00002", "author", "Assembly_db_link")
+    assert xr.uniprot_ids([shared, author, sifts]) == (
+        ["P65118", "Q2FW28"],
+        "author",
+    )
+
+
+def test_an_author_accession_sifts_names_stays_alone_in_the_author_tier():
+    retired = uniprot_link("Q9XYZ1", "author", "Entity_db_link")
+    sifts = uniprot_link("P00003", "sifts", "sifts", 100.0, 100.0)
+    # an author accession SIFTS supports keeps the author tier, alone
+    live = uniprot_link("P00003", "author", "Entity_db_link")
+    assert xr.uniprot_ids([retired, live, sifts]) == (["P00003"], "author")
+    # support by any SIFTS link of the chain counts, not only the best match
+    ortholog = uniprot_link("Q9XYZ1", "sifts", "sifts", 96.0, 100.0)
+    assert xr.uniprot_ids([retired, sifts, ortholog]) == (["Q9XYZ1"], "author")
+
+
+def test_sifts_outranks_an_entry_level_author_accession():
+    # 6881_1_1_1: the entry-level link names the partner (bovine chymotrypsin
+    # P00766); SIFTS matches the chain itself (O46162, 100 %/100 %)
+    shared = uniprot_link("P00766", "author", "Related_entries")
+    sifts = uniprot_link("O46162", "sifts", "sifts", 100.0, 100.0)
+    assert xr.uniprot_ids([shared, sifts]) == (["O46162"], "sifts")
+
+
+def test_an_entry_level_author_accession_is_used_when_nothing_else_is():
+    shared = uniprot_link("P00766", "author", "Assembly_db_link")
+    blast = uniprot_link("P00767", "blast", "Entity_db_link", 100.0, 100.0)
+    assert xr.uniprot_ids([shared, blast]) == (["P00766"], "author")
+    # ... but not for a chain of a complex: there it may name the partner
+    assert xr.uniprot_ids([shared, blast], entry_level_author=False) == (
+        ["P00767"],
+        "blast",
+    )
+
+
+def test_only_the_best_sifts_matches_are_listed():
+    # 18267_1_1_1: rat pol beta 100 %/100 %, human pol beta 95.8 % identical
+    rat = uniprot_link("P06766", "sifts", "sifts", 100.0, 100.0)
+    human = uniprot_link("P06746", "sifts", "sifts", 95.8, 100.0)
+    assert xr.uniprot_ids([rat, human]) == (["P06766"], "sifts")
+    # the same best match in two species (identical sequences) keeps both
+    mouse = uniprot_link("P62989", "sifts", "sifts", 100.0, 100.0)
+    assert xr.uniprot_ids([rat, mouse, human]) == (["P06766", "P62989"], "sifts")
+    # without a full match the best one is kept
+    assert xr.uniprot_ids([human]) == (["P06746"], "sifts")
+
+
+COMPLEX = """data_88888
+
+save_assembly
+   _Assembly.Sf_category    assembly
+   _Assembly.Sf_framecode   assembly
+   _Assembly.ID             1
+
+   loop_
+      _Assembly_db_link.Author_supplied
+      _Assembly_db_link.Database_code
+      _Assembly_db_link.Accession_code
+      _Assembly_db_link.Entry_details
+      _Assembly_db_link.Assembly_ID
+
+      yes   UNP   O00150   .   1
+   stop_
+save_
+
+save_entity_1
+   _Entity.Sf_category    entity
+   _Entity.Sf_framecode   entity_1
+   _Entity.ID             1
+   _Entity.Type           polymer
+   _Entity.Polymer_type   polypeptide(L)
+save_
+
+save_entity_2
+   _Entity.Sf_category    entity
+   _Entity.Sf_framecode   entity_2
+   _Entity.ID             2
+   _Entity.Type           polymer
+   _Entity.Polymer_type   {second}
+save_
+"""
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        ("polypeptide(L)", ([], None)),  # 6874: CBP and SRC-1 share O00150
+        ("polydeoxyribonucleotide", (["O00150"], "author")),  # protein-DNA
+    ],
+)
+def test_entry_level_accessions_need_a_single_polypeptide_entity(second, expected):
+    parsed = xr.parse_xrefs(pynmrstar.Entry.from_string(COMPLEX.format(second=second)))
+    links = parsed.for_entity("1")
+    assert [x.accession for x in links] == ["O00150"]  # xrefs keeps the link
+    assert parsed.uniprot_ids(links) == expected
+
+
+# --------------------------------------------------------------------------- #
+# uniprot_tiers: every candidate tier, in uniprot_ids' order
+# --------------------------------------------------------------------------- #
+
+
+def test_uniprot_tiers_list_every_non_empty_tier_in_order():
+    """The release aligns each tier's accessions to the chain and keeps the
+    first tier with one that matches (trizod.bmrb.uniprot_map.choose), so
+    every tier is a candidate, in the order uniprot_ids ranks them."""
+    own = uniprot_link("P65118", "author", "Entity_db_link")
+    best = uniprot_link("Q2FW28", "sifts", "sifts", 100.0, 100.0)
+    ortholog = uniprot_link("Q9XYZ2", "sifts", "sifts", 96.0, 100.0)
+    shared = uniprot_link("P00002", "author", "Assembly_db_link")
+    blast = uniprot_link("P00767", "blast", "Entity_db_link", 100.0, 100.0)
+    unspec = uniprot_link("P00768", "unspecified", "Entity_db_link", 100.0, 100.0)
+    homolog = uniprot_link("P00769", "blast", "Entity_db_link", 60.0, 100.0)
+    links = [blast, homolog, shared, ortholog, unspec, best, own]
+    assert xr.uniprot_tiers(links) == [
+        # SIFTS names none of the author's: listed together, the tier 'author'
+        ("author", ["P65118", "Q2FW28"]),
+        ("sifts", ["Q2FW28"]),
+        ("author", ["P00002"]),
+        ("unspecified", ["P00768", "P00767"]),
+    ]
+    # an entry with several polypeptide entities: no entry-level tier
+    assert xr.uniprot_tiers(links, entry_level_author=False) == [
+        ("author", ["P65118", "Q2FW28"]),
+        ("sifts", ["Q2FW28"]),
+        ("unspecified", ["P00768", "P00767"]),
+    ]
+    # an author accession SIFTS names stays alone in its tier
+    named = uniprot_link("Q2FW28", "author", "Entity_db_link")
+    assert xr.uniprot_tiers([own, named, best])[0] == ("author", ["Q2FW28"])
+    assert xr.uniprot_tiers([homolog]) == []
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [],
+        [uniprot_link("P00766", "author", "Assembly_db_link")],
+        [uniprot_link("P06746", "sifts", "sifts", 95.8, 100.0)],
+        [
+            uniprot_link("Q9XYZ1", "author", "Entity_db_link"),
+            uniprot_link("P00003", "sifts", "sifts", 100.0, 100.0),
+        ],
+        [
+            uniprot_link("P00766", "author", "Related_entries"),
+            uniprot_link("P00767", "blast", "Entity_db_link", 100.0, 100.0),
+        ],
+    ],
+)
+def test_uniprot_ids_are_the_first_tier(links):
+    for entry_level in (True, False):
+        tiers = xr.uniprot_tiers(links, entry_level_author=entry_level)
+        first = (tiers[0][1], tiers[0][0]) if tiers else ([], None)
+        assert xr.uniprot_ids(links, entry_level_author=entry_level) == first
+
+
+def test_the_entry_decides_whether_entry_level_accessions_are_a_tier():
+    link = uniprot_link("O00150", "author", "Assembly_db_link")
+    single = xr.EntryXrefs(entry=[link], polypeptide_entities={"1"})
+    pair = xr.EntryXrefs(entry=[link], polypeptide_entities={"1", "2"})
+    assert single.uniprot_tiers([link]) == [("author", ["O00150"])]
+    assert pair.uniprot_tiers([link]) == []
+
+
 def test_confident_pdb_ids_are_exact_and_author_only(parsed):
     assert xr.confident_pdb_ids(parsed.for_entity("1")) == ["1ABC", "2XYZ", "3DEF"]
 
@@ -347,3 +600,26 @@ def test_load_xrefs_reads_each_entry_once_and_skips_missing_files(tmp_path):
     got = xr.load_xrefs(tmp_path, ["99999", "99999", "11111"])
     assert set(got) == {"99999"}
     assert got["99999"].for_entity("1")[0].db == xr.UNIPROT
+
+
+def test_the_kept_source_names_where_the_kept_accessions_come_from():
+    """Tier 1 lists the author's accession beside the best SIFTS one when SIFTS
+    names none of the author's. If only the SIFTS accession passes the sequence
+    check, the chain's accessions come from SIFTS, so uniprot_source says so."""
+    own = uniprot_link("P65118", "author", "Entity_db_link")
+    best = uniprot_link("Q2FW28", "sifts", "sifts", 100.0, 100.0)
+    links = [own, best]
+    assert xr.kept_source("author", ["Q2FW28"], links) == "sifts"
+    assert xr.kept_source("author", ["P65118"], links) == "author"
+    assert xr.kept_source("author", ["Q2FW28", "P65118"], links) == "author"
+    # other tiers and the search keep their label
+    assert xr.kept_source("sifts", ["Q2FW28"], links) == "sifts"
+    assert xr.kept_source("sequence", ["P12345"], links) == "sequence"
+    assert xr.kept_source(None, [], links) is None
+    # a merged author accession kept as its successor is still author evidence
+    merged = [uniprot_link("P99OLD", "author", "Entity_db_link")]
+    assert xr.kept_source("author", ["P37840"], merged) == "author"  # not SIFTS
+    succ = {"P99OLD": ["P37840"]}.get
+    assert xr.kept_source("author", ["P37840"], merged, lambda a: succ(a, [])) == (
+        "author"
+    )

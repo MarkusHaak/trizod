@@ -27,14 +27,18 @@ NOT designed. A chain absent from the list was screened and not flagged, or
 flagged and judged not designed; its recall is bounded by the four signals.
 
 ``scripts/build_parquet_dataset.py`` joins this list on ``(entry_id,
-entity_id)`` into the ``design_class`` column. The build reads
-only the committed file and never calls the network.
+entity_id)`` into the ``design_class`` column, and it and finalize refuse a
+sequence whose chains carry different classes unless the chain is listed in
+``design_class_exceptions.tsv``. The build reads only the committed files and
+never calls the network.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+
+from trizod.dataset.curated import load_curated
 
 DESIGNED_TSV = Path(__file__).parent / "data" / "designed_entities.tsv"
 COLUMNS = ("entry_id", "entity_id", "design_class", "signals", "note")
@@ -71,33 +75,76 @@ def load_designed(path: Path | None = None) -> dict[tuple[str, str], DesignedEnt
     Raises ``ValueError`` on a malformed header, an unknown class or a
     duplicated entity, rather than silently flagging the wrong chains.
     """
-    path = DESIGNED_TSV if path is None else Path(path)
-    out: dict[tuple[str, str], DesignedEntity] = {}
-    header = None
-    for lineno, raw in enumerate(path.read_text().splitlines(), start=1):
-        if not raw.strip() or raw.startswith("#"):
+    return load_curated(
+        DESIGNED_TSV if path is None else Path(path),
+        DesignedEntity,
+        COLUMNS,
+        key=lambda e: (e.entry_id, e.entity_id),
+        noun="entity",
+        field="design_class",
+        allowed=DESIGN_CLASSES,
+    )
+
+
+#: Chains left without a class although another chain of their sequence has
+#: one, on purpose; any other sequence whose chains carry different classes is
+#: an error (:func:`inconsistent_sequences`).
+EXCEPTIONS_TSV = Path(__file__).parent / "data" / "design_class_exceptions.tsv"
+EXCEPTION_COLUMNS = ("chain_id", "reason", "note", "date")
+EXCEPTION_REASONS = ("class_undecided",)
+
+
+@dataclass(frozen=True)
+class DesignClassException:
+    chain_id: str
+    reason: str
+    note: str
+    date: str
+
+
+def load_exceptions(path: Path | None = None) -> dict[str, DesignClassException]:
+    """Read the exceptions (default: the committed table) as
+    ``{chain_id: DesignClassException}``."""
+    return load_curated(
+        EXCEPTIONS_TSV if path is None else Path(path),
+        DesignClassException,
+        EXCEPTION_COLUMNS,
+        key=lambda e: e.chain_id,
+        noun="chain",
+        field="reason",
+        allowed=EXCEPTION_REASONS,
+    )
+
+
+def inconsistent_sequences(
+    rows, exceptions=None
+) -> dict[str, dict[str | None, list[str]]]:
+    """``{sequence: {design_class: chain IDs}}`` of every sequence whose chains
+    (``rows`` with ``id``, ``sequence`` and ``design_class``) carry more than
+    one class, null included; chains in ``exceptions`` (default: the committed
+    :func:`load_exceptions`) are not counted. The list is curated per entity,
+    so the same designed peptide deposited again can be missed; this finds it."""
+    if exceptions is None:
+        exceptions = load_exceptions()
+    by_seq: dict[str, dict[str | None, list[str]]] = {}
+    for r in rows:
+        if r["id"] in exceptions:
             continue
-        fields = raw.split("\t")
-        if header is None:
-            header = tuple(fields)
-            if header != COLUMNS:
-                raise ValueError(f"{path}:{lineno}: header {header} != {COLUMNS}")
-            continue
-        if len(fields) != len(COLUMNS):
-            raise ValueError(
-                f"{path}:{lineno}: expected {len(COLUMNS)} tab-separated "
-                f"fields, got {len(fields)}"
-            )
-        row = DesignedEntity(*(f.strip() for f in fields))
-        if row.design_class not in DESIGN_CLASSES:
-            raise ValueError(
-                f"{path}:{lineno}: design_class {row.design_class!r} "
-                f"not in {DESIGN_CLASSES}"
-            )
-        key = (row.entry_id, row.entity_id)
-        if key in out:
-            raise ValueError(f"{path}:{lineno}: duplicate entity {key}")
-        out[key] = row
-    if header is None:
-        raise ValueError(f"{path}: no header row")
-    return out
+        by_seq.setdefault(r["sequence"], {}).setdefault(
+            r.get("design_class"), []
+        ).append(r["id"])
+    return {seq: classes for seq, classes in by_seq.items() if len(classes) > 1}
+
+
+def design_class_problem(rows) -> str | None:
+    """What to fix when :func:`inconsistent_sequences` finds any in ``rows``,
+    else None (refused by the Parquet build and by finalize)."""
+    split = inconsistent_sequences(rows)
+    if not split:
+        return None
+    return (
+        f"{len(split)} sequences carry different design_class values, e.g. "
+        f"{next(iter(split.values()))}: add the entities to "
+        "trizod/dataset/data/designed_entities.tsv or the chains to "
+        "trizod/dataset/data/design_class_exceptions.tsv"
+    )

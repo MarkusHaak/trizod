@@ -8,13 +8,21 @@ units**::
 ``apply_lacs_correction`` subtracts a ppm offset straight off the raw array;
 ``compute_offsets`` averages ``diff / REFINED_WEIGHTS`` and so returns a
 multiple of the per-atom POTENCI RMSD. Adding the two together is a unit error
-worth up to 21.2 ppm. Nothing here re-derives that arithmetic — the conversion
-lives once, in :func:`trizod.offsets.total_offset_ppm`.
+of tens of ppm (the main table's ``offset_columns`` metadata states the largest
+in a release). Nothing here re-derives that arithmetic — the conversion lives
+once, in :func:`trizod.offsets.total_offset_ppm`.
+
+**Where no offset is known** the corrected value is NULL, never a copy of the
+raw one. The scores record holds 0.0 both for an estimate of zero and for an
+atom the estimator never saw; its ``bbshift_atoms`` (the backbone slots the
+scorer kept a value of) and ``lacs_fitted_atoms`` (the atoms LACS fitted an
+offset for) tell the two apart.
 
 **Which offset applies to which row** is a measured question, not an assumption.
 A backbone row carries the offset of the slot the scorer averaged it into. A
 side-chain row carries whatever transfers from the backbone estimate, and the
-transfer was measured per nucleus on the released corpus, one value per
+transfer was measured per nucleus on the released corpus of the 2026-08 build
+(with the LACS code of then; not re-measured per build), one value per
 (chain, ``comp_id``+``atom_id``) group as a deviation from the corpus-wide group
 centre. Subtracting ``x`` changes MSE by ``var(x) - 2*cov(dev, x)``, so it helps
 iff the transfer slope ``beta = cov(dev, x) / var(x)`` exceeds 0.5:
@@ -56,7 +64,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from trizod.constants import BACKBONE_ATOMS
+from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.offsets import (
     lacs_off_ppm_col,
     legacy_lacs_off_col,
@@ -72,10 +80,12 @@ from trizod.offsets import (
 #:     a non-zero offset was subtracted; the label names the estimators that
 #:     contributed a non-zero amount to it.
 #: ``none``
-#:     nothing was subtracted. ``offset_applied_ppm`` is 0.0 when the estimators
-#:     ran and returned zero (``val_corrected_ppm == val_ppm``, a measured no-op)
-#:     and NULL when no offset could be determined at all
-#:     (``val_corrected_ppm`` NULL).
+#:     nothing was subtracted. ``offset_applied_ppm`` is 0.0 where the scorer
+#:     read this atom type uncorrected (``val_corrected_ppm == val_ppm``): the
+#:     estimators gave zero, or too few values for an estimate. It is NULL
+#:     (``val_corrected_ppm`` NULL too) where no offset is known: a backbone
+#:     slot the scorer kept no value of, an atom type the record's tier masked,
+#:     or a side-chain carbon of a chain on which LACS fitted no carbon offset.
 #: ``not_transferable``
 #:     the chain has an offset, but it does not demonstrably transfer to this
 #:     row, so no corrected value is published: every side-chain 1H and 15N, and
@@ -90,17 +100,17 @@ OFFSET_SOURCES = (
 )
 
 #: Backbone atom whose LACS offset is propagated to side-chain carbons.
-#: ``lacs_off_CB_ppm`` is identical to it in 16,850 of the 16,851 released chains
-#: (LACS emits one carbon offset; the exception is 50331_2_2_2, CA -0.16 vs CB
-#: -0.40) and the carbonyl offset transfers at only beta = 0.307.
+#: Measured on the 2026-08 build: ``lacs_off_CB_ppm`` was identical to it in
+#: 16,850 of the 16,851 released chains (LACS emits one carbon offset) and the
+#: carbonyl offset transferred at only beta = 0.307.
 SIDECHAIN_CARBON_LACS_ATOM = "CA"
 
 #: Above this |lacs_off_CA_ppm| the offset is withheld from side-chain carbons.
-#: 13 chains of 16,851 (0.08 %) exceed it, 9 of which carry side-chain carbons —
-#: 927 rows in the released table. They are real gross deposition errors that
-#: LACS detects correctly, but only 5 of those 9 actually transfer (ratio
-#: 0.97-1.02) while 4 do not — a coin flip that cannot be adjudicated per chain,
-#: and ungated the MSE ratio blows up to 7.42.
+#: On the 2026-08 build 13 chains of 16,851 exceeded it, 9 of them with
+#: side-chain carbons. They are real gross deposition errors that LACS detects
+#: correctly, but only 5 of those 9 transferred (ratio 0.97-1.02) while 4 did
+#: not, which cannot be decided per chain; ungated, the MSE ratio rose to 7.42.
+#: A build counts the withheld chains (``counts.sidechain_carbon``).
 SIDECHAIN_MAX_ABS_LACS_PPM = 5.0
 
 #: Nuclei whose side-chain shifts carry a correction. Everything else (1H, 15N,
@@ -187,10 +197,44 @@ def chain_offsets(record):
     return ChainOffsets(lacs_ppm=lacs, sigma=sigma, total_ppm=total)
 
 
-def _backbone_offset(offsets, comp_id, atom_id):
-    """``(offset_ppm, offset_source)`` for one backbone row."""
+def largest_unit_error(sigmas):
+    """The largest error of the unit mistake, over ``sigmas``.
+
+    Adding ``off_<atom>_sigma`` to a ppm offset as if it were ppm is off by
+    ``|off_sigma * (REFINED_WEIGHTS[atom] - 1)|`` ppm. ``sigmas`` holds
+    ``(chain_id, {atom: off_sigma})`` pairs; None and NaN are skipped.
+
+    Returns:
+        ``{"ppm": float, "id": chain_id, "atom": atom}`` for the largest, or
+        None when there is no value.
+    """
+    best = None
+    for cid, by_atom in sigmas:
+        for atom, sigma in by_atom.items():
+            sigma = _finite(sigma)
+            if sigma is None:
+                continue
+            ppm = abs(sigma * (REFINED_WEIGHTS[atom] - 1.0))
+            if best is None or ppm > best["ppm"]:
+                best = {"ppm": ppm, "id": cid, "atom": atom}
+    return best
+
+
+def unit_error_text(bound) -> str:
+    """``bound`` (:func:`largest_unit_error`) in words, for the metadata."""
+    if bound is None:
+        return "a unit error"
+    return (
+        f"a unit error of up to {bound['ppm']:.1f} ppm in this release "
+        f"({bound['id']}, {bound['atom']})"
+    )
+
+
+def _backbone_offset(offsets, kept, comp_id, atom_id):
+    """``(offset_ppm, offset_source)`` for one backbone row; ``kept``: the slots
+    the scorer kept a value of."""
     slot = backbone_slot(comp_id, atom_id)
-    if slot is None:
+    if slot is None or slot not in kept:
         return None, "none"
     total = offsets.total_ppm.get(slot)
     if total is None:
@@ -206,22 +250,28 @@ def _backbone_offset(offsets, comp_id, atom_id):
     return total, "none"
 
 
-def _sidechain_offset(offsets, atom_type):
-    """``(offset_ppm, offset_source)`` for one side-chain row."""
+def _sidechain_offset(offsets, lacs_fitted, atom_type):
+    """``(offset_ppm, offset_source)`` for one side-chain row; ``lacs_fitted``:
+    the atoms LACS fitted an offset for."""
     if atom_type not in SIDECHAIN_CORRECTED_NUCLEI:
         return None, "not_transferable"
+    if SIDECHAIN_CARBON_LACS_ATOM not in lacs_fitted:
+        return None, "none"
     ppm = offsets.sidechain_carbon_ppm
     if ppm is None:
         return None, "not_transferable"
     return ppm, ("lacs_only" if ppm != 0.0 else "none")
 
 
-def annotate_offsets(df, offsets):
+def annotate_offsets(df, record):
     """Add ``val_corrected_ppm`` / ``offset_applied_ppm`` / ``offset_source``.
 
     Args:
         df: a :func:`trizod.bmrb.bmrb.get_deposited_shifts` frame for one chain.
-        offsets: that chain's :class:`ChainOffsets`.
+        record: that chain's ``scores.json`` record: its offsets
+            (:func:`chain_offsets`), and its ``bbshift_atoms`` and
+            ``lacs_fitted_atoms``, which tell an estimate of zero from a
+            default.
 
     Returns:
         A copy of ``df`` with the three columns appended.
@@ -231,17 +281,20 @@ def annotate_offsets(df, offsets):
         consumer most needs to identify.
     """
     df = df.copy()
-    if offsets is None:
-        offsets = ChainOffsets({}, {}, {})
+    offsets = chain_offsets(record)
+    kept = frozenset(record["bbshift_atoms"])
+    lacs_fitted = frozenset(record["lacs_fitted_atoms"])
 
     applied, source = [], []
     for comp_id, atom_id, atom_type, is_bb in zip(
         df["comp_id"], df["atom_id"], df["atom_type"], df["is_backbone"]
     ):
         if is_bb:
-            ppm, src = _backbone_offset(offsets, comp_id, atom_id)
+            ppm, src = _backbone_offset(offsets, kept, comp_id, atom_id)
         else:
-            ppm, src = _sidechain_offset(offsets, str(atom_type).strip().upper())
+            ppm, src = _sidechain_offset(
+                offsets, lacs_fitted, str(atom_type).strip().upper()
+            )
         applied.append(np.nan if ppm is None else ppm)
         source.append(src)
 

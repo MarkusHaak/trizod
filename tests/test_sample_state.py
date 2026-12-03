@@ -16,11 +16,10 @@ Two anchoring traps are pinned here:
   real solution structures whose ``_Sample.Type`` is mis-typed.
 """
 
-import numpy as np
-import pandas as pd
 import pytest
 
 import trizod.bmrb.bmrb as bmrb
+from tests._stubs import condition_frame, prefilter_tier
 from tests.conftest import requires_bmrb_data
 from trizod import paths
 from trizod.bmrb.sample_state import (
@@ -30,7 +29,6 @@ from trizod.bmrb.sample_state import (
     classify_sample_state,
     entry_sample_state,
 )
-from trizod.pipeline import prefilter_dataframe
 from trizod.trizod import filter_defaults
 
 SOLUTION_EXPERIMENTS = ["2D 1H-15N HSQC", "3D HNCA", "2D 1H-1H NOESY"]
@@ -201,55 +199,20 @@ def test_method_fallback_tier_defaults():
 
 
 def _frame(rows):
-    subtypes = [subtype for subtype, _evidence in rows]
-    evidence = [ev for _subtype, ev in rows]
-    n = len(rows)
-    return pd.DataFrame(
-        {
-            "exp_method": ["NMR"] * n,
-            # "string", as create_peptide_dataframe casts it: an all-None object
-            # column has no .str accessor semantics to speak of.
-            "exp_method_subtype": pd.array(subtypes, dtype="string"),
-            "sample_state_evidence": evidence,
-            "physical_state": [None] * n,
-            "temperature": [298.0] * n,
-            "ionic_strength": [0.1] * n,
-            "pH": [7.0] * n,
-            "seq": ["A" * 20] * n,
-            "total_bbshifts": [80] * n,
-            "bbshift_types": [4] * n,
-            "bbshift_positions": [18] * n,
-        }
-    )
-
-
-def _prefilter(rows, tier, frame=None):
-    return prefilter_dataframe(
-        _frame(rows) if frame is None else frame,
-        method_whitelist=list(filter_defaults.loc[tier, "exp-method-whitelist"]),
-        method_blacklist=list(filter_defaults.loc[tier, "exp-method-blacklist"]),
-        temperature_range=[-np.inf, np.inf],
-        ionic_strength_range=[0.0, np.inf],
-        pH_range=[-np.inf, np.inf],
-        peptide_length_range=[5, np.inf],
-        min_backbone_shift_types=1,
-        min_backbone_shift_positions=1,
-        min_backbone_shift_fraction=0.0,
-        max_noncanonical_fraction=1.0,
-        max_x_fraction=1.0,
-        keywords=[],
-        perturbing_cosolvents=[],
-        method_fallback=filter_defaults.loc[tier, "method-fallback"],
-    )
+    subtypes, evidence = zip(*rows)
+    frame = condition_frame(exp_method_subtype=subtypes, sample_state_evidence=evidence)
+    # "string", as create_peptide_dataframe casts it: an all-None object
+    # column has no .str accessor semantics to speak of.
+    return frame.astype({"exp_method_subtype": "string"})
 
 
 def _method_selection(rows, tier):
-    _df, _missing, sels_pre, *_rest = _prefilter(rows, tier)
+    sels_pre = prefilter_tier(_frame(rows), tier, item=2)
     return [bool(v) for v in sels_pre[("method (sub-)type", "")]]
 
 
 def _pass_pre(rows, tier, frame=None):
-    df, *_rest = _prefilter(rows, tier, frame=frame)
+    df = prefilter_tier(_frame(rows) if frame is None else frame, tier)
     return df["pass_pre"].tolist()
 
 
@@ -327,22 +290,8 @@ def test_require_solution_outranks_the_missing_subtype_sentinel():
     to `reject-solid` and the UNKNOWN-evidence row walks in.
     """
     rows = [(None, SOLUTION), (None, UNKNOWN), (None, SOLID), ("solution", SOLUTION)]
-    df, _missing, sels_pre, *_rest = prefilter_dataframe(
-        _frame(rows),
-        method_whitelist=list(filter_defaults.loc["tolerant", "exp-method-whitelist"]),
-        method_blacklist=list(filter_defaults.loc["tolerant", "exp-method-blacklist"]),
-        temperature_range=[-np.inf, np.inf],
-        ionic_strength_range=[0.0, np.inf],
-        pH_range=[-np.inf, np.inf],
-        peptide_length_range=[5, np.inf],
-        min_backbone_shift_types=1,
-        min_backbone_shift_positions=1,
-        min_backbone_shift_fraction=0.0,
-        max_noncanonical_fraction=1.0,
-        max_x_fraction=1.0,
-        keywords=[],
-        perturbing_cosolvents=[],
-        method_fallback="require-solution",
+    df, _missing, sels_pre, *_rest = prefilter_tier(
+        _frame(rows), "tolerant", item=None, method_fallback="require-solution"
     )
     assert [bool(v) for v in sels_pre[("method (sub-)type", "")]] == [
         True,
@@ -361,23 +310,8 @@ def test_unfiltered_keeps_the_raw_corpus():
 
 def test_unknown_method_fallback_is_rejected():
     with pytest.raises(ValueError, match="method fallback"):
-        _frame_rows = [(None, SOLUTION)]
-        prefilter_dataframe(
-            _frame(_frame_rows),
-            method_whitelist=["solution"],
-            method_blacklist=["solid"],
-            temperature_range=[-np.inf, np.inf],
-            ionic_strength_range=[0.0, np.inf],
-            pH_range=[-np.inf, np.inf],
-            peptide_length_range=[5, np.inf],
-            min_backbone_shift_types=1,
-            min_backbone_shift_positions=1,
-            min_backbone_shift_fraction=0.0,
-            max_noncanonical_fraction=1.0,
-            max_x_fraction=1.0,
-            keywords=[],
-            perturbing_cosolvents=[],
-            method_fallback="reject-everything",
+        prefilter_tier(
+            _frame([(None, SOLUTION)]), "strict", method_fallback="reject-everything"
         )
 
 

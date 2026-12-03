@@ -2,7 +2,12 @@
 """Compute PANAV offsets locally for all BMRB entries.
 
 Runs the PANAV JAR directly on local NMR-STAR files (~8 min for 17k entries)
-instead of calling the BMRB API (~9 hours). Supports resumption.
+instead of calling the BMRB API (~9 hours).
+
+Besides ``<output>`` (one key per entry; null when PANAV returns no offsets) a
+``<output stem>.meta.json`` records the BMRB snapshot the run read and the shift
+lists PANAV failed on. A re-run resumes: it processes the missing and the failed
+entries, and refuses an output made from another snapshot (or without a record).
 
 Setup:
     curl -L -o tools/panav.jar https://raw.githubusercontent.com/bmrb-io/BMRB-API/master/server/wsgi/bmrbapi/submodules/panav/panav.jar
@@ -16,8 +21,10 @@ import argparse
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,6 +33,9 @@ from pathlib import Path
 import pynmrstar
 
 from trizod import paths
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "figures" / "paper"))
+import paper_config as pc  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s : %(message)s")
 logger = logging.getLogger("panav_local")
@@ -44,27 +54,33 @@ def _handle_sigint(signum, frame):
     logger.info("Shutting down gracefully (Ctrl+C again to force)...")
 
 
-def run_panav_on_entry(entry_dir: Path, panav_jar: str) -> tuple[str, dict | None]:
+def parse_panav_json(text: str) -> dict:
+    """PANAV's JSON; it prints shifts such as ``11.``, ``.87`` and ``000.000``, which JSON forbids."""
+    number = r"([\[,:]\s*)(-?[\d.]+)(?=\s*[\],}])"
+    return json.loads(re.sub(number, lambda m: m[1] + repr(float(m[2])), text))
+
+
+def run_panav_on_entry(
+    entry_dir: Path, panav_jar: str
+) -> tuple[str, dict | None, list[str]]:
     """Run PANAV locally on an NMR-STAR entry directory.
 
-    Returns (entry_id, result_dict) or (entry_id, None) on failure.
+    Returns (entry_id, result_dict, failures); result_dict is None when PANAV gives
+    no offsets for any shift list, failures names the lists it could not be run on.
     """
     eid = entry_dir.name[3:]  # bmr15000 → 15000
     str_files = sorted(entry_dir.glob("*.str"))
     if not str_files:
-        return eid, None
+        return eid, None, []
 
     try:
         entry = pynmrstar.Entry.from_file(str(str_files[0]))
         loops = entry.get_loops_by_category("atom_chem_shift")
-    except Exception as e:
-        logger.debug(f"bmr{eid}: parse error: {e}")
-        return eid, None
-
-    if not loops:
-        return eid, None
+    except (OSError, ValueError) as e:  # ParsingError is a ValueError
+        return eid, None, [f"parse error: {e}"]
 
     result = {"entry_id": eid, "shift_lists": {}}
+    failures = []
     for i, loop in enumerate(loops):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".str", delete=False) as tmp:
             tmp.write(str(loop))
@@ -87,44 +103,60 @@ def run_panav_on_entry(entry_dir: Path, panav_jar: str) -> tuple[str, dict | Non
                 text=True,
                 timeout=30,
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                data = json.loads(proc.stdout)
-                offsets = data.get("Reference offsets", {})
-                outliers = data.get("Outliers", [])
-                if offsets:
-                    result["shift_lists"][str(i)] = {
-                        "offsets": offsets,
-                        "n_deviants": sum(
-                            1 for o in outliers if len(o) >= 4 and o[3] == "D"
-                        ),
-                        "n_suspicious": sum(
-                            1 for o in outliers if len(o) >= 4 and o[3] == "S"
-                        ),
-                    }
-        except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception) as e:
-            logger.debug(f"bmr{eid} loop {i}: {e}")
+            if proc.returncode != 0:
+                failures.append(
+                    f"loop {i}: exit {proc.returncode}: {proc.stderr.strip()[:200]}"
+                )
+                continue
+            data = parse_panav_json(proc.stdout)
+        except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+            failures.append(f"loop {i}: {e}")
+            continue
         finally:
             os.unlink(tmp_path)
 
-    return eid, result if result["shift_lists"] else None
+        offsets = data.get("Reference offsets")
+        outliers = data.get("Outliers") or []  # null when PANAV finds none
+        if offsets:
+            result["shift_lists"][str(i)] = {
+                "offsets": offsets,
+                "n_deviants": sum(1 for o in outliers if len(o) >= 4 and o[3] == "D"),
+                "n_suspicious": sum(1 for o in outliers if len(o) >= 4 and o[3] == "S"),
+            }
+
+    return eid, result if result["shift_lists"] else None, failures
 
 
-def load_existing(output_path: Path) -> dict:
-    """Load previously computed results to enable resumption."""
-    if output_path.exists():
-        with output_path.open() as f:
-            data = json.load(f)
-        logger.info(f"Loaded {len(data)} existing results from {output_path}")
-        return data
-    return {}
+def meta_path(output_path: Path) -> Path:
+    return output_path.with_suffix(".meta.json")
 
 
-def save_results(results: dict, output_path: Path):
-    """Save results atomically (write to .tmp then rename)."""
-    tmp = output_path.with_suffix(".tmp")
-    with tmp.open("w") as f:
-        json.dump(results, f, indent=2, sort_keys=True)
-    tmp.rename(output_path)
+def load_existing(output_path: Path, snapshot: str) -> tuple[dict, dict]:
+    """Previously computed (results, failed lists per entry), to resume from."""
+    if not output_path.exists():
+        return {}, {}
+    meta_file = meta_path(output_path)
+    meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+    if meta.get("snapshot") != snapshot:
+        sys.exit(
+            f"{output_path} was not made from this BMRB snapshot (or has no "
+            f"{meta_file.name}): move it away, or pass another --output"
+        )
+    results = json.loads(output_path.read_text())
+    logger.info(f"Loaded {len(results)} existing results from {output_path}")
+    return results, meta["failed"]
+
+
+def save_results(results: dict, failed: dict, snapshot: str, output_path: Path):
+    """Save results atomically (write to .tmp then rename).
+
+    The record goes first: a failed entry in the results alone would count as done."""
+    meta = {"snapshot": snapshot, "failed": failed}
+    for path, data in ((meta_path(output_path), meta), (output_path, results)):
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+        tmp.rename(path)
 
 
 def main():
@@ -163,14 +195,16 @@ def main():
     )
     args = parser.parse_args()
 
-    # Verify panav.jar exists
     if not Path(args.panav_jar).exists():
-        logger.error(
+        sys.exit(
             f"panav.jar not found at {args.panav_jar}. Download with:\n"
             "  curl -L -o tools/panav.jar https://raw.githubusercontent.com/"
             "bmrb-io/BMRB-API/master/server/wsgi/bmrbapi/submodules/panav/panav.jar"
         )
-        return
+    try:
+        subprocess.run(["java", "-version"], capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"java does not run: {e}")
 
     entry_dirs = sorted(
         p for p in args.input_dir.iterdir() if p.is_dir() and p.name.startswith("bmr")
@@ -178,8 +212,9 @@ def main():
     logger.info(f"Found {len(entry_dirs)} entries")
 
     # Resume from existing results
-    results = load_existing(args.output)
-    done_ids = set(results.keys())
+    snapshot = pc.snapshot_digest(args.input_dir)
+    results, failed = load_existing(args.output, snapshot)
+    done_ids = set(results) - set(failed)
     remaining = [d for d in entry_dirs if d.name[3:] not in done_ids]
     logger.info(f"Remaining: {len(remaining)}")
 
@@ -196,21 +231,25 @@ def main():
     start_time = time.time()
     last_save = 0
 
-    def _process_result(eid, data):
+    def _process_result(eid, data, failures):
         nonlocal completed, with_data, last_save
         results[eid] = data
+        failed.pop(eid, None)
+        if failures:
+            failed[eid] = failures
+            logger.warning(f"bmr{eid}: {'; '.join(failures)}")
         completed += 1
         if data is not None:
             with_data += 1
         if completed - last_save >= args.save_every:
-            save_results(results, args.output)
+            save_results(results, failed, snapshot, args.output)
             last_save = completed
             elapsed = time.time() - start_time
             rate = completed / elapsed
             eta = (len(remaining) - completed) / rate
             logger.info(
                 f"[{completed}/{len(remaining)}] "
-                f"with_data={with_data} | "
+                f"with_data={with_data} failed={len(failed)} | "
                 f"{rate:.1f} entries/s | ETA {eta / 60:.1f}min"
             )
 
@@ -218,8 +257,7 @@ def main():
         for entry_dir in remaining:
             if _shutdown:
                 break
-            eid, data = run_panav_on_entry(entry_dir, args.panav_jar)
-            _process_result(eid, data)
+            _process_result(*run_panav_on_entry(entry_dir, args.panav_jar))
     else:
         batch_size = args.workers * 4
         for batch_start in range(0, len(remaining), batch_size):
@@ -235,17 +273,16 @@ def main():
                     if _shutdown:
                         pool.shutdown(wait=False, cancel_futures=True)
                         break
-                    eid, data = future.result()
-                    _process_result(eid, data)
+                    _process_result(*future.result())
 
-    save_results(results, args.output)
+    save_results(results, failed, snapshot, args.output)
     elapsed = time.time() - start_time
     total_with_data = sum(1 for v in results.values() if v is not None)
     logger.info(
         f"{'Interrupted' if _shutdown else 'Done'} after {elapsed / 60:.1f}min. "
         f"{total_with_data} with PANAV data, "
         f"{len(results) - total_with_data} without, "
-        f"of {len(results)} total"
+        f"of {len(results)} total; {len(failed)} entries failed (retried on a re-run)"
     )
 
 

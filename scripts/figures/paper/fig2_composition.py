@@ -176,21 +176,21 @@ def shift_table() -> pd.DataFrame:
 def draw_a(fig, box, df, summ):
     """pH x temperature density with tier windows; imputed values apart."""
     x0, y0, W_, H_ = box  # mm, top-left origin of the panel
-    FW, FH = fig.get_size_inches() / sp.MM
-
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / FW, 1 - (y_top + h) / FH, w / FW, h / FH])
 
     strip = 3.6  # mm, the "none" row / column
     gap = 0.8
     main_w, main_h = 44.0, 33.0
     left, top = x0 + 10.0, y0 + AX_BOTTOM - main_h - gap - strip
-    ax = ax_mm(left, top + strip + gap, main_w, main_h)
-    ax_top = ax_mm(left, top, main_w, strip)  # pH not deposited: temperature known
-    ax_rt = ax_mm(left + main_w + gap, top + strip + gap, strip, main_h)  # T missing
-    ax_cn = ax_mm(left + main_w + gap, top, strip, strip)  # both missing
-    cax = ax_mm(
-        left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
+    ax = sp.axes_mm(fig, left, top + strip + gap, main_w, main_h)
+    ax_top = sp.axes_mm(
+        fig, left, top, main_w, strip
+    )  # pH not deposited: temperature known
+    ax_rt = sp.axes_mm(
+        fig, left + main_w + gap, top + strip + gap, strip, main_h
+    )  # T missing
+    ax_cn = sp.axes_mm(fig, left + main_w + gap, top, strip, strip)  # both missing
+    cax = sp.axes_mm(
+        fig, left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
     )
 
     both = ~df.ph_imputed & ~df.temperature_imputed
@@ -305,8 +305,7 @@ def draw_a(fig, box, df, summ):
 def _panel_mm_axes(fig, box):
     """An invisible axes over the whole panel, in mm from its top-left corner."""
     x0, y0, W_, H_ = box
-    FW, FH = fig.get_size_inches() / sp.MM
-    ax = fig.add_axes([x0 / FW, 1 - (y0 + H_) / FH, W_ / FW, H_ / FH])
+    ax = sp.axes_mm(fig, x0, y0, W_, H_)
     ax.set_xlim(0, W_)
     ax.set_ylim(H_, 0)
     ax.set_xticks([])
@@ -427,7 +426,7 @@ def draw_c(fig, box, at):
     FW, FH = fig.get_size_inches() / sp.MM
     h = 33.0
     left, top, w = x0 + 17.0, y0 + AX_BOTTOM - h, W_ - 17.0 - 6.0
-    ax = fig.add_axes([left / FW, 1 - (top + h) / FH, w / FW, h / FH])
+    ax = sp.axes_mm(fig, left, top, w, h)
     fill, bh, ggap = sp.INK_SOFT, 0.68, 0.7
     ys, y, groups = [], 0.0, {}
     for nuc, items in ATOM_ROWS.items():
@@ -480,10 +479,9 @@ def draw_c(fig, box, at):
 def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     """Exact sequences by the number of entries that measured them (log-log)."""
     x0, y0, W_, H_ = box
-    FW, FH = fig.get_size_inches() / sp.MM
     h = 37.0
     left, top, w = x0 + 12.0, y0 + AX_BOTTOM - h, W_ - 12.0 - 2.0
-    ax = fig.add_axes([left / FW, 1 - (top + h) / FH, w / FW, h / FH])
+    ax = sp.axes_mm(fig, left, top, w, h)
     hist = rh.hist
     xlo, xhi = 0.75, 62
     ax.plot(hist.n_entries, hist.n_sequences, **sp.marker_kw("release", ms=3.2),

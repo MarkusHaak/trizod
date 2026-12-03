@@ -6,8 +6,8 @@ moderate ⊃ strict); tier membership comes from the bundle's per-tier ``scores.
 
 Trimmed 12 Nov 2026 (story blueprint 6.3 and 10.3): the pH and temperature histograms
 and the annotation shares (old panels a, b and e) are now main Fig. 2a, b, drawn by
-``fig2_composition.py``, which imports ``load``, ``RANGES`` and ``range_bars`` from this
-module (keep their names and signatures). ``make_numbers.py`` imports ``load`` and
+``fig2_composition.py``, which imports ``load`` and ``RANGES`` from this module (keep
+their names and signatures). ``make_numbers.py`` imports ``load`` and
 ``style_paper.HIGH_PRESSURE_BAR``. S4 keeps the three panels that Fig. 2 does not show:
 
 Panels
@@ -19,11 +19,13 @@ Panels
        "Deposited" is the paper's one definition, ``paper_raw_scan.chain_deposited``: the
        chain's own condition list (``_Assigned_chem_shift_list.Sample_condition_list_ID``)
        read with the pipeline's parser, so a chain counts as not deposited exactly when
-       the release holds a default. The accepted ranges (0-7, 0-5 and 0-3 M) lie beyond
-       the axis; values above 1 M fall in the edge bin.
-  b    Sample pressure (bar), which the release exports (``pressure_bar``) but no tier
-       filters on. Read from the same raw sample-condition list, units normalised to
-       bar. Log-log histogram; the region >= 400 bar is shaded.
+       the release holds a default. The strict cap (0.5 M) is not drawn, the tolerant
+       and moderate caps (7 and 5 M) lie beyond the axis; values above 1 M fall in the
+       edge bin.
+  b    Sample pressure (bar): the release's ``pressure_bar`` (the pipeline's reading of
+       the chain's own sample-condition list, units converted to bar; capped at 400 bar
+       from the tolerant tier up). The deposited row is kept as ``pressure_raw`` from the
+       raw scan. Log-log histogram; the region >= 400 bar is shaded.
   c    Deposited ``_Entity_assembly.Physical_state`` (``physical_state``), counts on a
        log axis; values outside the six common ones are pooled as "other".
 
@@ -51,17 +53,18 @@ from matplotlib.lines import Line2D  # noqa: E402
 TIERS = sp.TIERS
 DATA_SUBDIR = "suppfigs_a_data"  # under --out-dir
 
-# accepted ranges per tier (trizod/trizod.py filter_defaults; numbers.tex \thr* macros)
-RANGES = {
-    "ph": {"tolerant": (2, 12), "moderate": (4, 10), "strict": (6, 8)},
-    "temperature": {
-        "tolerant": (263, 333),
-        "moderate": (273, 323),
-        "strict": (273, 313),
-    },
-    "ionic_strength": {"tolerant": (0, 7), "moderate": (0, 5), "strict": (0, 3)},
-}
-DEFAULTS = {"ph": 7.0, "temperature": 298.0, "ionic_strength": 0.1}
+
+def tier_ranges() -> dict:
+    """Accepted pH and temperature ranges per tier (``paper_config.filter_defaults``)."""
+    fd = sp.pc.filter_defaults(["pH-range", "temperature-range"])
+    return {
+        c: {t: tuple(map(float, fd[t][k])) for t in ("tolerant", "moderate", "strict")}
+        for c, k in (("ph", "pH-range"), ("temperature", "temperature-range"))
+    }
+
+
+# accepted ranges per tier (filter_defaults; numbers.tex \thr* macros), drawn in Fig. 2a
+RANGES = tier_ranges()
 RAW_KEY = {"ph": "ph", "temperature": "temp", "ionic_strength": "ionic"}
 
 PHYS_MAIN = [
@@ -89,10 +92,6 @@ ANNOT = [
 ]
 
 
-def fmt(n) -> str:
-    return f"{int(n):,}"
-
-
 def load():
     cols = [
         "id",
@@ -102,6 +101,7 @@ def load():
         "ph",
         "temperature",
         "ionic_strength",
+        "pressure_bar",
         "physical_state",
         "membrane_mimetic",
         "membrane_mimetic_sample",
@@ -127,10 +127,8 @@ def load():
             c is not None and c[key] is not None for c in cond
         ]
     df["pressure_raw"] = [None if c is None else c["pressure_raw"] for c in cond]
-    df["pressure_bar"] = [
-        np.nan if c is None or c["pressure_bar"] is None else c["pressure_bar"]
-        for c in cond
-    ]
+    # the bar value is the release's (the pipeline's unit conversion), not the scan's
+    df["pressure_bar"] = sp.widen(df["pressure_bar"].to_numpy())
     df["membrane"] = sp.membrane_sample(df)
     df["multi_copy"] = df.n_copies > 1
     df["homo"] = (df.n_copies > 1) & ~df.is_bound.astype(bool)
@@ -154,7 +152,7 @@ def nested_hist(ax, df, col, bins, logy=False, mask_col=None):
     for t in TIERS:
         sel = df[f"in_{t}"]
         if mask_col is not None:
-            sel &= df[mask_col]
+            sel = sel & df[mask_col]  # never in place: that would write into df
         v = df.loc[sel, col].to_numpy(float)
         v = v[np.isfinite(v)]
         v = np.clip(v, bins[0], bins[-1] - 1e-9)
@@ -164,23 +162,6 @@ def nested_hist(ax, df, col, bins, logy=False, mask_col=None):
                   baseline=LOG_FLOOR if logy else 0)  # fmt: skip
     if logy:
         ax.set_yscale("log")
-
-
-def range_bars(ax, col, ys=(0.95, 0.885, 0.82)):
-    """Accepted range per tier as horizontal bars at the top of the axes (axes-fraction y);
-    the y-limits leave head-room for them."""
-    tr = ax.get_xaxis_transform()
-    for y, t in zip(ys, ["tolerant", "moderate", "strict"]):
-        lo, hi = RANGES[col][t]
-        ax.plot(
-            [lo, hi],
-            [y, y],
-            transform=tr,
-            color=sp.TIER_COLORS[t],
-            lw=1.4,
-            solid_capstyle="butt",
-            clip_on=False,
-        )
 
 
 def headroom(ax, f=1.75):
@@ -261,15 +242,12 @@ def main():
     W, H = sp.W_DOUBLE, 53.0
     fig = sp.figure(W, H)
 
-    def ax_mm(x, y_top, w, h):
-        return fig.add_axes([x / W, 1 - (y_top + h) / H, w / W, h / H])
-
     top, hh = 9.0, 35.0
     lab_y = top - 3.5
     grey_note = {"fontsize": sp.FS_SMALL, "color": "#555555"}
 
-    # a ionic strength (the accepted ranges, 0-7 / 0-5 / 0-3 M, lie beyond the axis)
-    ax = ax_mm(12.5, top, 36.0, hh)
+    # a ionic strength
+    ax = sp.axes_mm(fig, 12.5, top, 36.0, hh)
     bins = np.arange(-0.0125, 1.0126, 0.025)
     nested_hist(ax, df, "ionic_strength", bins, mask_col="ionic_strength_deposited")
     headroom(ax, 1.15)
@@ -281,7 +259,7 @@ def main():
     sp.fig_label(fig, "a", 0.5, lab_y)
 
     # b pressure
-    ax = ax_mm(60.0, top, 36.0, hh)
+    ax = sp.axes_mm(fig, 60.0, top, 36.0, hh)
     pbins = np.logspace(-2, np.log10(5000), 45)
     df["_p"] = df.pressure_bar.where(df.pressure_bar >= 0.01)
     nested_hist(ax, df, "_p", pbins, logy=True)
@@ -322,7 +300,7 @@ def main():
     sp.fig_label(fig, "b", 49.0, lab_y)
 
     # c physical state (marker shape and colour per tier, as the legend)
-    ax = ax_mm(129.0, top, 29.0, hh)
+    ax = sp.axes_mm(fig, 129.0, top, 29.0, hh)
     cats = PHYS_MAIN + ["(not recorded)", "other"]
     cats_lab = PHYS_MAIN + ["not recorded", "other values"]
     for j, t in enumerate(TIERS):
