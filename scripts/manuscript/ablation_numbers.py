@@ -26,7 +26,7 @@ BothVsPotOnly, BothVsLacs (first mode minus second).
 
 Run:
   uv run python scripts/manuscript/ablation_numbers.py \\
-      --in data/interim/rereferencing-ablation-2026-11-28 --draft <scratch dir>
+      --in data/interim/rereferencing-ablation-2026-12-03b --draft <scratch dir>
 """
 
 from __future__ import annotations

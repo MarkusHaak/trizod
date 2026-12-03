@@ -31,7 +31,7 @@ d  The re-referencing ablation: replicate agreement of the unfiltered labels per
    offset >= 1 ppm only; neither; the split by nucleus was made after the pre-specified
    split "any atom type >= 1 ppm", which is the union of the first two); right, the paired
    difference of each mode against no re-referencing. Read from ``$TRIZOD_REREF_ABLATION`` (default
-   ``<checkout>/data/interim/rereferencing-ablation-2026-11-28``: ``agreement_by_mode.csv``,
+   ``<checkout>/data/interim/rereferencing-ablation-2026-12-03b``: ``agreement_by_mode.csv``,
    ``paired_differences.csv``, ``results.json``); without that folder the figure keeps
    panels a-c only (141 mm high) and says so on stderr.
 
@@ -109,7 +109,7 @@ MODE_STYLE = {
 # panel d: the re-referencing ablation (scripts/validation/rereferencing_ablation.py)
 ABLATION_DIR = pc.env_path(
     "TRIZOD_REREF_ABLATION",
-    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-11-28",
+    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-12-03b",
 )
 ABL_SET = "same_condition"  # the same-condition replicate pairs of Fig. 4a
 # all pairs, then a partition of them by the release LACS offsets of the two chains: a 13C

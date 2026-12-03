@@ -25,8 +25,8 @@ snapshot cannot prove; the file is written when the snapshot is downloaded.
 
 All of them **read one finished build** and **never run the scoring pipeline**. For the
 generators the default is the build of record, the build behind the published dataset
-v0.4.2 (bundle `trizod-2db6457` in `data/interim/rebuild-2026-11-24/`, release Parquets in
-`data/release/trizod-dataset-v0.4.2/`) of the checkout that holds `data/`. Environment
+v0.4.3 (bundle `trizod-af777c4` in `data/interim/rebuild-2026-12-03b/`, release Parquets in
+`data/release/trizod-dataset-v0.4.3/`) of the checkout that holds `data/`. Environment
 variables select another build (see [Selecting the build](#selecting-the-build)); both the
 generators and `make_numbers.py` take the choice from `paper_config.py`. The numbers
 scripts have no default: `make_numbers.py` stops unless the four build variables are set,
@@ -86,7 +86,7 @@ three caches that the figures reuse: the raw scan, the PANAV loop map and the S6
   location. PDFs go into it, and data tables go into its `source_data/`, `fig3_data/` and
   `suppfigs_{a,b,c}_data/` sub-folders. Point it at a scratch directory to check a change
   without touching the draft.
-- **Data root.** By default this is `data/interim/rebuild-2026-11-24/root` of the checkout
+- **Data root.** By default this is `data/interim/rebuild-2026-12-03b/root` of the checkout
   that holds `data/` (the code checkout, or the first parent that has `data/interim/build`,
   so a git worktree uses the main checkout's `data/`). To override it:
   - generators: set `TRIZOD_DATA_ROOT`;
@@ -101,8 +101,8 @@ three caches that the figures reuse: the raw scan, the PANAV loop map and the S6
 `paper_config.resolve()` decides the build for the generators (`style_paper.py`) and for
 `make_numbers.py`, so the artwork and the prose always describe one build. For the
 generators every variable is optional (`make_numbers.py` needs the four build variables);
-unset, the build of record is read: the build behind the published dataset v0.4.2,
-the one `env_2026-12-01.sh` selects (`RB` = `<checkout>/data/interim/rebuild-2026-11-24`,
+unset, the build of record is read: the build behind the published dataset v0.4.3,
+the one `env_2026-12-03b.sh` selects (`RB` = `<checkout>/data/interim/rebuild-2026-12-03b`,
 `paper_config.RECORD_*`). A default build whose Parquet is not the dataset version of
 `trizod/dataset/release_info.py` stops the generators: after a new version, point the
 `RECORD_*` constants at its build (or select it with the variables). A build selected by the
@@ -112,14 +112,14 @@ variables may be an older one; it gets a note.
 |---|---|---|
 | `TRIZOD_DATA_ROOT` | root holding `data/raw`, `data/external`, `data/interim/chezod_verification` and `tmp/` (`make_numbers.py`: `--root`) | `$RB/root` |
 | `TRIZOD_BUILD_DIR` | build directory: `final_dataset/`, `testset/`, `mmseqs/` | `<root>/data/interim/build` |
-| `TRIZOD_RELEASE_DIR` | `trizod_dataset.parquet`, `trizod_shifts.parquet` (`threshold_numbers.py`: `--release`) | `<checkout>/data/release/trizod-dataset-v0.4.2` |
-| `TRIZOD_BUNDLE` | release bundle: `MANIFEST.json`, `scores/`, `train/`, `test/` | `$TRIZOD_BUILD_DIR/release_bundle/trizod-dataset-2026-11` |
-| `TRIZOD_REBUILD_LOG` | build log with the four `print_filter_losses()` reports | `$RB/rebuild_2026-11-24_with_scoring.log` |
+| `TRIZOD_RELEASE_DIR` | `trizod_dataset.parquet`, `trizod_shifts.parquet` (`threshold_numbers.py`: `--release`) | `<checkout>/data/release/trizod-dataset-v0.4.3` |
+| `TRIZOD_BUNDLE` | release bundle: `MANIFEST.json`, `scores/`, `train/`, `test/` | `$TRIZOD_BUILD_DIR/release_bundle/trizod-dataset-0.4.3` |
+| `TRIZOD_REBUILD_LOG` | build log with the four `print_filter_losses()` reports | `$RB/build.log` |
 | `TRIZOD_PKL_DIR` | the build's BmrbEntry pickle cache (`make_numbers.py` and `supp_s3_filter_losses.py`) | `<root>/tmp/bmrb_entries` |
 | `TRIZOD_DRAW_DIR` | the 2026-08-11 test-set draw (`_tmp/`, `TriZOD_test_set_clu.tsv`; `make_numbers.py` only). A rebuild re-resolves the pinned set without redrawing it, so the draw stays in the build that drew it | `$TRIZOD_BUILD_DIR/testset` when it holds `_tmp/`, else `<checkout>/data/interim/build/testset` |
-| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11` (2026-11-28, before the v0.4.3 scoring changes; set in `env_2026-11-24.sh`). `make_numbers.py` marks the run's macros STABLE only when its `RUN_INFO.json` records the current code's `scoring_cache_version` and `bmrb_parser_version` and the SHA-256 of its `trizod_potenci_only.json` (`potenci_only_sha256`; `scripts/validation/reproduce_chezod.py --score` writes them when it scores the run), else PREVIEW | that run for the build of record, else `<root>/data/interim/chezod_verification` |
-| `TRIZOD_REREF_ABLATION` | the re-referencing ablation (unfiltered tier rescored with `--rereference-mode` none, potenci-only and lacs; `scripts/validation/rereferencing_ablation.py`): `results.json` and the per-mode tables that Suppl. Fig. S6d (`supp_s6_rereferencing.py`) and `scripts/manuscript/ablation_numbers.py` read; S6 drops panel d when the folder is missing | `<checkout>/data/interim/rereferencing-ablation-2026-11-28` |
-| `TRIZOD_THRESHOLD_FRAMEWORK_DIR` | the threshold framework run (`supp_s20_threshold.py`; `paper_config.framework_dir`; `threshold_numbers.py`: `--framework-dir`). A build selected by the four build variables must name its own run, or S20 stops | `<checkout>/data/interim/threshold-framework-2026-11-24` (`threshold_numbers.py`: none) |
+| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-12-03b/snapshot_2026-11-11` (2026-12-03, v0.4.3 code; set in `env_2026-12-03b.sh`). `make_numbers.py` marks the run's macros STABLE only when its `RUN_INFO.json` records the current code's `scoring_cache_version` and `bmrb_parser_version` and the SHA-256 of its `trizod_potenci_only.json` (`potenci_only_sha256`; `scripts/validation/reproduce_chezod.py --score` writes them when it scores the run), else PREVIEW | that run for the build of record, else `<root>/data/interim/chezod_verification` |
+| `TRIZOD_REREF_ABLATION` | the re-referencing ablation (unfiltered tier rescored with `--rereference-mode` none, potenci-only and lacs; `scripts/validation/rereferencing_ablation.py`): `results.json` and the per-mode tables that Suppl. Fig. S6d (`supp_s6_rereferencing.py`) and `scripts/manuscript/ablation_numbers.py` read; S6 drops panel d when the folder is missing | `<checkout>/data/interim/rereferencing-ablation-2026-12-03b` |
+| `TRIZOD_THRESHOLD_FRAMEWORK_DIR` | the threshold framework run (`supp_s20_threshold.py`; `paper_config.framework_dir`; `threshold_numbers.py`: `--framework-dir`). A build selected by the four build variables must name its own run, or S20 stops | `<checkout>/data/interim/rebuild-2026-12-03b/calibration` (`threshold_numbers.py`: none) |
 | `TRIZOD_MMSEQS` | the MMseqs2 binary of `fig1c`, `fig3c`, `S8`, `S10` (CheZOD117 components), `fig4d`, `make_numbers.py` and `bound_numbers.py` (`paper_config.mmseqs_exe`); it must be the version the bundle's `MANIFEST.json` records, or the generator stops | `tools/mmseqs-18-8cc5c` of the data root or the checkout, else `mmseqs` on `PATH` |
 | `TRIZOD_CACHE_DIR` | where the caches below go (and `make_numbers.py --work-dir`) | `tmp/` of the code checkout |
 
@@ -150,17 +150,17 @@ Float32 release columns (G-scores up to v0.4.2, pH, temperature, offsets) are re
 go through `style_paper.abs_diff` (rounded), so pH 6.8 and 6.6 are 0.2 apart.
 
 Example, the build of record named by the variables (what `make_numbers.py` needs; the
-paper's environment script `env_2026-12-01.sh` sets these and more):
+paper's environment script `env_2026-12-03b.sh` sets these and more):
 
 ```bash
 T=/path/to/trizod                                  # the checkout holding data/
-RB=$T/data/interim/rebuild-2026-11-24
+RB=$T/data/interim/rebuild-2026-12-03b
 export TRIZOD_DATA_ROOT=$RB/root
-export TRIZOD_BUILD_DIR=$RB/root/data/interim/build
-export TRIZOD_RELEASE_DIR=$T/data/release/trizod-dataset-v0.4.2
-export TRIZOD_BUNDLE=$TRIZOD_BUILD_DIR/release_bundle/trizod-dataset-2026-11
-export TRIZOD_REBUILD_LOG=$RB/rebuild_2026-11-24_with_scoring.log
-export TRIZOD_THRESHOLD_FRAMEWORK_DIR=$T/data/interim/threshold-framework-2026-11-24
+export TRIZOD_BUILD_DIR=$RB/build
+export TRIZOD_RELEASE_DIR=$T/data/release/trizod-dataset-v0.4.3
+export TRIZOD_BUNDLE=$TRIZOD_BUILD_DIR/release_bundle/trizod-dataset-0.4.3
+export TRIZOD_REBUILD_LOG=$RB/build.log
+export TRIZOD_THRESHOLD_FRAMEWORK_DIR=$RB/calibration
 # then the commands above, unchanged
 ```
 

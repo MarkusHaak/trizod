@@ -13,10 +13,10 @@ import them. Convention: a residue is disordered at G >= t, never G > t.
 **Split values** (:data:`TEST_SPLITS`): the release Parquet's ``split`` column.
 
 **Build selection** (:func:`resolve`). The default is the build of record, the build behind
-the published dataset v0.4.2 (bundle ``trizod-2db6457`` of ``data/interim/rebuild-2026-11-24/``,
-release Parquets of ``data/release/trizod-dataset-v0.4.2/``) in the checkout that holds
+the published dataset v0.4.3 (bundle ``trizod-af777c4`` of ``data/interim/rebuild-2026-12-03b/``,
+release Parquets of ``data/release/trizod-dataset-v0.4.3/``) in the checkout that holds
 ``data/`` (a git worktree uses the main checkout's). It is the same build that
-``env_2026-12-01.sh`` selects. A default build whose dataset version is not
+``env_2026-12-03b.sh`` selects. A default build whose dataset version is not
 ``release_info.DATASET_VERSION`` stops the generators (:func:`require_current`), so a new
 dataset version needs a new build of record here or the variables below. ``make_numbers``
 has no default build: it stops unless the four build variables and the data root
@@ -28,12 +28,12 @@ variable               what                                                 defa
 =====================  ===================================================  ==============================
 ``TRIZOD_DATA_ROOT``   root with ``data/raw``, ``data/external``, ``tmp/``  ``<record>/root``
 ``TRIZOD_BUILD_DIR``   ``final_dataset/``, ``testset/``, ``mmseqs/``        ``<root>/data/interim/build``
-``TRIZOD_RELEASE_DIR`` ``trizod_dataset.parquet``, ``trizod_shifts.parquet``  ``data/release/trizod-dataset-v0.4.2``
-``TRIZOD_BUNDLE``      release bundle (``MANIFEST.json``, ``scores/`` ...)  ``<build>/release_bundle/trizod-dataset-2026-11``
-``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/rebuild_2026-11-24_with_scoring.log``
+``TRIZOD_RELEASE_DIR`` ``trizod_dataset.parquet``, ``trizod_shifts.parquet``  ``data/release/trizod-dataset-v0.4.3``
+``TRIZOD_BUNDLE``      release bundle (``MANIFEST.json``, ``scores/`` ...)  ``<build>/release_bundle/trizod-dataset-0.4.3``
+``TRIZOD_REBUILD_LOG`` the build log (``print_filter_losses()`` reports)    ``<record>/build.log``
 ``TRIZOD_PKL_DIR``     the build's BmrbEntry pickles                        ``<root>/tmp/bmrb_entries``
 ``TRIZOD_DRAW_DIR``    the 2026-08-11 test-set draw (``_tmp/``)             ``<build>/testset`` if it holds ``_tmp/``, else ``<checkout>/data/interim/build/testset``
-``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               the record's run of 2026-11-28 (other roots: ``<root>/data/interim/chezod_verification``)
+``TRIZOD_CHEZOD_VER``  the CheZOD reproduction run (LACS off)               the record's run of 2026-12-03 (other roots: ``<root>/data/interim/chezod_verification``)
 ``TRIZOD_CACHE_DIR``   the generators' caches                               ``tmp/`` of the code checkout
 ``TRIZOD_MMSEQS``      the MMseqs2 binary (:func:`mmseqs_exe`)              ``tools/mmseqs-18-8cc5c`` of the root or the checkout, else PATH
 =====================  ===================================================  ==============================
@@ -123,24 +123,24 @@ G_CONF = 0.70  # disordered edge: a residue with G >= G_CONF is confidently diso
 TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets: never training
 
 # ----------------------------------------------------------------------------------
-# build of record: dataset v0.4.2 (published 1 Dec 2026), as env_2026-12-01.sh selects it
+# build of record: dataset v0.4.3 (published 3 Dec 2026), as env_2026-12-03b.sh selects it
 # ----------------------------------------------------------------------------------
-BUILD_OF_RECORD = "trizod-2db6457"  # pipeline_version of the bundle behind v0.4.2
+BUILD_OF_RECORD = "trizod-af777c4"  # pipeline_version of the bundle behind v0.4.3
 RECORD_VERSION = (
-    "0.4.2"  # its dataset_version (release_info.DATASET_VERSION when built)
+    "0.4.3"  # its dataset_version (release_info.DATASET_VERSION when built)
 )
 RECORD_NAME = (
-    "rebuild-2026-11-24"  # <checkout>/data/interim/<RECORD_NAME>: root/, the log
+    "rebuild-2026-12-03b"  # <checkout>/data/interim/<RECORD_NAME>: root/, the log
 )
-RECORD_BUNDLE = "trizod-dataset-2026-11"
-RECORD_LOG = "rebuild_2026-11-24_with_scoring.log"
+RECORD_BUNDLE = "trizod-dataset-0.4.3"
+RECORD_LOG = "build.log"
 # below <checkout>/data: the published Parquet pair, the CheZOD1325 reproduction run (LACS
-# off, release code, 2026-11-28) and the threshold framework run of the release
+# off, release code, 2026-12-03) and the threshold framework run of the release
 RECORD_RELEASE = Path("release") / f"trizod-dataset-v{RECORD_VERSION}"
 RECORD_CHEZOD = (
-    Path("interim") / "chezod_verification_2026-11-28" / "snapshot_2026-11-11"
+    Path("interim") / "chezod_verification_2026-12-03b" / "snapshot_2026-11-11"
 )
-RECORD_FRAMEWORK = Path("interim") / "threshold-framework-2026-11-24"
+RECORD_FRAMEWORK = Path("interim") / "rebuild-2026-12-03b" / "calibration"
 BUILD_VARS = (
     "TRIZOD_BUILD_DIR",
     "TRIZOD_RELEASE_DIR",

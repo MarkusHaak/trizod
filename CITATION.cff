@@ -74,6 +74,7 @@ identifiers:
     value: 10.5281/zenodo.24784439
     description: "TriZOD dataset v0.4.3"
 license: CC-BY-4.0
+date-released: "2026-12-03"
 version: "0.4.3"
 keywords:
   - NMR
