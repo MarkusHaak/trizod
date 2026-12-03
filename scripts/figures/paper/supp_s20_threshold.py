@@ -31,7 +31,7 @@ repeated panel a on another scale; its curves stay in the source data (S20a_*.cs
 
 Input: the output directory of scripts/validation/threshold_calibration/framework/compute.py
   $TRIZOD_THRESHOLD_FRAMEWORK_DIR  default the build of record's run (paper_config.framework_dir:
-  data/interim/threshold-framework-2026-11-24); a build selected by the TRIZOD_* variables
+  data/interim/rebuild-2026-12-03b/calibration); a build selected by the TRIZOD_* variables
   must name its own run, or the script stops
 The framework's paper values (results.json settings.paper_values) must equal the cuts of
 paper_config (G_ORD, G_DIS, G_CONF); the script stops otherwise, so the figure never shows

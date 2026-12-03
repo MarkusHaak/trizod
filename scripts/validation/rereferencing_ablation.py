@@ -38,7 +38,7 @@ fig3_replicates.py``, nothing re-implemented):
 * context: how far each mode moves the labels of all chains against the release.
 
 Inputs: ``--ablation`` (``<dir>/scored/<mode>/scores.json``; default
-``$TRIZOD_REREF_ABLATION`` or ``<checkout>/data/interim/rereferencing-ablation-2026-11-28``),
+``$TRIZOD_REREF_ABLATION`` or ``<checkout>/data/interim/rereferencing-ablation-2026-12-03b``),
 ``--both`` (default: the release bundle's ``scores/unfiltered/scores.json``), and the build
 that ``paper_config`` resolves (source ``env_2026-11-24.sh`` first).
 Outputs (in ``--out``, default the ablation folder): results.json, chain_accounting.csv,
@@ -103,7 +103,7 @@ PAIR_SETS = {
     "all_replicates": "all replicate pairs of the unfiltered tier (fig3_replicates.pair_table; Fig. 4b, rRepFigUnfiltered)",
 }
 DEFAULT_ABLATION = (
-    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-11-28"
+    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-12-03b"
 )
 LOG: list[str] = []
 
