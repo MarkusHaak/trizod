@@ -120,9 +120,11 @@ def test_is_perturbed_rule():
         }
     )  # fmt: skip
     assert sp.is_perturbed(df).tolist() == [False, True, False, True, True, True, True]
-    # Fig. 3a passes the raw-file evidence for cosolvent and pressure
-    raw = sp.is_perturbed(df, cosolvent=[False] * 7, pressure_bar=[1.0] * 7).tolist()
-    assert raw == [False, True, False, True, True, False, False]
+    # Fig. 1a passes the raw-file cosolvent evidence; the pressure is the release's
+    raw = sp.is_perturbed(df, cosolvent=[False] * 7).tolist()
+    assert raw == [False, True, False, True, True, False, True]
+    with pytest.raises(TypeError):
+        sp.is_perturbed(df, pressure_bar=[1.0] * 7)
     # states=False: the one-factor pairs match the state instead of excluding it
     assert sp.is_perturbed(df, states=False).tolist()[1] is False
     assert sp.HIGH_PRESSURE_BAR == 400.0
@@ -205,6 +207,60 @@ def test_require_mmseqs_stops_on_another_version(monkeypatch, tmp_path):
     assert pc.mmseqs_label(bad) == "MMseqs2 20-ae60"  # no tools folder: 7 characters
 
 
+def test_mmseqs_release_is_the_dataset_build_s():
+    """One record of the release MMseqs2: paper_config reads trizod.dataset.mmseqs."""
+    from trizod.dataset import mmseqs as mm
+
+    assert pc.RELEASE_MMSEQS is mm.RELEASE_MMSEQS
+    assert pc.mmseqs_build is mm.mmseqs_build and pc.mmseqs_version is mm.mmseqs_version
+
+
+def test_build_mmseqs_checks_the_manifest_version(monkeypatch, tmp_path):
+    """build_mmseqs: the binary and its version, stopping unless the bundle's MANIFEST
+    records that MMseqs2 build for the leakage search."""
+    _clear_env(monkeypatch)
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    b = pc.Build(tmp_path, tmp_path, tmp_path, bundle, *(tmp_path,) * 4)
+    (bundle / "MANIFEST.json").write_text(
+        json.dumps({"leakage": {"mmseqs_version": "18.8cc5c"}})
+    )
+    good = _fake_mmseqs(tmp_path, "18-8cc5c")
+    assert pc.build_mmseqs(b, good) == (good, "18-8cc5c")
+    monkeypatch.setenv("TRIZOD_MMSEQS", good)
+    assert pc.build_mmseqs(b) == (good, "18-8cc5c")
+    (bundle / "MANIFEST.json").write_text(
+        json.dumps({"leakage": {"mmseqs_version": "20-ae60e"}})
+    )
+    with pytest.raises(SystemExit, match="the build used 20-ae60e"):
+        pc.build_mmseqs(b)
+
+
+def test_mmseqs_on_path_runs_the_given_binary(monkeypatch, tmp_path):
+    """trizod.dataset.mmseqs runs the mmseqs on PATH: inside the block that is the given
+    binary (whatever its file name), checked; PATH is restored after."""
+    import os
+
+    from trizod.dataset import mmseqs as mm
+
+    exe = _fake_mmseqs(tmp_path, "18-8cc5c")
+    path0 = os.environ.get("PATH", "")
+    with pc.mmseqs_on_path(exe, "18-8cc5c"):
+        assert mm.mmseqs_version() == "18-8cc5c"
+    assert os.environ.get("PATH", "") == path0
+    with (
+        pytest.raises(SystemExit, match="18-8cc5c"),
+        pc.mmseqs_on_path(exe, "20-ae60e"),
+    ):
+        raise AssertionError("ran another MMseqs2")
+    assert os.environ.get("PATH", "") == path0
+    with (
+        pytest.raises(SystemExit, match="not found"),
+        pc.mmseqs_on_path(str(tmp_path / "missing"), "18-8cc5c"),
+    ):
+        pass
+
+
 def test_widen_reads_float32_as_stored():
     """A float32 G of 0.35 or 0.70 is at the cut, not just below it; float32 pH values
     6.8 and 6.6 are 0.2 apart, not more (fig3_replicates, fig4d_bound, supp_s10)."""
@@ -225,6 +281,75 @@ def test_widen_reads_float32_as_stored():
     assert sp.abs_diff(ph[0], ph[1]) <= 0.2
     assert sp.abs_diff(ph[2:], ph[:2]).tolist() == [0.6, 0.6]
     assert sp.abs_diff(np.float32(298.0), np.nan) != sp.abs_diff(0, 0)  # NaN stays NaN
+
+
+_STR = """data_1
+save_entry_information
+   _Entry.ID 1
+   _Entry.Submission_date 2020-01-01
+save_
+
+save_sample_conditions_1
+   _Sample_condition_list.ID 1
+   loop_
+      _Sample_condition_variable.Type
+      _Sample_condition_variable.Val
+      _Sample_condition_variable.Val_units
+
+      pH 6.5 pH
+{temperature}
+   stop_
+save_
+
+save_assigned_chem_shift_list_1
+   _Assigned_chem_shift_list.ID 1
+   _Assigned_chem_shift_list.Sample_condition_list_ID 1
+save_
+"""
+
+
+class _Serial:
+    """ProcessPoolExecutor stand-in: maps in this process."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def map(self, f, it, chunksize=1):
+        return map(f, it)
+
+
+def test_raw_scan_reads_the_given_snapshot(monkeypatch, tmp_path):
+    """chain_deposited(raw_dir=...) scans that snapshot (style_paper.RAW_BMRB untouched),
+    and each snapshot keeps its own cache file."""
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("pynmrstar")
+    import paper_raw_scan as rs
+    import style_paper as sp
+
+    monkeypatch.setattr(sp, "TMP", tmp_path / "cache")
+    monkeypatch.setattr(rs, "ProcessPoolExecutor", _Serial)
+    snaps = {}
+    for name, temp in (("a", "      temperature 298 K"), ("b", "")):
+        d = tmp_path / name
+        (d / "bmr1").mkdir(parents=True)
+        (d / "BMRB_SNAPSHOT.json").write_text(json.dumps({"snapshot": name}))
+        (d / "bmr1" / "bmr1_3.str").write_text(_STR.format(temperature=temp))
+        snaps[name] = d
+    raw0 = sp.RAW_BMRB
+    a = rs.chain_deposited(["1"], ["1"], raw_dir=snaps["a"])
+    b = rs.chain_deposited(["1"], ["1"], raw_dir=snaps["b"])
+    assert raw0 == sp.RAW_BMRB
+    assert a[0]["ph"] and a[0]["temperature"]
+    assert b[0]["ph"] and not b[0]["temperature"]
+    files = {rs.cache_file(n, d) for n in ("raw_scan", "deposited_pipeline") for d in snaps.values()}  # fmt: skip
+    assert len(files) == 4 and all(f.exists() for f in files)
+    assert rs.chain_deposited(["1"], ["1"], raw_dir=snaps["a"]) == a  # cached
 
 
 def test_loop_rows_reads_star_quotes(tmp_path):
@@ -350,6 +475,40 @@ def test_class_matched_ratio_keeps_its_own_reference():
     assert r["cond_within"]["est"] == pytest.approx(2.0)
     assert r["cond_across"]["est"] == pytest.approx(2.0)  # 6 / 3, both on one profile
     assert r["interaction"]["est"] == pytest.approx(1.0)
+
+
+def test_class_matched_cells_are_the_ratios_dots():
+    """Fig. 4a: each study group's ratio is the ratio of its two cell medians (the two dots
+    drawn under it). The across-study same-condition cell is unweighted, the reference of
+    cond_across; study_same keeps those pairs re-weighted to the within-study profile."""
+    pytest.importorskip("matplotlib")
+    pd = pytest.importorskip("pandas")
+    import fig3_replicates as fr
+
+    rows = []
+    for i in range(4):  # within: same at |dk| bin 0, different at bin 0
+        rows.append((f"w{i}", "same", "within", 0.1, 1.0))
+        rows.append((f"w{i}", "different", "within", 0.1, 2.0))
+    # across: same-condition pairs in two |dk| bins with different medians; the
+    # re-weighting to the within-study profile (bin 0 only) keeps only the bin-0 ones
+    for i in range(4):
+        rows.append((f"a{i}", "same", "across", 0.1, 2.0))
+        rows.append((f"a{i}", "same", "across", 5.0, 4.0))
+        rows.append((f"a{i}", "same", "across", 5.0, 4.0))
+        rows.append((f"a{i}", "different", "across", 0.1, 6.0))
+        rows.append((f"a{i}", "different", "across", 5.0, 6.0))
+    C = pd.DataFrame(
+        rows, columns=["sequence", "cond", "study", "mean_absdk", "pair_mean_absdg"]
+    )
+    out = fr.boot_study_conditions(C, matched="class", n_boot=5)
+    cells, r = out["cells"], out["ratios"]
+    for s in ("within", "across"):
+        dots = (
+            cells[("different", s)]["median_absdg"] / cells[("same", s)]["median_absdg"]
+        )
+        assert r[f"cond_{s}"]["est"] == pytest.approx(dots)
+    assert cells[("same", "across")]["median_absdg"] == pytest.approx(4.0)  # unweighted
+    assert r["study_same"]["est"] == pytest.approx(2.0)  # bin-0 pairs only: 2 / 1
 
 
 def test_direction_counts_only_compared_pairs():

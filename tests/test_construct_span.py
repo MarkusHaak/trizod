@@ -3,6 +3,7 @@ validation 2026-11-17c, G43): :mod:`trizod.dataset.construct_span`."""
 
 import gzip
 
+from trizod.bmrb import xref_sources as xs
 from trizod.dataset import construct_span as cs
 
 
@@ -36,9 +37,9 @@ def _xref(pdb, chain, acc):
 
 def test_outside_span_counts_labelled_residues_outside_the_segment(tmp_path):
     seqres = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ"
-    with gzip.open(tmp_path / cs.SEQRES, "wt") as fh:
+    with gzip.open(tmp_path / xs.SEQRES, "wt") as fh:
         fh.write(f">1abc_A mol:protein length:{len(seqres)}  X\n{seqres}\n")
-    with gzip.open(tmp_path / cs.SIFTS, "wt") as fh:
+    with gzip.open(tmp_path / xs.SIFTS, "wt") as fh:
         fh.write("# header\nPDB\tCHAIN\tSP_PRIMARY\tRES_BEG\tRES_END\n")
         fh.write("1abc\tA\tP12345\t6\t33\n")  # the first five SEQRES residues are not
     seq = "GS" + seqres  # two more residues before the SEQRES start

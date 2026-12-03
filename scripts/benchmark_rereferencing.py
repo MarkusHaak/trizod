@@ -33,6 +33,7 @@ import trizod.potenci.potenci as potenci
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.lacs import compute_lacs_offsets
 from trizod.scoring.scoring import (
+    compare_to_predicted,
     compute_offsets,
     compute_running_offsets,
     compute_weighted_diffs,
@@ -132,12 +133,10 @@ SS_PERTURBATIONS = {
 
 
 def generate_potenci_shifts(seq, temperature=298.0, pH=7.0, ion=0.1):
-    """Generate POTENCI random-coil predictions and convert to arrays.
-
-    The pH correction is off at exactly pH 7.0, as in the pipeline.
-    """
+    """Generate POTENCI random-coil predictions and convert to arrays, with the
+    pipeline's pH-correction rule."""
     predshiftdct = potenci.get_pred_shifts(
-        seq, temperature, pH, ion, use_ph_corr=pH != 7.0
+        seq, temperature, pH, ion, use_ph_corr=potenci.uses_ph_corr(pH)
     )
 
     n = len(seq)
@@ -211,35 +210,15 @@ def run_lacs(seq, corrupted_arr, mask):
     return {at: result.get(at) for at in BACKBONE_ATOMS}
 
 
-def _diff_to_prediction(corrupted_arr, mask, predshiftdct):
-    """(observed - POTENCI) array and the mask of positions with both."""
-    diff_arr = corrupted_arr.copy()
-    predshift_arr = np.zeros_like(corrupted_arr)
-    predshift_mask = np.full_like(mask, False)
-
-    for (res, _aa), atom_shifts in predshiftdct.items():
-        i = res - 1
-        for j, at in enumerate(BACKBONE_ATOMS):
-            if at in atom_shifts and atom_shifts[at] is not None:
-                predshift_arr[i, j] = atom_shifts[at]
-                predshift_mask[i, j] = True
-
-    cmp_mask = mask & predshift_mask
-    np.subtract(corrupted_arr, predshift_arr, where=cmp_mask, out=diff_arr)
-    return diff_arr, cmp_mask
-
-
 def run_trizod_global(corrupted_arr, mask, predshiftdct):
     """Run TriZOD's global offset correction."""
-    diff_arr, cmp_mask = _diff_to_prediction(corrupted_arr, mask, predshiftdct)
-
-    weights = np.array([REFINED_WEIGHTS[at] for at in BACKBONE_ATOMS])
-    weighted_diffs = diff_arr / weights
+    # compare_to_predicted writes into its input
+    diff_arr, _, cmp_mask = compare_to_predicted(
+        predshiftdct, corrupted_arr.copy(), mask
+    )
 
     # Initial Z-scores for outlier detection
-    _, abs_wd = compute_weighted_diffs(
-        diff_arr, cmp_mask, dict.fromkeys(BACKBONE_ATOMS, 0.0)
-    )
+    weighted_diffs, abs_wd = compute_weighted_diffs(diff_arr, cmp_mask)
     zscores = compute_zscores(abs_wd, cmp_mask.sum(axis=1), cmp_mask)
     zt, kt = convert_to_triplet_data(abs_wd, cmp_mask)
     zscores_t = compute_zscores(zt, kt, cmp_mask)
@@ -254,7 +233,9 @@ def run_trizod_global(corrupted_arr, mask, predshiftdct):
 
 def run_trizod_rolling(corrupted_arr, mask, predshiftdct):
     """Run TriZOD's rolling window offset correction."""
-    diff_arr, cmp_mask = _diff_to_prediction(corrupted_arr, mask, predshiftdct)
+    diff_arr, _, cmp_mask = compare_to_predicted(
+        predshiftdct, corrupted_arr.copy(), mask
+    )
 
     result = compute_running_offsets(diff_arr, cmp_mask, min_AIC=6.0)
     if result is None:

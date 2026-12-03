@@ -51,13 +51,11 @@ def _toy(s10):
 
 def test_replicate_rows_count_residues(s10):
     preds, pairs = _toy(s10)
-    ceil = s10.main_panel_data(preds, pairs, n_boot=20)
-    ceil = ceil[ceil.kind == "replicate ceiling"]
+    rows = s10.replicate_rows(preds, pairs, n_boot=20)
+    ceil = rows[rows.kind == "replicate ceiling"]
     assert (ceil.n_res == 6 + 7 + 10).all() and (ceil.n_pairs == 3).all()
-    for rows in (
-        s10.ridge_on_replicate_rows(preds, pairs, n_boot=20),
-        s10.ceiling_gap_rows(preds, pairs, n_boot=20),
-    ):
-        assert len(rows) == len(s10.TESTS) * len(s10.sp.TIERS)
-        assert (rows.n_res == 23).all(), rows.n_res.tolist()  # residues, not pairs
-        assert (rows.n_pairs == 3).all() and (rows.n_chains == 2).all()
+    for kind in (s10.REP_KIND, s10.GAP_KIND):
+        r = rows[rows.kind == kind]
+        assert len(r) == len(s10.TESTS) * len(s10.sp.TIERS)
+        assert (r.n_res == 23).all(), r.n_res.tolist()  # residues, not pairs
+        assert (r.n_pairs == 3).all() and (r.n_chains == 2).all()

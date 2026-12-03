@@ -3,7 +3,7 @@
 
 Reads the match tables of ``build_match.py`` and compares, per atom (CA, CB, C, N, H),
 the per-shift-list LACS offset of rBMRB with the per-chain ``lacs_off_<A>_ppm`` (and
-``total_off_<A>_ppm``) of the TriZOD v0.4.1 release.
+``total_off_<A>_ppm``) of the TriZOD release (rbmrb_common.REL).
 
 Everything is put in TriZOD's sign convention: offset = raw - corrected (subtract it
 from the deposited shift). rBMRB stores ``add`` (corrected = raw + add), so
@@ -30,7 +30,9 @@ A list where TriZOD's LACS was not fitted carries lacs_off_<A>_ppm = 0.0 in the
 release; pairs.parquet holds NaN there (tz_<A>; rbmrb_common.tz_lacs_fitted), as for
 rBMRB's unfitted lists, so neither enters a comparison as an offset of zero. Every
 other released value is the fit: TriZOD applies every fitted offset, N and HN included.
-Paths and release: rbmrb_common.py.
+That reading needs the release built by this checkout's LACS code: the script stops when
+the release and the re-run of TriZOD's LACS on the release's own values (tzt_<A>) disagree
+on a matched list (:func:`fit_disagreements`). Paths and release: rbmrb_common.py.
 
 Run (worktree root, serial; about 10 min the first time; the re-runs are cached and
 redone when the match tables, TriZOD's LACS code or this code change):
@@ -55,6 +57,7 @@ from rbmrb_common import (
     BASE,
     JAR,
     MATCH,
+    REL,
     SNAP,
     cache_key,
     cached,
@@ -87,6 +90,7 @@ WINDOW = {
 }  # plotted/robust window (ppm)
 DIS_G = 0.35  # TriZOD cut: disordered G >= 0.35
 ORD_G = 0.15  # TriZOD cut: ordered G < 0.15
+FIT_TOL = 0.005  # ppm: a released LACS offset and its re-run agree within this
 
 # ------------------------------------------------------------------------------------
 # makeshift 0.2.0 tables (makeshift/data/*.csv @1bee3eb), transcribed
@@ -407,6 +411,34 @@ def load_jar(L: pd.DataFrame) -> pd.DataFrame:
     return J
 
 
+def fit_disagreements(X: pd.DataFrame) -> dict:
+    """``{atom: [key, ...]}`` of the lists in ``X`` where the release (``tz_lacs_off_<A>_ppm``)
+    and the re-run of TriZOD's LACS on the release's own values (``tzt_<A>``) disagree: a
+    released 0.0 (not fitted) beside a re-run offset beyond FIT_TOL, or a released offset
+    that the re-run does not reproduce within FIT_TOL (or does not fit). Lists without a
+    released value are skipped."""
+    out = {}
+    for a in ATOMS:
+        rel = X[f"tz_lacs_off_{a}_ppm"].astype(float)
+        tzt = X[f"tzt_{a}"].astype(float)
+        bad = ((rel == 0) & (tzt.abs() > FIT_TOL)) | (
+            (rel != 0) & rel.notna() & ~((rel - tzt).abs() <= FIT_TOL)
+        )
+        if bad.any():
+            out[a] = sorted(X.loc[bad, "key"])
+    return out
+
+
+def nonzero(s: pd.Series) -> pd.Series:
+    """Fitted (not NaN) and not zero."""
+    return s.notna() & (s != 0)
+
+
+def frac_abs_le(s: pd.Series, t: float) -> float:
+    """Share of the fitted values (NaN left out) with ``|value| <= t``."""
+    return float((s.dropna().abs() <= t).mean())
+
+
 # ------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
@@ -487,6 +519,15 @@ def main():
         D[f"tz_{a}"] = D[f"tz_lacs_off_{a}_ppm"].astype(float)
         D[f"tz_{a}"] = tz_lacs_fitted(D, a)  # NaN where TriZOD's LACS was not fitted
         D[f"tztot_{a}"] = D[f"tz_total_off_{a}_ppm"].astype(float)
+    bad = fit_disagreements(D[D.match_status == "matched"])
+    if bad:
+        raise SystemExit(
+            f"the release ({REL}) and the re-run of this checkout's LACS on its values "
+            "disagree on fitted lists, so a released 0.0 cannot be read as 'not fitted' "
+            "(was the release built by other LACS code? set RBMRB_RELEASE to one built by "
+            "this checkout): "
+            + "; ".join(f"{a} {len(k)} ({', '.join(k[:5])})" for a, k in bad.items())
+        )
     J = load_jar(L)
     D = D.merge(J, on=["entry_id", "st_id"], how="left")
     res["panav_jar_lists_mapped"] = int(D.jar_N.notna().sum())
@@ -666,7 +707,9 @@ def main():
             ),
             "n_disordered_lists": int((g >= DIS_G).sum()),
             "n_rb_fitted_disordered": int(((g >= DIS_G) & X[f"rb_{a}"].notna()).sum()),
-            "n_tz_nonzero_disordered": int(((g >= DIS_G) & (X[f"tz_{a}"] != 0)).sum()),
+            "n_tz_nonzero_disordered": int(
+                ((g >= DIS_G) & nonzero(X[f"tz_{a}"])).sum()
+            ),
         }
         # N with the baseline constant removed, by disorder
         if a == "N":
@@ -703,14 +746,15 @@ def main():
         "n": int(s.sum()),
         "n_rb_sub_negative(N raised)": int((X.rb_N < 0).sum()),
         "median_rb_N_sub": float(X.rb_N.median()),
+        "tz_n": int(X.tz_N.notna().sum()),
         "median_tz_lacs_N": float(X.tz_N.median()),
-        "frac_tz_abs_le_0.25": float((X.tz_N.abs() <= 0.25).mean()),
-        "frac_tz_abs_le_0.70": float((X.tz_N.abs() <= 0.70).mean()),
+        "frac_tz_abs_le_0.25": frac_abs_le(X.tz_N, 0.25),
+        "frac_tz_abs_le_0.70": frac_abs_le(X.tz_N, 0.70),
         "jar_n": int(X.jar_N.notna().sum()),
         "median_jar_N": float(X.jar_N.median()),
-        "frac_jar_abs_le_0.25": float((X.jar_N.dropna().abs() <= 0.25).mean()),
+        "frac_jar_abs_le_0.25": frac_abs_le(X.jar_N, 0.25),
         "median_rb_panav_N": float(X.rbp_N.median()),
-        "frac_rb_panav_abs_le_0.25": float((X.rbp_N.dropna().abs() <= 0.25).mean()),
+        "frac_rb_panav_abs_le_0.25": frac_abs_le(X.rbp_N, 0.25),
     }
 
     # ---------------- 10. outliers -------------------------------------------------------
@@ -909,7 +953,7 @@ def _f(x, nd=2):
 
 
 def write_md(res):
-    lines = ["# LACS vs LACS: rBMRB (makeshift) vs TriZOD v0.4.1", "",
+    lines = [f"# LACS vs LACS: rBMRB (makeshift) vs TriZOD ({REL.name})", "",
              "Offsets in TriZOD's convention (subtract from the deposited shift). d = rBMRB - TriZOD.",
              "Generated by scripts/rbmrb/analyse_lacs.py; every number is in results.json.", ""]  # fmt: skip
     nb, nc = (

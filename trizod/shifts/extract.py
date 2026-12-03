@@ -14,6 +14,7 @@ from itertools import groupby
 from pathlib import Path
 
 from trizod.bmrb.bmrb import BmrbEntry, get_deposited_shifts
+from trizod.bmrb.xrefs import entry_file
 from trizod.pipeline import load_cached_entry
 from trizod.shifts.correct import scorer_input
 
@@ -41,9 +42,11 @@ def entry_chains(entry, keep_ids=None):
 
 def load_entry(entry_id: str, pkl_dir: Path, bmrb_dir: Path | None = None):
     """Load one ``BmrbEntry`` from the pickle cache, parsing ``bmrb_dir`` when
-    the pickle is absent or was written by other parsing code."""
+    the pickle is absent, was written by other parsing code or, given
+    ``bmrb_dir``, was parsed from other contents of the entry's file."""
     pkl = Path(pkl_dir) / f"{entry_id}.pkl"
-    entry = load_cached_entry(pkl)
+    source = None if bmrb_dir is None else entry_file(bmrb_dir, entry_id)
+    entry = load_cached_entry(pkl, source)
     if entry is not None:
         return entry
     if bmrb_dir is None:

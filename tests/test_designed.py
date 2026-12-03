@@ -62,6 +62,15 @@ def test_a_sequence_with_two_classes_is_reported():
     assert dz.inconsistent_sequences(rows, exceptions={"16333_1_1_1": "why"}) == {}
 
 
+def test_the_build_and_finalize_name_one_remedy_for_a_class_split():
+    rows = _rows(("1_1_1_1", "KKALL", "de_novo"), ("2_1_1_1", "KKALL", None))
+    problem = dz.design_class_problem(rows)
+    assert problem.startswith("1 sequences carry different design_class values")
+    assert "designed_entities.tsv" in problem
+    assert "DESIGN_CLASS_EXCEPTIONS" in problem
+    assert dz.design_class_problem(rows[:1]) is None
+
+
 def test_the_committed_list_classes_the_redeposited_designed_peptides():
     """Five designed peptides deposited again were missed by the screen in
     v0.4.2 (LAH4, VG16KRKP, Trpzip2, Ex-4-Tc5bQR, VR18)."""

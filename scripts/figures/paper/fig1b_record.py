@@ -218,8 +218,8 @@ def deposited_check(row: pd.Series) -> str:
         import paper_raw_scan as prs
     except ImportError:  # pragma: no cover
         return "raw-scan module not importable; check skipped"
-    if not prs.CACHE.exists():
-        return f"raw-scan cache {prs.CACHE} missing; check skipped"
+    if not prs.cache_file("raw_scan").exists():
+        return f"raw-scan cache {prs.cache_file('raw_scan')} missing; check skipped"
     raw = prs.scan_raw()
     c = prs.chain_conditions(raw, row["entry_id"], row["st_id"])
     if c is None:

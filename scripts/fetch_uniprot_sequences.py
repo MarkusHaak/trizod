@@ -41,7 +41,7 @@ def main() -> None:
     ap.add_argument(
         "--out-dir",
         type=Path,
-        default=paths.EXTERNAL / "uniprot" / f"{now:%Y-%m-%d}",
+        default=paths.DATA / "external" / "uniprot" / f"{now:%Y-%m-%d}",
         help="target directory (default: data/external/uniprot/<today>)",
     )
     ap.add_argument(

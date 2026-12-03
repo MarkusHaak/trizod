@@ -18,18 +18,11 @@ import argparse
 import csv
 from pathlib import Path
 
-from texmacros import I, write_macros
+from texmacros import F, I, write_macros
 
 TIERS = ("unfiltered+", "tolerant+", "moderate+", "strict")
 TIER_NAME = {"unfiltered+": "Unfiltered", "tolerant+": "Tolerant", "moderate+": "Moderate",
              "strict": "Strict"}  # fmt: skip
-
-
-def num(x: float, nd: int = 2) -> str:
-    s = f"{x:.{nd}f}"
-    if float(s) == 0:  # no "-0.00"
-        return f"{0:.{nd}f}"
-    return s.replace("-", r"\ensuremath{-}") if s.startswith("-") else s
 
 
 def rows(path: Path) -> dict:
@@ -53,16 +46,16 @@ def main() -> None:
     a = ap.parse_args()
     R = rows(a.src)
     P = paired(a.src)
-    f = lambda t, c, nd=2: num(float(R[t][c]), nd)  # noqa: E731
+    f = lambda t, c, nd=2: F(float(R[t][c]), nd)  # noqa: E731
     src = f"src: {a.src.name}/auc_by_tier.csv (chains_in = fit)"
     loose = [float(R[t]["AUC_G"]) for t in TIERS[:3]]
     m = {
         "aucDisProtLooseMin": (
-            num(min(loose)),
+            F(min(loose)),
             "lowest AUC of G against reference A, unfiltered/tolerant/moderate",
         ),
         "aucDisProtLooseMax": (
-            num(max(loose)),
+            F(max(loose)),
             "highest AUC of G against reference A, unfiltered/tolerant/moderate",
         ),
         "aucDisProtStrict": (
@@ -130,15 +123,15 @@ def main() -> None:
     # unfiltered is the negative (and the interval flips)
     us = next(p for p in P if p["set"] == "unfiltered+" and p["score"] == "G")
     m["aucDisProtStrictVsUnfiltered"] = (
-        num(-float(us["minus_strict"])),
+        F(-float(us["minus_strict"])),
         "AUC of G, strict minus unfiltered (paired)",
     )
     m["aucDisProtStrictVsUnfilteredLo"] = (
-        num(-float(us["minus_strict_hi"])),
+        F(-float(us["minus_strict_hi"])),
         "its 95 % CI, lower",
     )
     m["aucDisProtStrictVsUnfilteredHi"] = (
-        num(-float(us["minus_strict_lo"])),
+        F(-float(us["minus_strict_lo"])),
         "its 95 % CI, upper",
     )
 

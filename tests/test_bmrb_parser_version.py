@@ -10,8 +10,10 @@ other version as a cache miss.
 """
 
 import pickle
+import shutil
 
 import pandas as pd
+import pytest
 
 import trizod.pipeline as pipeline
 from tests.conftest import requires_bmrb_data
@@ -165,12 +167,46 @@ def test_parse_bmrb_file_rewrites_the_pickle_with_the_version(tmp_path):
     assert reloaded.samples["1"].solvent_system == "trifluoroethanol/water"
 
 
-def test_version_tracks_the_parser_source_only():
-    # The digest is over the parser module only: editing the parser must
-    # invalidate the parse cache, editing scoring or filter code must not.
+@pytest.fixture
+def parser_copy(tmp_path, monkeypatch):
+    """A copy of the package files the version could read, and the version."""
     import trizod.provenance as provenance
 
-    assert provenance._PARSER_FILE == provenance._PKG_ROOT / "bmrb" / "bmrb.py"
+    root = tmp_path / "trizod"
+    for rel in ("bmrb/bmrb.py", "constants.py", "scoring/scoring.py"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(provenance._PKG_ROOT / rel, root / rel)
+    monkeypatch.setattr(provenance, "_PKG_ROOT", root)
+
+    def version():
+        provenance.bmrb_parser_version.cache_clear()
+        return provenance.bmrb_parser_version()
+
+    yield root, version
+    provenance.bmrb_parser_version.cache_clear()
+
+
+@pytest.mark.parametrize("rel", ["bmrb/bmrb.py", "constants.py"])
+def test_version_tracks_the_parse_time_files(parser_copy, rel):
+    # constants.AA3TO1 decides Entity.seq at parse time (comp_index_sequence),
+    # so an edit to it must re-parse the pickled entries like a parser edit
+    root, version = parser_copy
+    before = version()
+    with (root / rel).open("a") as fh:
+        fh.write("\n# other parsing code\n")
+    assert version() != before
+
+
+def test_version_ignores_the_scoring_code(parser_copy):
+    root, version = parser_copy
+    before = version()
+    (root / "scoring" / "scoring.py").write_text("# other scoring code\n")
+    assert version() == before
+
+
+def test_parser_and_scoring_versions_differ():
+    import trizod.provenance as provenance
+
     assert bmrb_parser_version() != provenance.scoring_cache_version()
 
 

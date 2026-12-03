@@ -111,6 +111,19 @@ def test_provenance_names_the_release_and_the_file(source):
     assert prov["files"][us.TABLE]["sha256"]
 
 
+def test_provenance_counts_the_statuses_in_the_table(source):
+    # the manifest of an earlier fetch holds no status counts
+    assert "statuses" not in json.loads((source / us.MANIFEST).read_text())
+    prov = us.UniProtSequences.load(source).provenance()
+    assert prov["statuses"] == {
+        "deleted": 1,
+        "demerged": 1,
+        "reviewed": 2,
+        "secondary": 1,
+        "unreviewed": 1,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # fetching (no network: a fake UniProt REST service)
 # --------------------------------------------------------------------------- #

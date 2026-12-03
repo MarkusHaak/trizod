@@ -240,6 +240,22 @@ def read_sifts(
     return out
 
 
+def verify_manifest(directory: Path, names: Iterable[str]) -> dict:
+    """The ``MANIFEST.json`` of a dated source directory, after checking each
+    file of ``names`` against the SHA-256 it records."""
+    directory = Path(directory)
+    manifest = json.loads((directory / MANIFEST).read_text())
+    for name in names:
+        expected = manifest.get("files", {}).get(name, {}).get("sha256")
+        got = file_sha256(directory / name)
+        if got != expected:
+            raise ValueError(
+                f"{directory / name}: sha256 {got} does not match "
+                f"{MANIFEST} ({expected})"
+            )
+    return manifest
+
+
 @dataclass
 class ExternalSources:
     bmrb_pdb: dict[str, set[str]] = field(default_factory=dict)
@@ -258,15 +274,7 @@ class ExternalSources:
         ``MANIFEST.json``. ``extra_pdb_ids`` are further structures whose chains
         are needed (the snapshot's own ``exact`` and ``author`` PDB entries)."""
         directory = Path(directory)
-        manifest = json.loads((directory / MANIFEST).read_text())
-        for name in (BMRB_PDB_MATCH, SEQRES, SIFTS):
-            expected = manifest.get("files", {}).get(name, {}).get("sha256")
-            got = file_sha256(directory / name)
-            if got != expected:
-                raise ValueError(
-                    f"{directory / name}: sha256 {got} does not match "
-                    f"{MANIFEST} ({expected})"
-                )
+        manifest = verify_manifest(directory, (BMRB_PDB_MATCH, SEQRES, SIFTS))
         entries = {str(e) for e in entry_ids}
         match = read_bmrb_pdb_match(directory / BMRB_PDB_MATCH)
         bmrb_pdb = {e: p for e, p in match.items() if e in entries}

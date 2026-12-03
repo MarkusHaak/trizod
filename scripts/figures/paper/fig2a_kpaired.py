@@ -198,7 +198,7 @@ def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
     titles = {"Z": "Z-score", "G": "G-score"}
     for unit in ("Z", "G"):
         left, top, w, h = BOX[unit]
-        ax = fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
+        ax = sp.axes_mm(fig, left, top, w, h)
         score, gap = f"d{unit}", gaps[unit]
         ax.axhline(0, color=sp.CAT["light"], lw=0.5, zorder=0)
         for state, st in STYLES.items():

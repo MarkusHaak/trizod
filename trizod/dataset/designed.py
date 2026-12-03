@@ -111,3 +111,17 @@ def inconsistent_sequences(
             r.get("design_class"), []
         ).append(r["id"])
     return {seq: classes for seq, classes in by_seq.items() if len(classes) > 1}
+
+
+def design_class_problem(rows) -> str | None:
+    """What to fix when :func:`inconsistent_sequences` finds any in ``rows``,
+    else None (refused by the Parquet build and by finalize)."""
+    split = inconsistent_sequences(rows)
+    if not split:
+        return None
+    return (
+        f"{len(split)} sequences carry different design_class values, e.g. "
+        f"{next(iter(split.values()))}: add the entities to "
+        "trizod/dataset/data/designed_entities.tsv or the chains to "
+        "designed.DESIGN_CLASS_EXCEPTIONS"
+    )

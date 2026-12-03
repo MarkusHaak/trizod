@@ -27,7 +27,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 # Ensure the project root is importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -36,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pandarallel import pandarallel
 
 from trizod import paths
+from trizod.pipeline import MISSING_VALUES, passes, uniquely_filtered
 from trizod.trizod import (
     create_peptide_dataframe,
     filter_defaults,
@@ -173,7 +173,7 @@ def analyse_tier(df, tier):
     # Collect all filter selections into one dict. prefilter_dataframe also rejects a
     # row with a missing required value; that gate is a row of its own, and it counts
     # against every other filter's "unique".
-    all_filters = {"missing values": missing_vals}
+    all_filters = {MISSING_VALUES: missing_vals}
     for (name, crit), sel in sels_pre.items():
         label = f"{name} {crit}".strip()
         all_filters[label] = sel
@@ -184,24 +184,16 @@ def analyse_tier(df, tier):
     for name, sel in sels_paramag.items():
         all_filters[name] = sel
     # an NA selection (e.g. no exp_method) fails, as in prefilter_dataframe
-    all_filters = {k: v.fillna(False).astype(bool) for k, v in all_filters.items()}
+    all_filters = {k: passes(v, df_filtered.index) for k, v in all_filters.items()}
 
     # Compute per-filter: total filtered, uniquely filtered
     results = []
     for name, sel in all_filters.items():
-        filtered = int((~sel).sum())
-        # Unique: entries filtered ONLY by this filter. index=sel.index, else the
-        # fresh RangeIndex misaligns against the index-aligned selections.
-        others_pass = pd.Series(np.full(len(sel), True), index=sel.index)
-        for other_name, other_sel in all_filters.items():
-            if other_name != name:
-                others_pass &= other_sel
-        unique = int((~sel & others_pass).sum())
         results.append(
             {
                 "filter": name,
-                "filtered": filtered,
-                "unique": unique,
+                "filtered": int((~sel).sum()),
+                "unique": int(uniquely_filtered(name, sel, all_filters).sum()),
             }
         )
 

@@ -7,7 +7,8 @@ Reuses the framework (framework/inputs.py, framework/thrlib.py), nothing re-impl
   Build            release G / k / split / cluster keys; score tier = strictest tier holding the chain
   join_xray        reference labels re-joined to the build by chain id and sequence (G, k from the build)
   define_set       chains of the tier and stricter (= Build.nested(tier)) within the base filter:
-                   unbound, not denatured/unfolded, no cosolvent evidence, solution, n_scored > 0
+                   unbound, not denatured/unfolded, no cosolvent evidence, solution, n_scored > 0,
+                   not in trizod/dataset/data/excluded_chains.tsv
   components, Boot reference histograms per sequence cluster and the joint cluster bootstrap over A, B,
                    C and the prior chains (seed 20261116, 1,000 replicates), so the strict row equals the
                    framework's AUC of reference A (Supplementary Fig. 20; numbers_threshold aucThrRefA)
@@ -33,7 +34,7 @@ nested tier against strict (one bootstrap over the clusters of unfiltered+, appl
 the AUC by shift count k (< 10, >= 10), binary-call metrics at G >= 0.35, and the AUC of references B
 and C on the same chain sets (context).
 
-Inputs (flag > environment variable > framework default, as compute.py):
+Inputs (flag > environment variable > framework default, compute.resolve_inputs):
   --scored-dir $TRIZOD_SCORED_DIR, --release $TRIZOD_RELEASE_PARQUET, --xray-labels $TRIZOD_XRAY_LABELS,
   --xray-chains $TRIZOD_XRAY_CHAINS, --hetnoe-labels $TRIZOD_HETNOE_LABELS, --out (required)
 Outputs (in --out): results.json, auc_by_tier.csv, auc_diff_vs_strict.csv, set_accounting.csv,
@@ -226,8 +227,6 @@ def evaluate(name, kind, b, S, xray, noe, Z, which, nboot, seed) -> tuple[dict, 
 
 # ----------------------------------------------------------------------------- main
 def parse_args(argv=None):
-    root = inp.data_root()
-    lab = root / "data" / "interim"
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scored-dir")
     ap.add_argument("--release")
@@ -238,30 +237,7 @@ def parse_args(argv=None):
     ap.add_argument("--nboot", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20261116)
     a = ap.parse_args(argv)
-    a.scored_dir = cp._path(a.scored_dir, "TRIZOD_SCORED_DIR", lab / "scored")
-    a.release = cp._path(
-        a.release,
-        "TRIZOD_RELEASE_PARQUET",
-        root / "data" / "processed" / "trizod_dataset.parquet",
-    )
-    a.xray_labels = cp._path(
-        a.xray_labels,
-        "TRIZOD_XRAY_LABELS",
-        lab / "threshold-calibration-2026-11-16" / "out" / "residues.parquet",
-    )
-    a.xray_chains = cp._path(
-        a.xray_chains,
-        "TRIZOD_XRAY_CHAINS",
-        a.xray_labels.parent / "chains_filtered.parquet",
-    )
-    a.hetnoe_labels = cp._path(
-        a.hetnoe_labels,
-        "TRIZOD_HETNOE_LABELS",
-        lab
-        / "threshold-calibration-hetnoe-2026-12-02"
-        / "out"
-        / "noe_residues_primary.parquet",
-    )
+    cp.resolve_inputs(a)  # the framework's defaults
     a.out = Path(a.out).expanduser()
     return a
 
@@ -407,11 +383,11 @@ def main(argv=None) -> None:
         },
         "input_sha256": {
             **{
-                k: cp.sha256(getattr(a, k))
+                k: cp.optional_sha256(getattr(a, k))
                 for k in ("release", "xray_labels", "xray_chains", "hetnoe_labels")
             },
             **{
-                f"scores_{t}": cp.sha256(a.scored_dir / t / "scores.json")
+                f"scores_{t}": cp.optional_sha256(a.scored_dir / t / "scores.json")
                 for t in tiers
             },
         },

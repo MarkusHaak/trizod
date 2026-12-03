@@ -39,6 +39,7 @@ mmseqs-dependent tests skip cleanly when the binary is not on PATH.
 from __future__ import annotations
 
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -822,22 +823,49 @@ def test_cli_forwards_leakage_rule(monkeypatch):
     assert r.exit_code != 0
 
 
+#: The earlier test sets finalize crosswalks, under the data root.
+EARLIER_TEST_SETS = (
+    "data/external/chezod117/TriZOD_test_set.fasta",
+    *(
+        f"data/release/trizod-dataset-v0.{m}.0/trizod_dataset.parquet"
+        for m in (2, 3, 4)
+    ),
+)
+
+
+def write_earlier_test_sets(data: Path) -> None:
+    for f in EARLIER_TEST_SETS:
+        (data / f).parent.mkdir(parents=True, exist_ok=True)
+        (data / f).write_text("")
+
+
 def _run_build_script(
     tmp_path: Path,
     *args: str,
     refuse_scores: bool = False,
     check: bool = True,
     env_extra: dict | None = None,
+    allow_dirty: bool = True,
 ) -> tuple[list[str], subprocess.CompletedProcess]:
     """Run a copy of scripts/build_dataset.sh with stub uv/mmseqs that log
     their arguments, on a stub snapshot, xref-source folder and data root;
     returns the logged ``uv`` calls and the run. ``refuse_scores`` makes the
     stamp check fail. ``env_extra``: the caller's environment; the stub writes
-    the TRIZOD_* variables the calibration step sees to compute.env."""
+    the TRIZOD_* variables the calibration step sees to compute.env.
+    ``allow_dirty``: pass --allow-dirty, else run from a clean git checkout."""
     repo = Path(__file__).resolve().parents[1]
     code = tmp_path / "repo"
     (code / "scripts").mkdir(parents=True, exist_ok=True)
     shutil.copy(repo / "scripts" / "build_dataset.sh", code / "scripts")
+    if not allow_dirty:
+        git = ["git", "-C", str(code), "-c", "user.name=t", "-c", "user.email=t@t"]
+        own = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "build"]):
+            subprocess.run([*git, *cmd], check=True, env=own)
     snap = tmp_path / "bmrb_entries_2030-01-01"
     snap.mkdir(exist_ok=True)
     (snap / "BMRB_SNAPSHOT.json").write_text("{}\n")
@@ -849,6 +877,7 @@ def _run_build_script(
         (data / "data" / "external" / d).mkdir(parents=True, exist_ok=True)
     uniprot = data / "data" / "external" / "uniprot" / "2026-12-02"  # the default
     (uniprot / "MANIFEST.json").write_text("{}\n")
+    write_earlier_test_sets(data)
     labels = tmp_path / "xray.parquet", tmp_path / "hetnoe.parquet"
     for f in (*labels, tmp_path / "chains_filtered.parquet"):
         f.write_text("")
@@ -862,7 +891,9 @@ def _run_build_script(
         f'#!/bin/sh\necho "$*" >> "{log}"\n{fail}'
         f'case "$*" in *compute.py*) env | grep "^TRIZOD_" | sort > "{envlog}";; esac\n'
     )
-    (bindir / "mmseqs").write_text("#!/bin/sh\necho 18-test\n")
+    (bindir / "mmseqs").write_text(
+        f'#!/bin/sh\necho "$*" >> "{tmp_path / "mmseqs.log"}"\necho 18-test\n'
+    )
     for f in bindir.iterdir():
         f.chmod(0o755)
     env = {
@@ -886,7 +917,7 @@ def _run_build_script(
             str(labels[0]),
             "--hetnoe-labels",
             str(labels[1]),
-            "--allow-dirty",
+            *(["--allow-dirty"] if allow_dirty else []),
             "--version",
             "9.9",
             *args,
@@ -956,6 +987,23 @@ def test_build_script_refuses_scores_of_other_code(tmp_path):
     assert not any("dataset build" in c for c in calls)
     calls, run = _run_build_script(tmp_path, "--rescore", refuse_scores=True)
     assert sum(c.startswith("run trizod --input-dir") for c in calls) == 4
+
+
+def test_build_script_reuses_only_scores_of_committed_code(tmp_path):
+    (tmp_path / "out" / "root" / "data" / "interim" / "scored").mkdir(parents=True)
+    calls, _ = _run_build_script(tmp_path, allow_dirty=False)
+    check = next(c for c in calls if "scored check" in c)
+    assert check.endswith(" --require-clean")
+    # a dry run (--allow-dirty) may reuse scores of uncommitted code
+    calls, _ = _run_build_script(tmp_path)
+    check = next(c for c in calls if "scored check" in c)
+    assert "--require-clean" not in check
+
+
+def test_build_script_reads_the_mmseqs_version_once(tmp_path):
+    calls, _ = _run_build_script(tmp_path)
+    assert sum("mm.mmseqs_version()" in c for c in calls) == 1
+    assert not (tmp_path / "mmseqs.log").exists()  # the script runs no mmseqs
 
 
 def test_build_script_needs_the_dated_snapshot(tmp_path):
@@ -1379,3 +1427,22 @@ def test_the_rule_record_names_the_bit_floor_and_both_directions(tmp_path):
     rec = json.loads(mm.write_leakage_rule(tmp_path, "either").read_text())
     assert rec["min_bits"] == mm.LEAKAGE_MIN_BITS
     assert "both" in rec["directions"]
+
+
+@pytest.mark.parametrize(
+    "version", ["18-8cc5c", "18.8cc5c", mm.RELEASE_MMSEQS, " 18-8cc5c\n"]
+)
+def test_every_form_of_the_release_version_names_its_build(version):
+    assert mm.mmseqs_build(version) == "8cc5c"
+    assert mm.mmseqs_build("20-ae60e") != mm.mmseqs_build(mm.RELEASE_MMSEQS)
+
+
+def test_the_version_warning_uses_a_version_already_read(monkeypatch, capsys):
+    def no_run():
+        raise AssertionError("mmseqs version run again")
+
+    monkeypatch.setattr(mm, "mmseqs_version", no_run)
+    mm.warn_mmseqs_version(found="18.8cc5c")
+    assert "WARNING" not in capsys.readouterr().out
+    mm.warn_mmseqs_version(found="20-ae60e")
+    assert "WARNING: mmseqs on PATH is 20-ae60e" in capsys.readouterr().out

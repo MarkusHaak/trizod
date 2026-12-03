@@ -14,7 +14,12 @@ On a synthetic release and build:
   ``TRIZOD_BUILD_DIR`` of the paper configuration;
 * the replicate validation reads the deposited conditions from the snapshot
   of ``--bmrb-dir`` (default: the build's data root), which results.json
-  records.
+  records; a missing snapshot stops the run before the calibration;
+* replicate pairs at the edge of the same-condition rule (pH 6.8 vs 6.6 as
+  float32) count, as in the paper's figures;
+* the chains of trizod/dataset/data/excluded_chains.tsv leave every analysis
+  set, in a step of their own;
+* disprot_tiers.py takes its input defaults from compute.py.
 """
 
 import json
@@ -35,6 +40,9 @@ sys.path.insert(
 import compute as cp  # noqa: E402
 import inputs as inp  # noqa: E402
 
+sys.path.insert(0, str(paths.ROOT / "scripts" / "validation" / "threshold_calibration"))
+import disprot_tiers as dt  # noqa: E402
+
 CHAINS = [
     # id, split, sequence, cluster_repr, ph, T
     ("1_1_1_1", "train", "MKTAYIAKQR", "1_1_1_1", 7.0, 298.0),
@@ -46,10 +54,9 @@ CHAINS = [
 ]
 
 
-@pytest.fixture
-def build(tmp_path):
+def _make_build(tmp_path, chains=CHAINS):
     rows = []
-    for cid, split, seq, cl, ph, T in CHAINS:
+    for cid, split, seq, cl, ph, T in chains:
         n = len(seq)
         rows.append(
             {
@@ -83,7 +90,7 @@ def build(tmp_path):
     bd = tmp_path / "build"
     (bd / "final_dataset" / "unfiltered").mkdir(parents=True)
     (bd / "mmseqs").mkdir(parents=True)
-    pool = {c: s for c, sp, s, *_ in CHAINS if sp != "redundant" and c != "3_1_1_1"}
+    pool = {c: s for c, sp, s, *_ in chains if sp != "redundant" and c != "3_1_1_1"}
     kept = {c: s for c, s in pool.items() if c not in ("2_1_1_1", "4_1_1_1")}
     for path, recs in (
         (bd / "final_dataset" / "unfiltered" / "unfiltered.fasta", pool),
@@ -91,6 +98,11 @@ def build(tmp_path):
     ):
         path.write_text("".join(f">{i}\n{s}\n" for i, s in recs.items()))
     return inp.Build(rel, sc), bd
+
+
+@pytest.fixture
+def build(tmp_path):
+    return _make_build(tmp_path)
 
 
 def _no_xray():
@@ -151,6 +163,74 @@ def test_replicate_pairs_need_deposited_conditions(build):
     assert n == 0
 
 
+def test_replicate_pairs_at_the_edge_of_same_conditions_count(build):
+    b, _ = build
+    both = {"1_1_1_1", "5_1_1_1"}
+    # float32 as in the release: 6.8000002 - 6.5999999 > 0.2 unrounded
+    ph = {"1_1_1_1": 6.8, "5_1_1_1": 6.6}
+    b.rel["ph"] = np.array([ph.get(c, 7.0) for c in b.rel.id], np.float32)
+    b.rel["temperature"] = np.array(
+        [300.0 if c == "5_1_1_1" else 298.0 for c in b.rel.id], np.float32
+    )
+    _, n = cp.replicate_groups(b, both, frozenset(both))
+    assert n == 1
+    b.rel["temperature"] = np.array(
+        [300.5 if c == "5_1_1_1" else 298.0 for c in b.rel.id], np.float32
+    )
+    _, n = cp.replicate_groups(b, both, frozenset(both))
+    assert n == 0
+
+
+def test_hand_excluded_chains_leave_every_analysis_set(tmp_path):
+    chains = [*CHAINS, ("5179_1_1_1", "excluded", "ACDEFGHIKL", None, 7.0, 298.0)]
+    b, _ = _make_build(tmp_path, chains)
+    ids, steps = inp.base_filter(b, exclude_membrane=False)
+    assert "5179_1_1_1" not in ids and "1_1_1_1" in ids
+    S, acc = inp.define_set(b, inp.TIERS, False)
+    assert "5179_1_1_1" not in S
+    step = next(r for r in acc if r["step"] == "not excluded: wrong_shifts")
+    assert step["removed"] == 1
+
+
+def test_a_missing_snapshot_stops_before_the_calibration(build, tmp_path, monkeypatch):
+    _, bd = build
+    empty = pd.DataFrame(columns=["id", "set", "idx", "y", "G", "k", "ckey"])
+    monkeypatch.setattr(inp, "join_xray", lambda *a: (empty, {}))
+    monkeypatch.setattr(inp, "join_hetnoe", lambda *a: (empty, {}))
+
+    def calibrate(*_a, **_k):
+        raise AssertionError("calibrated before the snapshot was checked")
+
+    monkeypatch.setattr(cp, "calibrate", calibrate)
+    with pytest.raises(SystemExit, match="--bmrb-dir"):
+        cp.main(
+            [
+                "--scored-dir", str(tmp_path / "scored"),
+                "--release", str(tmp_path / "rel.parquet"),
+                "--build-dir", str(bd),
+                "--bmrb-dir", str(tmp_path / "missing"),
+                "--out", str(tmp_path / "o"),
+            ]
+        )  # fmt: skip
+
+
+def test_disprot_tiers_takes_the_framework_input_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRIZOD_ROOT", str(tmp_path))
+    for v in (
+        "TRIZOD_SCORED_DIR",
+        "TRIZOD_RELEASE_PARQUET",
+        "TRIZOD_XRAY_LABELS",
+        "TRIZOD_XRAY_CHAINS",
+        "TRIZOD_HETNOE_LABELS",
+    ):
+        monkeypatch.delenv(v, raising=False)
+    a = dt.parse_args(["--out", str(tmp_path / "d")])
+    f = cp.parse_args(["--out", str(tmp_path / "f")])
+    keys = ("scored_dir", "release", "xray_labels", "xray_chains", "hetnoe_labels")
+    assert {k: getattr(a, k) for k in keys} == {k: getattr(f, k) for k in keys}
+    assert a.xray_labels == tmp_path / "data" / "interim" / cp.XRAY_LABELS
+
+
 def _recorded_run(tmp_path, core_only=False):
     src = tmp_path / "run"
     src.mkdir()
@@ -175,7 +255,10 @@ def _recorded_run(tmp_path, core_only=False):
             "hetnoe_labels": str(tmp_path / "n.parquet"),
             "shifts": str(shifts),
         },
-        "input_sha256": {"release": cp.sha256(rel), "shifts": cp.sha256(shifts)},
+        "input_sha256": {
+            "release": cp.optional_sha256(rel),
+            "shifts": cp.optional_sha256(shifts),
+        },
     }
     if not core_only:
         results["k_check"] = {"tier": "moderate"}
@@ -300,7 +383,7 @@ def test_the_snapshot_defaults_to_the_build_data_root_and_is_recorded(
     (snap / "BMRB_SNAPSHOT.json").write_text("{}\n")
     a = _parse(tmp_path, "--bmrb-dir", str(snap))
     assert a.bmrb_dir == snap
-    assert cp.input_digests(a)["bmrb_snapshot"] == cp.sha256(
+    assert cp.input_digests(a)["bmrb_snapshot"] == cp.optional_sha256(
         snap / "BMRB_SNAPSHOT.json"
     )
 
@@ -313,17 +396,10 @@ def test_deposited_conditions_are_read_from_the_given_snapshot(
     snap.mkdir()
     seen = []
 
-    paper_snapshot = tmp_path / "paper_snapshot"
-
-    class SP:
-        RAW_BMRB = paper_snapshot
-
     class RS:
-        sp = SP
-
         @staticmethod
-        def chain_deposited(entry_ids, st_ids):
-            seen.append(SP.RAW_BMRB)
+        def chain_deposited(entry_ids, st_ids, raw_dir=None):
+            seen.append(raw_dir)
             return [{"ph": True, "temperature": e != "6"} for e in entry_ids]
 
     class FR:
@@ -332,7 +408,6 @@ def test_deposited_conditions_are_read_from_the_given_snapshot(
     monkeypatch.setattr(cp, "_fig3_replicates", lambda: FR)
     dep = cp.deposited_ph_t(b, snap)
     assert seen == [snap]
-    assert SP.RAW_BMRB is paper_snapshot  # restored
     assert dep == frozenset(set(b.rel.id) - {"6_1_1_1"})
     with pytest.raises(SystemExit, match="--bmrb-dir"):
         cp.deposited_ph_t(b, tmp_path / "missing")

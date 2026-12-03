@@ -305,8 +305,7 @@ def draw_a(fig, box, df, summ):
 def _panel_mm_axes(fig, box):
     """An invisible axes over the whole panel, in mm from its top-left corner."""
     x0, y0, W_, H_ = box
-    FW, FH = fig.get_size_inches() / sp.MM
-    ax = fig.add_axes([x0 / FW, 1 - (y0 + H_) / FH, W_ / FW, H_ / FH])
+    ax = sp.axes_mm(fig, x0, y0, W_, H_)
     ax.set_xlim(0, W_)
     ax.set_ylim(H_, 0)
     ax.set_xticks([])
@@ -427,7 +426,7 @@ def draw_c(fig, box, at):
     FW, FH = fig.get_size_inches() / sp.MM
     h = 33.0
     left, top, w = x0 + 17.0, y0 + AX_BOTTOM - h, W_ - 17.0 - 6.0
-    ax = fig.add_axes([left / FW, 1 - (top + h) / FH, w / FW, h / FH])
+    ax = sp.axes_mm(fig, left, top, w, h)
     fill, bh, ggap = sp.INK_SOFT, 0.68, 0.7
     ys, y, groups = [], 0.0, {}
     for nuc, items in ATOM_ROWS.items():
@@ -480,10 +479,9 @@ def draw_c(fig, box, at):
 def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     """Exact sequences by the number of entries that measured them (log-log)."""
     x0, y0, W_, H_ = box
-    FW, FH = fig.get_size_inches() / sp.MM
     h = 37.0
     left, top, w = x0 + 12.0, y0 + AX_BOTTOM - h, W_ - 12.0 - 2.0
-    ax = fig.add_axes([left / FW, 1 - (top + h) / FH, w / FW, h / FH])
+    ax = sp.axes_mm(fig, left, top, w, h)
     hist = rh.hist
     xlo, xhi = 0.75, 62
     ax.plot(hist.n_entries, hist.n_sequences, **sp.marker_kw("release", ms=3.2),

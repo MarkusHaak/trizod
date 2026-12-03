@@ -13,7 +13,7 @@ without headings (texcount and whitespace split), and the summed legend words.
 texcount sees \nChainsScored{} as a macro and skips it; the rendered text has a number there.
 So each section is pre-processed: macros -> their values (from every numbers*.tex file that
 ``Article.tex`` inputs), draft markers resolved
-(\pending/\provisional/\ownerdraft -> their text; \authornote/\needsnumber/\placeholder -> removed
+(\provisional/\ownerdraft -> their text; \authornote/\needsnumber/\placeholder -> removed
 and counted separately), then texcount runs on the result.
 """
 
@@ -86,14 +86,13 @@ def process(t, removed):
             break
         e = arg_span(t, m.end() - 1)
         t = t[: m.start()] + t[m.end() : e - 1] + t[e:]
-    # \pending{x}, \provisional{x} -> x
-    for cmd in ("pending", "provisional"):
-        while True:
-            m = re.search(r"\\" + cmd + r"\s*\{", t)
-            if not m:
-                break
-            e = arg_span(t, m.end() - 1)
-            t = t[: m.start()] + t[m.end() : e - 1] + t[e:]
+    # \provisional{x} -> x
+    while True:
+        m = re.search(r"\\provisional\s*\{", t)
+        if not m:
+            break
+        e = arg_span(t, m.end() - 1)
+        t = t[: m.start()] + t[m.end() : e - 1] + t[e:]
 
     # number macros
     def rep(m):

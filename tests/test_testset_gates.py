@@ -21,20 +21,18 @@ from pathlib import Path
 
 import pytest
 
-from tests._mmseqs_helpers import AA, rand_seq, requires_mmseqs, write_chezod117
+from tests._mmseqs_helpers import (
+    AA,
+    rand_seq,
+    requires_mmseqs,
+    substitute,
+    write_chezod117,
+)
 from trizod.dataset import mmseqs as mm
 from trizod.dataset import testset
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import TEST_SET_NAME
 from trizod.io.fasta import read_fasta, write_fasta
-
-
-def _mutate(seq: str, every: int) -> str:
-    """Substitute every ``every``-th residue (identity 1 - 1/every)."""
-    s = list(seq)
-    for i in range(0, len(s), every):
-        s[i] = AA[(AA.index(s[i]) + 7) % len(AA)]
-    return "".join(s)
 
 
 def _hit(a: str, b: str, pident: float = 90.0) -> mm.LeakageHit:
@@ -159,11 +157,11 @@ def _chains():
     chains = {
         KEPT: rand_seq(rng, 120),
         OVERLAP_RELEASED: rand_seq(rng, 30) + chezod_released + rand_seq(rng, 38),
-        OVERLAP_ORIGINAL: "G" + _mutate(hmbdi, 10),
+        OVERLAP_ORIGINAL: "G" + substitute(hmbdi, range(0, len(hmbdi), 10)),
         LONG: long_chain,
         SHORT: long_chain[60:177],
         NEAR_A: near,
-        NEAR_B: _mutate(near, 8) + rand_seq(rng, 32),
+        NEAR_B: substitute(near, range(0, len(near), 8)) + rand_seq(rng, 32),
         DISTANT: "".join(
             c if i % 9 in (0, 1, 2, 3) else AA[(AA.index(c) + 5) % 20]
             for i, c in enumerate(near)

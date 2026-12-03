@@ -8,7 +8,6 @@
 """
 
 import importlib.util
-import os
 
 import pandas as pd
 
@@ -18,17 +17,11 @@ SCRIPT = paths.ROOT / "scripts" / "validation" / "threshold_calibration" / "hetn
 
 
 def _load_join():
-    """Import ``02_join.py``. Its data root is only a path at import time; the
-    code checkout stands in for it, so no local data is needed."""
+    """Import ``02_join.py`` (its data root is only a default path: no local data
+    is needed)."""
     spec = importlib.util.spec_from_file_location("hetnoe_join", SCRIPT / "02_join.py")
     module = importlib.util.module_from_spec(spec)
-    had_root = "TRIZOD_ROOT" in os.environ
-    os.environ.setdefault("TRIZOD_ROOT", str(paths.ROOT))
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        if not had_root:
-            del os.environ["TRIZOD_ROOT"]
+    spec.loader.exec_module(module)
     return module
 
 
@@ -73,10 +66,10 @@ def test_enhancement_list_without_value_type_is_dropped():
             "val_type": [".", "peak height", "relative intensities"],
         }
     )
-    counts = {"noe": {}}
-    out = J.qc(raw, lists, "noe", counts)
+    counts = {}
+    out = J.qc(raw, lists, counts)
     assert set(out.entry_id) == {"51334", "100"}
-    qc = counts["noe"]["qc"]
+    qc = counts["qc"]
     assert qc["lists_dropped_as_enhancement_ids"] == ["5131:1"]
     assert qc["all_negative_lists_kept_ids"] == ["51334:1"]
 
@@ -96,6 +89,6 @@ def test_repeated_residue_in_one_list_is_dropped():
             "temperature": [298.0],
         }
     )
-    _, res, counts = J.join(qcd, rel, {"1_1_1_1"}, "noe", {})
+    _, res, counts = J.join(qcd, rel, {"1_1_1_1"})
     assert sorted(res.idx0) == [0, 1]
     assert counts["duplicate_residue_rows_dropped"] == 2

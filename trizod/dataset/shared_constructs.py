@@ -163,25 +163,6 @@ def strip_expression_tags(seq: str) -> Stripped:
     return Stripped(s, tuple(pos), tuple(tags))
 
 
-def longest_identical_run(a: str, b: str) -> tuple[int, int, int]:
-    """``(length, start in a, start in b)`` of the longest common substring of
-    ``a`` and ``b`` (0 when they share no residue; the leftmost run in ``a``
-    on a tie)."""
-    best = (0, 0, 0)
-    prev = [0] * (len(b) + 1)
-    for i in range(1, len(a) + 1):
-        cur = [0] * (len(b) + 1)
-        ai = a[i - 1]
-        for j in range(1, len(b) + 1):
-            if ai == b[j - 1]:
-                v = prev[j - 1] + 1
-                cur[j] = v
-                if v > best[0]:
-                    best = (v, i - v, j - v)
-        prev = cur
-    return best
-
-
 def identical_runs(a: str, b: str, min_len: int) -> list[tuple[int, int, int]]:
     """``(length, start in a, start in b)`` of every maximal common run of
     ``a`` and ``b`` (it cannot be extended at either end) of at least
@@ -199,6 +180,17 @@ def identical_runs(a: str, b: str, min_len: int) -> list[tuple[int, int, int]]:
                     runs.append((v, i - v, j - v))
         prev = cur
     return sorted(runs, key=lambda r: (r[1], r[2]))
+
+
+def _longest(runs) -> tuple[int, int, int]:
+    return max(runs, key=lambda r: r[0], default=(0, 0, 0))
+
+
+def longest_identical_run(a: str, b: str) -> tuple[int, int, int]:
+    """``(length, start in a, start in b)`` of the longest common substring of
+    ``a`` and ``b`` (0 when they share no residue; the leftmost run in ``a``,
+    then in ``b``, on a tie)."""
+    return _longest(identical_runs(a, b, 1))
 
 
 @dataclass(frozen=True)
@@ -257,9 +249,10 @@ def review_pair(
 
     # every identical run long enough counts, not only the longest: a shorter
     # run can hold more scored residues; below RUN_MIN the longest is reported
-    candidates = [(n, i) for n, i, _ in identical_runs(ts.seq, rs.seq, RUN_MIN)]
+    runs = identical_runs(ts.seq, rs.seq, 1)
+    candidates = [(n, i) for n, i, _ in runs if n >= RUN_MIN]
     if not candidates:
-        candidates = [longest_identical_run(ts.seq, rs.seq)[:2]]
+        candidates = [_longest(runs)[:2]]
     run, start = max(candidates, key=lambda c: (scored_in(c), c[0], -c[1]))
     in_run = scored_in((run, start))
     coverage = in_run / scored if scored else 0.0

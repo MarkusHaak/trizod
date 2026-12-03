@@ -125,9 +125,7 @@ def mmseqs_clusters(name: str, seqs: list[str], work: Path) -> dict:
     """Number of 50/80 clusters over ``seqs``, cached by the input, the command and the
     MMseqs2 version (``paper_config.mmseqs_exe``, which must be the build's)."""
     cmd_tail = list(CLUSTER_ARGS)
-    exe = sp.pc.mmseqs_exe(sp.ROOT)
-    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
-    version = sp.pc.require_mmseqs(rec, exe)
+    exe, version = sp.pc.build_mmseqs(sp.B)
     key = sp.pc.input_key(
         {"seqs": "\n".join(seqs), "args": cmd_tail, "mmseqs": version}
     )
@@ -253,7 +251,7 @@ def plot(d: pd.DataFrame, out_name: str) -> None:
 
     fig = sp.figure(FIG_W, FIG_H)
     left, top, w, h = AX_BOX
-    ax = fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
+    ax = sp.axes_mm(fig, left, top, w, h)
     ax.set_xscale("log")
     ax.set_xlim(*XLIM)
     n = len(ROWS)

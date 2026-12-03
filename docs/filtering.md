@@ -8,7 +8,8 @@ respective CLI arguments.
 
 A list option takes one value per flag; repeat the flag for several values
 (`--keywords-blacklist denatur --keywords-blacklist unfold`). An empty value
-(`--keywords-blacklist ""`) clears a keyword, cosolvent or physical-state list.
+(`--keywords-blacklist ""`) clears a keyword, cosolvent or physical-state list;
+for the two experiment-method lists `""` is a sentinel (see their rows below).
 A keyword or cosolvent token may not be spelled like a filter, a column of the
 peptide frame (`pH`, `paramagnetic`, ...) or another keyword or token: each
 becomes a column and a filter of its own, so the run stops with an error.
@@ -34,7 +35,7 @@ becomes a column and a filter of its own, so the run stops with an error.
 | physical-state-blacklist     | Exclude entries whose `_Entity_assembly.Physical_state` **exactly equals** one of these values (case ignored, whitespace stripped), resolved to the entity assembly of the row being filtered. Four ambiguous values are denied only where the entry independently names a perturbing cosolvent. See "Physical state". |
 | perturbing-cosolvents        | Exclude entries naming any of these chemicals, case ignored, in the samples the scored shift table references: `_Sample_component.Mol_common_name` of components that are not the studied polymer itself (no `Entity_ID`), `_Sample.Solvent_system` and `_Sample.Details`. Renamed from `chemical-denaturants` — see "Perturbing cosolvents" and "Where the filter looks". Distinct from `cosolvent_evidence`, which is broader and never filters. |
 | exp-method-whitelist         | Include only entries with any of these keywords as substring of the experiment subtype, case ignored. `""` is a sentinel meaning "accept a *missing* subtype", never a search term. The tiers use `structure`, which also matches the singular `NMR, 1 STRUCTURE` (until 0.4.2 `structures`, which did not). |
-| exp-method-blacklist         | Exclude entries with any of these keywords as substring of the experiment subtype, case ignored.                                                                                            |
+| exp-method-blacklist         | Exclude entries with any of these keywords as substring of the experiment subtype, case ignored. `""` is a sentinel meaning "reject a *missing* subtype", even where the whitelist's `""` admits one (a `require-solution` re-admission still applies), never a search term. Unlike for the keyword, cosolvent and physical-state lists, `--exp-method-blacklist ""` does not clear the list: it replaces the tier's list with that sentinel. |
 | method-fallback              | What to do about entries with no `_Entry.Experimental_method_subtype` at all: `off`, `reject-solid` or `require-solution`. See "Undeclared experimental method".                            |
 | exclude-paramagnetic         | Exclude entries flagged as paramagnetic in the BMRB assembly or entity metadata. Paramagnetic samples cause massive chemical shift perturbations that make Z-score computation meaningless. |
 | max-pressure-bar             | Exclude entries whose scored shift table's sample condition list records a pressure **at or above** this value, in bar (`pressure_bar`). A pressure that is not recorded passes as ambient. See "Condition rules (2026-11)". |

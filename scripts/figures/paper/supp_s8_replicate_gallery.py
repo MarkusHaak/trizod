@@ -79,6 +79,10 @@ PLAN_COUNTS = {  # numbers.tex \nCase*Chains / \nCase*Entries, for the self-chec
     "6968_1_1_1": (108, 71),
 }
 MIN_FIDENT, MIN_COV = 0.8, 0.9
+# mmseqs easy-search options of the case-study search (b, c), shared by make_numbers
+# (sec_ubiquitin, the \nCase* macros) and bound_numbers (CYTC_SEARCH, the cytochrome c
+# homologues); part of each cache key
+CASE_SEARCH = ["-s", "7.5", "--max-seqs", "20000", "-e", "1e-3"]
 GALLERY_SEED = 2026
 N_GALLERY = 12
 MIN_ENTRIES = 3
@@ -162,11 +166,8 @@ def case_alignments(df: pd.DataFrame, refresh: bool) -> pd.DataFrame:
     query = "".join(f">{cid}\n{seqs[cid]}\n" for _, cid in CASES.values())
     target = "".join(f">{i}\n{s}\n" for i, s in zip(df.id, df.sequence))
     fmt = "query,target,fident,qcov,tcov,evalue,qstart,qend,tstart,tend,qaln,taln"
-    opts = ["-s", "7.5", "--max-seqs", "20000", "-e", "1e-3", "--format-output", fmt,
-            "--threads", "8"]  # fmt: skip
-    exe = sp.pc.mmseqs_exe(sp.ROOT)
-    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
-    version = sp.pc.require_mmseqs(rec, exe)
+    opts = [*CASE_SEARCH, "--format-output", fmt, "--threads", "8"]
+    exe, version = sp.pc.build_mmseqs(sp.B)
     key = sp.pc.input_key(
         {"query": query, "target": target, "options": opts, "mmseqs": version}
     )

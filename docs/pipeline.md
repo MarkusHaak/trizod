@@ -226,7 +226,7 @@ units** (`trizod/offsets.py`):
 | column | unit | what it is |
 |---|---|---|
 | `off_<atom>_sigma` | multiples of `REFINED_WEIGHTS[atom]` | what `compute_offsets()` returns — the mean of `(observed − POTENCI) / REFINED_WEIGHTS[atom]`. `--max-offset` is compared against **this** |
-| `lacs_off_<atom>_ppm` | ppm | the LACS offset applied, subtracted straight off the raw shift array; 0 for an N or HN offset within its limit, always 0 for HB |
+| `lacs_off_<atom>_ppm` | ppm | the LACS offset applied, as fitted (no size limit, N and HN included), subtracted straight off the raw shift array; 0 where LACS fitted none, always 0 for HB |
 | `total_off_<atom>_ppm` | ppm | `lacs_off_<atom>_ppm + off_<atom>_sigma × REFINED_WEIGHTS[atom]` — the one number to subtract from a deposited shift to reproduce the shift TriZOD scored |
 
 Adding the first two together is a unit error of tens of ppm (the release
@@ -270,8 +270,8 @@ so a stale entry is a miss, never a wrong hit:
 
 | cache | key |
 |---|---|
-| `bmrb_entries/<id>.pkl` | the parsed entry, stamped with `bmrb_parser_version()` and the SHA-256 of its `.str` file; another parser or another file contents is a miss |
-| `potenci/<hash>.json` | sequence, temperature, pH, ionic strength and `potenci_cache_version()` (POTENCI code and coefficient tables) |
+| `bmrb_entries/<id>.pkl` | the parsed entry, stamped with `bmrb_parser_version()` (the parser and `trizod/constants.py`, which it reads at parse time) and the SHA-256 of its `.str` file; another parser or another file contents is a miss |
+| `potenci/<hash>.json` | sequence, temperature, pH, ionic strength, the pH-correction flag (`ph_corr`) and `potenci_cache_version()` (POTENCI code and coefficient tables) |
 | `wSCS/<chain>_<mode>_v<scoring>_p<parser>_i<inputs>.npz` | chain IDs, re-referencing mode, `scoring_cache_version()` (LACS, scoring, POTENCI code and tables, constants), the parser version, and a digest of the file contents, sequence and conditions (which the unit and default options change) |
 
 The versions are digests of the source files (`trizod/provenance.py`), so any edit to

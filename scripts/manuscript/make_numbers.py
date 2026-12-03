@@ -6,9 +6,9 @@ and written as one ``\\newcommand`` per number, so the draft never types a numbe
 and a refresh after a rebuild is a single re-run.
 
 Inputs (all read-only). The build is selected by ``scripts/figures/paper/paper_config.py``,
-the code the figure generators use too. This script has no default build: the ``TRIZOD_*``
-build variables of ``scripts/figures/paper/README.md`` ("Selecting the build") must name it,
-and ``--root`` sets the data root (see :class:`Paths`):
+the code the figure generators use too. This script has no default build: the four build
+variables of ``scripts/figures/paper/README.md`` ("Selecting the build") and the data root
+(``$TRIZOD_DATA_ROOT`` or ``--root``) must name it (see :class:`Paths`):
 
 * the release ``{trizod_dataset,trizod_shifts}.parquet``
 * the release bundle (MANIFEST, per-tier ``scores/<tier>/scores.json`` labels,
@@ -19,14 +19,15 @@ and ``--root`` sets the data root (see :class:`Paths`):
 * ``data/external/panav_offsets.json``, ``data/external/chezod/protein_nmr_1325/``
 * ``data/raw/bmrb_entries/`` (submission dates, through ``paper_raw_scan.scan_raw``; the
   methanol share of entry 18611)
-* ``docs/filtering.md`` (documented values)
 
 Derived intermediates (raw-file scans, mmseqs searches/clusterings) are cached in
 ``--work-dir`` (default ``$TRIZOD_CACHE_DIR/manuscript_numbers``), keyed by their inputs
 (snapshot, build MANIFEST, code, mmseqs version, inputs and arguments), so re-runs are fast
 and a cache from another snapshot, build or MMseqs2 version is never reused; pass
 ``--refresh`` to recompute them. Analyses that several sections share are computed once per
-run (:func:`memo`). MMseqs2 must be on PATH, in the version the build recorded.
+run (:func:`memo`). MMseqs2 is the figure generators' binary (``paper_config.mmseqs_exe``:
+``$TRIZOD_MMSEQS``, else ``tools/mmseqs-18-8cc5c`` of the data root or the checkout, else
+``mmseqs`` on PATH) and must be the version the build recorded (:func:`check_mmseqs`).
 
 The script writes only the numbers that a document uses: a ``.tex`` file of
 ``publication/`` (outside the generated ``numbers*.tex``, and not the stale
@@ -43,7 +44,7 @@ the required ``--out-dir`` (the manuscript's ``numbers/`` directory); ``--write-
 them from the last registry dump in ``--work-dir`` without recomputing. Two source tables of
 Fig. 4 go to ``--fig-dir`` (the figure generators' ``--out-dir``, ``<manuscript>/Figures/paper``;
 the default when ``--out-dir`` is ``<manuscript>/numbers``), in its ``fig3_data/``:
-    source <build env script>   # sets the TRIZOD_* build variables and PATH (mmseqs)
+    source <build env script>   # sets the TRIZOD_* build variables
     uv run --extra figures --with pyarrow python scripts/manuscript/make_numbers.py \
         --out-dir <manuscript>/numbers
 """
@@ -78,6 +79,7 @@ sys.path.insert(0, str(REPO))
 PAPER_DIR = REPO / "scripts" / "figures" / "paper"
 sys.path.insert(0, str(PAPER_DIR))
 import paper_config as cfg  # noqa: E402
+from texmacros import I  # noqa: E402
 
 from trizod.io.fasta import read_fasta  # noqa: E402
 from trizod.offsets import (  # noqa: E402
@@ -97,7 +99,6 @@ ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
 G_ORD, G_DIS, G_CONF = cfg.G_ORD, cfg.G_DIS, cfg.G_CONF
 G_ORD_TXT, G_DIS_TXT, G_CONF_TXT = (f"{g:.2f}" for g in (G_ORD, G_DIS, G_CONF))
 Z_DIS = 8.0  # CheZOD binary cut (Z < 8 disordered); the value of \\thrDisorderZ
-UBQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
 
 STABLE, PREVIEW = "STABLE", "PREVIEW"
 
@@ -149,12 +150,6 @@ SECTIONS = OrderedDict(
 # ----------------------------------------------------------------------------------
 def _neg(s: str) -> str:
     return s.replace("-", r"\ensuremath{-}", 1) if s.startswith("-") else s
-
-
-def I(n) -> str:  # noqa: E743 -- integer with LaTeX thousands separators
-    n = int(round(float(n)))
-    s = f"{abs(n):,}".replace(",", "{,}")
-    return (r"\ensuremath{-}" if n < 0 else "") + s
 
 
 def F(x, nd: int = 2, sign: bool = False) -> str:
@@ -260,7 +255,6 @@ class Paths:
         self.root = b.root.resolve()
         L = b.layout
         self.build = b.build
-        self.release = b.release
         self.pq = b.pq_main
         self.shifts = b.pq_shifts
         self.bundle = b.bundle
@@ -277,7 +271,9 @@ class Paths:
         self.panav = L.ext_panav
         self.cz1325 = L.ext_chezod_1325
         self.raw = L.raw_bmrb
-        self.filtering_doc = REPO / "docs" / "filtering.md"
+        # the MMseqs2 binary of the searches and clusterings here: paper_config.mmseqs_exe
+        # of the data root, as the figure modules choose theirs; main() checks its version
+        self.mmseqs = cfg.mmseqs_exe(self.root)
         self.work = work
 
 
@@ -382,9 +378,6 @@ def records_digest(recs) -> str:
     return h.hexdigest()
 
 
-MMSEQS_RELEASES = {"8cc5ce367b5638c4306c2d7cfc652dd099a4643f": "18-8cc5c"}
-
-
 def write_fasta(path: Path, recs) -> None:
     with open(path, "w") as fh:
         for k, s in recs:
@@ -392,11 +385,9 @@ def write_fasta(path: Path, recs) -> None:
 
 
 def mmseqs_version() -> str:
-    """``mmseqs version`` of the binary on PATH: part of every mmseqs cache key, so a
-    result of another MMseqs2 version is never reused (main() checks it against the build)."""
-    from trizod.dataset import mmseqs
-
-    return mmseqs.mmseqs_version() or "none"
+    """``mmseqs version`` of ``PATHS.mmseqs``: part of every mmseqs cache key, so a result
+    of another MMseqs2 version is never reused (main() checks it against the build)."""
+    return cfg.mmseqs_version(PATHS.mmseqs) or "none"
 
 
 def mmseqs_cluster_count(name: str, recs, refresh: bool) -> dict:
@@ -410,19 +401,16 @@ def mmseqs_cluster_count(name: str, recs, refresh: bool) -> dict:
         wd.mkdir(parents=True, exist_ok=True)
         fa = wd / "in.fasta"
         write_fasta(fa, recs)
-        cmd = ["mmseqs", "easy-cluster", str(fa), str(wd / "res"), str(wd / "tmp"), *args]  # fmt: skip
+        cmd = [PATHS.mmseqs, "easy-cluster", str(fa), str(wd / "res"), str(wd / "tmp"), *args]  # fmt: skip
         with open(wd / "mmseqs.log", "w") as h:
             subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
         reps = {
             line.split("\t")[0] for line in open(wd / "res_cluster.tsv") if line.strip()
         }
-        ver = subprocess.run(
-            ["mmseqs", "version"], capture_output=True, text=True
-        ).stdout.strip()
         return {
             "n_seqs": len(recs),
             "n_clusters": len(reps),
-            "mmseqs": ver,
+            "mmseqs": mmseqs_version(),
             "cmd": " ".join(["easy-cluster", *args]),
         }
 
@@ -439,7 +427,7 @@ def mmseqs_search(name: str, queries, targets, extra: list, refresh: bool) -> li
         write_fasta(q, queries)
         write_fasta(t, targets)
         fmt = "query,target,fident,qcov,tcov,evalue,alnlen,qlen,tlen"
-        cmd = ["mmseqs", "easy-search", str(q), str(t), str(wd / "hits.m8"), str(wd / "tmp"),
+        cmd = [PATHS.mmseqs, "easy-search", str(q), str(t), str(wd / "hits.m8"), str(wd / "tmp"),
                *extra, "--format-output", fmt, "--threads", "8"]  # fmt: skip
         with open(wd / "mmseqs.log", "w") as h:
             subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
@@ -722,8 +710,7 @@ def sec_snapshot(C):
         f"{src_log} pre-filter 'of N'",
         "r1",
     )
-    # Recomputed from the build's own BmrbEntry pickle cache (revision: no longer copied
-    # from docs/filtering.md); helper candidate_record_counts() is defined near the end.
+    # from the build's own BmrbEntry pickle cache (candidate_record_counts, near the end)
     cr = candidate_record_counts(C.refresh)
     if cr["n_records"] != pre_u["pre_total"][1]:
         raise SystemExit(
@@ -784,6 +771,36 @@ def sec_snapshot(C):
         "r1",
     )
     C.year = {e: int(s[:4]) for e, s in subs.items()}
+
+
+def dropped_before_dedup(f: dict) -> int:
+    """Chains a tier drops before deduplication (a tier of final_dataset_summary.json):
+    withdrawn entries, short, bound, placeholder and curated (exclusion table) chains. A
+    build without a screen records no count for it."""
+    return (
+        f["dropped_short"]
+        + f["dropped_bound"]
+        + f.get("dropped_withdrawn", 0)
+        + f.get("dropped_placeholder", 0)
+        + f.get("dropped_excluded", 0)
+    )
+
+
+def first_exclusion_reason(ex, tests_seq, pool_seq, placeholder, curated) -> np.ndarray:
+    """First exclusion rule of each excluded chain ``ex`` (Parquet rows): bound > short >
+    placeholder > curated (exclusion table) > test copy > pool copy > homolog."""
+    return np.select(
+        [
+            ex.is_bound.fillna(False).astype(bool),
+            ex.length < 20,
+            ex.id.isin(placeholder),
+            ex.id.isin(curated),
+            ex.sequence.isin(tests_seq),
+            ex.sequence.isin(pool_seq),
+        ],
+        ["bound", "short", "placeholder", "curated", "testdup", "pooldup"],
+        default="homolog",
+    )
 
 
 def sec_tiers(C):
@@ -852,7 +869,7 @@ def sec_tiers(C):
         R.add(
             f"nKeptRows{T}",
             I(f["kept_rows_after_filters"]),
-            f"{t_}: chains kept after length and bound removal",
+            f"{t_}: chains kept after the length, bound, placeholder and exclusion-table screens",
             rel(PATHS.fds),
             "r5",
         )
@@ -940,22 +957,27 @@ def sec_tiers(C):
             "derived",
             "r5",
         )
-        # builds after 2026-10 also drop withdrawn entries and placeholder sequences
-        # (> max_unknown_fraction unknown residues) before deduplication
-        n_wd, n_ph = f.get("dropped_withdrawn", 0), f.get("dropped_placeholder", 0)
-        dropped = f["dropped_short"] + f["dropped_bound"] + n_wd + n_ph
         dup = f["kept_rows_after_filters"] - f["unique_sequences_kept"]
         info = (t_, excl, f, tot, len(tst))
-        assert excl == dropped + dup + tot - len(tst), info
+        assert excl == dropped_before_dedup(f) + dup + tot - len(tst), info
         if "dropped_placeholder" in f:
             R.add(
                 f"nDroppedPlaceholder{T}",
-                I(n_ph),
+                I(f["dropped_placeholder"]),
                 f"{t_}: placeholder sequences (> {C.fds.get('max_unknown_fraction', 0.2):g} "
                 "unknown residues) dropped before deduplication",
                 rel(PATHS.fds),
                 "r5",
             )
+        R.add(
+            f"nDroppedExcluded{T}",
+            I(f.get("dropped_excluded", 0)),
+            f"{t_}: chains of the curated exclusion table (deposited shifts known to be "
+            "wrong) dropped before deduplication",
+            rel(PATHS.fds)
+            + " dropped_excluded (trizod/dataset/data/excluded_chains.tsv)",
+            "r5",
+        )
         R.add(
             f"nOverrides{T}",
             I(ovr[t_][1]),
@@ -1007,27 +1029,11 @@ def sec_tiers(C):
     # leakage targets: both test sets (cfg.TEST_SPLITS)
     tests_seq = set(df.loc[df.split.isin(cfg.TEST_SPLITS), "sequence"])
     pool_seq = set(df.loc[df.pool_tier.notna(), "sequence"])
-    # builds after 2026-10 drop placeholder sequences (mostly unknown residues) after the
-    # length and bound cuts; they get their own reason instead of falling through to "homolog"
+    # placeholder sequences (mostly unknown residues) and the curated exclusion table are
+    # dropped after the length and bound cuts; each gets its own reason
     placeholder = set(C.fds.get("placeholder_dropped_ids", []))
-    reason = np.where(
-        ex.is_bound.fillna(False),
-        "bound",
-        np.where(
-            ex.length < 20,
-            "short",
-            np.where(
-                ex.id.isin(placeholder),
-                "placeholder",
-                np.where(
-                    ex.sequence.isin(tests_seq),
-                    "testdup",
-                    np.where(ex.sequence.isin(pool_seq), "pooldup", "homolog"),
-                ),
-            ),
-        ),
-    )
-    rc = Counter(reason)
+    curated = set(C.fds.get("excluded_ids", []))
+    rc = Counter(first_exclusion_reason(ex, tests_seq, pool_seq, placeholder, curated))
     if placeholder:
         R.add(
             "nExcludedReasonPlaceholder",
@@ -1037,6 +1043,14 @@ def sec_tiers(C):
             "Parquet split, is_bound, length, id x final_dataset_summary.json placeholder_dropped_ids",
             "r5",
         )
+    R.add(
+        "nExcludedReasonCurated",
+        I(rc["curated"]),
+        "excluded chains (unfiltered view) whose first exclusion reason is: on the curated "
+        "exclusion table (deposited shifts known to be wrong)",
+        "Parquet split, is_bound, length, id x final_dataset_summary.json excluded_ids",
+        "r5",
+    )
     for k_, name, d in [("bound", "nExcludedReasonBound", "bound / multi-molecule (any length)"), ("pooldup", "nExcludedReasonPoolDuplicate", "exact duplicate of a pool sequence"),
                         ("short", "nExcludedReasonShort", "shorter than 20 aa (not bound)"), ("homolog", "nExcludedReasonTestHomolog", "removed as a test-set homolog"),
                         ("testdup", "nExcludedReasonTestDuplicate", "exact copy of a test sequence")]:  # fmt: skip
@@ -1044,7 +1058,7 @@ def sec_tiers(C):
             name,
             I(rc[k_]),
             f"excluded chains (unfiltered view) whose first exclusion reason is: {d}",
-            "Parquet split, is_bound, length, sequence (audit decomposition, bound > short > test copy > pool copy > homolog)",
+            "Parquet split, is_bound, length, sequence (audit decomposition, bound > short > placeholder > curated > test copy > pool copy > homolog)",
             "r5",
         )
 
@@ -1214,25 +1228,13 @@ def sec_test_sets(C):
     # benchmarking CheZOD-trained predictors are the test chains with the flag false)
     tz = df[df.split == "test_trizod"]
     assert len(tz) == len(C.test_tz), (len(tz), len(C.test_tz))
-    for name, col, who in (
-        (
-            "nTestCheZODOneThreeTwoFiveOverlap",
-            "chezod1325_overlap",
-            "CheZOD1325 (ODiNPred training)",
-        ),
-        (
-            "nTestCheZODOneOneSevenFourOverlap",
-            "chezod1174_overlap",
-            "CheZOD1174 (SETH/ADOPT training)",
-        ),
-    ):
-        R.add(
-            name,
-            I(int((tz[col] == True).sum())),  # noqa: E712 -- nullable bool
-            f"TriZOD test chains flagged {col}: a relative in {who}",
-            f"trizod_dataset.parquet {col} (split = test_trizod)",
-            "r5",
-        )
+    R.add(
+        "nTestCheZODOneThreeTwoFiveOverlap",
+        I(int((tz.chezod1325_overlap == True).sum())),  # noqa: E712 -- nullable bool
+        "TriZOD test chains flagged chezod1325_overlap: a relative in CheZOD1325 (ODiNPred training)",
+        "trizod_dataset.parquet chezod1325_overlap (split = test_trizod)",
+        "r5",
+    )
     R.add(
         "nTestCheZOD",
         I(len(C.test_cz)),
@@ -1368,7 +1370,7 @@ def residue_stats(recs) -> dict:
         Gs.append(gs)
         zm = ~np.isnan(z)
         Zn += int(zm.sum())
-        Zlt8 += int((z[zm] < 8).sum())
+        Zlt8 += int((z[zm] < Z_DIS).sum())
         if m.any():
             cf.append(float((gs >= G_DIS).mean()))
     G = np.concatenate(Gs)
@@ -2021,9 +2023,29 @@ def sec_replicates(C):
     )
 
 
+def case_members(rows) -> pd.DataFrame:
+    """Hits of a case search (``search_rows``) that are case-cluster members: identity and
+    query and target coverage of Supplementary Fig. S8 (supp_s8_replicate_gallery)."""
+    s8 = paper("supp_s8_replicate_gallery")
+    H = pd.DataFrame(
+        rows, columns=["q", "t", "fid", "qcov", "tcov", "e", "aln", "ql", "tl"]
+    )
+    return H[(H.fid >= s8.MIN_FIDENT) & (H.qcov >= s8.MIN_COV) & (H.tcov >= s8.MIN_COV)]
+
+
+def case_cut_text() -> str:
+    """The case-cluster cut as the sources state it (">= 80 % id, >= 90 % ...")."""
+    s8 = paper("supp_s8_replicate_gallery")
+    return (
+        f">= {100 * s8.MIN_FIDENT:.0f} % id, >= {100 * s8.MIN_COV:.0f} % query and "
+        "target coverage"
+    )
+
+
 def sec_ubiquitin(C):
     df = C.df
-    u = df[df.sequence == UBQ].copy()
+    f2a = paper("fig1a_ubiquitin")
+    u = df[df.sequence == f2a.UBQ].copy()
     R.add(
         "nUbqEntries",
         I(u.entry_id.nunique()),
@@ -2051,7 +2073,6 @@ def sec_ubiquitin(C):
     # there, so the macros and the figure's coloured chains and core strip are one chain set.
     # (Until 11 Nov the macros used the writing plan's mean G < 0.5 selection, which kept the
     # three 2,500 bar chains.)
-    f2a = paper("fig1a_ubiquitin")
     ub = ubq_chains(C)
     nat = ub[ub.native].reset_index(drop=True)
     src = (
@@ -2098,26 +2119,19 @@ def sec_ubiquitin(C):
             src,
             "r2",
         )
-    # case-study clusters (S8): ubiquitin / prion / cytochrome c / alpha-synuclein
-    cases = {
-        "Ubq": "50330_1_1_1",
-        "Prion": "16616_1_1_1",
-        "CytC": "25640_1_1_1",
-        "ASyn": "6968_1_1_1",
-    }
+    # case-study clusters (S8): prion / cytochrome c / alpha-synuclein, searched with the
+    # options of Supplementary Fig. S8 (supp_s8_replicate_gallery.CASE_SEARCH)
+    cases = {"Prion": "16616_1_1_1", "CytC": "25640_1_1_1", "ASyn": "6968_1_1_1"}
     seqs = df.set_index("id").sequence
     hits = mmseqs_search(
         "cases",
         [(k, seqs[v]) for k, v in cases.items()],
         list(zip(df.id, df.sequence)),
-        ["-s", "7.5", "--max-seqs", "20000", "-e", "1e-3"],
+        list(paper("supp_s8_replicate_gallery").CASE_SEARCH),
         C.refresh,
     )
-    H = pd.DataFrame(
-        hits, columns=["q", "t", "fid", "qcov", "tcov", "e", "aln", "ql", "tl"]
-    )
-    H = H[(H.fid >= 0.8) & (H.qcov >= 0.9) & (H.tcov >= 0.9)]
-    srcm = f"mmseqs easy-search of the case sequence vs all {len(df):,} chains of the {REL} release, >= 80 % id, >= 90 % query and target coverage"
+    H = case_members(hits)
+    srcm = f"mmseqs easy-search of the case sequence vs all {len(df):,} chains of the {REL} release, {case_cut_text()}"
     for k_, cid in cases.items():
         mem = df[df.id.isin(set(H[H.q == k_].t))]
         R.add(
@@ -2127,19 +2141,20 @@ def sec_ubiquitin(C):
             srcm,
             "r6",
         )
-        R.add(
-            f"nCase{k_}Entries",
-            I(mem.entry_id.nunique()),
-            f"entries in the {k_} case-study cluster",
-            srcm,
-            "r6",
-        )
         if k_ == "CytC":
             R.add(
                 "nCaseCytCBound",
                 I(mem.is_bound.sum()),
                 "cytochrome-c cluster chains that are bound (heme)",
                 srcm + " x is_bound",
+                "r6",
+            )
+        else:
+            R.add(
+                f"nCase{k_}Entries",
+                I(mem.entry_id.nunique()),
+                f"entries in the {k_} case-study cluster",
+                srcm,
                 "r6",
             )
 
@@ -2179,17 +2194,22 @@ def chezod_run_info(d: Path) -> dict:
 def chezod_release_run(run: Path) -> bool:
     """True when the current (release) scoring code wrote the LACS-off run ``run``.
 
-    ``reproduce_chezod.py`` records the code versions of the run in ``RUN_INFO.json``:
-    ``provenance.scoring_cache_version()`` (scoring, LACS, POTENCI) and
-    ``bmrb_parser_version()`` (the parser reads the sample conditions). Both must be the
-    current code's. A run that records neither (the 2026-11-28 run) does not count: a
-    record field such as ``temperature_placeholder`` says nothing about later changes."""
+    ``reproduce_chezod.py --score`` stamps ``RUN_INFO.json`` next to the scores it wrote
+    (``record_run_info``): ``provenance.scoring_cache_version()`` (scoring, LACS, POTENCI),
+    ``bmrb_parser_version()`` (the parser reads the sample conditions) and the SHA-256 of
+    ``run`` (``potenci_only_sha256``). Both versions must be the current code's and the hash
+    that of ``run``, so a scores file replaced after the stamp does not count. A run that
+    records none of them (the 2026-11-28 run) does not count either: a record field such as
+    ``temperature_placeholder`` says nothing about later changes."""
     from trizod import provenance as pv
 
-    info = chezod_run_info(Path(run).parent)
+    run = Path(run)
+    info = chezod_run_info(run.parent)
     return (
         info.get("scoring_cache_version") == pv.scoring_cache_version()
         and info.get("bmrb_parser_version") == pv.bmrb_parser_version()
+        and run.is_file()
+        and info.get("potenci_only_sha256") == pv.file_sha256(run)
     )
 
 
@@ -2208,7 +2228,8 @@ def chezod_run() -> tuple[str, str, str]:
     if not release:
         print(
             f"NOTE: {d} was not scored by the current scoring code (RUN_INFO.json "
-            "scoring_cache_version / bmrb_parser_version): its macros are PREVIEW",
+            "scoring_cache_version / bmrb_parser_version / potenci_only_sha256, written "
+            "by reproduce_chezod.py --score): its macros are PREVIEW",
             file=sys.stderr,
         )
     info = chezod_run_info(d)
@@ -2533,9 +2554,8 @@ def sec_clusters_and_leakage(C):
         "nSeqsTriZODNonBoundTwenty",
         I(cn["n_seqs"]),
         "distinct non-bound scored sequences >= 20 aa (like-for-like scope)",
-        "Parquet (all scored chains, is_bound False, length >= 20); same set as "
-        "final_dataset global_unique_sequences; STABLE: the unfiltered tier and the "
-        "bound classifier are untouched by rebuild fixes (a)-(f)",
+        "Parquet (all scored chains, is_bound False, length >= 20; placeholder and "
+        "curated-excluded chains included, unlike final_dataset global_unique_sequences)",
         "r1",
     )
     R.add(
@@ -2838,8 +2858,10 @@ def sec_params(C):
         "par",
     )
     # The GitHub release binaries print the full commit, Homebrew's the release name: name the
-    # release (tag 18-8cc5c is commit 8cc5ce36...).
-    ver = MMSEQS_RELEASES.get(C.mmseqs, C.mmseqs)
+    # release (trizod.dataset.mmseqs: tag RELEASE_TAG is commit RELEASE_MMSEQS).
+    from trizod.dataset.mmseqs import RELEASE_MMSEQS, RELEASE_TAG
+
+    ver = RELEASE_TAG if C.mmseqs == RELEASE_MMSEQS else C.mmseqs
     R.add(
         "mmseqsVersion",
         S(ver),
@@ -2877,11 +2899,6 @@ def sec_params(C):
         "trizod_dataset.parquet metadata dataset_version (= trizod/dataset/release_info.py DATASET_VERSION)",
         "par",
     )
-    m = re.search(
-        r"Written in row groups of (\d+) rows", C.pq_meta.get("sort_order", "")
-    )
-    if m is None:
-        raise SystemExit(f"{PATHS.pq}: no row-group size in the sort_order metadata")
     R.add(
         "repPairsCapCeiling",
         I(paper("supp_s7_replicates").PAIR_CAP),
@@ -2898,7 +2915,7 @@ def sec_params(C):
     )
     R.add(
         "thrDisorderZ",
-        "8",
+        f"{Z_DIS:g}",
         "binary disorder cut on the CheZOD Z-score (Z < 8 disordered; ODiNPred/SETH convention), drawn for orientation only",
         "convention of the CheZOD-based predictors; dotted line in Fig. 1a (scripts/figures/paper/fig1a_ubiquitin.py)",
         "par",
@@ -2945,9 +2962,8 @@ def sec_params(C):
 # ----------------------------------------------------------------------------------
 MARKERS = r"""% ---------------------------------------------------------------------------
 % Status markers (xcolor must be loaded; the zHenriquesLab class loads it).
-%   \pending{...}      orange + superscript "rebuild": changes with the planned rebuild
-%   \provisional{...}  purple: stale DisProt numbers
-%   \placeholder{...}  grey framed box: co-author content that does not exist yet
+%   \provisional{...}  purple: PREVIEW values (CheZOD run not scored by the release code)
+%   \placeholder{...}  grey framed box, a drafting marker: content still to come
 %   \ownerdraft{RA}{...} blue, prefixed "[RA draft]": owner-drafted text
 %   \authornote{...}   red bracketed note: a decision the authors must make
 %   \needsnumber{...}  bold red "[NUMBER: ...]": a number this file does not define
@@ -2957,8 +2973,6 @@ MARKERS = r"""% ----------------------------------------------------------------
 \draftmarkerstrue
 \providecommand{\draftmarkersoff}{\global\draftmarkersfalse}
 \providecommand{\draftmarkerson}{\global\draftmarkerstrue}
-\DeclareRobustCommand{\pending}[1]{%
-  \ifdraftmarkers{\color{orange!85!black}#1\textsuperscript{\tiny\,rebuild}}\else#1\fi}
 \DeclareRobustCommand{\provisional}[1]{%
   \ifdraftmarkers{\color{violet}#1}\else#1\fi}
 \DeclareRobustCommand{\placeholder}[1]{%
@@ -2978,7 +2992,7 @@ MARKERS = r"""% ----------------------------------------------------------------
 % Plain-text versions for PDF bookmarks when hyperref is loaded.
 \AtBeginDocument{\ifdefined\pdfstringdefDisableCommands
   \pdfstringdefDisableCommands{%
-    \def\pending#1{#1}\def\provisional#1{#1}\def\placeholder#1{#1}%
+    \def\provisional#1{#1}\def\placeholder#1{#1}%
     \def\ownerdraft#1#2{#2}\def\authornote#1{[#1]}\def\needsnumber#1{[NUMBER: #1]}}%
   \fi}
 """
@@ -3116,7 +3130,7 @@ def write_index(path: Path, C) -> None:
         "**Status codes.** STABLE is final for this build. PREVIEW: the CheZOD reproduction run was not scored by the release "
         "code (its source names the run). Wrap PREVIEW values in `\\provisional{}`.",
         "",
-        "**Marker macros** (defined at the top of `numbers.tex`): `\\pending{}`, `\\provisional{}`, `\\placeholder{}`, `\\ownerdraft{RA}{}`, "
+        "**Marker macros** (defined at the top of `numbers.tex`): `\\provisional{}`, `\\placeholder{}`, `\\ownerdraft{RA}{}`, "
         "`\\authornote{}`, `\\needsnumber{}`; `\\draftmarkersoff` renders them as plain text. Use `\\placeholder{}` at the start of a "
         "paragraph for anything longer than a few words: in running text it is an unbreakable inline box.",
         "",
@@ -3142,25 +3156,16 @@ def write_index(path: Path, C) -> None:
 
 
 def check_mmseqs(C) -> str:
-    """The ``mmseqs version`` on PATH; stop unless it is the version the build recorded
-    (MANIFEST ``leakage.mmseqs_version``): versions differ on alignments near the cuts."""
-    from trizod.dataset import mmseqs
-
-    found = mmseqs.mmseqs_version()
-    if found is None:
-        raise SystemExit(
-            "mmseqs not on PATH (leakage audit, cluster counts, case studies)"
-        )
+    """The version of the MMseqs2 binary ``PATHS.mmseqs`` (``paper_config.mmseqs_exe``, the
+    figure generators' binary); stop unless it is the version the build recorded (MANIFEST
+    ``leakage.mmseqs_version``; ``paper_config.require_mmseqs``): versions differ on
+    alignments near the cuts."""
     want = (C.manifest.get("leakage") or {}).get("mmseqs_version")
     if want is None:
         raise SystemExit(
             f"{PATHS.manifest} records no MMseqs2 version (leakage.mmseqs_version)"
         )
-    if mmseqs._mmseqs_build(found) != mmseqs._mmseqs_build(want):
-        raise SystemExit(
-            f"mmseqs on PATH is {found}, the build used {want}: put that version first on PATH"
-        )
-    return found
+    return cfg.require_mmseqs(want, PATHS.mmseqs)
 
 
 # ----------------------------------------------------------------------------------
@@ -3237,20 +3242,20 @@ def main(argv=None):
         )
         return
     fig_dir = figure_dir(out_dir, a.fig_dir)  # before the long run
-    # no default build: the paper's numbers come from the build the variables name
+    # no default build: the paper's numbers come from the build and data root the
+    # variables name (a root left to default would be the build of record's)
     unset = [v for v in cfg.BUILD_VARS if not os.environ.get(v)]
+    if a.root is None and not os.environ.get("TRIZOD_DATA_ROOT"):
+        unset.insert(0, "TRIZOD_DATA_ROOT (or --root)")
     if unset:
         raise SystemExit(
-            f"set the build variables {', '.join(unset)} (scripts/figures/paper/README.md, "
-            "'Selecting the build'): make_numbers has no default build"
+            f"set {', '.join(unset)} (scripts/figures/paper/README.md, 'Selecting the "
+            "build'): make_numbers has no default build"
         )
     PATHS = Paths(a.root, work)
-    cfg.require_one_build(PATHS.b)
-    # the build's release must be the version the code describes: the figures' check, then a
-    # stop (the paper's numbers never describe an older release under the current version)
+    # the paper's numbers never describe an older release under the current version
     ver = (pq.read_schema(PATHS.pq).metadata or {}).get(b"dataset_version")
     ver = ver.decode() if ver else None
-    cfg.require_current(PATHS.b, ver)
     if ver != cfg.current_version():
         raise SystemExit(
             f"{PATHS.pq} has dataset_version {ver!r}, the code's release is "
@@ -3305,7 +3310,8 @@ def candidate_record_counts(refresh: bool):
     """Candidate records and their distinct entries, as create_peptide_dataframe() builds
     them: one record per BmrbEntry.get_peptide_shifts() tuple over the build's pickle
     cache (``<root>/tmp/bmrb_entries``, the ``--cache-dir tmp`` of build_dataset.sh).
-    Runs in a child process that never imports pyarrow. Returns None without the cache."""
+    Runs in a child process that never imports pyarrow. Stops (SystemExit) when the cache
+    is missing."""
     cache = PATHS.pkl
     if not cache.is_dir():
         raise SystemExit(f"the build's BmrbEntry pickle cache {cache} is missing")
@@ -3345,15 +3351,14 @@ def sec_discussion_revision(C):
 
     The cytochrome-c case cluster (R6; Discussion state-mismatch case): per-chain mean G of
     the chains with more than CYTC_MIN_SCORED scored residues, split into the denatured sample
-    and the rest. Membership is sec_ubiquitin's case search (search_cases.json: >= 80 % id,
-    >= 90 % query and target coverage to 25640_1_1_1), so this step must run after it."""
+    and the rest. Membership is sec_ubiquitin's case search (search_cases.json,
+    :func:`case_members` of 25640_1_1_1), so this step must run after it."""
     df = C.df
     CYTC_MIN_SCORED = 50
     R.add("thrCaseCytCMinScored", I(CYTC_MIN_SCORED), "cytochrome-c cluster chains enter the per-chain mean-G range only with more than this many scored residues (the shorter chains carry 7-11)", "analysis setting (make_numbers.py sec_discussion_revision)", "r6")  # fmt: skip
-    H = pd.DataFrame(search_rows("cases"), columns=["q", "t", "fid", "qcov", "tcov", "e", "aln", "ql", "tl"])  # fmt: skip
-    H = H[(H.q == "CytC") & (H.fid >= 0.8) & (H.qcov >= 0.9) & (H.tcov >= 0.9)]
-    mem = df[df.id.isin(set(H.t))]
-    srcc = "Parquet gscores (released labels; per-chain nanmean), n_scored, physical_state x the CytC case cluster (search_cases.json, >= 80 % id, >= 90 % query and target coverage to 25640_1_1_1)"
+    H = case_members(search_rows("cases"))
+    mem = df[df.id.isin(set(H[H.q == "CytC"].t))]
+    srcc = f"Parquet gscores (released labels; per-chain nanmean), n_scored, physical_state x the CytC case cluster (search_cases.json, {case_cut_text()} to 25640_1_1_1)"
     long_ = mem[mem.n_scored > CYTC_MIN_SCORED]
     rest = long_[long_.physical_state != "denatured"]
     R.add("gCaseCytCOrderedMin", F(rest.meanG.min(), 2), "lowest per-chain mean G among those non-denatured chains", srcc, "r6")  # fmt: skip
@@ -3448,9 +3453,9 @@ def sec_review_supp_text(C):
     key = sh.comp_id.astype(str) + " " + sh.atom_id.astype(str)
     med = key.map({k: v["median_ppm"] for k, v in ref.items()})
     mad = key.map({k: v["mad_ppm"] for k, v in ref.items()})
-    from trizod.shifts.outliers import MAD_TO_SIGMA
+    from trizod.shifts.outliers import MAD_K, MAD_TO_SIGMA
 
-    kthr = np.where(sh.atom_id == "CB", 12.0, 8.0)
+    kthr = sh.atom_id.astype(str).map(MAD_K).to_numpy(dtype=float)
     zc = ((sh.val_corrected_ppm - med) / (MAD_TO_SIGMA * mad)).round(2)
     far_c = sh.mad_z.notna() & sh.val_corrected_ppm.notna() & (zc.abs() > kthr)
     only_c = far_c & ~sh.is_far_outlier.fillna(False).astype(bool)
@@ -3481,8 +3486,8 @@ def sec_rev_results_a(C):
 
     * CheZOD reproduction: median per-entry Pearson r per mode (the older rCheZODMedian comes
       from per_entry.csv, a pre-build LACS-on run, not from the potenci-only run R3 describes).
-    * Within-residue k test (Fig. 2a): noise floor at dk = 0 and the disordered-consensus bins,
-      computed with the figure's own functions.
+    * Within-residue k test (Fig. 2a): the disordered and intermediate dk bins, computed with
+      the figure's own functions.
     * How often the residual offset is non-zero in mostly disordered (mean G >= G_DIS) vs
       mostly ordered (mean G < G_ORD) chains.
     """
@@ -3543,26 +3548,18 @@ def sec_rev_results_a(C):
             status=status,
         )
 
-    # ---- within-residue k test: Fig. 2a's own pairs (noise floor at dk = 0; disordered bins)
+    # ---- within-residue k test: Fig. 2a's own pairs (disordered and intermediate dk bins)
     KP = kpairs(C)
     srcK = ("Parquet via scripts/figures/paper/fig2a_kpaired.py residue_pairs (Fig. 2a; ordered: replicate-consensus "
             f"G < {G_ORD_TXT}, disordered G >= {G_CONF_TXT}, intermediate otherwise; <= 30 pairs per sequence, seed 0)")  # fmt: skip
-    lab = KBIN
-    for state, St in (
-        ("ordered", "Ordered"),
-        ("disordered", "Disordered"),
-        ("intermediate", "Intermediate"),
-    ):
+    for state, St in (("disordered", "Disordered"), ("intermediate", "Intermediate")):
         s = KP[KP.state == state]
-        for b_, B in lab.items():
-            x = s[s.dkbin == b_]
-            if state == "ordered" and B != "Zero":
-                continue  # medians of the other ordered bins are in sec_replicates
+        for b_, B in KBIN.items():
             if state == "intermediate" and B not in ("Zero", "TenPlus"):
                 continue
-            if state != "ordered":
-                R.add(f"kpairDG{St}{B}", F(x.dG.median(), 3), f"median dG (higher-k minus lower-k), {state} consensus, dk bin {b_}",
-                      srcK, "r2")  # fmt: skip
+            x = s[s.dkbin == b_]
+            R.add(f"kpairDG{St}{B}", F(x.dG.median(), 3), f"median dG (higher-k minus lower-k), {state} consensus, dk bin {b_}",
+                  srcK, "r2")  # fmt: skip
 
     # residual offsets of the unfiltered run: in the Parquet an offset above max-offset is null
     rnz = (residual_offsets(C) != 0).any(axis=1).to_numpy()
@@ -3703,8 +3700,8 @@ def sec_supp_figs_revision(C):
     R.add("nReplicateGallery", I(s8.N_GALLERY), "replicate groups drawn for the gallery", "supp_s8_replicate_gallery.N_GALLERY", "par")  # fmt: skip
     R.add("minReplicateGalleryEntries", I(s8.MIN_ENTRIES), "minimum entries contributing non-bound chains of one exact sequence for the gallery draw", "supp_s8_replicate_gallery.MIN_ENTRIES", "par")  # fmt: skip
     R.add("nReplicateGalleryEligible", I(n_elig), "sequences whose non-bound chains come from at least \\minReplicateGalleryEntries entries (the gallery's sampling frame)", "Parquet sequence, entry_id, is_bound (supp_s8_replicate_gallery.gallery)", "r2")  # fmt: skip
-    R.add("caseClusterIdentity", P(100 * s8.MIN_FIDENT, 0), "minimum sequence identity of a case-study cluster member to the seed chain (mmseqs easy-search; sec_ubiquitin and Supplementary Fig. S8a-c)", "supp_s8_replicate_gallery.MIN_FIDENT = make_numbers sec_ubiquitin H.fid >= 0.8", "par")  # fmt: skip
-    R.add("caseClusterCoverage", P(100 * s8.MIN_COV, 0), "minimum query and target coverage of a case-study cluster member", "supp_s8_replicate_gallery.MIN_COV = make_numbers sec_ubiquitin qcov, tcov >= 0.9", "par")  # fmt: skip
+    R.add("caseClusterIdentity", P(100 * s8.MIN_FIDENT, 0), "minimum sequence identity of a case-study cluster member to the seed chain (mmseqs easy-search; sec_ubiquitin and Supplementary Fig. S8a-c)", "supp_s8_replicate_gallery.MIN_FIDENT (make_numbers case_members)", "par")  # fmt: skip
+    R.add("caseClusterCoverage", P(100 * s8.MIN_COV, 0), "minimum query and target coverage of a case-study cluster member", "supp_s8_replicate_gallery.MIN_COV (make_numbers case_members)", "par")  # fmt: skip
 
 
 def _num_or_int(x, nd: int = 1) -> str:
@@ -3774,10 +3771,11 @@ def sec_review_science(C):
     (2) Fig. 1b: chains that qualify under the example rule (fig1b_record.select_example).
     (4) Fig. 5c like-for-like: the ridge baseline's Spearman rho on exactly the residue pairs
         behind each replicate ceiling (each test chain weighted by its number of replicate
-        pairs; supp_s10_baselines.ridge_on_replicate_rows, unrounded), per training tier, and
-        the lower 95 % bound of ceiling minus ridge rho from the ceiling's own bootstrap: the
-        homology components of the test set (supp_s10_baselines.resample_units, as Fig. 5c)
-        resampled with all their test chains' pairs, same seed and draws."""
+        pairs), per training tier, and the lower 95 % bound of ceiling minus ridge rho from
+        the ceiling's own bootstrap: the homology components of the test set
+        (supp_s10_baselines.resample_units, as Fig. 5c) resampled with all their test chains'
+        pairs, same seed and draws (supp_s10_baselines.replicate_rows, unrounded: the rows of
+        kinds REP_KIND and GAP_KIND that Fig. 5c draws)."""
     fr = paper("fig3_replicates")
     D = rep_data(C)
     Cp = cond_pairs(C)
@@ -3794,8 +3792,6 @@ def sec_review_science(C):
         "condRatioWithinStudy": ("cond_within", "ratio of median per-pair |dG|, different / same conditions, pairs from ONE study (shift-count matched within the class)"),
         "condRatioAcrossStudy": ("cond_across", "same ratio, pairs from DIFFERENT studies"),
         "studyRatioSameCond": ("study_same", "ratio of median per-pair |dG|, different studies / one study, same conditions (across-study pairs re-weighted to the within-study |dk| profile)"),
-        "studyRatioDiffCond": ("study_diff", "ratio of median per-pair |dG|, different studies / one study, different conditions"),
-        "condStudyInteraction": ("interaction", "\\condRatioAcrossStudy / \\condRatioWithinStudy (1 = conditions act alike within and across studies)"),
     }  # fmt: skip
     for mac, (k, d_) in ratio_defs.items():
         rr = b["ratios"][k]
@@ -3818,13 +3814,10 @@ def sec_review_science(C):
         src
         + "; research group: one study OR a shared depositor (_Entry_author family name + first initial; paper_raw_scan.entry_authors) against neither"
     )
-    for k, mac, d_ in (("cond_within", "condRatioWithinGroup", "ratio of median per-pair |dG|, different / same conditions, pairs from one research group (one study or a shared depositor)"),
-                       ("cond_across", "condRatioAcrossGroup", "same ratio, pairs from groups that share no depositor and no study"),
-                       ("study_same", "groupRatioSameCond", "ratio of median per-pair |dG|, no shared depositor or study / one group, same conditions")):  # fmt: skip
-        rr = bg["ratios"][k]
-        R.add(mac, F(rr["est"], 2), d_, srcg, "r4")  # fmt: skip
-        R.add(f"{mac}Lo", F(rr["lo"], 2), "lower 95 % sequence-bootstrap bound of that ratio", srcg, "r4")  # fmt: skip
-        R.add(f"{mac}Hi", F(rr["hi"], 2), "upper 95 % sequence-bootstrap bound of that ratio", srcg, "r4")  # fmt: skip
+    rr = bg["ratios"]["study_same"]
+    R.add("groupRatioSameCond", F(rr["est"], 2), "ratio of median per-pair |dG|, no shared depositor or study / one group, same conditions", srcg, "r4")  # fmt: skip
+    R.add("groupRatioSameCondLo", F(rr["lo"], 2), "lower 95 % sequence-bootstrap bound of that ratio", srcg, "r4")  # fmt: skip
+    R.add("groupRatioSameCondHi", F(rr["hi"], 2), "upper 95 % sequence-bootstrap bound of that ratio", srcg, "r4")  # fmt: skip
     for c_ in ("same", "different"):
         cell = bg["cells"][(c_, "across")]
         R.add(f"nCondPairs{CT[c_]}AcrossGroup", I(cell["n_pairs"]), f"{c_}-condition pairs whose entries share no depositor and no study", srcg, "r4")  # fmt: skip
@@ -3842,36 +3835,17 @@ def sec_review_science(C):
     preds = s10_preds(C)
     pairs = test_pairs(C)
     units = memo(C, "s10_resample_units", lambda: s10.resample_units(s10_frame(C)))
-    rows = s10.ridge_on_replicate_rows(preds, pairs, s10.N_BOOT, units)
+    rows = s10.replicate_rows(preds, pairs, s10.N_BOOT, units)
     src4 = ("scripts/figures/paper/supp_s10_baselines.py predictions + test_ceiling_pairs; ridge rho on the residue pairs behind the ceiling "
-            "(ridge_on_replicate_rows, unrounded); 95 % bound: homology components of the test sets resampled with all their test chains' "
+            "(replicate_rows, unrounded); 95 % bound: homology components of the test sets resampled with all their test chains' "
             "pairs (resample_units, boot_rho; the ceiling's seed and draws)")  # fmt: skip
     for name, T in (("TriZOD test", "TriZOD"), ("CheZOD117", "CheZOD")):
-        tids, cg = s10._ceiling_groups(pairs[name], units)
-        ceil = [[(y, p) for y, p, _ in g] for g in cg]
-        ceil_bs = np.sqrt(np.clip(s10.boot_rho(ceil, s10.N_BOOT, s10.BOOT_SEED), 0, None))  # fmt: skip
-        by_test: dict = {}
-        for tid, _, y, _, pos in pairs[name]:
-            by_test.setdefault(tid, []).append((y, pos))
-        rho_t, gap_lo = {}, []
-        for t_ in TIERS:
-            v = preds[(t_, "one-hot ridge", name)]
-            at = {i: (c_, pos_) for i, c_, pos_ in zip(v["ids"], v["chains"], v["scored"])}  # fmt: skip
-            per_test = []
-            for tid in tids:
-                (y_all, p_all), scored = at[tid]
-                k = [np.searchsorted(scored, pos) for _, pos in by_test[tid]]
-                per_test.append([(y, p_all[k_]) for (y, _), k_ in zip(by_test[tid], k)])
-            groups = [[x for g in grp for x in g] for grp in s10.unit_groups(tids, per_test, units)]  # fmt: skip
-            assert len(groups) == len(ceil)  # same units, so the same bootstrap draws
-            rho_t[t_] = s10._pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
-            row = rows[(rows.test_set == name) & (rows.train_tier == t_)]
-            assert np.isclose(row.rho.iloc[0], rho_t[t_]), (name, t_)  # = Fig. 5c's row
-            bs = s10.boot_rho(groups, s10.N_BOOT, s10.BOOT_SEED)
-            gap_lo.append(np.nanpercentile(ceil_bs - bs, 2.5))
-        R.add(f"baseRidgeRhoOnRepMin{T}", F(min(rho_t.values()), 3), f"{name}: lowest Spearman rho of the ridge baseline across the four training tiers, on exactly the residue pairs behind the replicate ceiling \\rhoSqrtRepTest{T} (like-for-like)", src4, "r5")  # fmt: skip
-        R.add(f"baseRidgeRhoOnRepMax{T}", F(max(rho_t.values()), 3), f"{name}: highest such rho across the four training tiers", src4, "r5")  # fmt: skip
-        R.add(f"ceilGapOnRepLo{T}", F(min(gap_lo), 3), f"{name}: lowest (over tiers) lower 95 % bound of ceiling minus ridge rho on the same residue pairs and bootstrap draws, homology components resampled (> 0: the ceiling lies above the baseline)", src4, "r5")  # fmt: skip
+        rep = rows[(rows.test_set == name) & (rows.kind == s10.REP_KIND)]
+        gap = rows[(rows.test_set == name) & (rows.kind == s10.GAP_KIND)]
+        assert len(rep) == len(gap) == len(TIERS), (name, len(rep), len(gap))
+        R.add(f"baseRidgeRhoOnRepMin{T}", F(rep.rho.min(), 3), f"{name}: lowest Spearman rho of the ridge baseline across the four training tiers, on exactly the residue pairs behind the replicate ceiling \\rhoSqrtRepTest{T} (like-for-like)", src4, "r5")  # fmt: skip
+        R.add(f"baseRidgeRhoOnRepMax{T}", F(rep.rho.max(), 3), f"{name}: highest such rho across the four training tiers", src4, "r5")  # fmt: skip
+        R.add(f"ceilGapOnRepLo{T}", F(gap.lo.min(), 3), f"{name}: lowest (over tiers) lower 95 % bound of ceiling minus ridge rho on the same residue pairs and bootstrap draws, homology components resampled (> 0: the ceiling lies above the baseline)", src4, "r5")  # fmt: skip
 
 
 PATHS: Paths

@@ -542,7 +542,7 @@ def postfilter_dataframe(
     return sels_post, sels_off, sels_all_post
 
 
-def _passes(sel, index):
+def passes(sel, index):
     """``sel`` as a bool Series on ``index``. A row the criterion cannot judge
     (NA, e.g. no method recorded) fails, as it does in the filters."""
     if np.ndim(sel) == 0:
@@ -550,7 +550,7 @@ def _passes(sel, index):
     return pd.Series(sel, index=index).astype("boolean").fillna(False).astype(bool)
 
 
-def _uniquely_filtered(name, sel, sels_all):
+def uniquely_filtered(name, sel, sels_all):
     """Rows that fail ``sel`` (the criterion ``name``) and no other of ``sels_all``."""
     others = pd.Series(False, index=sel.index)
     for other_name, other_sel in sels_all.items():
@@ -574,19 +574,19 @@ def print_filter_losses(
     # sels_pre / sels_post are keyed by (filter, criterion); the keyword,
     # cosolvent and paramagnetic dicts by a bare name, which `.*<name>.*` frames.
     # 'unique' counts the rows that pass once that one criterion is dropped, so
-    # the missing-value gate is one more criterion, and NA fails (_passes).
+    # the missing-value gate is one more criterion, and NA fails (passes).
     index = df.index
-    missing_vals = _passes(missing_vals, index)
-    sels_pre = {k: _passes(v, index) for k, v in sels_pre.items()}
-    sels_kws = {k: _passes(v, index) for k, v in sels_kws.items()}
-    sels_cosolvent = {k: _passes(v, index) for k, v in sels_cosolvent.items()}
-    sels_paramag = {k: _passes(v, index) for k, v in sels_paramag.items()}
+    missing_vals = passes(missing_vals, index)
+    sels_pre = {k: passes(v, index) for k, v in sels_pre.items()}
+    sels_kws = {k: passes(v, index) for k, v in sels_kws.items()}
+    sels_cosolvent = {k: passes(v, index) for k, v in sels_cosolvent.items()}
+    sels_paramag = {k: passes(v, index) for k, v in sels_paramag.items()}
     sels_all_pre = {MISSING_VALUES: missing_vals} | {
-        k: _passes(v, index) for k, v in sels_all_pre.items()
+        k: passes(v, index) for k, v in sels_all_pre.items()
     }
-    sels_post = {k: _passes(v, index) for k, v in sels_post.items()}
-    sels_off = {k: _passes(v, index) for k, v in sels_off.items()}
-    sels_all_post = {k: _passes(v, index) for k, v in sels_all_post.items()}
+    sels_post = {k: passes(v, index) for k, v in sels_post.items()}
+    sels_off = {k: passes(v, index) for k, v in sels_off.items()}
+    sels_all_post = {k: passes(v, index) for k, v in sels_all_post.items()}
     names = [*sels_kws, *sels_cosolvent, *sels_paramag]
     w_str, w_num = (
         max(
@@ -602,14 +602,14 @@ def print_filter_losses(
     print("=" * total_width)
     print(f"{'criterium':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}")
     for (filter, crit), sel in {(MISSING_VALUES, ""): missing_vals, **sels_pre}.items():
-        uniq = _uniquely_filtered(filter, sel, sels_all_pre)
+        uniq = uniquely_filtered(filter, sel, sels_all_pre)
         s = f"{filter}{'':<{w_str - (len(filter) + len(crit))}}{crit}"
         print(f"{s} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}")
     if sels_kws:
         print()
         print(f"{'keyword':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}")
         for filter, sel in sels_kws.items():
-            uniq = _uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered(filter, sel, sels_all_pre)
             print(
                 f"{'.*' + filter + '.*':<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}"
             )
@@ -619,7 +619,7 @@ def print_filter_losses(
             f"{'perturbing cosolvent':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}"
         )
         for filter, sel in sels_cosolvent.items():
-            uniq = _uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered(filter, sel, sels_all_pre)
             print(
                 f"{'.*' + filter + '.*':<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}"
             )
@@ -627,7 +627,7 @@ def print_filter_losses(
     if sels_paramag:
         print()
         for filter, sel in sels_paramag.items():
-            uniq = _uniquely_filtered(filter, sel, sels_all_pre)
+            uniq = uniquely_filtered(filter, sel, sels_all_pre)
             print(f"{filter:<{w_str}} : {(~sel).sum():>{w_num}} {uniq.sum():>{w_num}}")
     print("-" * total_width)
     passing_pre = df["pass_pre"].copy()
@@ -646,7 +646,7 @@ def print_filter_losses(
         f"{'backbone atom identifier':>{w_str}} : {'rejected':<{w_num}} {'unique':<{w_num}}"
     )
     for filter, sel in sels_off.items():
-        uniq = _uniquely_filtered(filter, sel, sels_off) & passing_pre
+        uniq = uniquely_filtered(filter, sel, sels_off) & passing_pre
         # sels_off is keyed by column name (off_<atom>_sigma); the report wants
         # the bare atom, so strip both the prefix and the unit suffix.
         atom = filter.removeprefix("off_").removesuffix("_sigma")
@@ -659,7 +659,7 @@ def print_filter_losses(
     print("=" * total_width)
     print(f"{'criterium':>{w_str}} : {'filtered':<{w_num}} {'unique':<{w_num}}")
     for (filter, crit), sel in sels_post.items():
-        uniq = _uniquely_filtered(filter, sel, sels_all_post) & passing_pre
+        uniq = uniquely_filtered(filter, sel, sels_all_post) & passing_pre
         s = f"{filter}{'':<{w_str - (len(filter) + len(crit))}}{crit}"
         print(f"{s} : {(~sel & passing_pre).sum():>{w_num}} {uniq.sum():>{w_num}}")
     print("-" * total_width)

@@ -1,8 +1,10 @@
-"""Fast checks of ``scripts/manuscript/bound_numbers.py`` and ``fig4d_bound.py``.
+"""Fast checks of the manuscript number generators (``scripts/manuscript``:
+``bound_numbers``, ``make_numbers`` helpers, ``texmacros``, ``cys_numbers``) and of the
+figure code they share (``fig4d_bound``, ``supp_s23_bound_trend``, ``paper_raw_scan``,
+``scripts/rbmrb/rbmrb_common``).
 
-No release data are needed: the tests cover the macro writer (format of
-``numbers_bound.tex``), the number formatters and the small statistics helpers that the
-figure and the numbers share. The full run needs the release and is done by hand
+No release data are needed: the tests cover the macro writers, the number formatters and
+the small helpers. The full runs need the release and are done by hand
 (``scripts/figures/paper/README.md``).
 """
 
@@ -27,6 +29,8 @@ def _import(sub: str, mod: str):
 
 @pytest.fixture(scope="module")
 def bn():
+    # bound_numbers takes its cytochrome c search options from supp_s8_replicate_gallery
+    pytest.importorskip("matplotlib")
     return _import("scripts/manuscript", "bound_numbers")
 
 
@@ -45,7 +49,6 @@ def test_macro_writer_format(bn):
     M = bn.Macros()
     M.add("nDirSeqFwd", "48", "sequences towards the bound chain | src: test")
     M.add("caseFUSdGIn", "0.46", "drop inside the zinc finger | src: test")
-    M.miss(r"\pctDeutDisLacs", "no traceable definition")
     tex = M.tex("unit test")
     lines = tex.splitlines()
     assert lines[0] == (
@@ -56,8 +59,7 @@ def test_macro_writer_format(bn):
     assert len(body) == 2
     pat = re.compile(r"^\\newcommand\{\\[A-Za-z]+\}\{[^\n]*\}  % \S.*$")
     assert all(pat.match(ln) for ln in body)
-    assert "% MISSING:" in tex
-    assert tex.rstrip().splitlines()[-1].startswith(r"%   \pctDeutDisLacs -- ")
+    assert tex.endswith("src: test\n")
 
 
 def test_macro_writer_rejects_bad_names(bn):
@@ -213,6 +215,8 @@ def test_redeposition_rule(fb):
 def test_texmacros_writer(tmp_path):
     tm = _import("scripts/manuscript", "texmacros")
     assert tm.I(16851) == "16{,}851" and tm.I(-1234) == r"\ensuremath{-}1{,}234"
+    assert tm.F(0.4408) == "0.44" and tm.F(-0.0061, 3) == r"\ensuremath{-}0.006"
+    assert tm.F(-0.002) == "0.00"  # no negative zero
     out = tmp_path / "sub" / "numbers_x.tex"
     tm.write_macros(out, ["% header"], {"nX": ("1{,}2", "a count")}, "src: here")
     assert (
@@ -428,8 +432,6 @@ def test_rbmrb_takes_the_released_lacs_offsets_as_fitted():
     np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "CA"), [0.0, 0.4, nan, 0.0])
 
 
-# ----------------------------------------------------------------------------------
-# make_numbers helpers (no build needed)
 def test_cytc_cache_follows_the_search_options(bn, tmp_path, monkeypatch):
     """The cytochrome c search is cached per inputs: a change of its MMseqs2 options must
     not reuse hits found with the old ones (bug98)."""
@@ -473,6 +475,8 @@ def test_cytc_cache_follows_the_search_options(bn, tmp_path, monkeypatch):
     assert len(runs) == 2 and runs[0] != runs[1]
 
 
+# ----------------------------------------------------------------------------------
+# make_numbers helpers (no build needed)
 # ----------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def mn():
@@ -580,9 +584,9 @@ def test_figure_tables_go_to_the_figure_directory(mn, tmp_path):
 
 def test_chezod_run_is_release_code_only_with_its_code_versions(mn, tmp_path):
     """A CheZOD reproduction run counts as scored by the release code (STABLE) only when
-    its RUN_INFO.json records the scoring and parser versions of the current code, as
-    reproduce_chezod.py writes them. A record field alone (temperature_placeholder) is no
-    proof: the scoring changed after the 2026-11-28 run."""
+    its RUN_INFO.json records the scoring and parser versions of the current code and the
+    SHA-256 of the scores, as reproduce_chezod.py --score writes them. A record field alone
+    (temperature_placeholder) is no proof: the scoring changed after the 2026-11-28 run."""
     from trizod import provenance as pv
 
     rc = _import("scripts/validation", "reproduce_chezod")
@@ -594,12 +598,66 @@ def test_chezod_run_is_release_code_only_with_its_code_versions(mn, tmp_path):
     parent.write_text('{"date": "2026-11-28", "scoring_cache_version": "000000000000"}')
     assert not mn.chezod_release_run(run)  # older scoring code
     (run.parent / "RUN_INFO.json").write_text('{"note": "kept"}')
-    rc.record_run_info(run.parent)
+    rc.record_run_info(run)
     info = json.loads((run.parent / "RUN_INFO.json").read_text())
     assert info["note"] == "kept"
     assert info["scoring_cache_version"] == pv.scoring_cache_version()
     assert info["bmrb_parser_version"] == pv.bmrb_parser_version()
+    assert info["potenci_only_sha256"] == pv.file_sha256(run)
     assert mn.chezod_release_run(run)  # the folder's record wins over the parent's
+    stamped = run.read_text()
+    run.write_text('{"temperature_placeholder": true}\n')
+    assert not mn.chezod_release_run(run)  # scores replaced after the stamp
+    run.write_text(stamped)
+    assert mn.chezod_release_run(run)
+    info.pop("potenci_only_sha256")
+    (run.parent / "RUN_INFO.json").write_text(json.dumps(info))
+    assert not mn.chezod_release_run(run)  # a stamp without the scores' hash
+    info["potenci_only_sha256"] = pv.file_sha256(run)
     info["bmrb_parser_version"] = "000000000000"
     (run.parent / "RUN_INFO.json").write_text(json.dumps(info))
     assert not mn.chezod_release_run(run)  # another parser reads other conditions
+
+
+def test_dropped_before_dedup_counts_every_screen(mn):
+    """sec_tiers' exclusion identity counts every screen before deduplication, the curated
+    exclusion table included (unfiltered tier of the v0.4.3 build: 2 chains)."""
+    f = {"initial_rows": 17466, "dropped_withdrawn": 0, "dropped_short": 1407,
+         "dropped_bound": 4348, "dropped_placeholder": 105, "dropped_excluded": 2,
+         "kept_rows_after_filters": 11604}  # fmt: skip
+    assert (
+        mn.dropped_before_dedup(f) == f["initial_rows"] - f["kept_rows_after_filters"]
+    )
+    # a build from before the withdrawn, placeholder and exclusion screens
+    assert mn.dropped_before_dedup({"dropped_short": 5, "dropped_bound": 7}) == 12
+
+
+def test_first_exclusion_reason(mn):
+    """Bound > short > placeholder > curated (exclusion table) > test copy > pool copy >
+    homolog: a curated chain is never counted as a duplicate or a test homologue."""
+    import pandas as pd
+
+    ex = pd.DataFrame({
+        "id": ["b", "s", "p", "c", "cb", "t", "q", "h"],
+        "is_bound": [True, False, False, False, True, False, None, False],
+        "length": [50, 10, 50, 50, 50, 50, 50, 50],
+        "sequence": ["B", "S", "P", "T", "C", "T", "Q", "H"],
+    })  # fmt: skip
+    r = mn.first_exclusion_reason(
+        ex, tests_seq={"T"}, pool_seq={"Q", "T"}, placeholder={"p"}, curated={"c", "cb"}
+    )
+    assert r.tolist() == ["bound", "short", "placeholder", "curated", "bound",
+                          "testdup", "pooldup", "homolog"]  # fmt: skip
+
+
+def test_main_needs_the_data_root(mn, tmp_path, monkeypatch):
+    """The four build variables alone are not a build: without --root or TRIZOD_DATA_ROOT
+    the data root (pickles, raw snapshot, CheZOD run) would be the build of record's."""
+    for v in mn.cfg.BUILD_VARS:
+        monkeypatch.setenv(v, str(tmp_path / v))
+    monkeypatch.delenv("TRIZOD_DATA_ROOT", raising=False)
+    args = ["--out-dir", str(tmp_path / "numbers"), "--work-dir", str(tmp_path / "w")]
+    with pytest.raises(SystemExit, match="TRIZOD_DATA_ROOT"):
+        mn.main(args)
+    with pytest.raises(OSError):  # past the check: the release Parquet is missing
+        mn.main([*args, "--root", str(tmp_path)])

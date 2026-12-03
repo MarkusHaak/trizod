@@ -32,6 +32,7 @@ from rbmrb_common import tz_lacs_fitted
 
 OUT = B / "synth"
 WIN = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0, "H": 1.0}
+ATOMS = list(WIN)
 
 
 def J(p: str) -> dict:
@@ -58,6 +59,41 @@ def stats_d(x, y, a) -> dict:
         "n_win": int(w.sum()),
         "median_d": round(float(np.median(d)), 4),
         "frac_abs_d_le_0.25": round(float(np.mean(np.abs(d) <= 0.25)), 4),
+    }
+
+
+def leave_out_unfitted(P: pd.DataFrame, L: pd.DataFrame) -> dict:
+    """Set ``tz_<A>`` of ``P`` (pairs.parquet) to NaN where TriZOD's LACS was not fitted
+    (rbmrb_common.tz_lacs_fitted: analyse_lacs.py writes NaN there already, and a second
+    pass changes nothing) and count those lists per atom: a released 0.0 (``L``,
+    match/lists.parquet) left as NaN."""
+    by_key = L.set_index("key")
+    out = {}
+    for a in ATOMS:
+        P[f"tz_{a}"] = tz_lacs_fitted(P, a)
+        rel = P.key.map(by_key[f"tz_lacs_off_{a}_ppm"]).astype(float)
+        out[a] = int(((rel == 0) & P[f"tz_{a}"].isna()).sum())
+    return out
+
+
+def n_correction(v2: pd.DataFrame) -> dict:
+    """rBMRB's N correction on the matched lacs_v2 lists (lacs-6, corrected): rb add =
+    -rb_sub; raised = add > 0 = rb_N < 0 (TriZOD sign). TriZOD's unfitted lists (NaN)
+    are left out of its medians."""
+    fitN = v2[v2.rb_N.notna()]
+    raised = fitN[fitN.rb_N < 0]
+    nonzero = fitN[fitN.rb_N != 0]
+    rj = raised[raised.jar_N.notna()]
+    return {
+        "lists_with_N_fit": int(len(fitN)),
+        "nonzero": int(len(nonzero)),
+        "raised": int(len(raised)),
+        "median_add_raised": round(float(np.median(-raised.rb_N)), 3),
+        "median_add_all_nonzero(abs-signed)": round(float(np.median(-nonzero.rb_N)), 3),
+        "median_tz_lacs_off_N_raised": round(float(np.median(raised.tz_N.dropna())), 3),
+        "raised_with_jar_n": int(len(rj)),
+        "median_tz_raised_with_jar": round(float(np.median(rj.tz_N.dropna())), 3),
+        "median_jar_raised_with_jar": round(float(np.median(rj.jar_N)), 3),
     }
 
 
@@ -166,18 +202,14 @@ def main() -> None:
 
     # ---------------------------------------------------------------- LACS
     P = pd.read_parquet(B / "lacs/pairs.parquet")
-    unfitted = {}
-    for a in ["CA", "CB", "C", "N", "H"]:
-        tz = tz_lacs_fitted(P, a)
-        unfitted[a] = int((tz.isna() & P[f"tz_{a}"].notna()).sum())
-        P[f"tz_{a}"] = tz
+    unfitted = leave_out_unfitted(P, L)
     v2 = P[(P.match_status == "matched") & P.in_lacs_v2]
     v1 = P[(P.match_status == "matched") & P.in_lacs_v1]
     lacs = {
         "n_lists_v2_matched": int(len(v2)),
         "tz_unfitted_lists_left_out(all pairs)": unfitted,
     }
-    for a in ["CA", "CB", "C", "N", "H"]:
+    for a in ATOMS:
         lacs[a] = stats_d(v2[f"tz_{a}"], v2[f"rb_{a}"], a)
         nz = v2[(v2[f"rb_{a}"] != 0) & (v2[f"tz_{a}"] != 0)]
         lacs[a]["both_nonzero"] = stats_d(nz[f"tz_{a}"], nz[f"rb_{a}"], a)
@@ -199,22 +231,7 @@ def main() -> None:
         float(np.median(sm.ms_raw_N - sm.tzr_msb_N)), 4
     )
     lacs["N_same_input_n"] = int(len(sm))
-    # lacs-6 corrected: rb add = -rb_sub; raised = add > 0 = rb_N < 0 (TriZOD sign)
-    fitN = v2[v2.rb_N.notna()]
-    raised = fitN[fitN.rb_N < 0]
-    nonzero = fitN[fitN.rb_N != 0]
-    rj = raised[raised.jar_N.notna()]
-    lacs["N_correction_v2_matched"] = {
-        "lists_with_N_fit": int(len(fitN)),
-        "nonzero": int(len(nonzero)),
-        "raised": int(len(raised)),
-        "median_add_raised": round(float(np.median(-raised.rb_N)), 3),
-        "median_add_all_nonzero(abs-signed)": round(float(np.median(-nonzero.rb_N)), 3),
-        "median_tz_lacs_off_N_raised": round(float(np.median(raised.tz_N.dropna())), 3),
-        "raised_with_jar_n": int(len(rj)),
-        "median_tz_raised_with_jar": round(float(np.median(rj.tz_N)), 3),
-        "median_jar_raised_with_jar": round(float(np.median(rj.jar_N)), 3),
-    }
+    lacs["N_correction_v2_matched"] = n_correction(v2)
     # N vs PANAV (window |.|<=6), lacs_v1 matched
     tri = {}
     for nm, col in [("tz_lacs", "tz_N"), ("rb_lacs", "rb_N")]:

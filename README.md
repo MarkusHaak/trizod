@@ -45,7 +45,7 @@ Four nested datasets of increasing filter stringency are provided: unfiltered, t
 
 ## Releases & re-referenced dataset
 
-The pipeline writes one re-referenced file in NMR-STAR syntax (`.str`) per scored chain when run with `--emit-str <dir>`. It follows its own layout and is not a complete NMR-STAR 3 deposition. Each file contains the backbone shifts after LACS pre-correction plus an auxiliary saveframe recording the LACS offsets, POTENCI residual offsets, the re-referencing mode, and the pipeline version. See [docs/archive/260505/str-emission.md](docs/archive/260505/str-emission.md) for the file layout.
+The pipeline writes one re-referenced file in NMR-STAR syntax (`.str`) per scored chain when run with `--emit-str <dir>`. It follows its own layout and is not a complete NMR-STAR 3 deposition. Each file contains the backbone shifts after LACS pre-correction plus an auxiliary saveframe recording the LACS offsets, POTENCI residual offsets, the re-referencing mode, and the pipeline version. The tags and loops are listed in the docstrings of [trizod/io/str_writer.py](trizod/io/str_writer.py).
 
 The full re-referenced TriZOD dataset is published on Zenodo (concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963); current version v0.4.2), distributed as two Parquet tables (the chains and their chemical shifts) with short documentation and one build-record archive; the test sets are rows of the chain table (column `split`); `trizod dataset finalize` assembles the deposit ([docs/dataset/dataset-construction.md](docs/dataset/dataset-construction.md)). The repository ships [`.zenodo.json`](.zenodo.json) and [`CITATION.cff`](CITATION.cff) describing the deposit.
 

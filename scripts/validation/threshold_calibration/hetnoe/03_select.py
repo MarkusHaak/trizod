@@ -5,8 +5,7 @@ Reads ``noe_residues_all.parquet`` of 02_join.py and writes ``noe_residues_prima
 calibrate on) and ``counts_select.json``.
 
 Kept: same-entry lists that joined with status "ok", residues scored in the label build.
-One list per chain: the smallest condition difference to the chain's shift list, then the
-most residues, then the field closest to 600 MHz.
+One list per chain: the most residues, then the field closest to 600 MHz.
 
 The former 03_analysis.py (MCC thresholds at 0.40 / 0.65, sensitivity sets, the figure) was
 superseded by framework/compute.py and removed in Dec 2026; it is in git history.
@@ -25,16 +24,15 @@ import pandas as pd
 
 
 def pick_one_list(r: pd.DataFrame) -> pd.DataFrame:
-    """One hetNOE list per chain: smallest condition difference, most residues, then the field
-    closest to 600 MHz."""
+    """One hetNOE list per chain: most residues, then the field closest to 600 MHz."""
     s = (
         r.groupby(["chain", "entry_id", "list_id"])
-        .agg(n=("val", "size"), field=("field", "first"), dc=("dcond", "first"))
+        .agg(n=("val", "size"), field=("field", "first"))
         .reset_index()
     )
     s["df"] = (s.field - 600).abs().fillna(1e9)
     s = s.sort_values(
-        ["chain", "dc", "n", "df"], ascending=[True, True, False, True]
+        ["chain", "n", "df"], ascending=[True, False, True]
     ).drop_duplicates("chain")
     return r.merge(
         s[["chain", "entry_id", "list_id"]], on=["chain", "entry_id", "list_id"]
@@ -42,15 +40,11 @@ def pick_one_list(r: pd.DataFrame) -> pd.DataFrame:
 
 
 def prep(path: Path) -> pd.DataFrame:
-    """Residues of 02_join.py, scored in the label build, field in MHz, with the condition
-    difference ``dcond`` (0 for same-entry lists)."""
+    """Residues of 02_join.py, scored in the label build, field in MHz."""
     r = pd.read_parquet(path)
     r["field"] = np.where(r.field > 1e5, r.field / 1e6, r.field)
     r["G"] = r.G.astype(float)
-    r = r[r["mask"] & np.isfinite(r.G) & np.isfinite(r.val)].copy()
-    r["dcond"] = (r.dpH.fillna(0) / 0.5 + r.dT.fillna(0) / 5.0) if "dpH" in r else 0.0
-    r.loc[r.source == "same_entry", "dcond"] = 0.0
-    return r
+    return r[r["mask"] & np.isfinite(r.G) & np.isfinite(r.val)].copy()
 
 
 def main(argv=None) -> None:

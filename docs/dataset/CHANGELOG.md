@@ -19,7 +19,7 @@ tiers and splits change, so retrain models trained on v{{previous_version}}.
   experiment list are read; chains with known wrong 13C shifts leave training.
 - **Parsing:** unitless ionic strength 0 is not deposited; the sequence follows
   the comp index where the one-letter code disagrees.
-- **Shift table:** `val_corrected_ppm` is null where no offset was applied.
+- **Shift table:** `val_corrected_ppm` is null where no offset is known.
 - **UniProt:** linked accessions aligned to the chain, unlinked chains
   searched; per-residue `uniprot_positions`.
 - **Metadata:** citation, cross-references (SIFTS, author, 'exact' rules),

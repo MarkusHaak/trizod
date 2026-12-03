@@ -9,14 +9,15 @@ bundle MANIFEST (``scoring``), and the release names its scoring commit from it
 :func:`problems` refuses scores of other code: a stamp whose scoring code
 (:func:`scoring_code_sha256`, code and data files such as the POTENCI tables;
 or ``scoring_cache_version``) or parser differs from this checkout's, whose
-snapshot is not the one given, or whose ``scores.json`` files changed after it.
-Scores made by an earlier commit with byte-identical scoring code pass, and the
-stamp still names that commit.
+snapshot is not the one given, or whose ``scores.json`` files changed after it;
+with ``require_clean`` (``check --require-clean``, a release build) also scores
+of uncommitted code. Scores made by an earlier commit with byte-identical
+scoring code pass, and the stamp still names that commit.
 
 Usage::
 
     uv run python -m trizod.dataset.scored write --scored-dir <dir> --bmrb-dir <snapshot>
-    uv run python -m trizod.dataset.scored check --scored-dir <dir> --bmrb-dir <snapshot>
+    uv run python -m trizod.dataset.scored check --scored-dir <dir> --bmrb-dir <snapshot> [--require-clean]
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from trizod.dataset.tiers import TIER_ORDER
 from trizod.provenance import (
     bmrb_parser_version,
     file_sha256,
+    hashed_files,
     pipeline_version,
     scoring_cache_version,
 )
@@ -41,6 +43,18 @@ _PKG = Path(trizod.__file__).resolve().parent
 #: Package folders that do not score: the dataset chain, the figures and the
 #: shift-table writer (run when the Parquet is built).
 NOT_SCORING = ("dataset", "figures", "shifts")
+#: Files outside those folders that do not score: the aligner, the
+#: cross-references and the UniProt mapping (run when the Parquet is built),
+#: the FASTA helpers and the repository paths.
+NOT_SCORING_FILES = (
+    "align.py",
+    "bmrb/uniprot_map.py",
+    "bmrb/uniprot_source.py",
+    "bmrb/xref_sources.py",
+    "bmrb/xrefs.py",
+    "io/fasta.py",
+    "paths.py",
+)
 #: Files of those folders that scoring reads: the withdrawn-entry list (which
 #: entries are scored) and the membrane-mimetic overrides (tier membership),
 #: with the reader they share.
@@ -52,23 +66,14 @@ SCORING_DATASET_FILES = (
 )
 
 
-def _decides(path: Path) -> bool:
-    """Code or data: not bytecode, not documentation, not a hidden file."""
-    return (
-        path.is_file()
-        and "__pycache__" not in path.parts
-        and path.suffix not in (".pyc", ".md")
-        and not path.name.startswith(".")
-    )
-
-
 def scoring_code_files() -> list[Path]:
     """Every file of this package that decides a score or a tier: the code and
     the data files next to it (the POTENCI coefficient tables)."""
     files = [
         p
-        for p in _PKG.rglob("*")
-        if p.relative_to(_PKG).parts[0] not in NOT_SCORING and _decides(p)
+        for p in hashed_files(_PKG)
+        if p.relative_to(_PKG).parts[0] not in NOT_SCORING
+        and p.relative_to(_PKG).as_posix() not in NOT_SCORING_FILES
     ]
     files += [_PKG / f for f in SCORING_DATASET_FILES]
     return sorted(files)
@@ -129,16 +134,24 @@ def read_stamp(scored_dir) -> dict | None:
     return json.loads(path.read_text())
 
 
-def problems(scored_dir, bmrb_dir=None) -> list[str]:
+def problems(scored_dir, bmrb_dir=None, require_clean: bool = False) -> list[str]:
     """Why the scores in ``scored_dir`` may not be used by this checkout (empty
     when they may): no stamp, other scoring code or parser, another snapshot
-    (when ``bmrb_dir`` is given), or a ``scores.json`` changed after the stamp."""
+    (when ``bmrb_dir`` is given), a ``scores.json`` changed after the stamp, or
+    (``require_clean``) scores of uncommitted code."""
     scored_dir = Path(scored_dir)
     stamp = read_stamp(scored_dir)
     if stamp is None:
         return [f"{scored_dir} has no {STAMP}: the code that scored it is unknown"]
     out = []
     made_by = stamp.get("pipeline_version")
+    if require_clean and (
+        str(made_by).endswith("-dirty") or (stamp.get("commit") or {}).get("dirty")
+    ):
+        out.append(
+            f"scored by {made_by}, from uncommitted code: a release names the "
+            "clean commit that scored it"
+        )
     if (
         stamp.get("scoring_code_sha256") != scoring_code_sha256()
         or stamp.get("scoring_cache_version") != scoring_cache_version()
@@ -176,12 +189,17 @@ def main(argv=None) -> None:
     ap.add_argument(
         "--bmrb-dir", type=Path, required=True, help="the BMRB snapshot scored"
     )
+    ap.add_argument(
+        "--require-clean",
+        action="store_true",
+        help="check: refuse scores of uncommitted code (a release build)",
+    )
     args = ap.parse_args(argv)
     if args.action == "write":
         path = write_stamp(args.scored_dir, args.bmrb_dir)
         print(f"wrote {path} ({pipeline_version()})")
         return
-    found = problems(args.scored_dir, args.bmrb_dir)
+    found = problems(args.scored_dir, args.bmrb_dir, args.require_clean)
     if found:
         raise SystemExit(
             "the scores cannot be used by this checkout:\n  " + "\n  ".join(found)

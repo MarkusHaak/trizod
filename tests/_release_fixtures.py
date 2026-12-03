@@ -20,6 +20,8 @@ SCRIPT = paths.ROOT / "scripts" / "build_parquet_dataset.py"
 TIERS = ("unfiltered", "tolerant", "moderate", "strict")
 FRAMEWORK_COMMIT = {"commit": "f" * 40, "dirty": False}
 BUILD_COMMIT = {"commit": "c" * 40, "dirty": False}
+#: The MANIFEST of the synthetic UniProt file.
+UNIPROT_MANIFEST = {"release": "2030_01", "retrieved": "2030-01-01T00:00:00Z"}
 
 
 def load_builder():
@@ -319,12 +321,24 @@ def write_shifts(path: Path) -> Path:
 
 
 def build_release_parquet(
-    bundle: Path, out: Path, *, snapshot_dir=None, results_dir=None, overlaps=None
+    bundle: Path,
+    out: Path,
+    *,
+    snapshot_dir=None,
+    results_dir=None,
+    overlaps=None,
+    uniprot: bool = True,
 ) -> Path:
-    """The release Parquet of the synthetic bundle, with release metadata."""
+    """The release Parquet of the synthetic bundle, with release metadata;
+    ``uniprot``: mapped to a UniProt file (empty, held in memory: the synthetic
+    chains declare no cross-references, so nothing is searched)."""
+    from trizod.bmrb import uniprot_source as us
     from trizod.dataset import release_info as ri
 
     builder = load_builder()
+    mapping = None
+    if uniprot:
+        mapping = builder.UniProtMapping(us.UniProtSequences({}, UNIPROT_MANIFEST))
     builder.build(
         bundle,
         out,
@@ -335,5 +349,6 @@ def build_release_parquet(
             ri.read_calibration(results_dir, FRAMEWORK_COMMIT) if results_dir else None
         ),
         commit=BUILD_COMMIT,
+        uniprot=mapping,
     )
     return out

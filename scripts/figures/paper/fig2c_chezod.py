@@ -125,7 +125,7 @@ def plot(res: dict) -> None:
     """
     fig = sp.figure(FIG_W, FIG_H)
     left, top, w, h = BOX
-    ax = fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
+    ax = sp.axes_mm(fig, left, top, w, h)
     ax.axhline(0.5, color=sp.CAT["light"], lw=0.5, zorder=0)
     med = {}
     for mode, st in MODES.items():

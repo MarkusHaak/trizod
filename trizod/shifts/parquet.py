@@ -130,7 +130,8 @@ _FIELDS = [
         {
             "unit": "ppm",
             "description": "the referencing offset SUBTRACTED from val_ppm, "
-            "already converted to ppm; null where none was applied.",
+            "already converted to ppm; 0.0 where the offset is zero, null where "
+            "no offset is known or none transfers to this row (offset_source).",
         },
     ),
     (
@@ -208,13 +209,13 @@ _OFFSET_SOURCE_VALUES = (
     "labelled by the estimators that contributed a non-zero amount. "
     "none = nothing was subtracted. offset_applied_ppm is 0.0 (val_corrected_ppm "
     "== val_ppm) where the scorer read this atom type of the chain uncorrected: "
-    "the estimators gave zero, an N or H LACS offset was too small to apply, or "
-    "they had too few values for an estimate (LACS needs enough residues with "
-    "both CA and CB, the POTENCI offset at least 4 values of the atom type). "
-    "It is null (val_corrected_ppm null) where no "
-    "offset is known: a backbone atom type of which the scorer kept no value of "
-    "the chain, an atom type the record's tier masked by --max-offset, or a "
-    "side-chain carbon of a chain on which LACS fitted no carbon offset. "
+    "the estimators gave zero, or they had too few values for an estimate "
+    "(LACS needs enough residues with both CA and CB, the POTENCI offset at "
+    "least 4 values of the atom type). It is null (val_corrected_ppm null) "
+    "where no offset is known: a backbone atom type of which the scorer kept "
+    "no value of the chain, an atom type the record's tier masked by "
+    "--max-offset, or a side-chain carbon of a chain on which LACS fitted no "
+    "carbon offset. "
     "not_transferable = the chain has an offset but it does not demonstrably "
     "transfer to this row, so no corrected value is published (both value "
     "columns null): every side-chain 1H and 15N, plus side-chain 13C on the "
@@ -291,18 +292,6 @@ PARQUET_METADATA = {
         b"duplicate_keys block of the counts key, computed by the build."
     ),
 }
-
-#: Table-metadata keys a release build adds on top of :data:`PARQUET_METADATA`
-#: (:func:`restamp_shift_parquet`): the release identity, the same keys as the
-#: main table's (``scripts/build_parquet_dataset.py`` ``release_keys``).
-RELEASE_KEYS = (
-    "dataset_version",
-    "license",
-    "code_commit",
-    "scoring_commit",
-    "dataset_chain_commit",
-    "bmrb_snapshot",
-)
 
 
 def import_pyarrow():

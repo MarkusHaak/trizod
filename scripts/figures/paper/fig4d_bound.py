@@ -64,6 +64,7 @@ fig4d_*.csv and fig4d_numbers.json. A PNG preview only with TRIZOD_FIG_PREVIEW_D
 
 from __future__ import annotations
 
+import functools
 import glob
 import hashlib
 import json
@@ -297,11 +298,11 @@ def mmseqs_label() -> str:
     return sp.pc.mmseqs_label(MMSEQS)
 
 
+@functools.cache
 def mmseqs_version() -> str:
-    """``mmseqs version`` of :data:`MMSEQS`; stops unless it is the build's MMseqs2 (the
-    version the bundle's ``MANIFEST.json`` records for the leakage search)."""
-    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
-    return sp.pc.require_mmseqs(rec, MMSEQS)
+    """``mmseqs version`` of :data:`MMSEQS`; stops unless it is the build's MMseqs2
+    (``paper_config.build_mmseqs``). Checked once per run."""
+    return sp.pc.build_mmseqs(sp.B, MMSEQS)[1]
 
 
 def run_mmseqs(args: list, log: Path) -> None:
@@ -361,7 +362,7 @@ out = {}
 for key, c in job.items():
     rows = [tuple(r[:7]) + (np.nan if r[7] is None else r[7], r[8]) for r in c["rows"]]
     try:
-        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], c["pH"] != 7.0)
+        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], potenci.uses_ph_corr(c["pH"]))
         ret = scoring.get_offset_corrected_shifts(c["seq"], rows, pred, rereference_mode="both")
         if ret is None:
             out[key] = None
@@ -424,14 +425,15 @@ def _rescore(jobs: dict, refresh: bool = False) -> dict:
     return json.loads(out.read_text())
 
 
-def _job(r, sh: pd.DataFrame, keep: set | None, positions: set) -> dict:
+def _job(r, sh: pd.DataFrame, keep: set | None) -> dict:
     """Scoring job of chain ``r``; with ``keep``, only rows (seq_id, atom1) in it survive
-    at the compared positions (verify_C01_stats/verify.py, class Keep)."""
+    at the positions of the sequence (verify_C01_stats/verify.py, class Keep)."""
     s = sh[sh.id == r.id]
     if keep is not None:
+        n = len(r.sequence)
         s = s[
             [
-                (int(q.seq_id), q.atom1) in keep or int(q.seq_id) not in positions
+                (int(q.seq_id), q.atom1) in keep or not 1 <= int(q.seq_id) <= n
                 for q in s.itertuples()
             ]
         ]
@@ -463,23 +465,16 @@ def case_analysis(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     for c in CASES:
         f, b = df.loc[c.free], df.loc[c.bound]
         assert f.sequence == b.sequence, f"{c.key}: free and bound constructs differ"
-        pairs = [(i, i) for i in range(len(f.sequence))]  # one sequence: residue i on i
-        pos_f, pos_b = {i + 1 for i, _ in pairs}, {j + 1 for _, j in pairs}
-        af = set(zip(sh[sh.id == c.free].seq_id.astype(int), sh[sh.id == c.free].atom1))
-        ab = set(
-            zip(sh[sh.id == c.bound].seq_id.astype(int), sh[sh.id == c.bound].atom1)
-        )
-        kf, kb = set(), set()
-        for i, j in pairs:
-            for a in CARBONS:
-                if (i + 1, a) in af and (j + 1, a) in ab:
-                    kf.add((i + 1, a))
-                    kb.add((j + 1, a))
+        # one sequence, so residue i of the free chain is residue i of the bound one: the
+        # carbon shifts deposited for both
+        af, ab = ({*zip(sh[sh.id == x].seq_id.astype(int), sh[sh.id == x].atom1)}
+                  for x in (c.free, c.bound))  # fmt: skip
+        keep = {(p, a) for p, a in af & ab if a in CARBONS}
         fr, br = _row(f, c.free), _row(b, c.bound)
-        jobs[f"{c.key}|carbon|free"] = _job(fr, sh, kf, pos_f)
-        jobs[f"{c.key}|carbon|bound"] = _job(br, sh, kb, pos_b)
-        jobs[f"{c.key}|all|free"] = _job(fr, sh, None, pos_f)
-        jobs[f"{c.key}|all|bound"] = _job(br, sh, None, pos_b)
+        jobs[f"{c.key}|carbon|free"] = _job(fr, sh, keep)
+        jobs[f"{c.key}|carbon|bound"] = _job(br, sh, keep)
+        jobs[f"{c.key}|all|free"] = _job(fr, sh, None)
+        jobs[f"{c.key}|all|bound"] = _job(br, sh, None)
     res = _rescore(jobs, refresh)
     rows, prof = [], []
     for c in CASES:

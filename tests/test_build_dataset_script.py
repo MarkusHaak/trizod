@@ -10,12 +10,18 @@
 * Both Parquet builds get the dated UniProt sequences (--uniprot-source,
   default: the 2026-12-02 folder under the data root); without them the build
   stops before anything runs.
+* The earlier test sets finalize crosswalks must lie under the data root; a
+  missing one stops the build before anything runs.
 """
 
 import subprocess
 from pathlib import Path
 
-from tests.test_leakage_coverage import _run_build_script
+from tests.test_leakage_coverage import (
+    EARLIER_TEST_SETS,
+    _run_build_script,
+    write_earlier_test_sets,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 XRAY_DEFAULT = "threshold-calibration-2026-12-02/out/residues.parquet"
@@ -55,10 +61,12 @@ def test_calibration_takes_every_input_from_this_build(tmp_path):
         assert not any(line.startswith(f"{var}=") for line in seen), var
 
 
-def _bare_run(tmp_path, data, *args, uniprot=True):
+def _bare_run(tmp_path, data, *args, uniprot=True, earlier=True):
     """build_dataset.sh without label flags and without uv on PATH: it stops
     at the label check or, past it, at the uv check. ``uniprot``: the data
-    root holds the default UniProt folder."""
+    root holds the default UniProt folder; ``earlier``: the earlier test sets."""
+    if earlier:
+        write_earlier_test_sets(data)
     if uniprot:
         (data / UNIPROT_DEFAULT).mkdir(parents=True, exist_ok=True)
         (data / UNIPROT_DEFAULT / "MANIFEST.json").write_text("{}\n")
@@ -120,6 +128,25 @@ def test_the_default_labels_are_the_dated_label_folders(tmp_path):
     # past the label check: the next check wants uv
     assert "missing calibration labels" not in run.stderr
     assert "uv not found" in run.stderr
+
+
+def test_a_missing_earlier_test_set_stops_the_build(tmp_path):
+    data = tmp_path / "data_root"
+    interim = data / "data" / "interim"
+    for f in (
+        XRAY_DEFAULT,
+        "threshold-calibration-2026-12-02/out/chains_filtered.parquet",
+        HETNOE_DEFAULT,
+    ):
+        (interim / f).parent.mkdir(parents=True, exist_ok=True)
+        (interim / f).write_text("")
+    for missing in EARLIER_TEST_SETS:
+        write_earlier_test_sets(data)
+        (data / missing).unlink()
+        run = _bare_run(tmp_path, data, earlier=False)
+        assert run.returncode != 0
+        assert f"missing {data / missing}" in run.stderr
+        assert "uv not found" not in run.stderr  # stopped before
 
 
 def test_both_parquet_builds_get_the_uniprot_sequences(tmp_path):

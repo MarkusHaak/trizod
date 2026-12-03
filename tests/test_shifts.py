@@ -853,6 +853,8 @@ def test_static_metadata_admits_both_kinds_of_repeated_keys():
     # no typed chain count and no typed unit-error bound either
     sources = PARQUET_METADATA[b"offset_source_values"].decode()
     assert "13 chains" not in sources and "counts.sidechain_carbon" in sources
+    # every fitted LACS offset is applied, N and HN included: no size limit
+    assert "too small" not in sources
     assert "21.2" not in PARQUET_METADATA[b"correction_formula"].decode()
 
 
@@ -861,7 +863,6 @@ def test_restamp_adds_release_keys_and_counts_and_keeps_the_data(tmp_path):
     import json
 
     from trizod.shifts import (
-        RELEASE_KEYS,
         ShiftTableStats,
         iter_file_frames,
         restamp_shift_parquet,
@@ -901,9 +902,45 @@ def test_restamp_adds_release_keys_and_counts_and_keeps_the_data(tmp_path):
     }
     restamp_shift_parquet(path, {**release, **stats.metadata()})
     meta = pq.read_schema(path).metadata
-    for key in RELEASE_KEYS:
-        assert key.encode() in meta, key
+    for key, value in release.items():
+        assert meta[key.encode()] == value.encode(), key
     assert json.loads(meta[b"counts"])["rows"] == n_rows
     assert b"correction_formula" in meta and b"mad_reference" in meta
     assert (pq.read_schema(path).field("val_ppm").metadata or {})[b"unit"] == b"ppm"
     assert data_fingerprint_streamed(path) == before
+
+
+def test_load_entry_reparses_a_pickle_of_another_file(tmp_path, monkeypatch):
+    import hashlib
+    import pickle
+    from types import SimpleNamespace
+
+    from trizod.provenance import bmrb_parser_version, file_sha256
+    from trizod.shifts import extract
+
+    entry_dir = tmp_path / "bmrb" / "bmr1"
+    entry_dir.mkdir(parents=True)
+    source = entry_dir / "bmr1_3.str"
+    source.write_text("as revised")
+    pkl_dir = tmp_path / "pkl"
+    pkl_dir.mkdir()
+    monkeypatch.setattr(extract, "BmrbEntry", lambda id_, d: ("parsed", id_, d))
+
+    def cached(sha):
+        entry = SimpleNamespace(parser_version=bmrb_parser_version(), source_sha256=sha)
+        with (pkl_dir / "1.pkl").open("wb") as fh:
+            pickle.dump(entry, fh)
+        return entry
+
+    # a pickle of the file as it is now is reused
+    cached(file_sha256(source))
+    assert extract.load_entry("1", pkl_dir, tmp_path / "bmrb").source_sha256
+    # one parsed from the file as first deposited is not
+    cached(hashlib.sha256(b"as first deposited").hexdigest())
+    assert extract.load_entry("1", pkl_dir, tmp_path / "bmrb") == (
+        "parsed",
+        "1",
+        tmp_path / "bmrb" / "bmr1",
+    )
+    # without a snapshot to check against, the pickle is all there is
+    assert extract.load_entry("1", pkl_dir).source_sha256

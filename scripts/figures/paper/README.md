@@ -10,9 +10,8 @@ These scripts make the artwork and the numbers of the TriZOD paper:
 - `scripts/manuscript/bound_numbers.py` writes `numbers_bound.tex`, the numbers of the
   bound-vs-unbound results (Fig. 4d, Supplementary Note 8 and the bound-chain clauses of
   Notes 2 and 7), in the style of `numbers_threshold.tex`. It imports the analysis of
-  `fig4d_bound.py`, checks the build as the generators do and runs their MMseqs2. Macros it
-  cannot recompute yet carry the inventory value, marked PROVISIONAL with their source
-  script, and are listed in a `% MISSING:` block.
+  `fig4d_bound.py`, checks the build as the generators do and runs their MMseqs2. It writes
+  only the numbers a document uses.
 - The generators in this folder write the figure PDFs and their data tables.
 
 Artwork is drawn at the draft's text width and placed at 1:1: 160 mm for full width
@@ -118,10 +117,10 @@ variables may be an older one; it gets a note.
 | `TRIZOD_REBUILD_LOG` | build log with the four `print_filter_losses()` reports | `$RB/rebuild_2026-11-24_with_scoring.log` |
 | `TRIZOD_PKL_DIR` | the build's BmrbEntry pickle cache (`make_numbers.py` and `supp_s3_filter_losses.py`) | `<root>/tmp/bmrb_entries` |
 | `TRIZOD_DRAW_DIR` | the 2026-08-11 test-set draw (`_tmp/`, `TriZOD_test_set_clu.tsv`; `make_numbers.py` only). A rebuild re-resolves the pinned set without redrawing it, so the draw stays in the build that drew it | `$TRIZOD_BUILD_DIR/testset` when it holds `_tmp/`, else `<checkout>/data/interim/build/testset` |
-| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11` (2026-11-28, before the v0.4.3 scoring changes; set in `env_2026-11-24.sh`). `make_numbers.py` marks the run's macros STABLE only when its `RUN_INFO.json` records the current code's `scoring_cache_version` and `bmrb_parser_version` (`scripts/validation/reproduce_chezod.py` writes them), else PREVIEW | that run for the build of record, else `<root>/data/interim/chezod_verification` |
+| `TRIZOD_CHEZOD_VER` | the CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (`make_numbers.py`, `fig2c_chezod.py`, `supp_s17_chezod_reproduction.py`; `paper_config.Build.chezod_ver`). The paper's run: `<checkout>/data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11` (2026-11-28, before the v0.4.3 scoring changes; set in `env_2026-11-24.sh`). `make_numbers.py` marks the run's macros STABLE only when its `RUN_INFO.json` records the current code's `scoring_cache_version` and `bmrb_parser_version` and the SHA-256 of its `trizod_potenci_only.json` (`potenci_only_sha256`; `scripts/validation/reproduce_chezod.py --score` writes them when it scores the run), else PREVIEW | that run for the build of record, else `<root>/data/interim/chezod_verification` |
 | `TRIZOD_REREF_ABLATION` | the re-referencing ablation (unfiltered tier rescored with `--rereference-mode` none, potenci-only and lacs; `scripts/validation/rereferencing_ablation.py`): `results.json` and the per-mode tables that Suppl. Fig. S6d (`supp_s6_rereferencing.py`) and `scripts/manuscript/ablation_numbers.py` read; S6 drops panel d when the folder is missing | `<checkout>/data/interim/rereferencing-ablation-2026-11-28` |
 | `TRIZOD_THRESHOLD_FRAMEWORK_DIR` | the threshold framework run (`supp_s20_threshold.py`; `paper_config.framework_dir`; `threshold_numbers.py`: `--framework-dir`). A build selected by the four build variables must name its own run, or S20 stops | `<checkout>/data/interim/threshold-framework-2026-11-24` (`threshold_numbers.py`: none) |
-| `TRIZOD_MMSEQS` | the MMseqs2 binary of `fig1c`, `fig3c`, `S8`, `S10` (CheZOD117 components) and `fig4d` (`paper_config.mmseqs_exe`); it must be the version the bundle's `MANIFEST.json` records, or the generator stops | `tools/mmseqs-18-8cc5c` of the data root or the checkout, else `mmseqs` on `PATH` |
+| `TRIZOD_MMSEQS` | the MMseqs2 binary of `fig1c`, `fig3c`, `S8`, `S10` (CheZOD117 components), `fig4d`, `make_numbers.py` and `bound_numbers.py` (`paper_config.mmseqs_exe`); it must be the version the bundle's `MANIFEST.json` records, or the generator stops | `tools/mmseqs-18-8cc5c` of the data root or the checkout, else `mmseqs` on `PATH` |
 | `TRIZOD_CACHE_DIR` | where the caches below go (and `make_numbers.py --work-dir`) | `tmp/` of the code checkout |
 
 The four build variables (`TRIZOD_BUILD_DIR`, `TRIZOD_RELEASE_DIR`, `TRIZOD_BUNDLE`,
@@ -170,7 +169,8 @@ export TRIZOD_THRESHOLD_FRAMEWORK_DIR=$T/data/interim/threshold-framework-2026-1
 - **Caches.** Derived intermediates are cached in the git-ignored `tmp/` of the code
   checkout (or `$TRIZOD_CACHE_DIR`):
   - `tmp/manuscript_numbers/`
-  - `tmp/paper_figures/` (raw scan, deposited conditions, entry authors, S3 cosolvent groups)
+  - `tmp/paper_figures/` (raw scan and deposited conditions, one file per raw snapshot;
+    entry authors, S3 cosolvent groups)
   - `tmp/paper_figs/` (PANAV loop map, S6c recovery, S8 case search, CheZOD117 components)
   - `tmp/fig1c_mmseqs/`
   - `tmp/fig3c_split/`
@@ -183,9 +183,10 @@ export TRIZOD_THRESHOLD_FRAMEWORK_DIR=$T/data/interim/threshold-framework-2026-1
   inputs is recomputed, never reused, so one cache folder serves every build. To force a
   recompute, pass `--refresh` (`make_numbers`, `fig2_composition`, `fig3c`, `S8`, `fig4d`)
   or `--recompute` (`S6`), or delete the cache.
-- **MMseqs2.** `make_numbers` needs it on `PATH`. The generators and `bound_numbers.py` use
-  `paper_config.mmseqs_exe` (`TRIZOD_MMSEQS`, else `tools/mmseqs-18-8cc5c`) and stop unless
-  it is the version the bundle's `MANIFEST.json` records.
+- **MMseqs2.** The generators, `make_numbers.py` and `bound_numbers.py` use
+  `paper_config.mmseqs_exe` (`TRIZOD_MMSEQS`, else `tools/mmseqs-18-8cc5c` of the data root
+  or the checkout, else `mmseqs` on `PATH`) and stop unless it is the version the bundle's
+  `MANIFEST.json` records.
 
 ## What each script makes
 

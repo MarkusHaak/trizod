@@ -104,7 +104,7 @@ from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
 from trizod.dataset.curated import EXCLUDED_TSV
-from trizod.dataset.designed import inconsistent_sequences
+from trizod.dataset.designed import design_class_problem
 from trizod.dataset.export_jsonl import meta_json
 from trizod.dataset.mmseqs import describe_rule
 from trizod.dataset.tiers import TIER_ORDER, training_representatives
@@ -847,14 +847,8 @@ def check_design_classes(rows: list[dict]) -> None:
     """Identical sequences carry one ``design_class`` (the curated list is per
     entity, so a designed peptide deposited again can be missed), apart from
     :data:`~trizod.dataset.designed.DESIGN_CLASS_EXCEPTIONS`."""
-    split = inconsistent_sequences(rows)
-    first = next(iter(split.values()), None)
-    _check(
-        not split,
-        f"{len(split)} sequences carry different design_class values, e.g. "
-        f"{first}: add the entities to trizod/dataset/data/designed_entities.tsv "
-        "or the chains to designed.DESIGN_CLASS_EXCEPTIONS",
-    )
+    problem = design_class_problem(rows)
+    _check(problem is None, problem)
 
 
 #: Metadata keys that the two tables of one release state alike.
@@ -894,22 +888,17 @@ def check_shifts(shifts: Path, meta: dict[str, str], ids: set[str]) -> None:
     )
 
 
-def _same_offset(a, b) -> bool:
-    def null(x):
-        return x is None or x != x  # NaN
-
-    if null(a) or null(b):
-        return null(a) and null(b)
-    return abs(a - b) <= 1e-9
-
-
 def _offset_agrees(applied, stated) -> bool:
     """One shift-table row against the Parquet's offset of its chain. A null
     ``applied`` is a slot the scorer read no value of; the scorer then states
     0.0 (or null) for it."""
-    if applied is None or applied != applied:  # NaN
-        return stated is None or stated != stated or stated == 0.0
-    return _same_offset(applied, stated)
+
+    def null(x):
+        return x is None or x != x  # NaN
+
+    if null(applied):
+        return null(stated) or stated == 0.0
+    return not null(stated) and abs(applied - stated) <= 1e-9
 
 
 def check_shift_offsets(shifts: Path, parquet: Path, atom: str = "CA") -> None:
@@ -1172,6 +1161,7 @@ def assemble(
     root: Path | None = None,
     allow_uncalibrated: bool = False,
     allow_calibration_mismatch: bool = False,
+    allow_unmapped: bool = False,
     force: bool = False,
     pkl_dir: Path | None = None,
     construct_caveats: Path | None = None,
@@ -1217,6 +1207,11 @@ def assemble(
         calibration is not None or allow_uncalibrated,
         f"{parquet} carries no calibration (build it with --calibration "
         "<framework dir>), or pass --allow-uncalibrated for a dry run",
+    )
+    _check(
+        meta_json(meta, "uniprot_sequences") is not None or allow_unmapped,
+        f"{parquet} carries no UniProt mapping (build it with --uniprot-source "
+        "<dated UniProt folder>), or pass --allow-unmapped for a dry run",
     )
     check_repo_metadata(version, root)
     doi = version_doi((root / "CITATION.cff").read_text(), version)
@@ -1282,6 +1277,7 @@ def assemble(
         for _, spec, _ in crosswalk_specs
         if not spec.startswith("git:")
     ]
+    inputs += [root, repo_paths.data_root(), crosswalk_root]
     check_replaceable(final, inputs, force)
     if out.exists():
         shutil.rmtree(out)
@@ -1576,6 +1572,11 @@ def main(argv=None) -> None:
         "(dry runs only)",
     )
     ap.add_argument(
+        "--allow-unmapped",
+        action="store_true",
+        help="assemble a Parquet built without --uniprot-source (dry runs only)",
+    )
+    ap.add_argument(
         "--pkl-dir",
         type=Path,
         default=None,
@@ -1636,6 +1637,7 @@ def main(argv=None) -> None:
         validation=args.validation,
         allow_uncalibrated=args.allow_uncalibrated,
         allow_calibration_mismatch=args.allow_calibration_mismatch,
+        allow_unmapped=args.allow_unmapped,
         force=args.force,
         pkl_dir=args.pkl_dir,
         construct_caveats=args.construct_caveats,

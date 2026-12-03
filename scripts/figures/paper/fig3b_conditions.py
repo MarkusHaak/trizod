@@ -17,11 +17,13 @@ groups, all pairs and, set apart by a light line, the same pairs split by study 
 title or DOI ("one study") and pairs from different studies
 (``fig3_replicates.study_condition_pairs`` / ``boot_study_conditions(matched="class")``, the
 definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
-class's different-condition pairs re-weighted to its own same-condition |dk| profile, the
-across-study same-condition pairs to the within-study ones). In each group the
-same-condition median (black, left) and the different-condition median (open, right),
-joined by a light line, and above them the ratio of the two ("×1.61"). The pair counts and
-the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
+class's different-condition pairs re-weighted to its own same-condition |dk| profile). In
+each group the same-condition median (black, left; weight 1) and the different-condition
+median (open, right), joined by a light line, and above them the ratio of the two
+("×1.61"). A bracket joins the same-condition medians of the two study groups; its ratio
+(``\\studyRatioSameCond``) re-weights the across-study pairs to the within-study |dk|
+profile, so it is labelled "k-matched" and is not the ratio of the two dots. The pair counts
+and the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
 95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
 replicate. The residue-level r of the two classes moves to
 Supplementary Fig. 7. The block without pairs whose two chains differ in sample state
@@ -188,8 +190,7 @@ def condition_rows(
     for study in ("within", "across"):
         for cond in ("same", "different"):
             d = bs["cells"][(cond, study)]
-            m = ("unweighted (reference)" if (cond, study) == ("same", "within") else
-                 "same -> within-study same-condition pairs" if cond == "same" else
+            m = ("unweighted (reference)" if cond == "same" else
                  f"different -> {study}-study same-condition pairs")  # fmt: skip
             rows.append({"block": study, "cond": cond, "n_pairs": d["n_pairs"],
                          "n_sequences": d["n_sequences"], "median_absdg": d["median_absdg"],
@@ -238,13 +239,15 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
         sp.direct_label(ax, xb, A_YT[-1], f"×{ratios[bk]['est']:.2f}", dx_mm=0,
                         dy_mm=A_RATIO_DY, ha="center", va="bottom")  # fmt: skip
     # same conditions across studies (author review 24 Nov 2026): a bracket below the two
-    # same-condition medians of the study groups, labelled with their ratio (about 1)
+    # same-condition medians of the study groups, labelled with their ratio (about 1) with
+    # the across-study pairs re-weighted to the within-study |dk| profile, so "k-matched"
     xa, xb_ = BLOCK_X["within"] - DODGE, BLOCK_X["across"] - DODGE
     yb, yt = A_BRACKET_Y, A_BRACKET_Y + A_BRACKET_STUB
     ax.plot([xa, xa, xb_, xb_], [yt, yb, yb, yt], color=sp.INK, lw=0.6, zorder=3,
             solid_joinstyle="miter")  # fmt: skip
-    sp.direct_label(ax, (xa + xb_) / 2, yb, f"×{ratios['study_same']['est']:.2f}",
-                    dx_mm=0, dy_mm=-0.8, ha="center", va="top")  # fmt: skip
+    bracket_lab = f"×{ratios['study_same']['est']:.2f} ($\\mathit{{k}}$-matched)"
+    sp.direct_label(ax, (xa + xb_) / 2, yb, bracket_lab, dx_mm=0, dy_mm=-0.8, ha="center",
+                    va="top")  # fmt: skip
     ax.set_xlim(BLOCK_X["all"] - 0.5, BLOCK_X["across"] + 0.5)
     ax.set_xticks([BLOCK_X[bk] for bk, *_ in BLOCKS])
     ax.set_xticklabels([lab for _, lab, *_ in BLOCKS], linespacing=1.05)

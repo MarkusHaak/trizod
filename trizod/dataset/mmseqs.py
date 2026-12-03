@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -161,9 +162,11 @@ LEAKAGE_ALT_ALI = 10
 # No k-mer prefilter: at -s 7.5 it misses weak homologs (30-50 % identity) that
 # meet the criterion. Aligning every training x test pair costs seconds here.
 LEAKAGE_PREFILTER_MODE = 2
-#: The mmseqs2 build of the release (release 18-8cc5c). `mmseqs version` prints
-#: the commit or the release tag, depending on how the binary was built.
+#: The mmseqs2 build of the release (release :data:`RELEASE_TAG`). `mmseqs version`
+#: prints the commit or the release tag, depending on how the binary was built.
 RELEASE_MMSEQS = "8cc5ce367b5638c4306c2d7cfc652dd099a4643f"
+#: The release tag of :data:`RELEASE_MMSEQS` (the GitHub release that ships that commit).
+RELEASE_TAG = "18-8cc5c"
 
 
 def with_cov_mode(opts: list[str], cov_mode: int) -> list[str]:
@@ -542,30 +545,31 @@ def self_leak_pairs(
     )
 
 
-def mmseqs_version() -> str | None:
-    """``mmseqs version`` output, or None when it cannot be run."""
+def mmseqs_version(exe: str = "mmseqs") -> str | None:
+    """``<exe> version`` output, or None when it cannot be run."""
     try:
         out = subprocess.run(
-            ["mmseqs", "version"], check=True, capture_output=True, text=True
+            [exe, "version"], check=True, capture_output=True, text=True
         )
     except (OSError, subprocess.CalledProcessError):
         return None
     return out.stdout.strip() or None
 
 
-def _mmseqs_build(version: str) -> str:
-    """The build a version string names: ``8cc5c`` for the commit ``8cc5ce3...``
-    and for the release tag ``18-8cc5c``."""
-    return version.rsplit("-", 1)[-1][:5]
+def mmseqs_build(version: str) -> str:
+    """The build a version string names: ``8cc5c`` for the commit ``8cc5ce3...``,
+    the release tag ``18-8cc5c`` and the conda version ``18.8cc5c``."""
+    return re.split(r"[-.]", version.strip())[-1][:5]
 
 
-def warn_mmseqs_version(expected: str | None = None) -> None:
-    """Warn when the mmseqs on PATH is not ``expected`` (the version a build
+def warn_mmseqs_version(expected: str | None = None, found: str | None = None) -> None:
+    """Warn when the mmseqs on PATH (``found``, the :func:`mmseqs_version`
+    already read; default: read it) is not ``expected`` (the version a build
     recorded; default: :data:`RELEASE_MMSEQS`): versions differ on alignments
     near the thresholds, so the searches may not reproduce the build's."""
     expected = expected or RELEASE_MMSEQS
-    found = mmseqs_version()
-    if found is None or _mmseqs_build(found) != _mmseqs_build(expected):
+    found = found or mmseqs_version()
+    if found is None or mmseqs_build(found) != mmseqs_build(expected):
         print(
             f"  WARNING: mmseqs on PATH is {found or 'not runnable'}, expected "
             f"{expected}. Another version finds other alignments near the "

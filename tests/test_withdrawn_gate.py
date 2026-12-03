@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._mmseqs_helpers import write_chezod117
 from tests._stubs import run_build as _run_build
 from tests._stubs import scored_record
 from trizod.dataset import build, curated, withdrawn
@@ -313,6 +314,26 @@ def test_excluding_a_pinned_test_chain_stops_the_build(tmp_path, same):
             _nested({"strict": [_record(chain, pin_seq), _record("100_1_1_1", SEQ_C)]}),
             "--excluded-list",
             str(_excluded_list(tmp_path / "x.tsv", chain)),
+        )
+
+
+def test_excluding_a_chezod117_chain_stops_the_build(tmp_path):
+    """CheZOD117 is the fixed external benchmark: the release labels its
+    chains test_chezod117 whatever the exclusion table says."""
+    write_chezod117(tmp_path / "root", {"15711_1_1_1": SEQ_A}, None)
+    with pytest.raises(SystemExit, match="CheZOD117"):
+        _run_build(
+            tmp_path,
+            _nested(
+                {
+                    "strict": [
+                        _record("15711_1_1_1", SEQ_A),
+                        _record("100_1_1_1", SEQ_C),
+                    ]
+                }
+            ),
+            "--excluded-list",
+            str(_excluded_list(tmp_path / "x.tsv", "15711_1_1_1")),
         )
 
 

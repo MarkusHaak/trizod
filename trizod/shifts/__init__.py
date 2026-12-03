@@ -38,7 +38,6 @@ from .extract import (
 from .outliers import MAD_K, annotate_mad, load_mad_reference
 from .parquet import (
     PARQUET_METADATA,
-    RELEASE_KEYS,
     SHIFT_PARQUET_COLUMNS,
     ShiftTableStats,
     iter_file_frames,
@@ -51,7 +50,6 @@ __all__ = [
     "MAD_K",
     "OFFSET_SOURCES",
     "PARQUET_METADATA",
-    "RELEASE_KEYS",
     "SHIFTS_PARQUET_NAME",
     "SHIFT_PARQUET_COLUMNS",
     "SIDECHAIN_CARBON_LACS_ATOM",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Match the rBMRB dataset (Zhao et al. 2026) to TriZOD v0.4.1 lists, chains and residues.
+"""Match the rBMRB dataset (Zhao et al. 2026) to TriZOD release lists, chains and residues.
 
 Foundation tables for every downstream TriZOD-vs-rBMRB analysis. Read-only on all
 inputs; writes only under ``data/interim/rbmrb-compare-2026-11-27/match/`` (paths and
@@ -16,7 +16,7 @@ Inputs
   ``bmrb_cs_data_withoffset_{noref_v1,lacs_v1,lacs_v2,panav_v1,panav_v2}.json`` and
   ``..._panav_v2_flags_only.json``. The pickle in the same folder is never opened
   (untrusted pickle = code execution).
-* TriZOD release v0.4.1: ``trizod_dataset.parquet`` (chains) and
+* The TriZOD release (``rbmrb_common.REL``): ``trizod_dataset.parquet`` (chains) and
   ``trizod_shifts.parquet`` (one row per chain, residue, atom; read with column and
   row-filter pushdown).
 * The BMRB snapshot of 2026-11-11 the release was built from

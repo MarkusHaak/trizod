@@ -19,7 +19,8 @@ release Parquets of ``data/release/trizod-dataset-v0.4.2/``) in the checkout tha
 ``env_2026-12-01.sh`` selects. A default build whose dataset version is not
 ``release_info.DATASET_VERSION`` stops the generators (:func:`require_current`), so a new
 dataset version needs a new build of record here or the variables below. ``make_numbers``
-has no default build: it stops unless the four build variables are set. Environment
+has no default build: it stops unless the four build variables and the data root
+(``TRIZOD_DATA_ROOT`` or ``--root``) are set. Environment
 variables override each path (``README.md``, "Selecting the build"):
 
 =====================  ===================================================  ==============================
@@ -55,11 +56,14 @@ arguments. A cache written for other inputs is recomputed, never silently reused
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import inspect
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -67,6 +71,12 @@ from pathlib import Path
 from typing import Any
 
 from trizod import paths
+from trizod.dataset.mmseqs import (
+    RELEASE_MMSEQS,
+    RELEASE_TAG,
+    mmseqs_build,
+    mmseqs_version,
+)
 from trizod.io.atomic import atomic_write
 from trizod.provenance import file_sha256
 
@@ -437,9 +447,7 @@ def keyed_json(
 # ----------------------------------------------------------------------------------
 # MMseqs2: one binary for every generator, the build's
 # ----------------------------------------------------------------------------------
-MMSEQS_TOOL = "mmseqs-18-8cc5c"  # <base>/tools/<MMSEQS_TOOL>/mmseqs/bin/mmseqs
-# the MMseqs2 build of the releases since 0.4.1 (trizod.dataset.mmseqs.RELEASE_MMSEQS)
-RELEASE_MMSEQS = "8cc5ce367b5638c4306c2d7cfc652dd099a4643f"
+MMSEQS_TOOL = f"mmseqs-{RELEASE_TAG}"  # <base>/tools/<MMSEQS_TOOL>/mmseqs/bin/mmseqs
 
 
 def mmseqs_exe(root: Path | None = None) -> str:
@@ -453,25 +461,6 @@ def mmseqs_exe(root: Path | None = None) -> str:
         if exe.exists():
             return str(exe)
     return "mmseqs"
-
-
-def mmseqs_version(exe: str | None = None) -> str | None:
-    """``mmseqs version`` of ``exe`` (default :func:`mmseqs_exe`), None when it cannot run."""
-    import subprocess
-
-    try:
-        out = subprocess.run(
-            [exe or mmseqs_exe(), "version"], capture_output=True, text=True, check=True
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return out.stdout.strip() or None
-
-
-def _mmseqs_build(version: str) -> str:
-    """The build a version string names: ``8cc5c`` for the commit ``8cc5ce3...`` and for
-    the release tag ``18-8cc5c``."""
-    return version.rsplit("-", 1)[-1][:5]
 
 
 def mmseqs_label(exe: str | None = None) -> str:
@@ -488,17 +477,49 @@ def mmseqs_label(exe: str | None = None) -> str:
 def require_mmseqs(expected: str | None = None, exe: str | None = None) -> str:
     """The version of ``exe``; stop unless it is the build of ``expected`` (the version a
     build recorded, e.g. ``MANIFEST.json`` ``leakage.mmseqs_version``; default
-    :data:`RELEASE_MMSEQS`). Versions differ on alignments near the thresholds, so a
-    figure searched with another one does not show the build's split."""
+    ``trizod.dataset.mmseqs.RELEASE_MMSEQS``). Versions differ on alignments near the
+    thresholds, so a figure searched with another one does not show the build's split."""
     expected = expected or RELEASE_MMSEQS
     exe = exe or mmseqs_exe()
     found = mmseqs_version(exe)
-    if found is None or _mmseqs_build(found) != _mmseqs_build(expected):
+    if found is None or mmseqs_build(found) != mmseqs_build(expected):
         raise SystemExit(
             f"MMseqs2 {exe} is {found or 'not runnable'}, the build used {expected}: set "
             f"TRIZOD_MMSEQS or put tools/{MMSEQS_TOOL} in place"
         )
     return found
+
+
+def build_mmseqs(b: Build, exe: str | None = None) -> tuple[str, str]:
+    """``(binary, version)`` of the build's MMseqs2: ``exe`` (default :func:`mmseqs_exe` of
+    the build's root), checked against the version the bundle's ``MANIFEST.json`` records
+    for the leakage search (:func:`require_mmseqs`)."""
+    exe = exe or mmseqs_exe(b.root)
+    rec = read_manifest(b).get("leakage", {}).get("mmseqs_version")
+    return exe, require_mmseqs(rec, exe)
+
+
+@contextlib.contextmanager
+def mmseqs_on_path(exe: str, version: str):
+    """``exe`` first on PATH as ``mmseqs`` while the block runs: ``trizod.dataset.mmseqs``
+    runs the ``mmseqs`` it finds on PATH. Stops unless that one prints ``version``."""
+    found = shutil.which(exe)
+    if found is None:
+        raise SystemExit(f"MMseqs2 {exe} not found (set TRIZOD_MMSEQS)")
+    old = os.environ.get("PATH", "")
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "mmseqs").symlink_to(Path(found).resolve())
+        os.environ["PATH"] = f"{d}{os.pathsep}{old}"
+        try:
+            ran = mmseqs_version()
+            if ran != version:
+                raise SystemExit(
+                    f"mmseqs on PATH is {ran}, not {version} of {exe}: the search would "
+                    "run another MMseqs2"
+                )
+            yield
+        finally:
+            os.environ["PATH"] = old
 
 
 def run_mmseqs(args: list, log: Path, exe: str | None = None) -> None:

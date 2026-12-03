@@ -216,13 +216,15 @@ module-level constants:
 
 ### Pipeline-level caching (disk)
 
-Since POTENCI output depends only on `(seq, temperature, pH, ionic_strength)` and on
-the POTENCI code and tables, the pipeline caches results to disk via `--cache-dir`:
+Since POTENCI output depends only on `(seq, temperature, pH, ionic_strength)`, the
+pH-correction flag and the POTENCI code and tables, the pipeline caches results to
+disk via `--cache-dir`:
 
-- **Key**: SHA-256 hash of `"{seq}|{T}|{pH}|{ion}|{version}"` (truncated to 16
-  chars), where `version` is `provenance.potenci_cache_version()`, a digest of
-  `trizod/potenci/*.py` and the `data/*.csv` tables. A change to either makes every
-  cached prediction a miss.
+- **Key**: SHA-256 hash of `"{seq}|{T}|{pH}|{ion}|ph_corr={0|1}|{version}"`
+  (truncated to 16 chars), where `ph_corr` is the `use_ph_corr` flag (by default the
+  scorer's rule, `uses_ph_corr(pH)`) and `version` is
+  `provenance.potenci_cache_version()`, a digest of `trizod/potenci/*.py` and the
+  `data/*.csv` tables. A change to either makes every cached prediction a miss.
 - **Storage**: `{cache_dir}/potenci/{hash}.json`
 - Any `trizod` run fills the cache for the chains it scores.
 

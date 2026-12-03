@@ -9,12 +9,13 @@ the label files (whose G is that of the build the labels were made on).
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from thrlib import LX_EDGES, NB, gbin
+
+from trizod.dataset.curated import load_excluded
 
 TIERS = (
     "unfiltered",
@@ -48,19 +49,6 @@ REL_COLS = [
     "membrane_mimetic",
     "n_scored",
 ]
-
-
-def data_root() -> Path:
-    """$TRIZOD_ROOT, else the first ancestor of this file that holds data/interim (worktrees live
-    inside the main checkout, which holds the data)."""
-    env = os.environ.get("TRIZOD_ROOT")
-    if env:
-        return Path(env).expanduser()
-    here = Path(__file__).resolve()
-    for p in here.parents:
-        if (p / "data" / "interim").is_dir():
-            return p
-    return here.parents[4]
 
 
 # ----------------------------------------------------------------------------- build
@@ -233,9 +221,11 @@ class Build:
 # ----------------------------------------------------------------------------- analysis sets
 def base_filter(b: Build, exclude_membrane: bool) -> tuple[set, list]:
     """Unbound native solution chains (B0 of the soundness check): is_bound False; physical_state not
-    denatured/unfolded; no cosolvent evidence; solution state; n_scored > 0. Optionally also no
-    membrane mimetic (the label pipeline's chain filter; the tightened tiers handle mimetics instead).
-    Returns the passing ids and the step list [(rule, Series mask)]."""
+    denatured/unfolded; no cosolvent evidence; solution state; n_scored > 0; not kept out of the
+    release by hand (trizod/dataset/data/excluded_chains.tsv, one step per reason: their G is
+    known to be wrong). Optionally also no membrane mimetic (the label pipeline's chain filter; the
+    tightened tiers handle mimetics instead). Returns the passing ids and the step list
+    [(rule, Series mask)]."""
     r = b.rel
     ps = r.physical_state.fillna("").astype(str).str.strip().str.lower()
     steps = [
@@ -245,6 +235,10 @@ def base_filter(b: Build, exclude_membrane: bool) -> tuple[set, list]:
         ("sample_state_evidence == solution", r.sample_state_evidence == "solution"),
         ("n_scored > 0", r.n_scored > 0),
     ]
+    excluded = load_excluded()
+    for reason in sorted({e.reason for e in excluded.values()}):
+        ids = {c for c, e in excluded.items() if e.reason == reason}
+        steps.append((f"not excluded: {reason}", ~r.id.isin(ids)))
     if exclude_membrane:
         steps.append(("membrane_mimetic null", r.membrane_mimetic.isna()))
     keep = np.logical_and.reduce([m.to_numpy() for _, m in steps])

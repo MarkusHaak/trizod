@@ -28,18 +28,14 @@ assessed)}``.
 
 from __future__ import annotations
 
-import contextlib
-import gzip
 import re
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
 from trizod import align as al
+from trizod.bmrb import xref_sources as xs
 
-SEQRES = "pdb_seqres.txt.gz"
-SIFTS = "pdb_chain_uniprot.tsv.gz"
 _DETAILS = re.compile(r"(\w{4}) chain (\S+)")
 
 
@@ -68,41 +64,8 @@ def sifts_links(row: dict) -> list[tuple[tuple[str, str], str]]:
         ):
             m = _DETAILS.match(x["details"])
             if m:
-                out.append(((m.group(1).lower(), m.group(2)), x["accession"]))
+                out.append(((m.group(1).upper(), m.group(2)), x["accession"]))
     return out
-
-
-def _read_seqres(path: Path, wanted: set) -> dict[tuple[str, str], str]:
-    out, cur, buf = {}, None, []
-    with gzip.open(path, "rt") as fh:
-        for line in fh:
-            if line.startswith(">"):
-                if cur is not None:
-                    out[cur] = "".join(buf)
-                pdb, _, chain = line[1:].split()[0].partition("_")
-                cur = (pdb.lower(), chain) if (pdb.lower(), chain) in wanted else None
-                buf = []
-            elif cur is not None:
-                buf.append(line.strip())
-    if cur is not None:
-        out[cur] = "".join(buf)
-    return out
-
-
-def _read_segments(path: Path, wanted: dict) -> dict:
-    segs = defaultdict(list)
-    with gzip.open(path, "rt") as fh:
-        for line in fh:
-            if line.startswith("#"):
-                continue
-            p = line.rstrip("\n").split("\t")
-            if len(p) < 5 or p[0] == "PDB":
-                continue
-            k = (p[0].lower(), p[1])
-            if p[2] in wanted.get(k, ()):
-                with contextlib.suppress(ValueError):
-                    segs[(k, p[2])].append((int(p[3]), int(p[4])))
-    return segs
 
 
 def outside_span(rows: list[dict], xref_dir, splits=None) -> dict[str, tuple[int, int]]:
@@ -112,32 +75,35 @@ def outside_span(rows: list[dict], xref_dir, splits=None) -> dict[str, tuple[int
     measured)."""
     xref_dir = Path(xref_dir)
     links = {}
-    need: dict[tuple[str, str], set] = defaultdict(set)
     for r in rows:
         if splits is not None and r["split"] not in splits:
             continue
         lk = sifts_links(r)
         if lk:
             links[r["id"]] = (r, lk)
-            for k, acc in lk:
-                need[k].add(acc)
     if not links:
         return {}
-    seqres = _read_seqres(xref_dir / SEQRES, set(need))
-    segs = _read_segments(xref_dir / SIFTS, need)
+    pdb_ids = {pdb for _, lk in links.values() for (pdb, _), _ in lk}
+    seqres = xs.read_seqres(xref_dir / xs.SEQRES, pdb_ids)
+    sifts = xs.read_sifts(xref_dir / xs.SIFTS, pdb_ids)
     out = {}
     for cid, (r, lk) in links.items():
         seq = r["sequence"]
         mask = np.asarray([bool(m) for m in r["mask"]], dtype=bool)
         inside = np.zeros(len(seq), dtype=bool)
         assessed = False
-        for k, acc in lk:
-            sr = seqres.get(k)
-            if not sr or (k, acc) not in segs:
+        for (pdb, chain), acc in lk:
+            sr = seqres.get(pdb, {}).get(chain)
+            spans = [
+                (seg.res_beg, seg.res_end)
+                for seg in sifts.get(pdb, {}).get(chain, ())
+                if seg.accession == acc and None not in (seg.res_beg, seg.res_end)
+            ]
+            if not sr or not spans:
                 continue
             assessed = True
             allowed = np.zeros(len(sr), dtype=bool)
-            for beg, end in segs[(k, acc)]:
+            for beg, end in spans:
                 allowed[max(0, beg - 1) : min(len(sr), end)] = True
             mp = align_map(seq, sr)
             hit = mp >= 0

@@ -75,16 +75,14 @@ def _require_mmseqs(what: str) -> None:
 def test_components(rows: list[dict]) -> dict:
     """The homology components of the test chains under the leakage rule (rule
     ``either``, one all-vs-all search, every reported alignment): ``{"ids":
-    {id: component}, "pairs": [...], "n", "singletons", "largest"}``."""
+    {id: component}, "n", "singletons", "largest"}``."""
     seqs = {r["id"]: r["sequence"] for r in rows if r["split"] == TEST_SPLIT}
     if len(seqs) > 1:
         _require_mmseqs("test-set components")
-    pairs = mm.self_leak_pairs(seqs)
-    comp = connected_components(sorted(seqs, key=natural_key), pairs)
+    comp = connected_components(sorted(seqs, key=natural_key), mm.self_leak_pairs(seqs))
     sizes = Counter(comp.values())
     return {
         "ids": comp,
-        "pairs": pairs,
         "n": len(sizes),
         "singletons": sum(1 for n in sizes.values() if n == 1),
         "largest": max(sizes.values(), default=0),
@@ -372,27 +370,18 @@ def profile_search_cmds(q_fa, t_fa, work: Path) -> list[list[str]]:
 def parse_hits(path: Path) -> list[dict]:
     """The hits of a search of test chains (queries) against training chains
     written with ``mm.LEAKAGE_FORMAT``."""
-    cols = mm.LEAKAGE_FORMAT.split(",")
-    out = []
-    with Path(path).open() as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            r = dict(zip(cols, line.rstrip("\n").split("\t")))
-            qcov = (int(r["qend"]) - int(r["qstart"]) + 1) / int(r["qlen"])
-            tcov = (int(r["tend"]) - int(r["tstart"]) + 1) / int(r["tlen"])
-            out.append(
-                {
-                    "test_id": r["query"],
-                    "training_id": r["target"],
-                    "pident": float(r["pident"]),
-                    "evalue": float(r["evalue"]),
-                    "bits": float(r["bits"]),
-                    "test_cov": qcov,
-                    "training_cov": tcov,
-                }
-            )
-    return out
+    return [
+        {
+            "test_id": h.test_id,
+            "training_id": h.train_id,
+            "pident": h.pident,
+            "evalue": h.evalue,
+            "bits": h.bits,
+            "test_cov": h.test_cov,
+            "training_cov": h.train_cov,
+        }
+        for h in mm.parse_leakage_hits(path, reverse=True)
+    ]
 
 
 def is_profile_hit(hit: dict) -> bool:

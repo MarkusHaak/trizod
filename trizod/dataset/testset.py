@@ -97,7 +97,7 @@ from trizod.dataset.ids import natural_key
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
 from trizod.dataset.paths import resolve_paths
 from trizod.dataset.release_info import TEST_SET_NAME
-from trizod.dataset.tiers import STRICT_TO_LOOSE
+from trizod.dataset.tiers import STRICT_TO_LOOSE, strictest_tier
 from trizod.io.fasta import read_fasta, write_fasta
 
 SEED = 42
@@ -142,14 +142,6 @@ def load_tier_pools(
     return pools
 
 
-def _label_tier(seq: str, tier_seqs: dict[str, set]) -> str:
-    """Strictest tier (per ``STRICT_TO_LOOSE``) whose pool contains ``seq``."""
-    for tier, seqs in tier_seqs.items():
-        if seq in seqs:
-            return tier
-    return UNKNOWN_TIER
-
-
 def resolve_pinned_testset(
     pinned: dict[str, str],
     pool: dict[str, str],
@@ -165,9 +157,10 @@ def resolve_pinned_testset(
     the lowest-numbered. A pinned sequence absent from the pool is listed in
     ``info["dropped"]``; :func:`main` refuses it (:func:`unresolved_problems`).
 
-    ``tier_pools`` ({tier: {id: seq}}, strictest first — see
-    :func:`load_tier_pools`) supplies each resolved chain's ``label_tier``: the
-    strictest tier its sequence still satisfies. It never affects membership.
+    ``tier_pools`` ({tier: {id: seq}}, see :func:`load_tier_pools`) supplies
+    each resolved chain's ``label_tier``: the strictest tier its sequence still
+    satisfies (:func:`~trizod.dataset.tiers.strictest_tier`). It never affects
+    membership.
 
     ``info["id_map"]`` is the full pinned-ID -> current-ID table (one row per
     resolved chain, ``substituted`` flagging the rows where the ID moved), so a
@@ -178,19 +171,7 @@ def resolve_pinned_testset(
     seq_to_ids: dict[str, list[str]] = {}
     for eid, seq in pool.items():
         seq_to_ids.setdefault(seq, []).append(eid)
-    # Sort by STRICT_TO_LOOSE so the label is the strictest satisfied tier whatever
-    # order the caller assembled the pools in; unknown names rank last.
-    tier_seqs = {
-        t: set((tier_pools or {})[t].values())
-        for t in sorted(
-            tier_pools or {},
-            key=lambda t: (
-                STRICT_TO_LOOSE.index(t)
-                if t in STRICT_TO_LOOSE
-                else len(STRICT_TO_LOOSE)
-            ),
-        )
-    }
+    tier_seqs = {t: set(p.values()) for t, p in (tier_pools or {}).items()}
 
     test_recs: dict[str, str] = {}
     dropped: list[str] = []
@@ -211,7 +192,7 @@ def resolve_pinned_testset(
                 f"the pin file must have unique sequences"
             )
         test_recs[chosen] = pseq
-        label_tiers[chosen] = _label_tier(pseq, tier_seqs)
+        label_tiers[chosen] = strictest_tier(pseq, tier_seqs) or UNKNOWN_TIER
         id_map.append(
             {
                 "pinned_id": pid,
@@ -222,7 +203,7 @@ def resolve_pinned_testset(
         )
 
     counts: dict[str, int] = {}
-    for tier in [*tier_seqs, UNKNOWN_TIER]:
+    for tier in [*STRICT_TO_LOOSE, UNKNOWN_TIER]:
         n = sum(1 for t in label_tiers.values() if t == tier)
         if n:
             counts[tier] = n

@@ -14,9 +14,10 @@
   ``tmp/potenci/`` key (``trizod.cache``).
 
 * ``bmrb_parser_version()`` — the same idea for the ``tmp/bmrb_entries/``
-  pickle cache: a digest of the parser source, stamped on every parsed
-  ``BmrbEntry`` so a pickle from older parsing code is re-parsed instead of
-  reused without the fields the parser has since learned.
+  pickle cache: a digest of the parse-time source (the parser and the
+  constants it reads), stamped on every parsed ``BmrbEntry`` so a pickle from
+  older parsing code is re-parsed instead of reused without the fields the
+  parser has since learned.
 
 * ``git_revision()`` — the current commit, stamped into release/manifest
   metadata so a ``scores.json`` can always be traced back to the code that
@@ -52,7 +53,7 @@ def file_sha256(path) -> str:
     return h.hexdigest()
 
 
-def _hashed_files(directory):
+def hashed_files(directory):
     """Every file under ``directory`` that can change a computed value: not
     bytecode, not documentation, not hidden files."""
     return [
@@ -88,7 +89,7 @@ def scoring_cache_version() -> str:
     POTENCI ``.csv`` tables alike) or the shared constants changes, so it can be
     embedded in a cache key to force recomputation after a math change.
     """
-    paths = [p for d in _MATH_DIRS for p in _hashed_files(_PKG_ROOT / d)]
+    paths = [p for d in _MATH_DIRS for p in hashed_files(_PKG_ROOT / d)]
     paths += [_PKG_ROOT / f for f in _MATH_FILES]
     return _digest(paths)
 
@@ -102,16 +103,19 @@ def potenci_cache_version() -> str:
     :func:`scoring_cache_version`, but a missed wSCS entry reloads its
     prediction from ``tmp/potenci/``.)
     """
-    return _digest(_hashed_files(_PKG_ROOT / "potenci"))
+    return _digest(hashed_files(_PKG_ROOT / "potenci"))
 
 
-#: The module whose classes are pickled into ``tmp/bmrb_entries/``.
-_PARSER_FILE = _PKG_ROOT / "bmrb" / "bmrb.py"
+#: The files that decide what is pickled into ``tmp/bmrb_entries/``: the parser
+#: module, and the constants it reads at parse time (``AA3TO1``, which builds
+#: ``Entity.seq`` from the comp index).
+_PARSER_FILES = ("bmrb/bmrb.py", "constants.py")
 
 
 @lru_cache(maxsize=1)
 def bmrb_parser_version() -> str:
-    """Return a short hash of the BMRB parser source (``trizod/bmrb/bmrb.py``).
+    """Return a short hash of the parse-time source (``trizod/bmrb/bmrb.py`` and
+    ``trizod/constants.py``).
 
     ``BmrbEntry`` stamps it on every parsed entry, and the pickle cache treats an
     entry carrying any other stamp as a miss. The pickle holds the parsed
@@ -125,10 +129,7 @@ def bmrb_parser_version() -> str:
     depend on the parser, but its inputs do -- the conditions and shifts read
     from the entry.
     """
-    try:
-        return hashlib.sha256(_PARSER_FILE.read_bytes()).hexdigest()[:12]
-    except OSError:
-        return "nover"
+    return _digest([_PKG_ROOT / f for f in _PARSER_FILES])
 
 
 @lru_cache(maxsize=1)

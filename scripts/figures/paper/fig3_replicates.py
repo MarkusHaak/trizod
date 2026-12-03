@@ -770,7 +770,8 @@ def boot_study_conditions(
     across-study same-condition pairs to the within-study ones and ``study_diff`` the
     across-study different-condition pairs to the within-study same-condition profile, the
     profile of the re-weighted within-study different-condition pairs (the cell medians
-    are those of ``cond_within`` and ``study_same``); None -- no re-weighting. Ratios:
+    are those of ``cond_within`` and ``cond_across``, so each ratio is that of its two
+    cells; the same-condition cells keep weight 1); None -- no re-weighting. Ratios:
     ``cond_within`` = different / same within studies, ``cond_across`` = the same across
     studies, ``study_same`` = across / within at the same conditions, ``study_diff`` =
     across / within at different conditions, ``interaction`` = cond_across / cond_within,
@@ -828,12 +829,12 @@ def boot_study_conditions(
             "cond_pooled": q(pooled_["different"], pooled_["same"]),
         }
         if matched == "class":
-            # the denominator of cond_across is the reference of its numerator: the
-            # across-study same-condition pairs with weight 1, not re-weighted to within
+            # study_same: the across-study same-condition pairs re-weighted to the
+            # within-study profile (w); their cell is the reference of cond_across, weight 1
             sa, da = cells[("same", "across")], cells[("different", "across")]
-            r["cond_across"] = q(
-                med[("different", "across")], wmed(sa, np.ones(len(sub)))
-            )
+            r["study_same"] = q(wmed(sa, w), med[("same", "within")])
+            med[("same", "across")] = wmed(sa, np.ones(len(sub)))
+            r["cond_across"] = q(med[("different", "across")], med[("same", "across")])
             # study_diff: the across-study different-condition pairs on the profile of the
             # re-weighted within-study ones (= the within-study same-condition profile)
             w_d = _ref_weights(sub, {"d": da}, cells[("same", "within")])

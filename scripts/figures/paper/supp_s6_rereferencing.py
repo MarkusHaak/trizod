@@ -311,7 +311,7 @@ job = json.load(open(sys.argv[1]))
 res = []
 for cid, c in job["chains"].items():
     try:
-        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], c["pH"] != 7.0)
+        pred = potenci.get_pred_shifts(c["seq"], c["T"], c["pH"], c["ion"], potenci.uses_ph_corr(c["pH"]))
     except Exception:
         continue
     for pert, nuclei in (("13C", ["C", "CA", "CB"]), ("15N", ["N"])):

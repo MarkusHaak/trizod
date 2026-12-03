@@ -1,5 +1,5 @@
-"""Step 2: QC the extracted hetNOE / S2 values and join them to the release
-Parquet per residue.
+"""Step 2: QC the extracted hetNOE values and join them to the release Parquet per
+residue.
 
 Value QC per list: median and range plausible for an I/I0 ratio. A hetNOE list
 whose values are all at or below 0.1 with a negative median and no stated value
@@ -14,8 +14,6 @@ sequence; residue names must match. A residue with more than one value in one
 list is dropped (all its rows) and counted. Among several shift lists (st_id) of
 that entity, the one with the closest pH/T is used; a list is accepted if
 |dpH| <= 0.5 and |dT| <= 5 K (or if a value is missing on either side).
-Cross-entry join (robustness): hetNOE of an identical entity sequence from a
-different entry, with both pH and T known and |dpH| <= 0.5, |dT| <= 5 K.
 
 Chain filter = the one of the DisProt/X-ray calibration (chains_filtered.parquet
 of xray/01_map_and_label.py, --chains-filtered), applied to all splits. The
@@ -25,7 +23,7 @@ scored residues.
 Run (TRIZOD_ROOT = the checkout that holds data/):
   uv run --with pyarrow python <this file> --base <label folder of 01_extract.py>
       --chains-filtered <chains_filtered.parquet> [--release <label-build Parquet>]
-Writes <base>/out/{noe,s2}_residues_all.parquet, {noe,s2}_list_join_status.csv and
+Writes <base>/out/noe_residues_all.parquet, noe_list_join_status.csv and
 counts_join.json (with the inputs and their SHA-256).
 """
 
@@ -33,7 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -42,22 +40,10 @@ import pandas as pd
 from trizod.constants import AA3TO1
 from trizod.provenance import file_sha256
 
-# Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
-ROOT = Path(
-    os.environ.get("TRIZOD_ROOT")
-    or next(
-        p for p in Path(__file__).resolve().parents if (p / "data" / "interim").is_dir()
-    )
-)
-PARQUET = Path(
-    os.environ.get("TRIZOD_RELEASE_PARQUET")
-    or ROOT
-    / "data"
-    / "interim"
-    / "rebuild-2026-11-11"
-    / "release"
-    / "trizod_dataset.parquet"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import label_release  # noqa: E402
+
+PARQUET = label_release()
 DPH, DT = 0.5, 5.0
 TERM = 3  # residues from either sequence end counted as terminal
 # hetNOE enhancement lists (I/I0 - 1): every value <= ENH_MAX, median < 0, value type not stated
@@ -89,22 +75,19 @@ def enhancement_lists(st, lists):
     return unstated, [i for i in cand.index if i not in set(unstated)]
 
 
-def qc(raw, lists, kind, counts):
+def qc(raw, lists, counts):
+    """Backbone N-H rows of plausible I/I0 ratio lists (counts in ``counts["qc"]``),
+    with each list's pH, T and field."""
     c = {}
     c["rows_raw"] = len(raw)
     c["entries_raw"] = raw.entry_id.nunique()
-    if kind == "noe":
-        a1, a2 = raw.atom1.str.upper(), raw.atom2.str.upper()
-        bb = ((a1 == "N") & a2.isin(["H", "HN"])) | ((a2 == "N") & a1.isin(["H", "HN"]))
-        c["rows_atoms_unspecified"] = int(((a1 == ".") & (a2 == ".")).sum())
-        c["rows_non_backbone"] = int((~bb & ~((a1 == ".") & (a2 == "."))).sum())
-        raw = raw[bb].copy()
-        c["rows_backbone_NH"] = len(raw)
-        lo, hi, med_lo, med_hi = -2.0, 1.05, -1.0, 0.95
-    else:
-        raw = raw[raw.atom1.str.upper() == "N"].copy()
-        c["rows_backbone_N"] = len(raw)
-        lo, hi, med_lo, med_hi = 0.0, 1.05, 0.0, 1.0
+    a1, a2 = raw.atom1.str.upper(), raw.atom2.str.upper()
+    bb = ((a1 == "N") & a2.isin(["H", "HN"])) | ((a2 == "N") & a1.isin(["H", "HN"]))
+    c["rows_atoms_unspecified"] = int(((a1 == ".") & (a2 == ".")).sum())
+    c["rows_non_backbone"] = int((~bb & ~((a1 == ".") & (a2 == "."))).sum())
+    raw = raw[bb].copy()
+    c["rows_backbone_NH"] = len(raw)
+    lo, hi, med_lo, med_hi = -2.0, 1.05, -1.0, 0.95
     raw = raw[np.isfinite(raw.val)]
     g = raw.groupby(["entry_id", "list_id"]).val
     st = pd.DataFrame(
@@ -118,14 +101,11 @@ def qc(raw, lists, kind, counts):
     c["lists_before_value_qc"] = len(st)
     c["lists_dropped_value_qc"] = len(bad)
     c["lists_dropped_value_qc_ids"] = [f"{e}:{lid}" for e, lid in bad.index]
-    if kind == "noe":
-        enh, neg = enhancement_lists(st.drop(bad.index), lists)
-        c["lists_dropped_as_enhancement"] = len(enh)
-        c["lists_dropped_as_enhancement_ids"] = [f"{e}:{lid}" for e, lid in enh]
-        c["all_negative_lists_kept_ids"] = [f"{e}:{lid}" for e, lid in neg]
-        bad = bad.index.append(pd.MultiIndex.from_tuples(enh, names=st.index.names))
-    else:
-        bad = bad.index
+    enh, neg = enhancement_lists(st.drop(bad.index), lists)
+    c["lists_dropped_as_enhancement"] = len(enh)
+    c["lists_dropped_as_enhancement_ids"] = [f"{e}:{lid}" for e, lid in enh]
+    c["all_negative_lists_kept_ids"] = [f"{e}:{lid}" for e, lid in neg]
+    bad = bad.index.append(pd.MultiIndex.from_tuples(enh, names=st.index.names))
     raw = (
         raw.set_index(["entry_id", "list_id"]).drop(bad, errors="ignore").reset_index()
     )
@@ -135,9 +115,9 @@ def qc(raw, lists, kind, counts):
     c["rows_after_qc"] = len(raw)
     c["lists_after_qc"] = int(raw.groupby(["entry_id", "list_id"]).ngroups)
     c["entries_after_qc"] = raw.entry_id.nunique()
-    counts[kind]["qc"] = c
+    counts["qc"] = c
     return raw.merge(
-        lists[lists.kind == kind][["entry_id", "list_id", "pH", "T", "field_1H_MHz"]],
+        lists[lists.kind == "noe"][["entry_id", "list_id", "pH", "T", "field_1H_MHz"]],
         on=["entry_id", "list_id"],
         how="left",
     )
@@ -174,16 +154,14 @@ def map_list(sub, ch_rows):
     return best if best else (0.0, pd.DataFrame(columns=["idx0", "val", "err"]))
 
 
-def cond_ok(ph1, t1, ph2, t2, require_both=False):
+def cond_ok(ph1, t1, ph2, t2):
     dph = abs(ph1 - ph2) if np.isfinite(ph1) and np.isfinite(ph2) else np.nan
     dt = abs(t1 - t2) if np.isfinite(t1) and np.isfinite(t2) else np.nan
-    if require_both and (not np.isfinite(dph) or not np.isfinite(dt)):
-        return False, dph, dt
     ok = (not np.isfinite(dph) or dph <= DPH) and (not np.isfinite(dt) or dt <= DT)
     return ok, dph, dt
 
 
-def join(qcd, rel, filt_ids, kind, counts):
+def join(qcd, rel, filt_ids):
     c = {}
     rel_e = rel.groupby("entry_id")
     # assign entity for rows lacking ea/ent when the entry has a single protein chain entity
@@ -322,7 +300,6 @@ def main(argv=None):
             )
         },
         "noe": {},
-        "s2": {},
     }
     lists = pd.read_parquet(out / "lists_meta.parquet")
     rel = pd.read_parquet(
@@ -356,102 +333,48 @@ def main(argv=None):
         "seq:" + rel.sequence
     )
     gmap = rel.set_index("id")
-    for kind, fn in (("noe", "hetnoe_raw.parquet"), ("s2", "s2_raw.parquet")):
-        raw = pd.read_parquet(out / fn)
-        qcd = qc(raw, lists, kind, counts)
-        pl, res, c = join(qcd, rel, filt_ids, kind, counts)
-        counts[kind]["join"] = c
-        pl.drop(columns=["sequence"], errors="ignore").to_csv(
-            out / f"{kind}_list_join_status.csv", index=False
-        )
-
-        def attach(df):
-            G, M, K, L = [], [], [], []
-            for ch, i in zip(df.chain, df.idx0):
-                r = gmap.loc[ch]
-                G.append(r.gscores[i])
-                M.append(bool(r["mask"][i]))
-                K.append(int(r.k[i]))
-                L.append(len(r.sequence))
-            return df.assign(
-                G=G,
-                mask=M,
-                k=K,
-                length=L,
-                terminal=[(i < TERM) or (i >= n - TERM) for i, n in zip(df.idx0, L)],
-                split=df.chain.map(gmap.split),
-                cluster=df.chain.map(gmap.cluster),
-                sequence=df.chain.map(gmap.sequence),
-            )
-
-        res = attach(res)
-        res["source"] = "same_entry"
-        # cross-entry: identical entity sequence, other entry, both conditions known and within limits
-        src = res.drop_duplicates(["entry_id", "list_id", "chain"])[
-            ["entry_id", "list_id", "chain", "pH", "T", "field", "sequence"]
-        ]
-        fch = rel[rel.id.isin(filt_ids)]
-        cross = []
-        bys = fch.groupby("sequence")
-        for s in src.itertuples():
-            if s.sequence not in bys.groups:
-                continue
-            for t in bys.get_group(s.sequence).itertuples():
-                if t.entry_id == s.entry_id:
-                    continue
-                ok, dph, dt = cond_ok(s.pH, s.T, t.ph, t.temperature, require_both=True)
-                if not ok:
-                    continue
-                vals = res[
-                    (res.entry_id == s.entry_id)
-                    & (res.list_id == s.list_id)
-                    & (res.chain == s.chain)
-                ][["idx0", "val", "err"]]
-                cross.append(
-                    vals.assign(
-                        chain=t.id,
-                        entry_id=s.entry_id,
-                        list_id=s.list_id,
-                        field=s.field,
-                        status="ok",
-                        pH=s.pH,
-                        T=s.T,
-                        dpH=dph,
-                        dT=dt,
-                    )
-                )
-        cr = attach(pd.concat(cross, ignore_index=True)) if cross else pd.DataFrame()
-        if len(cr):
-            cr["source"] = "cross_entry"
-        allres = pd.concat([res, cr], ignore_index=True)
-        allres["G"] = allres.G.astype(float)
-        allres.to_parquet(out / f"{kind}_residues_all.parquet")
-        c2 = {}
-        se = res[res.status == "ok"]
-        c2["same_entry_ok_lists"] = int(
-            se.groupby(["entry_id", "list_id", "chain"]).ngroups
-        )
-        c2["same_entry_ok_chains"] = int(se.chain.nunique())
-        c2["same_entry_ok_residues_mapped"] = len(se)
-        sc = se[se["mask"] & np.isfinite(se.G)]
-        c2["same_entry_ok_residues_scored"] = len(sc)
-        c2["same_entry_ok_chains_scored"] = int(sc.chain.nunique())
-        c2["same_entry_ok_clusters_scored"] = int(sc.cluster.nunique())
-        c2["same_entry_chains_by_split"] = (
-            sc.drop_duplicates("chain").split.value_counts().to_dict()
-        )
-        if len(cr):
-            cs = cr[cr["mask"] & np.isfinite(cr.G.astype(float))]
-            c2["cross_entry_pairs"] = int(
-                cs.groupby(["chain", "entry_id", "list_id"]).ngroups
-            )
-            c2["cross_entry_chains_scored"] = int(cs.chain.nunique())
-            c2["cross_entry_chains_without_same_entry"] = int(
-                len(set(cs.chain) - set(sc.chain))
-            )
-            c2["cross_entry_residues_scored"] = len(cs)
-        counts[kind]["joined"] = c2
-        print(kind, json.dumps(counts[kind], indent=1, default=str)[:3000], flush=True)
+    raw = pd.read_parquet(out / "hetnoe_raw.parquet")
+    qcd = qc(raw, lists, counts["noe"])
+    pl, res, c = join(qcd, rel, filt_ids)
+    counts["noe"]["join"] = c
+    pl.drop(columns=["sequence"], errors="ignore").to_csv(
+        out / "noe_list_join_status.csv", index=False
+    )
+    G, M, K, L = [], [], [], []
+    for ch, i in zip(res.chain, res.idx0):
+        r = gmap.loc[ch]
+        G.append(r.gscores[i])
+        M.append(bool(r["mask"][i]))
+        K.append(int(r.k[i]))
+        L.append(len(r.sequence))
+    res = res.assign(
+        G=np.asarray(G, float),
+        mask=M,
+        k=K,
+        length=L,
+        terminal=[(i < TERM) or (i >= n - TERM) for i, n in zip(res.idx0, L)],
+        split=res.chain.map(gmap.split),
+        cluster=res.chain.map(gmap.cluster),
+        sequence=res.chain.map(gmap.sequence),
+        source="same_entry",
+    )
+    res.to_parquet(out / "noe_residues_all.parquet")
+    c2 = {}
+    se = res[res.status == "ok"]
+    c2["same_entry_ok_lists"] = int(
+        se.groupby(["entry_id", "list_id", "chain"]).ngroups
+    )
+    c2["same_entry_ok_chains"] = int(se.chain.nunique())
+    c2["same_entry_ok_residues_mapped"] = len(se)
+    sc = se[se["mask"] & np.isfinite(se.G)]
+    c2["same_entry_ok_residues_scored"] = len(sc)
+    c2["same_entry_ok_chains_scored"] = int(sc.chain.nunique())
+    c2["same_entry_ok_clusters_scored"] = int(sc.cluster.nunique())
+    c2["same_entry_chains_by_split"] = (
+        sc.drop_duplicates("chain").split.value_counts().to_dict()
+    )
+    counts["noe"]["joined"] = c2
+    print("noe", json.dumps(counts["noe"], indent=1, default=str)[:3000], flush=True)
     (out / "counts_join.json").write_text(json.dumps(counts, indent=1, default=str))
 
 

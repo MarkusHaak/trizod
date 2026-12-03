@@ -83,7 +83,8 @@ _NONE = -(2**30)
 #: Score of a different residue pair when an alignment's ends are trimmed
 #: (an identical pair scores +1): a lone substitution inside costs three matches.
 TRIM_MISMATCH = -3
-#: Net identical pairs from an end after which nothing more is trimmed there.
+#: Trimming from an end stops once the run has more than this many net
+#: identical pairs.
 TRIM_ANCHOR = 5
 
 
@@ -214,10 +215,10 @@ def trim_ends(pairs: Sequence, same: Sequence[bool | None]) -> list:
     ``same[k]`` says whether pair ``k`` holds the same residue (True, +1), a
     different one (False, :data:`TRIM_MISMATCH`) or cannot tell (None, 0: an
     unknown residue). From each end, the pairs up to the lowest running score
-    reached before the run first gains :data:`TRIM_ANCHOR` net identical pairs
-    are dropped: a tag the local alignment ran into with a few chance matches
-    is cut, a substituted cluster inside (a grafted loop) never cuts off a
-    flank."""
+    reached before the run first has more than :data:`TRIM_ANCHOR` net
+    identical pairs are dropped: a tag the local alignment ran into with a few
+    chance matches is cut, a substituted cluster inside (a grafted loop) never
+    cuts off a flank."""
     scores = [0 if s is None else 1 if s else TRIM_MISMATCH for s in same]
     start, end = _end_cut(scores), len(scores) - _end_cut(scores[::-1])
     return list(pairs[start:end]) if start < end else []

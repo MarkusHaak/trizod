@@ -21,7 +21,8 @@ Scheme
               jointly across A, B, C and the prior chains; every step repeated)
   Set         chains whose score tier is --tier or stricter (default: the strict tier), unbound native
               solution chains only (is_bound False, not denatured/unfolded, no cosolvent evidence,
-              solution, n_scored > 0); test splits held out of the fit. The fit keeps the non-test
+              solution, n_scored > 0, not in trizod/dataset/data/excluded_chains.tsv); test splits
+              held out of the fit. The fit keeps the non-test
               chains that the release kept out of training as similar to a test chain (near-test
               chains: the sequence of a test chain or of a chain the build's leakage step removed,
               --build-dir); they are counted in results.json and left out of the fit side of the
@@ -89,11 +90,12 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inputs as inp  # noqa: E402
 import thrlib as tl  # noqa: E402
+from _common import data_root, optional_sha256  # noqa: E402
 
 from trizod.dataset.paths import resolve_paths  # noqa: E402
-from trizod.provenance import file_sha256  # noqa: E402
 
 PAPER = (
     0.15,
@@ -386,9 +388,17 @@ def calib_summary(res) -> dict:
 def replicate_groups(b, chains, deposited, with_k=False, redep=frozenset()):
     """Same-condition replicate pairs: distinct entries of one sequence, both in ``deposited``
     (chains whose own condition list deposits pH and temperature, :func:`deposited_ph_t`),
-    |dpH| <= 0.2, |dT| <= 2 K, not an identical-data re-deposition (``redep``: unordered id pairs,
-    :func:`redeposits`; dropped before the cap), at most 20 pairs per sequence (as in the
-    2026-11-16 framework)."""
+    |dpH| <= 0.2, |dT| <= 2 K (``fig3_replicates.condition_class`` on the rounded differences,
+    ``style_paper.abs_diff``: the paper's rule, so 6.8 vs 6.6 is 0.2 apart), not an
+    identical-data re-deposition (``redep``: unordered id pairs, :func:`redeposits`; dropped
+    before the cap), at most 20 pairs per sequence (as in the 2026-11-16 framework)."""
+    fr = _fig3_replicates()
+
+    def same(r, s) -> bool:
+        dph = float(fr.sp.abs_diff(r["ph"], s["ph"]))
+        dT = float(fr.sp.abs_diff(r["temperature"], s["temperature"]))
+        return fr.condition_class(dph, dT) == "same"
+
     ch = b.rel[b.rel.id.isin(chains)]
     sub = np.random.default_rng(0)
     groups, n_pairs = [], 0
@@ -410,8 +420,7 @@ def replicate_groups(b, chains, deposited, with_k=False, redep=frozenset()):
             for j in range(i + 1, len(rows))
             if ok[i]
             and ok[j]
-            and abs(rows[i]["ph"] - rows[j]["ph"]) <= 0.2
-            and abs(rows[i]["temperature"] - rows[j]["temperature"]) <= 2
+            and same(rows[i], rows[j])
             and frozenset((rows[i]["id"], rows[j]["id"])) not in redep
         ]
         if not pairs:
@@ -458,20 +467,15 @@ def deposited_ph_t(b, bmrb_dir: Path) -> frozenset:
     ``fig3_replicates.condition_pairs``). The release fills a missing value with 7.0 / 298 K, so
     its ph and temperature columns alone cannot tell a deposited value from a default.
 
-    ``bmrb_dir``: the snapshot of the build. The scan reads ``style_paper.RAW_BMRB``, the paper
-    configuration's snapshot; it is set to ``bmrb_dir`` for this call and restored after."""
+    ``bmrb_dir``: the snapshot of the build, scanned in place of the paper configuration's
+    (``style_paper.RAW_BMRB``)."""
     bmrb_dir = Path(bmrb_dir)
     if not bmrb_dir.is_dir():
         raise SystemExit(
             f"no BMRB snapshot at {bmrb_dir}: pass --bmrb-dir, the snapshot of the build"
         )
     rs = _fig3_replicates().rs
-    before = rs.sp.RAW_BMRB
-    rs.sp.RAW_BMRB = bmrb_dir
-    try:
-        dep = rs.chain_deposited(b.rel.entry_id, b.rel.st_id)
-    finally:
-        rs.sp.RAW_BMRB = before
+    dep = rs.chain_deposited(b.rel.entry_id, b.rel.st_id, raw_dir=bmrb_dir)
     return frozenset(c for c, d in zip(b.rel.id, dep) if d["ph"] and d["temperature"])
 
 
@@ -786,10 +790,6 @@ def replicate_validation(
 
 
 # ----------------------------------------------------------------------------- main
-def sha256(path: Path) -> str | None:
-    return file_sha256(path) if Path(path).is_file() else None
-
-
 def leakage_files(build_dir: Path | None) -> dict:
     """The two FASTA files of the build that define the near-test chains (Build.set_near_test)."""
     if build_dir is None:
@@ -804,20 +804,52 @@ def leakage_files(build_dir: Path | None) -> dict:
 def input_digests(a) -> dict:
     """SHA-256 of every input file (provenance of a run)."""
     d = {
-        k: sha256(getattr(a, k))
+        k: optional_sha256(getattr(a, k))
         for k in ("release", "xray_labels", "xray_chains", "hetnoe_labels", "shifts")
     }
     d.update(
-        {f"scores_{t}": sha256(a.scored_dir / t / "scores.json") for t in inp.TIERS}
+        {
+            f"scores_{t}": optional_sha256(a.scored_dir / t / "scores.json")
+            for t in inp.TIERS
+        }
     )
-    d.update({k: sha256(v) for k, v in leakage_files(a.build_dir).items()})
+    d.update({k: optional_sha256(v) for k, v in leakage_files(a.build_dir).items()})
     if getattr(a, "bmrb_dir", None) is not None:
-        d["bmrb_snapshot"] = sha256(Path(a.bmrb_dir) / "BMRB_SNAPSHOT.json")
+        d["bmrb_snapshot"] = optional_sha256(Path(a.bmrb_dir) / "BMRB_SNAPSHOT.json")
     return d
 
 
+#: The label files of the calibration, under <data root>/data/interim
+#: (xray/01_map_and_label.py, hetnoe/03_select.py).
+XRAY_LABELS = Path("threshold-calibration-2026-12-02/out/residues.parquet")
+HETNOE_LABELS = Path(
+    "threshold-calibration-hetnoe-2026-12-02/out/noe_residues_primary.parquet"
+)
+
+
+def resolve_inputs(a) -> None:
+    """Fill the inputs this script shares with disprot_tiers.py (flag > environment variable >
+    default under the data root): scored_dir, release, xray_labels, xray_chains, hetnoe_labels."""
+    root = data_root()
+    lab = root / "data" / "interim"
+    a.scored_dir = _path(a.scored_dir, "TRIZOD_SCORED_DIR", lab / "scored")
+    a.release = _path(
+        a.release,
+        "TRIZOD_RELEASE_PARQUET",
+        root / "data" / "processed" / "trizod_dataset.parquet",
+    )
+    a.xray_labels = _path(a.xray_labels, "TRIZOD_XRAY_LABELS", lab / XRAY_LABELS)
+    a.xray_chains = _path(
+        a.xray_chains,
+        "TRIZOD_XRAY_CHAINS",
+        a.xray_labels.parent / "chains_filtered.parquet",
+    )
+    a.hetnoe_labels = _path(
+        a.hetnoe_labels, "TRIZOD_HETNOE_LABELS", lab / HETNOE_LABELS
+    )
+
+
 def parse_args(argv=None):
-    root = inp.data_root()
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -905,33 +937,7 @@ def parse_args(argv=None):
         help="calibration only (no precision/k checks, replicates, ...)",
     )
     a = ap.parse_args(argv)
-    a.scored_dir = _path(
-        a.scored_dir, "TRIZOD_SCORED_DIR", root / "data" / "interim" / "scored"
-    )
-    a.release = _path(
-        a.release,
-        "TRIZOD_RELEASE_PARQUET",
-        root / "data" / "processed" / "trizod_dataset.parquet",
-    )
-    lab = root / "data" / "interim"
-    a.xray_labels = _path(
-        a.xray_labels,
-        "TRIZOD_XRAY_LABELS",
-        lab / "threshold-calibration-2026-12-02" / "out" / "residues.parquet",
-    )
-    a.xray_chains = _path(
-        a.xray_chains,
-        "TRIZOD_XRAY_CHAINS",
-        a.xray_labels.parent / "chains_filtered.parquet",
-    )
-    a.hetnoe_labels = _path(
-        a.hetnoe_labels,
-        "TRIZOD_HETNOE_LABELS",
-        lab
-        / "threshold-calibration-hetnoe-2026-12-02"
-        / "out"
-        / "noe_residues_primary.parquet",
-    )
+    resolve_inputs(a)
     # not TRIZOD_BUILD_DIR: that one belongs to the paper configuration, whose four build
     # variables go together (scripts/figures/paper/paper_config.py)
     a.build_dir = _path(
@@ -1077,6 +1083,11 @@ def main(argv=None) -> None:
     log("tiers:", json.dumps(b.tier_check))
     near = b.set_near_test(a.build_dir)
     log("near-test chains (fit, not in the held-out comparison):", json.dumps(near))
+    # the replicate validation's inputs, read before the calibration: a missing snapshot or
+    # shift table stops the run here, not after the bootstraps
+    if not a.core_only:
+        deposited = deposited_ph_t(b, a.bmrb_dir)
+        redep = redeposits(b, a.shifts)
     xray, jx = inp.join_xray(b, a.xray_labels, a.xray_chains)
     noe, jn = inp.join_hetnoe(b, a.hetnoe_labels)
     ids = inp.read_ids(a.chain_ids) if a.chain_ids else None
@@ -1203,8 +1214,8 @@ def main(argv=None) -> None:
             ids,
             cuts_est,
             pi0,
-            redeposits(b, a.shifts),
-            deposited_ph_t(b, a.bmrb_dir),
+            redep,
+            deposited,
         )
         # sets for transport and zone shares
         split_ids = {

@@ -131,9 +131,6 @@ class Entity:
         self.polymer_type_details = get_tag_vals(
             sf, "_Entity.Polymer_type_details", indices=0
         )
-        self.polymer_author_seq_details = get_tag_vals(
-            sf, "_Entity.Polymer_author_seq_details", indices=0
-        )
         # Ligand identity. _Entity.Type is never "metal" (the dictionary allows
         # polymer, non-polymer, water, aggregate and solvent; the 2026-11-11
         # snapshot holds polymer, non-polymer, water and (D-)SACCHARIDE), so the
@@ -162,19 +159,6 @@ class Entity:
                 )
             self.seq = seq
         self.paramagnetic = get_tag_vals(sf, "_Entity.Paramagnetic", indices=0)
-        self.fragment = get_tag_vals(sf, "_Entity.Fragment")
-        self.weight = get_tag_vals(sf, "_Entity.Formula_weight")
-        self.db_links = list(
-            zip(
-                get_tag_vals(sf, "_Entity_db_link.Database_code", default=[]),
-                get_tag_vals(sf, "_Entity_db_link.Accession_code", default=[]),
-                get_tag_vals(sf, "_Entity_db_link.Entry_mol_code", default=[]),
-                get_tag_vals(
-                    sf, "_Entity_db_link.Seq_query_to_submitted_percent", default=[]
-                ),
-                get_tag_vals(sf, "_Entity_db_link.Seq_identity", default=[]),
-            )
-        )
 
     def __str__(self):
         if self.seq is not None:
@@ -865,8 +849,6 @@ class BmrbEntry:
         self.type = None
         self.title = None
         self.details = None
-        self.submission_date = None
-        self.nmr_star_version = None
         self.exp_method = None
         self.exp_method_subtype = None
         self.struct_keywords = []
@@ -876,8 +858,7 @@ class BmrbEntry:
         self.citation_DOI = None
         self.citation_keywords = []
         self.assemblies = {}
-        self.db_links = []
-        self.entities = {}  # Physical_state, Name, Type, [(Database_code, Accession_code), ...]
+        self.entities = {}
         self.chem_comps = {}
         self.samples = {}
         self.conditions = {}
@@ -910,12 +891,6 @@ class BmrbEntry:
             self.details = get_tag_vals(
                 entry_information[0], "_Entry.Details", indices=0
             )
-            self.submission_date = get_tag_vals(
-                entry_information[0], "_Entry.Submission_date", indices=0
-            )
-            self.nmr_star_version = get_tag_vals(
-                entry_information[0], "_Entry.NMR_STAR_version", indices=0
-            )
             self.exp_method = get_tag_vals(
                 entry_information[0], "_Entry.Experimental_method", indices=0
             )
@@ -924,26 +899,6 @@ class BmrbEntry:
             )
             self.struct_keywords = get_tag_vals(
                 entry_information[0], "_Struct_keywords.Keywords", default=[]
-            )
-            # database links
-            self.db_links = list(
-                zip(
-                    get_tag_vals(
-                        entry_information[0],
-                        "_Related_entries.Database_name",
-                        default=[],
-                    ),
-                    get_tag_vals(
-                        entry_information[0],
-                        "_Related_entries.Database_accession_code",
-                        default=[],
-                    ),
-                    get_tag_vals(
-                        entry_information[0],
-                        "_Related_entries.Relationship",
-                        default=[],
-                    ),
-                )
             )
 
         # citation info: the entry citation, not the first in file order

@@ -4,7 +4,7 @@ Every script takes its inputs and output folder from here, so moving the compari
 to another release is a matter of environment variables, not edits:
 
   RBMRB_RELEASE    release folder (trizod_dataset.parquet, trizod_shifts.parquet);
-                   default data/release/trizod-dataset-v0.4.1
+                   default data/release/trizod-dataset-v0.4.3
   RBMRB_SNAPSHOT   BMRB snapshot the release was built from;
                    default data/raw/bmrb_entries_2026-11-11
   RBMRB_PANAV_JAR  panav.jar offsets of that snapshot (scripts/fetch_panav_bmrb.py);
@@ -13,7 +13,8 @@ to another release is a matter of environment variables, not edits:
 
 Relative values resolve against the data root (``$TRIZOD_DATA_ROOT``, else the
 checkout). A re-run on another release needs its own RBMRB_OUT. The release's
-``lacs_off_<A>_ppm`` are the fitted LACS offsets, N and HN included (every fit is applied).
+``lacs_off_<A>_ppm`` are the fitted LACS offsets, N and HN included (every fit is applied);
+the release must be built by this checkout's LACS code (analyse_lacs.py checks it).
 
 Run order: build_match.py; then analyse_coverage.py, analyse_deposited.py,
 analyse_panav.py, analyse_lacs.py and analyse_corrected.py (any order); then
@@ -28,15 +29,18 @@ key differs is recomputed, never reused.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
 
 from trizod import paths
 from trizod.provenance import file_sha256
+
+sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
+from paper_config import code_digest, read_keyed, write_keyed  # noqa: E402
 
 ROOT = paths.data_root()
 
@@ -47,7 +51,7 @@ def _path(env: str, default: str) -> Path:
 
 
 RB_DIR = ROOT / "data/external/rbmrb-zenodo-24023681/processed/data/rBMRB"
-REL = _path("RBMRB_RELEASE", "data/release/trizod-dataset-v0.4.1")
+REL = _path("RBMRB_RELEASE", "data/release/trizod-dataset-v0.4.3")
 SNAP = _path("RBMRB_SNAPSHOT", "data/raw/bmrb_entries_2026-11-11")
 JAR = _path(
     "RBMRB_PANAV_JAR",
@@ -87,18 +91,6 @@ def snapshot_digest(snap: Path = SNAP) -> str:
         h.update(
             f"{d.name}:{st.st_size if st else -1}:{st.st_mtime_ns if st else -1}\n".encode()
         )
-    return h.hexdigest()
-
-
-def code_digest(*objs) -> str:
-    """Digest of the source of functions, classes or modules."""
-    h = hashlib.sha256()
-    for o in objs:
-        try:
-            h.update(inspect.getsource(o).encode())
-        except (TypeError, OSError):
-            h.update(repr(o).encode())
-        h.update(b"\0")
     return h.hexdigest()
 
 
@@ -172,23 +164,18 @@ def loop_st_ids(entry_id: str, snap: Path = SNAP) -> list | None:
 
 def panav_loop_map(entries, refresh: bool = False) -> dict:
     """``{entry_id: [st_id per loop] | None}`` on SNAP, the snapshot panav.jar ran on
-    (JAR). Cached in BASE/panav_loop_map.json, keyed by the snapshot and this code;
-    entries not yet in a valid cache are scanned and added."""
+    (JAR). Cached in BASE/panav_loop_map.json (``paper_config.read_keyed``), keyed by the
+    snapshot and this code; entries not yet in a valid cache are scanned and added."""
     path = BASE / "panav_loop_map.json"
     key = cache_key(
         snapshot=str(SNAP), digest=snapshot_digest(SNAP), code=code_digest(loop_st_ids)
     )
-    data = {}
-    if not refresh and path.exists():
-        d = json.loads(path.read_text())
-        if d.get("key") == key:
-            data = d["data"]
+    data = {} if refresh else (read_keyed(path, key) or {})
     todo = sorted(set(map(str, entries)) - set(data))
     for i, e in enumerate(todo, 1):
         data[e] = loop_st_ids(e)
         if i % 2000 == 0:
             log(f"  loop scan {i:,}/{len(todo):,}")
     if todo:
-        BASE.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"key": key, "data": data}, sort_keys=True))
+        write_keyed(path, key, dict(sorted(data.items())))
     return data

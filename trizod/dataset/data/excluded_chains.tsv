@@ -4,7 +4,8 @@
 # sequence of another entry can still represent the sequence. `trizod dataset
 # finalize` lists each chain in known_issues.tsv as excluded_<reason>.
 # A chain of the pinned TriZOD test set (by ID or sequence) stops the build: a
-# test-set change is deliberate (a new pin, see trizod/dataset/testset.py).
+# test-set change is deliberate (a new pin, see trizod/dataset/testset.py). So
+# does a CheZOD117 chain (by ID): CheZOD117 is the fixed external benchmark.
 # reason: wrong_shifts = deposited shifts known to be wrong
 # The evidence is in docs/dataset/known_issues_reviewed.tsv (deposition_13c_folded).
 chain_id	reason	evidence	date

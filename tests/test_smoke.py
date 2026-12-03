@@ -117,6 +117,37 @@ class TestOffsetCorrection:
         assert code != 0 and args is None
 
 
+@pytest.mark.parametrize(
+    ("command", "module", "argv"),
+    [
+        (
+            "build",
+            "build",
+            ["--excluded-list", "my.tsv", "--max-unknown-fraction", "1"],
+        ),
+        ("test-set", "testset", ["--pin", "other.fasta", "--resolve-tier", "strict"]),
+    ],
+)
+def test_dataset_wrappers_forward_the_module_options(
+    monkeypatch, command, module, argv
+):
+    """Every option of the module's argparse is reachable through the CLI."""
+    import importlib
+
+    seen = {}
+    mod = importlib.import_module(f"trizod.dataset.{module}")
+    monkeypatch.setattr(mod, "main", lambda a: seen.setdefault("argv", a))
+    result = CliRunner().invoke(app, ["dataset", command, "--root", "r", *argv])
+    assert result.exit_code == 0, result.output
+    assert seen["argv"] == ["--root", "r", *argv]
+
+
+@pytest.mark.parametrize("command", ["build", "test-set"])
+def test_an_option_no_module_defines_is_refused(command):
+    result = CliRunner().invoke(app, ["dataset", command, "--no-such-option"])
+    assert result.exit_code == 2
+
+
 @requires_bmrb_data
 class TestPipelineSingleEntry:
     """Test pipeline on a single BMRB entry."""
@@ -151,7 +182,7 @@ class TestPipelineSingleEntry:
             pH = conds.get_pH()
             ion = conds.get_ionic_strength()
 
-            use_ph_corr = pH != 7.0
+            use_ph_corr = potenci.uses_ph_corr(pH)
             predshiftdct = potenci.get_pred_shifts(
                 seq, temperature, pH, ion, use_ph_corr
             )

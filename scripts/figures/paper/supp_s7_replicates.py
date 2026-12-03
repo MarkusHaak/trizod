@@ -509,8 +509,7 @@ def _nice_hi(v: float, step: float) -> float:
 
 
 def _dot_axes(fig, left: float, top: float, show_labels: bool):
-    W, H = sp.W_DOUBLE, FIG_H
-    ax = fig.add_axes([left / W, 1 - (top + DOT_H) / H, DOT_W / W, DOT_H / H])
+    ax = sp.axes_mm(fig, left, top, DOT_W, DOT_H)
     n = len(sp.TIERS)
     ax.set_ylim(n - 0.45, -0.55)
     ax.set_yticks(range(n))
@@ -580,8 +579,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     KTf = KT[KT["scope"] == "fig3"]
     for i, (mode, title) in enumerate((("exclusive", "Exclusive stratum"),
                                        ("cumulative", "Cumulative tier"))):  # fmt: skip
-        ax = fig.add_axes([HM_LEFT[i] / W, 1 - (TOP2 + DOT_H + 4.0) / H, HM_W / W,
-                           (DOT_H + 4.0) / H])  # fmt: skip
+        ax = sp.axes_mm(fig, HM_LEFT[i], TOP2, HM_W, DOT_H + 4.0)
         T = KTf[KTf["mode"] == mode]
         M = T.pivot(index="tier", columns="kbin", values="median_dev").loc[
             sp.TIERS, K_LABELS
@@ -648,7 +646,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     sp.fig_label(fig, "e", X_DOT[2] - 16.0, TOP2 - 5.0)
 
     # ---- row 3: f cap sensitivity
-    axf = fig.add_axes([X_DOT[0] / W, 1 - (TOP3 + H3) / H, 38.0 / W, H3 / H])
+    axf = sp.axes_mm(fig, X_DOT[0], TOP3, 38.0, H3)
     caps = [str(c) for c in CS["cap"].unique()]
     for t in sp.TIERS:
         d = CS[CS.tier == t]
@@ -665,7 +663,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     sp.fig_label(fig, "f", 0.0, TOP3 - 5.0)
 
     # ---- row 3: g residue-level r of the condition classes (as Fig. 4a, r instead of |dG|)
-    axg = fig.add_axes([G_LEFT / W, 1 - (TOP3 + H3) / H, G_W / W, H3 / H])
+    axg = sp.axes_mm(fig, G_LEFT, TOP3, G_W, H3)
     Ci = CR.set_index(["block", "cond"])
     y, ys, labels, heads = 0.0, [], [], {}
     for bk, _, rows in COND_BLOCKS:
@@ -701,7 +699,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     hi_w = 52.0
     axes = {}
     for unit, left in boxes.items():
-        ax = fig.add_axes([left / W, 1 - (TOP4 + H4) / H, hi_w / W, H4 / H])
+        ax = sp.axes_mm(fig, left, TOP4, hi_w, H4)
         axes[unit] = ax
         ax.axhline(0, color="0.75", lw=0.5, zorder=0)
         for var, (ls, _) in VARIANTS.items():

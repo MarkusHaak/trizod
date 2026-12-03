@@ -19,13 +19,13 @@ insertion; a substituted residue keeps its position.
 
 The alignment's ends are trimmed (``trizod.align.trim_ends``: identical pair
 +1, different -3, from each end up to the lowest running score reached before
-the run first gains ``TRIM_ANCHOR`` net identical pairs). A tag the local
-alignment ran into with a few chance matches stays unmapped; a substituted
-cluster inside (a grafted loop) never cuts off a flank. Identity is identical
-residues over the kept pairs, coverage the share of the chain's residues paired
-with a UniProt residue, both in percent like the ``xrefs`` fields. Gaps cost no
-identity: a deleted loop (Bcl-xL delta-loop) leaves every residue mapped, an
-insertion lowers coverage.
+the run first has more than ``TRIM_ANCHOR`` net identical pairs). A tag the
+local alignment ran into with a few chance matches stays unmapped; a
+substituted cluster inside (a grafted loop) never cuts off a flank. Identity is
+identical residues over the kept pairs, coverage the share of the chain's
+residues paired with a UniProt residue, both in percent like the ``xrefs``
+fields. Gaps cost no identity: a deleted loop (Bcl-xL delta-loop) leaves every
+residue mapped, an insertion lowers coverage.
 An unknown residue (``X``, e.g. a deposited modified residue) scores zero
 against anything and counts neither as identical nor as different.
 """

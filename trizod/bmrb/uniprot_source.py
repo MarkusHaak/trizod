@@ -32,12 +32,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from trizod.bmrb.xref_sources import MANIFEST, verify_manifest
 from trizod.io.atomic import atomic_write
 from trizod.io.fasta import write_fasta
 from trizod.provenance import file_sha256
 
 TABLE = "uniprot_sequences.tsv.gz"
-MANIFEST = "MANIFEST.json"
 
 REST = "https://rest.uniprot.org/uniprotkb"
 #: The entries every release file holds, besides the snapshot's own accessions.
@@ -72,6 +72,11 @@ class Entry:
     @property
     def active(self) -> bool:
         return self.status in ACTIVE
+
+
+def status_counts(entries: Iterable[Entry]) -> dict[str, int]:
+    """How many accessions have each status, by status name."""
+    return dict(sorted(Counter(e.status for e in entries).items()))
 
 
 def _int(value: str) -> int | None:
@@ -149,13 +154,7 @@ class UniProtSequences:
     @classmethod
     def load(cls, directory: Path) -> UniProtSequences:
         directory = Path(directory)
-        manifest = json.loads((directory / MANIFEST).read_text())
-        expected = manifest.get("files", {}).get(TABLE, {}).get("sha256")
-        got = file_sha256(directory / TABLE)
-        if got != expected:
-            raise ValueError(
-                f"{directory / TABLE}: sha256 {got} does not match {MANIFEST} ({expected})"
-            )
+        manifest = verify_manifest(directory, [TABLE])
         return cls(read_table(directory / TABLE), manifest)
 
     def resolve(self, accession: str) -> list[str]:
@@ -189,9 +188,12 @@ class UniProtSequences:
         return len(recs)
 
     def provenance(self) -> dict:
-        """What the release metadata records about this file."""
-        keep = ("release", "retrieved", "query", "statuses", "files")
-        return {k: self.manifest.get(k) for k in keep}
+        """What the release metadata records about this file; the statuses are
+        counted from the table (an earlier fetch did not record them)."""
+        out = {k: self.manifest.get(k) for k in ("release", "retrieved", "query")}
+        out["statuses"] = status_counts(self.entries.values())
+        out["files"] = self.manifest.get("files")
+        return out
 
 
 # --------------------------------------------------------------------------- #
@@ -302,6 +304,6 @@ def fetch(
         "query": QUERY,
         "url": url,
         "extra_accessions": len(extra),
-        "statuses": dict(sorted(Counter(e.status for e in entries.values()).items())),
+        "statuses": status_counts(entries.values()),
     }
     return write_source(directory, entries.values(), info)

@@ -190,29 +190,25 @@ def membrane_sample(df):
     return df["membrane_mimetic_sample"].astype("boolean").fillna(False).astype(bool)
 
 
-def is_perturbed(df, cosolvent=None, pressure_bar=None, states: bool = True):
+def is_perturbed(df, cosolvent=None, states: bool = True):
     """Boolean Series: the chain's sample is perturbed, i.e. it holds a cosolvent, was
     measured at >= :data:`HIGH_PRESSURE_BAR`, is deposited in one of
     :data:`NON_NATIVE_STATES`, is a solid-state sample or is a membrane-mimetic sample
     (:func:`membrane_sample`).
 
     ``df`` holds the release columns ``physical_state``, ``sample_state_evidence``,
-    ``membrane_mimetic`` and ``membrane_mimetic_sample``, plus ``cosolvent_evidence`` and
-    ``pressure_bar`` unless
-    ``cosolvent`` / ``pressure_bar`` give that evidence from elsewhere (Fig. 3a reads both
-    from the chain's own shift list in the raw NMR-STAR file). A missing value counts as
-    not perturbed (ambient pressure, no cosolvent, solution state). ``states=False`` drops
-    the physical-state criterion, for analyses that match the state instead (the
+    ``membrane_mimetic``, ``membrane_mimetic_sample`` and ``pressure_bar``, plus
+    ``cosolvent_evidence`` unless ``cosolvent`` gives that evidence from elsewhere (Fig. 1a
+    reads it from the chain's own samples in the raw NMR-STAR file). A missing value counts
+    as not perturbed (ambient pressure, no cosolvent, solution state). ``states=False``
+    drops the physical-state criterion, for analyses that match the state instead (the
     single-study pairs of ``fig3_replicates.one_factor_pairs``)."""
     import pandas as pd
 
-    def col(x, name):
-        x = df[name] if x is None else x
-        return pd.Series(x, index=df.index)
-
     state = df["physical_state"].fillna("").astype(str).str.lower()
-    cos = col(cosolvent, "cosolvent_evidence").fillna(False).astype(bool)
-    press = pd.to_numeric(col(pressure_bar, "pressure_bar"), errors="coerce").fillna(0)
+    cos = df["cosolvent_evidence"] if cosolvent is None else cosolvent
+    cos = pd.Series(cos, index=df.index).fillna(False).astype(bool)
+    press = pd.to_numeric(df["pressure_bar"], errors="coerce").fillna(0)
     out = (
         cos
         | (press >= HIGH_PRESSURE_BAR)

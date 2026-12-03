@@ -42,8 +42,9 @@ Steps
    deposited shifts known to be wrong). The drop counts are reported in that
    order and are mutually exclusive. A listed chain whose ID or sequence is in
    the pinned TriZOD test set stops the build: a test-set change is
-   deliberate. Entries whose assemblies declare a partner outside their entity
-   records while ``is_bound`` is false are written to
+   deliberate. So does a listed CheZOD117 chain (by ID, when the CheZOD117
+   FASTA is present). Entries whose assemblies declare a partner outside
+   their entity records while ``is_bound`` is false are written to
    ``declared_partners.tsv`` for review (known issue
    ``is_bound_partner_not_listed``).
 5. Within each tier, group by exact ``seq`` and pick the highest-quality
@@ -153,6 +154,17 @@ def check_excluded_against_pin(excluded, seqs: dict[str, str], pinned) -> None:
             f"{hits} are on the exclusion table and in the pinned TriZOD test "
             "set (by ID or sequence): a test-set change is deliberate (a new "
             "pin, trizod/dataset/testset.py), never a side effect of an exclusion"
+        )
+
+
+def check_excluded_against_chezod117(excluded, chezod117) -> None:
+    """Stop when a chain to exclude is a CheZOD117 chain (by ID): the release
+    labels those test_chezod117 whatever the exclusion table says."""
+    hits = sorted(set(excluded) & set(chezod117))
+    if hits:
+        raise SystemExit(
+            f"{hits} are on the exclusion table and in CheZOD117: CheZOD117 is "
+            "the fixed external benchmark, its chains are never excluded"
         )
 
 
@@ -408,11 +420,14 @@ def main(argv=None):
 
     # Chains kept out of training by hand. They are dropped with the row
     # screens below (before dedup), so an identical sequence of another entry
-    # can still represent the sequence; none may be a pinned test chain.
+    # can still represent the sequence; none may be a pinned test chain or a
+    # CheZOD117 chain.
     excluded_path = resolve_excluded_list(args.excluded_list)
     excluded = load_excluded(excluded_path)
     seqs = dict(zip(all_df["ID"], all_df["seq"]))
     check_excluded_against_pin(excluded, seqs, read_fasta(paths.pinned_testset))
+    if paths.chezod117.exists():
+        check_excluded_against_chezod117(excluded, read_fasta(paths.chezod117))
     excluded_not_scored = sorted(set(excluded) - set(seqs))
     excluded_list_info = {
         "file": excluded_path.name,

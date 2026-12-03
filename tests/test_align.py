@@ -161,6 +161,13 @@ def test_a_substitution_inside_never_cuts_a_flank():
     assert al.trim_ends(list(range(16)), same) == list(range(16))
 
 
+def test_trimming_stops_after_more_than_trim_anchor_net_identical_pairs():
+    # five identical end pairs before a substituted cluster are trimmed, six kept
+    tail = [False] * 4 + [True] * 10
+    assert al.trim_ends(list(range(19)), [True] * 5 + tail) == list(range(9, 19))
+    assert al.trim_ends(list(range(20)), [True] * 6 + tail) == list(range(20))
+
+
 def test_an_unknown_pair_at_an_end_is_trimmed_inside_it_is_kept():
     same = [None] + [True] * 3 + [None] + [True] * 3 + [None]
     assert al.trim_ends(list(range(9)), same) == list(range(1, 8))

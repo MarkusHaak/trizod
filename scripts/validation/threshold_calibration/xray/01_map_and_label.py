@@ -1,14 +1,17 @@
 """Step 1-4 of the G-threshold calibration: chain filter, UniProt per chain
-(release xref logic), UniProt sequences, residue mapping, reference labels.
+(the release's choice), residue mapping, reference labels.
 
 Writes <base>/out/residues.parquet (one row per scored, mapped, labelled residue),
 out/chains_filtered.parquet and out/counts_mapping.json (counts at every step, the
-inputs and their SHA-256). The UniProt sequences come from the dated file the release
-reads (--uniprot-source, written by scripts/fetch_uniprot_sequences.py): secondary and
-merged accessions resolve to their active successors, and accessions the file lacks are
-listed in the log and counts_mapping.json and skipped, as the release build does. The
-other downloads (DisProt, SIFTS, wwPDB entry types) are read from <base>/downloads. The
-script never downloads.
+inputs and their SHA-256). The UniProt accessions of a chain are the release's
+(:func:`chain_accessions`: the evidence tiers walked with the sequence check of
+``trizod.bmrb.uniprot_map.choose``, without the release's MMseqs2 sequence search) on
+the dated UniProt file the release reads (--uniprot-source, written by
+scripts/fetch_uniprot_sequences.py): secondary and merged accessions resolve to their
+active successors, and accessions the file lacks are listed in the log and
+counts_mapping.json and skipped, as the release build does. The other downloads
+(DisProt, SIFTS, wwPDB entry types) are read from <base>/downloads. The script never
+downloads.
 
 Run (code checkout root; TRIZOD_ROOT = the checkout that holds data/):
   uv run --with pyarrow python <this file> --base <new dated label folder>
@@ -26,7 +29,6 @@ import contextlib
 import gzip
 import hashlib
 import json
-import os
 import re
 import sys
 import time
@@ -44,26 +46,17 @@ from trizod.bmrb import xref_sources as xs
 from trizod.bmrb import xrefs as xr
 from trizod.provenance import file_sha256
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import data_root, label_release  # noqa: E402
+
 # Data root: the checkout that holds data/ (set TRIZOD_ROOT when running from a worktree).
-ROOT = Path(
-    os.environ.get("TRIZOD_ROOT")
-    or next(
-        p for p in Path(__file__).resolve().parents if (p / "data" / "interim").is_dir()
-    )
-)
-PARQUET = Path(
-    os.environ.get("TRIZOD_RELEASE_PARQUET")
-    or ROOT
-    / "data"
-    / "interim"
-    / "rebuild-2026-11-11"
-    / "release"
-    / "trizod_dataset.parquet"
-)
+ROOT = data_root()
+PARQUET = label_release()
 BMRB_DIR = ROOT / "data" / "raw" / "bmrb_entries_2026-11-11"
 SOURCES_DIR = ROOT / "data" / "external" / "xref_sources" / "2026-11-13"
 UNIPROT_DIR = ROOT / "data" / "external" / "uniprot" / "2026-12-02"
 
+# The label filter, on top of the release's choice of accessions (uniprot_map: >= 80 %)
 MIN_IDENTITY = 0.95  # over aligned positions
 MIN_COVERAGE = 0.50  # of the chain's scored residues
 
@@ -120,6 +113,37 @@ def load_xrefs_mp(bmrb_dir, entry_ids):
     with Pool(12) as p:
         res = p.map(_read, [(bmrb_dir, e) for e in sorted(entry_ids)], chunksize=20)
     return {e: x for e, x in res if x is not None}
+
+
+def chain_accessions(f: pd.DataFrame, xrefs: dict, external, uni) -> tuple:
+    """The release's UniProt accessions of each chain of ``f`` (entry_id, entity_id,
+    sequence), as ``build_parquet_dataset.collect_columns`` chooses them: the evidence
+    tiers (``xrefs.uniprot_tiers``) of the chain's links (with the dated external sources,
+    ``external``), each tier aligned to the chain and the first with a consistent accession
+    kept (``uniprot_map.choose``); a chain whose first tier names a partner's accession
+    falls through to the next. The release's MMseqs2 sequence search for chains left
+    without one is not run here. Returns ``(accessions, sources, candidates)``: the kept
+    (active) accessions and their ``uniprot_source`` per chain, and every candidate
+    accession seen."""
+    cache: dict = {}  # alignments, shared by every chain
+    accs, srcs, candidates = [], [], set()
+    for eid, ent, seq in zip(
+        f.entry_id.astype(str), f.entity_id.astype(str), f.sequence
+    ):
+        ex = xrefs.get(eid)
+        if ex is None:
+            accs.append([])
+            srcs.append(None)
+            continue
+        links = ex.for_entity(ent)
+        if external is not None:
+            links = xr.rank_links(links + external.links(eid, seq, links))
+        tiers = ex.uniprot_tiers(links)
+        candidates.update(a for _, tier in tiers for a in tier)
+        c = um.choose(seq, tiers, uni, cache=cache)
+        accs.append(c.accessions)
+        srcs.append(xr.kept_source(c.source, c.accessions, links, uni.resolve))
+    return accs, srcs, candidates
 
 
 # ---------------------------------------------------------------- downloads
@@ -301,7 +325,8 @@ def main(argv=None):
     )
     log(json.dumps(c, indent=1))
 
-    # ---- 1. UniProt per chain (release logic of build_parquet_dataset.collect_columns)
+    # ---- 1. UniProt per chain: the release's choice (chain_accessions), on the dated
+    # UniProt file; the label filter (MIN_IDENTITY, MIN_COVERAGE) applies on top in step 2
     entry_ids = set(f.entry_id.astype(str))
     t0 = time.time()
     xrefs = load_xrefs_mp(a.bmrb_dir, entry_ids)
@@ -317,27 +342,17 @@ def main(argv=None):
     external = xs.ExternalSources.load(
         a.xref_sources, entry_ids, extra_pdb_ids=confident_pdb
     )
-    acc_col, src_col = [], []
-    for eid, ent, seq in zip(
-        f.entry_id.astype(str), f.entity_id.astype(str), f.sequence
-    ):
-        ex = xrefs.get(eid)
-        if ex is None:
-            acc_col.append([])
-            src_col.append(None)
-            continue
-        links = ex.for_entity(ent)
-        links = xr.rank_links(links + external.links(eid, seq, links))
-        # the release rule: entry-level author accessions only for one entity
-        accs, src = ex.uniprot_ids(links)
-        acc_col.append(accs)
-        src_col.append(src)
+    t0 = time.time()
+    acc_col, src_col, candidates = chain_accessions(f, xrefs, external, uni)
+    log(f"UniProt accessions chosen in {time.time() - t0:.0f}s")
     f["uniprot_ids"] = acc_col
     f["uniprot_source"] = src_col
     has = f.uniprot_ids.map(len) > 0
     counts["uniprot"] = {
         "entries_xrefs_read": len(xrefs),
         "entries": len(entry_ids),
+        "rule": "release choice: evidence tiers + sequence check "
+        "(uniprot_map.choose), without the MMseqs2 sequence search",
         "chains_with_accession": int(has.sum()),
         "chains_without_accession": int((~has).sum()),
         "source_tier_all_filtered": f.uniprot_source.fillna("none")
@@ -349,38 +364,33 @@ def main(argv=None):
     log(json.dumps(counts["uniprot"], indent=1))
 
     # ---- 2. UniProt sequences (the release's dated file) + residue mapping
-    # As the release (trizod.bmrb.uniprot_map): each accession stands for the active
-    # accessions it resolves to (itself, or the successors of a secondary, merged or
-    # demerged one); one the file lacks is reported and skipped.
-    all_accs = sorted({x for L in f.uniprot_ids for x in L})
-    missing = [x for x in all_accs if x not in uni.entries]
-    resolved = {
-        x: [r for r in uni.resolve(x) if uni.sequence(r)]
-        for x in all_accs
-        if x in uni.entries
-    }
-    useqs = {r: uni.sequence(r) for rs in resolved.values() for r in rs}
+    # As the release (trizod.bmrb.uniprot_map): each candidate accession stands for the
+    # active accessions it resolves to (itself, or the successors of a secondary, merged
+    # or demerged one), which step 1 kept; one the file lacks is reported and skipped.
+    cand = sorted(candidates)
+    missing = [x for x in cand if x not in uni.entries]
+    resolved = {x: [r for r in uni.resolve(x) if uni.sequence(r)] for x in cand}
+    useqs = {x: uni.sequence(x) for L in f.uniprot_ids for x in L}
     log(
-        f"UniProt ({a.uniprot_source}): {len(all_accs)} accessions, "
+        f"UniProt ({a.uniprot_source}): {len(cand)} candidate accessions, "
         f"{len(missing)} not in the file (skipped): {' '.join(missing) or '-'}"
     )
     counts["uniprot_sequences"] = {
-        "accessions_requested": len(all_accs),
-        "accessions_resolved": sum(bool(v) for v in resolved.values()),
+        "candidate_accessions": len(cand),
         "resolved_to_another_accession": sorted(
             x for x, v in resolved.items() if v and v != [x]
         ),
         "in_file_without_active_successor": sorted(
-            x for x, v in resolved.items() if not v
+            x for x, v in resolved.items() if x in uni.entries and not v
         ),
         "n_missing_from_file": len(missing),
         "missing_from_file": missing,
-        "sequences": len(useqs),
+        "accessions_kept": len(useqs),
     }
     tasks = []
     for cid, seq, m, accs in zip(f.id, f.sequence, f["mask"], f.uniprot_ids):
         scored = np.flatnonzero(np.asarray(m, bool)).tolist()
-        for acc in dict.fromkeys(r for x in accs for r in resolved.get(x, ())):
+        for acc in accs:
             tasks.append((cid, acc, seq, useqs[acc], scored))
     t0 = time.time()
     with Pool(12) as p:
@@ -396,12 +406,11 @@ def main(argv=None):
         else:
             passing[cid].append((cov, ident, acc, mp))
     pf = f[f.id.isin(passing)]
-    with_seq = f.uniprot_ids.map(lambda L: any(resolved.get(x) for x in L))
     counts["mapping"] = {
         "chain_accession_pairs_aligned": len(tasks),
         "pairs_failing_identity_lt_95pct": n_id,
         "pairs_failing_coverage_lt_50pct": n_cov,
-        "chains_with_sequence_but_no_passing_accession": int(with_seq.sum()) - len(pf),
+        "chains_with_accession_but_no_passing_one": int(has.sum()) - len(pf),
         "chains_mapped": len(pf),
         "chains_mapped_by_split": pf.split.value_counts().to_dict(),
         "scored_residues_in_mapped_chains": int(pf.n_scored_masked.sum()),

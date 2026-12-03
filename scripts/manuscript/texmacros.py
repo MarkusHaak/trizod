@@ -1,8 +1,8 @@
 """Shared pieces of the ``numbers*.tex`` generators in this folder.
 
-``I`` formats an integer as the macros print it; :func:`write_macros` writes one
-``\\newcommand`` per number, the layout of ``numbers_ablation.tex``,
-``numbers_disprot.tex`` and ``numbers_cys.tex``.
+``I`` formats an integer and ``F`` a decimal as the macros print them;
+:func:`write_macros` writes one ``\\newcommand`` per number, the layout of
+``numbers_ablation.tex``, ``numbers_disprot.tex`` and ``numbers_cys.tex``.
 """
 
 from __future__ import annotations
@@ -15,6 +15,14 @@ def I(n) -> str:  # noqa: E743 -- integer with LaTeX thousands separators
     n = int(round(float(n)))
     s = f"{abs(n):,}".replace(",", "{,}")
     return (r"\ensuremath{-}" if n < 0 else "") + s
+
+
+def F(x, nd: int = 2) -> str:
+    """Decimal with ``nd`` digits; a negative value as ``\\ensuremath{-}0.44``; no "-0.00"."""
+    s = f"{float(x):.{nd}f}"
+    if float(s) == 0:
+        s = s.lstrip("-")
+    return s.replace("-", r"\ensuremath{-}", 1) if s.startswith("-") else s
 
 
 def write_macros(path: Path, header: list[str], macros: dict, src: str) -> None:

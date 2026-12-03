@@ -143,7 +143,7 @@ from trizod.dataset import uniprot_search as usr
 from trizod.dataset.designed import (
     DESIGN_SEMANTICS,
     DesignedEntity,
-    inconsistent_sequences,
+    design_class_problem,
     load_designed,
 )
 from trizod.dataset.mmseqs import (
@@ -558,9 +558,11 @@ XREFS_DOC = (
     "entry's own structure first; other PDB links stay in xrefs); an author "
     "link may name "
     "another construct, a complex or a homolog. xrefs, uniprot_ids, "
-    "uniprot_source and pdb_ids are null when the entry was not read and "
-    "empty/null when it declares no link; uniprot_identity, uniprot_coverage "
-    "and uniprot_positions are null when uniprot_ids is empty or null."
+    "uniprot_source and pdb_ids are null when the entry was not read. When it "
+    "declares no link, xrefs and pdb_ids are empty, and uniprot_ids / "
+    "uniprot_source are empty/null unless the search found a hit "
+    f"('{um.SEARCH_SOURCE}'); uniprot_identity, uniprot_coverage and "
+    "uniprot_positions are null when uniprot_ids is empty or null."
 )
 
 
@@ -1443,7 +1445,7 @@ class UniProtMapping:
         if not queries:
             return {}
         self.mmseqs_version = mmseqs_version()
-        warn_mmseqs_version()
+        warn_mmseqs_version(found=self.mmseqs_version)
         search = self._search or usr.search
         with tempfile.TemporaryDirectory(prefix="trizod_uniprot_") as td:
             hits = search(queries, self.seqs, Path(td), threads=self.threads)
@@ -1580,7 +1582,6 @@ def collect_columns(
         )
         # tier 1 can list the best SIFTS accession beside the author's: name
         # the source of the accessions the sequence check kept
-        # (a new Choice: choose() may hand the same object to several chains)
         choices = {
             rid: dataclasses.replace(
                 c,
@@ -1969,17 +1970,12 @@ def build(
         uniprot=uniprot,
     )
     # finalize refuses such a table; stop before writing it
-    split_classes = inconsistent_sequences(
+    problem = design_class_problem(
         {"id": i, "sequence": seq, "design_class": d}
         for i, seq, d in zip(cols["id"], cols["sequence"], cols["design_class"])
     )
-    if split_classes:
-        raise SystemExit(
-            f"{len(split_classes)} sequences carry different design_class values, "
-            f"e.g. {next(iter(split_classes.values()))}: add the entities to "
-            "trizod/dataset/data/designed_entities.tsv or the chains to "
-            "designed.DESIGN_CLASS_EXCEPTIONS"
-        )
+    if problem:
+        raise SystemExit(problem)
 
     pa, pq = import_pyarrow()
     schema = arrow_schema(pa)
@@ -2461,7 +2457,6 @@ def main(argv=None) -> None:
         )
         if not args.out:
             return
-    composition_csv = None
     if args.out:
         # The composition cache lives in the build work dir, not in the bundle
         # (package_release.py stages only the published artefacts). Missing it is
@@ -2496,7 +2491,6 @@ def main(argv=None) -> None:
                     f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
                     "pass the dated folder of scripts/fetch_uniprot_sequences.py"
                 )
-    if args.out:
         xrefs = xrefs_snapshot = None
         if not args.skip_xrefs:
             entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
@@ -2534,8 +2528,6 @@ def main(argv=None) -> None:
         if args.skip_chezod_overlap:
             print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
         else:
-            import tempfile
-
             chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
             sets = co.load_chezod_sets(root=args.root)
             print(

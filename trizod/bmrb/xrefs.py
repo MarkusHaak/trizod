@@ -99,8 +99,8 @@ _UNIPROT_RE = re.compile(
     r"^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})"
     r"(?:-\d+)?(?:\.\d+)?$"
 )
-#: A UniProt accession inside a longer deposited value: a word of letters and
-#: digits (``Q9U556_BOMMO``, ``P9WKD3[43 - 307]``, ``DDX4_HUMAN (Q9NQ10)``).
+#: A UniProt accession in a deposited value: a word of letters and digits
+#: (``P12345-2``, ``Q9U556_BOMMO``, ``P9WKD3[43 - 307]``, ``DDX4_HUMAN (Q9NQ10)``).
 _WORD_RE = re.compile(r"[A-Z0-9]+")
 #: Four-character PDB ID, optionally with a chain suffix (``2FIF_E``), or the
 #: extended ``pdb_0000xxxx`` form.
@@ -196,10 +196,9 @@ def normalize_uniprot(raw) -> str | None:
     accession gives the one accession-shaped word inside it (a TrEMBL entry
     name ``Q9U556_BOMMO``, ``P9WKD3[43 - 307]``); None when it holds none or
     several different ones."""
-    acc = _normalize(_UNIPROT_RE, raw)
     s = _clean(raw)
-    if acc is not None or s is None:
-        return acc
+    if s is None:
+        return None
     found = {
         m.group(1)
         for word in _WORD_RE.findall(s.upper())

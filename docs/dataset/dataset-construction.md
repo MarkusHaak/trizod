@@ -97,7 +97,8 @@ absent, and because `interacti` no longer fires on paper-topic metadata.
   e.g. 13C peaks deposited folded), so they land in split `excluded` with an
   `excluded_<reason>` row in `known_issues.tsv`. A listed chain whose ID or
   sequence is in the pinned TriZOD test set stops the build: the test set
-  changes only deliberately.
+  changes only deliberately. So does a listed CheZOD117 chain (by ID): CheZOD117
+  is the fixed external benchmark.
 - **Declared partners** — `declared_partners.tsv` lists the unbound entries
   whose assemblies declare an organic ligand, a metal ion or a row without an
   entity outside their entity records; `is_bound` ignores these, so the list is
@@ -409,6 +410,14 @@ entry_list_sha256), the test-set name and counts, the cuts with their rule and
 the k ≥ 10 note, and the calibration summary; `docs/dataset/columns.md` is the
 column dictionary, generated from the column contract.
 
+With `--uniprot-source` (the dated folder of
+`scripts/fetch_uniprot_sequences.py`), every candidate UniProt accession of a
+chain is aligned to the chain and the first evidence tier with a match gives
+`uniprot_ids`; the chains left without one are searched once against the same
+file (MMseqs2). `uniprot_identity`, `uniprot_coverage` and `uniprot_positions`
+describe the alignment to `uniprot_ids[0]`. `finalize` refuses a Parquet built
+without the file (`--allow-unmapped` for a dry run).
+
 ## 6a. Assemble the deposit
 
 `trizod dataset finalize` writes exactly the files to upload. Zenodo has no
@@ -558,7 +567,7 @@ CheZOD1325) for a fair comparison.
 # a release, end to end from one clean commit (MMseqs2 18-8cc5c first on PATH):
 scripts/build_dataset.sh --bmrb-dir data/raw/bmrb_entries_<date> \
     --xref-sources data/external/xref_sources/<date> --out <build dir> \
-    --data-root <checkout holding data/> \
+    --data-root <checkout holding data/> [--uniprot-source data/external/uniprot/<date>] \
     [--xray-labels <residues.parquet>] [--hetnoe-labels <noe_residues_primary.parquet>] \
     [--construct-caveats <TSV>] [--ionic-drivers <TSV>] [--seed-cache <earlier tmp/>]
 # = trizod score (four tiers) + python -m trizod.dataset.scored write
@@ -567,16 +576,20 @@ scripts/build_dataset.sh --bmrb-dir data/raw/bmrb_entries_<date> \
 #     --calibration → trizod dataset finalize
 # The threshold framework runs on this build: its work dir (--build-dir), its
 # snapshot (--bmrb-dir) and its uncalibrated Parquet. Default labels: X-ray
-# data/interim/threshold-calibration-2026-11-16, hetNOE
-# data/interim/threshold-calibration-hetnoe-2026-12-02 (under --data-root); a
-# missing label file stops the build.
+# data/interim/threshold-calibration-2026-12-02 (chains_filtered.parquet beside
+# residues.parquet), hetNOE data/interim/threshold-calibration-hetnoe-2026-12-02
+# (under --data-root); a missing label file stops the build.
 # Scores are reused only when their SCORED_BY.json stamp shows this checkout's
-# scoring code, parser and snapshot; otherwise the script stops (--rescore).
+# scoring code, parser and snapshot and a clean commit (--allow-dirty: any);
+# otherwise the script stops (--rescore). Reused scores keep the commit that
+# scored them.
 # The steps one by one:
 uv run --with pyarrow python scripts/build_parquet_dataset.py \
     --in-bundle <bundle> --out <trizod_dataset.parquet> --shifts-out <trizod_shifts.parquet> \
     --composition-csv <work-dir>/final_dataset/_composition_cache.csv \
-    --bmrb-dir <snapshot> --xref-sources <xref dir> --calibration <framework dir>
+    --pkl-dir <the build's tmp/bmrb_entries> --root <the build's data root> \
+    --bmrb-dir <snapshot> --xref-sources <xref dir> \
+    --uniprot-source data/external/uniprot/<date> --calibration <framework dir>
 uv run --with pyarrow trizod dataset finalize --parquet <trizod_dataset.parquet> \
     --shifts <trizod_shifts.parquet> --bundle <bundle> --bmrb-dir <snapshot> \
     --out <release dir> --crosswalk-root <checkout holding data/> \

@@ -15,10 +15,11 @@
 #   5. finalize the deposit folder (trizod dataset finalize)
 #
 # Scores are reused only when their SCORED_BY.json stamp shows this checkout's
-# scoring code, BMRB parser and snapshot (python -m trizod.dataset.scored check).
-# Scores without a stamp, or made by other code or from another snapshot, stop
-# the build; --rescore scores again. So the scoring commit, the dataset-chain
-# commit and the build commit the release records are this commit.
+# scoring code, BMRB parser and snapshot, and a clean commit (python -m
+# trizod.dataset.scored check --require-clean; --allow-dirty drops the last).
+# Scores without such a stamp stop the build; --rescore scores again. Reused
+# scores keep the commit that scored them: the release names it as the scoring
+# commit, and this commit as the dataset-chain and build commit.
 #
 # Usage:
 #   scripts/build_dataset.sh --bmrb-dir <snapshot> --xref-sources <dir> --out <dir> [options]
@@ -55,8 +56,8 @@
 #   --version V          bundle name (default: the dataset version in
 #                        trizod/dataset/release_info.py)
 #   --rescore            score again even when the scores carry a matching stamp
-#   --allow-dirty        build from uncommitted code (dry runs only: the commits
-#                        are then recorded as -dirty)
+#   --allow-dirty        build from uncommitted code, and reuse scores of it (dry
+#                        runs only: the commits are then recorded as -dirty)
 #   --any-mmseqs         accept another MMseqs2 than 18-8cc5c (dry runs only)
 #
 # Requirements: uv; MMseqs2 18-8cc5c first on PATH (the release binary, e.g.
@@ -140,17 +141,24 @@ done
 for d in chezod chezod117; do
   [ -d "$DATA/data/external/$d" ] || die "missing $DATA/data/external/$d (pass --data-root)"
 done
+# the earlier test sets finalize crosswalks (testset_crosswalk.default_set_specs)
+for f in data/external/chezod117/TriZOD_test_set.fasta \
+  data/release/trizod-dataset-v0.{2,3,4}.0/trizod_dataset.parquet; do
+  [ -f "$DATA/$f" ] || die "missing $DATA/$f, an earlier test set (pass --data-root)"
+done
 for f in "$CAVEATS" "$IONIC"; do [ -z "$f" ] || [ -f "$f" ] || die "missing $f"; done
 
 command -v uv >/dev/null || die "uv not found in PATH"
 command -v mmseqs >/dev/null || die "mmseqs not found in PATH"
-if ! uv run -q python -c '
+# the MMseqs2 on PATH, read once: fails unless it is the release build
+if ! MMSEQS="$(uv run -q python -c '
 import sys
 from trizod.dataset import mmseqs as mm
 v = mm.mmseqs_version()
-sys.exit(0 if v and mm._mmseqs_build(v) == mm._mmseqs_build(mm.RELEASE_MMSEQS) else 1)'
+print((v or "not runnable").splitlines()[0])
+sys.exit(0 if v and mm.mmseqs_build(v) == mm.mmseqs_build(mm.RELEASE_MMSEQS) else 1)')"
 then
-  msg="mmseqs on PATH is $(mmseqs version 2>/dev/null | head -1), not 18-8cc5c (the release's)"
+  msg="mmseqs on PATH is $MMSEQS, not 18-8cc5c (the release's)"
   [ "$ANY_MMSEQS" = 1 ] && echo "WARNING: $msg" >&2 || die "$msg; --any-mmseqs for a dry run"
 fi
 if ! git -C "$CODE" rev-parse --verify -q HEAD >/dev/null 2>&1; then
@@ -181,15 +189,17 @@ fi
 echo "code:     $(git -C "$CODE" log --oneline -1 2>/dev/null || echo 'no commit')"
 echo "snapshot: $BMRB"
 echo "uniprot:  $UNIPROT"
-echo "mmseqs:   $(mmseqs version 2>/dev/null | head -1)"
+echo "mmseqs:   $MMSEQS"
 echo "out:      $OUT"
 T0=$(date +%s)
 elapsed() { echo "$(( ($(date +%s) - T0) / 60 )) min"; }
 
 # ---- 0. scoring: reuse only scores of this code and snapshot ----
 score=1
+CHECK_ARGS=(--scored-dir "$SCORED" --bmrb-dir "$BMRB")
+[ "$ALLOW_DIRTY" = 1 ] || CHECK_ARGS+=(--require-clean)
 if [ "$RESCORE" = 0 ] && [ -e "$SCORED" ]; then
-  if uv run -q python -m trizod.dataset.scored check --scored-dir "$SCORED" --bmrb-dir "$BMRB"; then
+  if uv run -q python -m trizod.dataset.scored check "${CHECK_ARGS[@]}"; then
     score=0
   else
     die "$SCORED holds scores this checkout cannot use (above); pass --rescore to score again"

@@ -116,8 +116,9 @@ def score(
         None,
         "--emit-str",
         help=(
-            "Directory to write re-referenced NMR-STAR (.str) files into. "
-            "One file per scored entry: <dir>/bmr<id>_rereferenced.str. Off by default."
+            "Directory to write re-referenced NMR-STAR (.str) files into. One "
+            "file per scored chain: <dir>/bmr<entryID>_<stID>_<entity_assemID>_"
+            "<entityID>_rereferenced.str. Off by default."
         ),
     ),
     filter_defaults_tier: FilterTier = typer.Option(
@@ -248,7 +249,10 @@ def score(
         "--exp-method-blacklist",
         help=(
             "Exclude entries with this keyword as a substring of the experiment "
-            "subtype, case ignored. Repeat the flag for each keyword."
+            'subtype, case ignored. "" is no search term: it rejects a missing '
+            "subtype, even where the whitelist admits one, and unlike for the "
+            "keyword lists is no way to clear the list. Repeat the flag for each "
+            "keyword."
         ),
     ),
     method_fallback: MethodFallback | None = typer.Option(
@@ -537,8 +541,14 @@ def _wd_argv(work_dir, root):
     return argv
 
 
-@dataset_app.command("build")
+#: A wrapper with these settings hands every option it does not define to the
+#: module's argparse (``ctx.args``), which accepts or rejects it.
+_FORWARD_OPTIONS = {"allow_extra_args": True, "ignore_unknown_options": True}
+
+
+@dataset_app.command("build", context_settings=_FORWARD_OPTIONS)
 def _dataset_build(
+    ctx: typer.Context,
     work_dir: str | None = typer.Option(None, "--work-dir"),
     root: str | None = typer.Option(None, "--root"),
     exclude_homo_oligomers: bool = typer.Option(
@@ -551,17 +561,22 @@ def _dataset_build(
         ),
     ),
 ):
-    """Bound-removal + exact-seq dedup + quality ranking (-> final_dataset/)."""
+    """Bound-removal + exact-seq dedup + quality ranking (-> final_dataset/).
+
+    Also takes the options of python -m trizod.dataset.build: --withdrawn-list,
+    --excluded-list, --max-unknown-fraction.
+    """
     from trizod.dataset import build
 
     argv = _wd_argv(work_dir, root)
     if exclude_homo_oligomers:
         argv.append("--exclude-homo-oligomers")
-    build.main(argv)
+    build.main(argv + ctx.args)
 
 
-@dataset_app.command("test-set")
+@dataset_app.command("test-set", context_settings=_FORWARD_OPTIONS)
 def _dataset_testset(
+    ctx: typer.Context,
     work_dir: str | None = typer.Option(None, "--work-dir"),
     root: str | None = typer.Option(None, "--root"),
     redraw: bool = typer.Option(
@@ -583,6 +598,8 @@ def _dataset_testset(
     Stops with an error when a pinned chain no longer qualifies (not in the
     strict pool, a CheZOD117 overlap, a within-test duplicate): the test set
     never shrinks silently; a change is a new pin, stated in the CHANGELOG.
+    Also takes the options of python -m trizod.dataset.testset: --pin,
+    --resolve-tier.
     """
     from trizod.dataset import testset
 
@@ -594,7 +611,7 @@ def _dataset_testset(
     # the CLI entirely.
     if confirm_redraw:
         argv.append("--confirm-redraw")
-    testset.main(argv)
+    testset.main(argv + ctx.args)
 
 
 _LEAKAGE_RULE_HELP = f"Stage-2 test-set leakage rule ({LEAKAGE_RULES_HELP})."
@@ -694,8 +711,8 @@ def _dataset_export_jsonl(
         None,
         "--valid-fraction",
         help=(
-            "Fraction of each tier's homology components drawn into valid "
-            "(default: 0.10)."
+            "Share of each tier's training chains drawn into valid, as whole "
+            "homology components (default: 0.10)."
         ),
     ),
     seed: int | None = typer.Option(
@@ -775,6 +792,11 @@ def _dataset_finalize(
         "--allow-uncalibrated",
         help="Accept a Parquet built without --calibration (dry runs only).",
     ),
+    allow_unmapped: bool = typer.Option(
+        False,
+        "--allow-unmapped",
+        help="Accept a Parquet built without --uniprot-source (dry runs only).",
+    ),
     allow_calibration_mismatch: bool = typer.Option(
         False,
         "--allow-calibration-mismatch",
@@ -847,6 +869,8 @@ def _dataset_finalize(
         argv += ["--validation", validation]
     if allow_uncalibrated:
         argv.append("--allow-uncalibrated")
+    if allow_unmapped:
+        argv.append("--allow-unmapped")
     if allow_calibration_mismatch:
         argv.append("--allow-calibration-mismatch")
     if force:

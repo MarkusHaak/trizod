@@ -17,6 +17,7 @@ from trizod.dataset import shared_constructs as sc
 
 from ._release_fixtures import (
     CHAINS,
+    UNIPROT_MANIFEST,
     _seq,
     build_release_parquet,
     write_bundle,
@@ -251,9 +252,8 @@ def test_manifest_records_the_release_identity(release, inputs):
         == m["files"]["provenance/bmrb_files.sha256"]["sha256"]
     )
     assert "xref_sources" in m
-    # built without a UniProt file: recorded as not used, never left out
-    assert "uniprot_sequences" in m and m["uniprot_sequences"] is None
-    assert "uniprot_search" in m
+    assert m["uniprot_sequences"]["release"] == UNIPROT_MANIFEST["release"]
+    assert m["uniprot_search"]["sequences_searched"] == 0
     assert m["leakage"]["rule"] == "either"
     assert m["parquet"]["split_counts"]["test_trizod"] == 2
     assert m["parquet"]["training_representatives"]["tolerant"] == 3
@@ -381,6 +381,53 @@ def test_refuses_a_parquet_without_calibration(inputs, tmp_path, fast_residual):
     assert manifest["threshold_protocol"] is None
     datasheet = (tmp_path / "out" / "datasheet.md").read_text()
     assert "not recorded" in datasheet  # the calibration set
+
+
+def test_refuses_a_parquet_without_a_uniprot_mapping(inputs, tmp_path, fast_residual):
+    parquet = build_release_parquet(
+        inputs["bundle"],
+        tmp_path / "p.parquet",
+        snapshot_dir=inputs["snapshot"],
+        results_dir=inputs["results"],
+        overlaps=_overlaps(),
+        uniprot=False,
+    )
+    with pytest.raises(SystemExit, match="--uniprot-source"):
+        _assemble(inputs, tmp_path / "out", parquet=parquet)
+    assert not (tmp_path / "out").exists()
+    # a dry run: recorded as not used, never left out
+    m = _assemble(inputs, tmp_path / "out", parquet=parquet, allow_unmapped=True)
+    assert "uniprot_sequences" in m and m["uniprot_sequences"] is None
+    assert "uniprot_search" in m and m["uniprot_search"] is None
+
+
+def _stand_in_checkout(path: Path) -> Path:
+    """A folder of links to what finalize reads from the code repository."""
+    path.mkdir(parents=True)
+    real = finalize.repo_paths.repo_root()
+    for name in ("docs", "CITATION.cff", ".zenodo.json", "pyproject.toml"):
+        (path / name).symlink_to(real / name)
+    return path
+
+
+def test_refuses_an_output_folder_holding_the_code_or_data(
+    inputs, tmp_path, monkeypatch
+):
+    """--force replaces --out: never a folder that is or holds the code
+    repository, the data root or the crosswalk's checkout."""
+    code = _stand_in_checkout(tmp_path / "checkout")
+    nested = _stand_in_checkout(tmp_path / "parent" / "checkout")
+    data = tmp_path / "data_root"
+    monkeypatch.setenv("TRIZOD_DATA_ROOT", str(data))
+    for out, kw in (
+        (code, {"root": code}),
+        (nested.parent, {"root": nested}),
+        (data, {}),
+        (tmp_path / "x", {"crosswalk_root": tmp_path / "x" / "checkout"}),
+    ):
+        with pytest.raises(SystemExit, match="holds inputs"):
+            _assemble(inputs, out, force=True, **kw)
+    assert len(list(code.iterdir())) == len(list(nested.iterdir())) == 4
 
 
 def test_refuses_a_bundle_whose_test_set_differs(inputs, tmp_path):

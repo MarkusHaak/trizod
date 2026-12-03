@@ -18,9 +18,7 @@ as ``make_numbers.py`` does. The rest ports the verified analyses of
 * paramagnetic vs diamagnetic metal chains (critic/a4_para.py);
 * chains whose partner is named only as a sample component (the release's known_issues.tsv).
 
-Macros that the inventory's drafts use but this script does not recompute are emitted with
-the inventory's value, marked PROVISIONAL in their comment with the source script, so the
-drafts compile; a ``% MISSING:`` block at the end of the file lists them with the reason.
+The script writes only the numbers that a document of ``publication/`` uses.
 
 Run (code checkout; another build than the build of record:
 scripts/figures/paper/README.md, "Selecting the build"):
@@ -31,21 +29,19 @@ scripts/figures/paper/README.md, "Selecting the build"):
 from __future__ import annotations
 
 import argparse
-import contextlib
 import importlib
 import json
-import os
 import re
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from texmacros import F, I
 
 from trizod.dataset import mmseqs
-from trizod.offsets import lacs_off_ppm_col, off_sigma_col
+from trizod.offsets import lacs_off_ppm_col
 
 REPO = Path(__file__).resolve().parents[2]
 PAPER_DIR = REPO / "scripts" / "figures" / "paper"
@@ -60,22 +56,8 @@ def paper(mod: str):
 
 
 # ----------------------------------------------------------------------------------
-# formatting (numbers.tex conventions)
+# formatting (numbers.tex conventions; I and F from texmacros)
 # ----------------------------------------------------------------------------------
-def I(n) -> str:  # noqa: E743 -- integer with LaTeX thousands separators
-    n = int(round(float(n)))
-    s = f"{abs(n):,}".replace(",", "{,}")
-    return (r"\ensuremath{-}" if n < 0 else "") + s
-
-
-def F(x, nd: int = 2) -> str:
-    """Decimal with ``nd`` digits; text-safe minus; no "-0.00"."""
-    s = f"{float(x):.{nd}f}"
-    if float(s) == 0:
-        s = s.lstrip("-")
-    return s.replace("-", r"\ensuremath{-}", 1) if s.startswith("-") else s
-
-
 def P(x, nd: int = 0) -> str:
     """Percentage of a fraction ``x``, with the percent sign."""
     return F(100 * float(x), nd) + r"\%"
@@ -84,15 +66,11 @@ def P(x, nd: int = 0) -> str:
 class Macros:
     def __init__(self):
         self.rows: list[tuple[str, str, str]] = []
-        self.missing: list[tuple[str, str]] = []
 
     def add(self, name: str, value: str, comment: str) -> None:
         assert re.fullmatch(r"[A-Za-z]+", name), f"bad macro name {name!r}"
         assert name not in {r[0] for r in self.rows}, f"duplicate macro {name}"
         self.rows.append((name, value, comment))
-
-    def miss(self, names: str, reason: str) -> None:
-        self.missing.append((names, reason))
 
     def tex(self, header: str) -> str:
         out = [
@@ -100,11 +78,6 @@ class Macros:
             f"% Input: {header}",
         ]
         out += [rf"\newcommand{{\{n}}}{{{v}}}  % {c}" for n, v, c in self.rows]
-        if self.missing:
-            out.append(
-                "% MISSING: macros the drafts use that this script does not recompute"
-            )
-            out += [f"%   {n} -- {r}" for n, r in self.missing]
         return "\n".join(out) + "\n"
 
 
@@ -129,16 +102,9 @@ def census(fb, df: pd.DataFrame, clu_all: dict) -> dict:
         "bound_clusters": b.sequence_group.map(clu_all).nunique(),
         "exclusive": b.exclusive.value_counts().to_dict(),
         "primary": b.primary.value_counts().to_dict(),
-        "peptide_only_in_primary_protein": int(
-            (b.peptide_only & (b.primary == "protein")).sum()
-        ),
-        "peptide_only_in_exclusive_protein": int(
-            (b.peptide_only & (b.exclusive == "protein")).sum()
-        ),
         "homo_oligo_free": int((f.n_copies.fillna(1) > 1).sum()),
         "homo_oligo_free_frac": float((f.n_copies.fillna(1) > 1).mean()),
         "has_other_ligand": int(df.has_other_ligand.fillna(False).astype(bool).sum()),
-        "free_membrane_mimetic": int(f.membrane_mimetic.notna().sum()),
     }
     # C15: native chains with >= 10 scored residues, class shares, free/bound sequences
     d = df.copy()
@@ -155,7 +121,7 @@ def census(fb, df: pd.DataFrame, clu_all: dict) -> dict:
     G = [fb.sp.arr(g) for g in d.gscores]
     d["nsc"] = [int(np.isfinite(g).sum()) for g in G]
     d["fdis"] = [
-        (g[np.isfinite(g)] >= 0.35).mean() if np.isfinite(g).any() else np.nan
+        (g[np.isfinite(g)] >= fb.sp.G_DIS).mean() if np.isfinite(g).any() else np.nan
         for g in G
     ]
     d["title_key"] = (
@@ -243,29 +209,6 @@ def leak_counts(hits, b: pd.DataFrame, test: pd.DataFrame) -> dict:
     return out
 
 
-@contextlib.contextmanager
-def _build_mmseqs_on_path(exe: str, version: str):
-    """Put ``exe`` first on PATH, as ``mmseqs``: ``trizod.dataset.mmseqs`` runs the
-    ``mmseqs`` it finds on PATH. Stops unless that one prints ``version``."""
-    found = shutil.which(exe)
-    if found is None:
-        raise SystemExit(f"MMseqs2 {exe} not found (set TRIZOD_MMSEQS)")
-    old = os.environ.get("PATH", "")
-    with tempfile.TemporaryDirectory() as d:
-        (Path(d) / "mmseqs").symlink_to(Path(found).resolve())
-        os.environ["PATH"] = f"{d}{os.pathsep}{old}"
-        try:
-            ran = mmseqs.mmseqs_version()
-            if ran != version:
-                raise SystemExit(
-                    f"mmseqs on PATH is {ran}, not {version} of {exe}: the leakage "
-                    "search would run another MMseqs2"
-                )
-            yield
-        finally:
-            os.environ["PATH"] = old
-
-
 def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
     """Bound chains (>= 10 scored residues) meeting the build's leakage criterion against the
     test sets (``mmseqs.describe_rule('either')``), searched in both directions by
@@ -301,7 +244,7 @@ def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
             rev_tsv, reverse=True
         )
     else:
-        with _build_mmseqs_on_path(fb.MMSEQS, version):
+        with paper("paper_config").mmseqs_on_path(fb.MMSEQS, version):
             hits = mmseqs.search_both_directions(
                 bound_fa, test_fa, out_tsv, w / "tmp", w / "mm.log"
             )
@@ -311,14 +254,8 @@ def leakage(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
 # ----------------------------------------------------------------------------------
 # cytochrome c homologues (harden_C09/step1_search.py, step4_unlisted_heme.py)
 # ----------------------------------------------------------------------------------
-CYTC_SEARCH = [
-    "-s",
-    "7.5",
-    "--max-seqs",
-    "20000",
-    "-e",
-    "1e-3",
-]  # part of the cache key
+# the case-study search of Supplementary Fig. S8 and make_numbers; part of the cache key
+CYTC_SEARCH = paper("supp_s8_replicate_gallery").CASE_SEARCH
 
 
 def cytc(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
@@ -341,16 +278,12 @@ def cytc(fb, df: pd.DataFrame, refresh: bool = False) -> dict:
     H = pd.read_csv(
         o, sep="\t", names=["q", "t", "fid", "qcov", "tcov", "e", "aln", "ql", "tl"]
     )
-    strict = H[(H.fid >= 0.8) & (H.qcov >= 0.9) & (H.tcov >= 0.9)]
     x = df[df.id.isin(H.t)]
-    xs = df[df.id.isin(strict.t)]
     nb = x[x.is_bound == False]  # noqa: E712
     return {
         "hits": len(x), "hits_unbound": len(nb),
         "hits_unbound_pool": int(nb.split.isin(POOL).sum()),
         "hits_unbound_train": int((nb.split == "train").sum()),
-        "strict_chains": len(xs), "strict_entries": xs.entry_id.nunique(),
-        "strict_bound": int(xs.is_bound.sum()), "strict_unbound": int((~xs.is_bound).sum()),
         "unbound_ids": sorted(nb.id),
     }  # fmt: skip
 
@@ -364,26 +297,11 @@ def deuteration(fb, df: pd.DataFrame) -> dict:
     deut = set(ki[ki.issue == "construct_deut_uniform_2H"].chain_id)
     d = df.copy()
     d["deut"] = d.id.isin(deut)
-    out = {"known_issues": str(ki_path), "n_deut": int(d.deut.sum())}
+    out = {"known_issues": str(ki_path)}
     for flag, lab in ((True, "deut"), (False, "prot")):
         x = d[(d.deut == flag) & (d.lacs_off_CA_ppm != 0) & d.lacs_off_CA_ppm.notna()]
         out[f"lacs_CA_median_{lab}"] = float(x.lacs_off_CA_ppm.median())
         out[f"lacs_CA_n_{lab}"] = len(x)
-    # verify_C14_rev/v2.py: deuterated chains with chain-mean G > 0.7 and a LACS offset
-    mg = [
-        float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
-        for g in map(fb.sp.arr, d.gscores)
-    ]
-    x = d[d.deut & (np.asarray(mg) > 0.7)]
-    out["deut_dis_lacs"] = float((x.lacs_off_CA_ppm != 0).mean())
-    out["deut_dis_n"] = len(x)
-    x = d[d.off_CB_sigma.notna()]
-    r = x.groupby("deut").off_CB_sigma.apply(lambda s: float((s.abs() > 2).mean()))
-    out["cb_gt2_deut"], out["cb_gt2_prot"] = float(r[True]), float(r[False])
-    out["cb_gt2_ratio"] = float(r[True] / r[False])
-    y = d[d.length > 250]
-    out["deut_share_long"] = float(y.deut.mean())
-    out["n_long"] = len(y)
     # matched pairs, symmetric selection (pair-mean G < 0.3), re-depositions removed
     d["native"] = ~d.physical_state.fillna("").str.lower().str.contains(
         "denat|unfold|molten|fibril|partial|disorder|micelle"
@@ -667,11 +585,6 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"of these, sequences with no NET confident switch ({pr['seq_tie'] - pr['seq_none']} with forward and reverse switches that cancel; caption must say 'no net confident switch') | {src}",
     )
     M.add(
-        "nDirSeqNoSwitch",
-        I(pr["seq_none"]),
-        f"of these, sequences with no confident switch at all | {src}",
-    )
-    M.add(
         "nDirCluFwd",
         I(pr["clu_fwd"]),
         f"MMseqs2 50% clusters (pair sequences) with a net switch towards the bound chain | {src}",
@@ -732,11 +645,6 @@ def build(fb, R: dict, extra: dict) -> Macros:
             f"bound chains whose partners (BMRB entity records) are {lab} | {src}",
         )
     M.add(
-        "nBoundPeptideOnly",
-        I(cen["peptide_only_in_exclusive_protein"]),
-        f"of the nBoundProteinOnly chains, those whose protein partners are all peptides < 30 aa (as the SI 'of these' reads; {cen['peptide_only_in_primary_protein']} within the primary protein class of harden_C13, which includes mixed partners) | {src}",
-    )
-    M.add(
         "nHomoOligoFree",
         I(cen["homo_oligo_free"]),
         f"unbound chains with n_copies > 1 ({100 * cen['homo_oligo_free_frac']:.1f}% of unbound) | {src}",
@@ -745,11 +653,6 @@ def build(fb, R: dict, extra: dict) -> Macros:
         "nHasOtherLigand",
         I(cen["has_other_ligand"]),
         f"chains with has_other_ligand True | {src}",
-    )
-    M.add(
-        "nFreeMembraneMimetic",
-        I(cen["free_membrane_mimetic"]),
-        f"unbound chains with a membrane_mimetic annotation | {src}",
     )
     idp = cen["idp_share_native"]
     for nm, key in (("Free", "free"), ("Protein", "protein"), ("MetalIon", "metal_ion"), ("Ligand", "ligand"),
@@ -804,23 +707,13 @@ def build(fb, R: dict, extra: dict) -> Macros:
         I(cy["hits_unbound"]),
         f"cytochrome c homologues (mmseqs E <= 1e-3 to 25640_1_1_1; {cy['hits']} chains) not flagged bound; {cy['hits_unbound_pool']} in a pool | src: bound_numbers.cytc (harden_C09/step4)",
     )
-    M.add(
-        "nCaseCytCUnlisted",
-        I(cy["strict_unbound"]),
-        f"chains of the CytC case cluster (>= 80% id, >= 90% coverage; {cy['strict_chains']} chains) whose entry lists no heme | src: bound_numbers.cytc",
-    )
 
     de = extra["deut"]
     src = "src: bound_numbers.deuteration (harden_C14, verify_C14_stats)"
     M.add(
-        "nDeutChains",
-        I(de["n_deut"]),
-        f"chains flagged construct_deut_uniform_2H in known_issues.tsv | {src}",
-    )
-    M.add(
         "lacsOffDeutMedian",
         F(de["lacs_CA_median_deut"]),
-        f"median LACS CA offset (ppm) of the nDeutChainsLacsOff deuterated chains with a non-zero offset (not of all nDeutChains) | {src}",
+        f"median LACS CA offset (ppm) of the nDeutChainsLacsOff deuterated chains (construct_deut_uniform_2H in known_issues.tsv) with a non-zero offset, not of all deuterated chains | {src}",
     )
     M.add(
         "nDeutChainsLacsOff",
@@ -828,20 +721,10 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"deuterated chains with a non-zero LACS CA offset (the set of lacsOffDeutMedian) | {src}",
     )
     M.add(
-        "nProtChainsLacsOff",
-        I(de["lacs_CA_n_prot"]),
-        f"other chains with a non-zero LACS CA offset (the set of lacsOffProtMedian) | {src}",
-    )
-    M.add(
         "lacsOffProtMedian",
         (r"\ensuremath{+}" if de["lacs_CA_median_prot"] > 0 else "")
         + F(de["lacs_CA_median_prot"]),
-        f"the same for the nProtChainsLacsOff other chains | {src}",
-    )
-    M.add(
-        "ratioDeutCBTwoSigma",
-        F(de["cb_gt2_ratio"], 1),
-        f"how much more often the residual CB offset exceeds 2 sigma in deuterated chains ({100 * de['cb_gt2_deut']:.1f}% vs {100 * de['cb_gt2_prot']:.1f}%) | {src}",
+        f"the same for the {de['lacs_CA_n_prot']:,} other chains with a non-zero LACS CA offset | {src}",
     )
     mt, mw = de["matched"], de["matched_without_near_exclusion"]
     M.add(
@@ -860,16 +743,6 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"95% CI low, bootstrap over sequences (2,000, seed 7) | {src}",
     )
     M.add("dGDeutMatchedHi", F(mt["hi"], 3), f"95% CI high | {src}")
-    M.add(
-        "pctDeutDisLacs",
-        P(de["deut_dis_lacs"]),
-        f"share of deuterated chains (construct_deut_uniform_2H) with chain-mean G > 0.7 (n={de['deut_dis_n']}) whose lacs_off_CA_ppm is non-zero ({100 * de['deut_dis_lacs']:.1f}%) | src: bound_numbers.deuteration (verify_C14_rev/v2.py)",
-    )
-    M.add(
-        "pctDeutLong",
-        P(de["deut_share_long"]),
-        f"deuterated share of chains longer than 250 residues (n={de['n_long']}) | {src}",
-    )
 
     q = extra["shifts"]
     M.add(
@@ -920,59 +793,6 @@ def build(fb, R: dict, extra: dict) -> Macros:
         f"of their chains, training representatives (split train) | {src}",
     )
 
-    # PROVISIONAL: values of INVENTORY.md section 5, not recomputed here; each names its
-    # source script. They keep the drafts compiling until the analyses are ported.
-    prov = (
-        ("nOrderedSameStudyPairs", "320", "same-study ordered pairs of the C02 screen", "harden_C02/c02_screen.py"),
-        ("dGOrderedSameStudy", "0.003", "mean G change over these pairs", "harden_C02/c02_screen.py"),
-        ("nMetalSameStudyPairs", "63", "same-study metal-bound vs metal-free pairs", "harden_C06/04_rates.py"),
-        ("pctMetalDirOrder", r"93\%", "share of switching metal pairs in which the metal-bound chain is ordered", "harden_C06/04_rates.py"),
-        ("nMetalSiteFavour", "20", "proteins whose switches favour the UniProt metal sites", "verify_C06_stats/v3_site.py"),
-        ("nMetalSiteProteins", "28", "proteins with UniProt metal-site annotations tested", "verify_C06_stats/v3_site.py"),
-        ("pctDtoORetained", r"40\%", "disorder-to-order (DisProt) regions retained as disordered", "harden_C08/scripts/05_retention.py"),
-        ("pctDtoORetainedLo", "27", "95% CI low (percent)", "harden_C08/scripts/05_retention.py"),
-        ("pctDtoORetainedHi", "54", "95% CI high (percent)", "harden_C08/scripts/05_retention.py"),
-        ("nDtoOProteins", "28", "proteins with DisProt disorder-to-order regions", "harden_C08/scripts/05_retention.py"),
-        ("pctFuzzyRetained", r"72\%", "fuzzy (FuzDB) regions retained as disordered", "harden_C08/scripts/05_retention.py"),
-        ("pctFuzzyRetainedLo", "59", "95% CI low (percent)", "harden_C08/scripts/05_retention.py"),
-        ("pctFuzzyRetainedHi", "83", "95% CI high (percent)", "harden_C08/scripts/05_retention.py"),
-        ("nFuzzyProteins", "23", "proteins with FuzDB fuzzy regions", "harden_C08/scripts/05_retention.py"),
-        ("pctUnannotRetained", r"63\%", "unannotated bound regions retained as disordered", "harden_C08/scripts/05_retention.py"),
-        ("pctPartialDisagreeAll", r"49\%", "replicate disagreement, partially disordered chains, all pairs", "harden_C11/c11_stats.py"),
-        ("pctPartialDisagreeClean", r"26\%", "the same after the clean-pair filter", "harden_C11/c11_clean.py"),
-        ("nBoundCapOnly", "12", "chains flagged bound only for a terminal cap (hand-curated list)", "harden_C10/s4"),
-        ("nIsBoundFreeLists", "7", "free-state shift lists of chains flagged bound (lower bound, hand-curated)", "harden_C10/s4"),
-    )  # fmt: skip
-    for name, value, what, src_ in prov:
-        M.add(
-            name,
-            value,
-            f"PROVISIONAL (inventory value, not recomputed) {what} | src: {src_}",
-        )
-    M.miss(
-        r"\nOrderedSameStudyPairs, \dGOrderedSameStudy",
-        "PROVISIONAL above: C02 same-study ordered-pair screen (harden_C02/c02_screen.py) not ported",
-    )
-    M.miss(
-        r"\nMetalSameStudyPairs, \pctMetalDirOrder, \nMetalSiteFavour, \nMetalSiteProteins",
-        "PROVISIONAL above: C06 metal pairs need UniProt metal-site annotations (harden_C06/uniprot/*.json) that the code repo does not vendor",
-    )
-    M.miss(
-        r"\pctDtoORetained(Lo/Hi), \nDtoOProteins, \pctFuzzyRetained(Lo/Hi), \nFuzzyProteins, \pctUnannotRetained",
-        "PROVISIONAL above: C08 needs DisProt and FuzDB region downloads (harden_C08/ext) that the code repo does not vendor",
-    )
-    M.miss(
-        r"\pctPartialDisagreeAll, \pctPartialDisagreeClean",
-        "PROVISIONAL above: C11 replicate-disagreement strata (harden_C11/c11_pairs.py + c11_stats.py) not ported",
-    )
-    M.miss(
-        r"\nBoundCapOnly, \nIsBoundFreeLists",
-        "PROVISIONAL above: hand-curated lists (harden_C10); no rule reproduces them",
-    )
-    M.miss(
-        r"\nCaseCytCChains, \nCaseCytCBound, \nAnnBoundScoredUnfiltered, \nExcludedReasonTestDuplicate, \nExcludedReasonTestHomolog, \thrPaperOrd, \thrPaperDis",
-        "defined in numbers.tex / numbers_threshold.tex (make_numbers.py, threshold_numbers.py); not redefined here",
-    )
     return M
 
 
@@ -1005,9 +825,9 @@ def main(argv=None) -> None:
     R = fb.compute(args.refresh)
     cols = ["id", "entry_id", "entity_id", "entity_name", "sequence", "sequence_group", "is_bound",
             "gscores", "n_scored", "physical_state", "cosolvent_evidence", "membrane_mimetic_sample",
-            "membrane_mimetic", "pressure_bar", "sample_state_evidence", "citation_title",
+            "pressure_bar", "sample_state_evidence", "citation_title",
             "citation_doi", "split", "length", "n_copies", "has_other_ligand", "metal_comp_ids",
-            "has_metal_cofactor", lacs_off_ppm_col("CA"), off_sigma_col("CB"), "total_bbshifts"]  # fmt: skip
+            "has_metal_cofactor", lacs_off_ppm_col("CA"), "total_bbshifts"]  # fmt: skip
     df = fb.load_chains(cols)
     seqs = df.drop_duplicates("sequence_group")
     clu_all = fb.cluster50(
@@ -1041,8 +861,7 @@ def main(argv=None) -> None:
     (fb.CACHE / "numbers_bound.json").write_text(
         json.dumps(dump, indent=1, default=str)
     )
-    print(f"wrote {args.out_dir / 'numbers_bound.tex'} ({len(M.rows)} macros, "
-          f"{len(M.missing)} MISSING groups)")  # fmt: skip
+    print(f"wrote {args.out_dir / 'numbers_bound.tex'} ({len(M.rows)} macros)")
 
 
 if __name__ == "__main__":

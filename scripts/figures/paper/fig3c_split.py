@@ -125,13 +125,6 @@ RULES = {
 }  # fmt: skip
 
 
-def mmseqs_version() -> str:
-    """``mmseqs version`` of ``paper_config.mmseqs_exe``; stops unless it is the build's
-    MMseqs2 (the version the bundle's MANIFEST records for the leakage search)."""
-    rec = sp.pc.read_manifest(sp.B).get("leakage", {}).get("mmseqs_version")
-    return sp.pc.require_mmseqs(rec, sp.pc.mmseqs_exe(sp.ROOT))
-
-
 def leakage_rule() -> str:
     """The rule the build applied (release MANIFEST), else the pipeline default."""
     try:
@@ -159,7 +152,7 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
                 fh.write(f">{k}\n{s}\n")
     query = sp.BUNDLE / "train" / "unfiltered" / "train_unfiltered_best.fasta"
     opts = panel_search_options()
-    version = mmseqs_version()
+    exe, version = sp.pc.build_mmseqs(sp.B)  # stops unless it is the build's MMseqs2
     key = sp.pc.input_key({
         "query": sp.pc.file_sha256(query), "target": sp.pc.file_sha256(target),
         "options": opts, "mmseqs": version,
@@ -170,7 +163,7 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
         cmd = ["easy-search", str(query), str(target), str(out), str(tmp),
                *opts, "--threads", "8", "-v", "1"]  # fmt: skip
         print("mmseqs " + " ".join(cmd), file=sys.stderr)
-        sp.pc.run_mmseqs(cmd, work / "mmseqs.log", sp.pc.mmseqs_exe(sp.ROOT))
+        sp.pc.run_mmseqs(cmd, work / "mmseqs.log", exe)
         shutil.rmtree(tmp, ignore_errors=True)
     H = pd.DataFrame([dataclasses.asdict(h) for h in mm.parse_leakage_hits(out)])
     H["ident"] = H["pident"] / 100.0
@@ -197,10 +190,13 @@ def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: 
                          "leak": False})  # fmt: skip
             continue
         # the nearest homologue: the highest bit score (ties: identity x coverage, then
-        # identity, then the strictest tier); since 19 Nov 2026, before an in-region
-        # alignment was preferred, which with E <= 100 was a chance alignment for 514 of 515
+        # identity, then the strictest tier, then the training ID, so mmseqs' hit order
+        # does not decide); since 19 Nov 2026, before an in-region alignment was
+        # preferred, which with E <= 100 was a chance alignment for 514 of 515
         best = g.sort_values(
-            ["bits", "score", "ident", "trank"], ascending=False, kind="stable"
+            ["bits", "score", "ident", "trank", "train_id"],
+            ascending=[False, False, False, False, True],
+            kind="stable",
         ).iloc[0]
         rows.append({
             "id": q, "set": s, "has_hit": True, "target": best.train_id, "ident": best.ident,

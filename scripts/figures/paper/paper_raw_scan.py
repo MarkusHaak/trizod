@@ -19,10 +19,11 @@ loops it needs with pynmrstar (``Loop.from_string``), so NMR-STAR quoting holds:
 closes a value only before white space ('baker's yeast' is one value, O'Donoghue one
 name). A loop that pynmrstar cannot parse is recorded in the entry's ``errors`` and
 counted on stderr, never read as empty. The scan runs in parallel over ~3 GB and is cached
-as JSON in ``<cache>/paper_figures/raw_scan.json``, keyed by the snapshot's
-``BMRB_SNAPSHOT.json`` and the parsing code (``paper_config.keyed_json``), so a new snapshot
-or a parser change rescans. Pass ``refresh=True`` to force a rescan. It never imports
-pyarrow.
+as JSON in ``<cache>/paper_figures/raw_scan_<snapshot>.json`` (:func:`cache_file`, one file
+per snapshot), keyed by the snapshot's ``BMRB_SNAPSHOT.json`` and the parsing code
+(``paper_config.keyed_json``), so a parser change rescans. The snapshot is
+``style_paper.RAW_BMRB`` unless ``raw_dir`` names another. Pass ``refresh=True`` to force a
+rescan. It never imports pyarrow.
 
 "Deposited" -- the paper's ONE definition (12 Nov 2026). :func:`chain_deposited` says
 whether a chain's own condition list deposits pH, temperature and ionic strength, read
@@ -50,7 +51,14 @@ sys.path.insert(0, str(HERE))
 import paper_config as pc  # noqa: E402
 import style_paper as sp  # noqa: E402
 
-CACHE = sp.TMP / "paper_figures" / "raw_scan.json"
+
+def cache_file(name: str, raw_dir: Path | None = None) -> Path:
+    """``<cache>/paper_figures/<name>_<snapshot digest>.json``: the cache of ``name`` for
+    the raw snapshot ``raw_dir`` (default ``style_paper.RAW_BMRB``), one file per
+    snapshot."""
+    digest = pc.snapshot_digest(sp.RAW_BMRB if raw_dir is None else raw_dir)
+    return sp.TMP / "paper_figures" / f"{name}_{digest[:16]}.json"
+
 
 _FRAME_SPLIT = re.compile(r"(?m)^[ \t]*save_\S*[ \t]*$")
 _SUB = re.compile(r"_Entry\.Submission_date\s+(\S+)")
@@ -140,19 +148,25 @@ def scan_file(path: str) -> tuple[str, dict]:
     return eid, rec
 
 
-def scan_raw(refresh: bool = False, workers: int | None = None) -> dict:
-    """``{entry_id: {sub, cond: {list_id: {...}}, st: {st_id: list_id}, org: {entity: name}}}``."""
+def scan_raw(
+    refresh: bool = False, workers: int | None = None, raw_dir: Path | None = None
+) -> dict:
+    """``{entry_id: {sub, cond: {list_id: {...}}, st: {st_id: list_id}, org: {entity: name}}}``
+    of the snapshot ``raw_dir`` (default ``style_paper.RAW_BMRB``)."""
+    raw_dir = Path(sp.RAW_BMRB if raw_dir is None else raw_dir)
 
     def run():
         files = []
-        for d in sorted(os.listdir(sp.RAW_BMRB)):
-            fs = sorted((sp.RAW_BMRB / d).glob("*.str"))
+        for d in sorted(os.listdir(raw_dir)):
+            fs = sorted((raw_dir / d).glob("*.str"))
             if fs:
                 files.append(str(fs[0]))
         with ProcessPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 2)) as ex:  # fmt: skip
             return dict(ex.map(scan_file, files, chunksize=64))
 
-    raw = pc.keyed_json(CACHE, _scan_inputs(), run, refresh)
+    raw = pc.keyed_json(
+        cache_file("raw_scan", raw_dir), _scan_inputs(raw_dir), run, refresh
+    )
     bad = {e: r["errors"] for e, r in raw.items() if r.get("errors")}
     if bad:
         print(
@@ -163,10 +177,10 @@ def scan_raw(refresh: bool = False, workers: int | None = None) -> dict:
     return raw
 
 
-def _scan_inputs() -> dict:
+def _scan_inputs(raw_dir: Path) -> dict:
     """Cache key of the scan: the raw snapshot and the parsing code (no hand-bumped version)."""
     return {
-        "snapshot": pc.snapshot_digest(sp.RAW_BMRB),
+        "snapshot": pc.snapshot_digest(raw_dir),
         "code": pc.code_digest(scan_file, _rows_or_error, _loop_rows, _num, _FRAME_SPLIT, _SUB, _COND_ID, _ST_ID, _ST_COND),
         "pynmrstar": _pynmrstar_version(),
     }  # fmt: skip
@@ -191,7 +205,6 @@ def chain_conditions(raw: dict, entry_id: str, st_id: str) -> dict | None:
 
 # ---------------------------------------------------------------- deposited (pipeline)
 DEPOSITED = ("ph", "temperature", "ionic_strength")
-DEPOSITED_CACHE = sp.TMP / "paper_figures" / "deposited_pipeline.json"
 
 
 class _Saveframe:
@@ -266,15 +279,20 @@ def _parser_version() -> str:
 
 
 def deposited_lists(
-    raw: dict | None = None, refresh: bool = False, workers: int | None = None
+    raw: dict | None = None,
+    refresh: bool = False,
+    workers: int | None = None,
+    raw_dir: Path | None = None,
 ) -> dict:
     """``{entry id: {condition list id: {"ph", "temperature", "ionic_strength": bool}}}``
-    for every condition list that a shift table of the raw files points at, read with the
+    for every condition list that a shift table of the raw files (``raw_dir``, default
+    ``style_paper.RAW_BMRB``; ``raw`` its :func:`scan_raw`) points at, read with the
     pipeline's parser (module docstring). Cached as JSON, keyed by the snapshot, the parser
     version and this code."""
-    raw = scan_raw() if raw is None else raw
+    raw_dir = Path(sp.RAW_BMRB if raw_dir is None else raw_dir)
+    raw = scan_raw(raw_dir=raw_dir) if raw is None else raw
     inputs = {
-        "snapshot": pc.snapshot_digest(sp.RAW_BMRB),
+        "snapshot": pc.snapshot_digest(raw_dir),
         "parser": _parser_version(),
         "code": pc.code_digest(
             _deposited_lists, _Saveframe, _rows_or_error, _loop_rows
@@ -285,22 +303,27 @@ def deposited_lists(
     def run():
         tasks = []
         for eid, rec in raw.items():
-            fs = sorted((sp.RAW_BMRB / f"bmr{eid}").glob("*.str"))
+            fs = sorted((raw_dir / f"bmr{eid}").glob("*.str"))
             if fs and any(v is not None for v in rec["st"].values()):
                 tasks.append((eid, str(fs[0])))
         with ProcessPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 2)) as ex:  # fmt: skip
             return dict(ex.map(_deposited_lists, tasks, chunksize=64))
 
-    return pc.keyed_json(DEPOSITED_CACHE, inputs, run, refresh)
+    return pc.keyed_json(
+        cache_file("deposited_pipeline", raw_dir), inputs, run, refresh
+    )
 
 
-def chain_deposited(entry_ids, st_ids, refresh: bool = False) -> list[dict]:
+def chain_deposited(
+    entry_ids, st_ids, refresh: bool = False, raw_dir: Path | None = None
+) -> list[dict]:
     """Per chain (``entry_ids[i]``, ``st_ids[i]``): ``{"ph", "temperature",
     "ionic_strength": bool}``, True when the chain's own condition list deposits a value the
     pipeline reads (the release then holds it, not a default). A chain whose condition list
-    cannot be resolved counts as depositing nothing (none in the 2026-11 release)."""
-    raw = scan_raw()
-    dep = deposited_lists(raw, refresh=refresh)
+    cannot be resolved counts as depositing nothing (none in the 2026-11 release).
+    ``raw_dir``: the raw snapshot (default ``style_paper.RAW_BMRB``)."""
+    raw = scan_raw(raw_dir=raw_dir)
+    dep = deposited_lists(raw, refresh=refresh, raw_dir=raw_dir)
     none = dict.fromkeys(DEPOSITED, False)
     out = []
     for e, s in zip(entry_ids, st_ids):
