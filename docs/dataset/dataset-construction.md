@@ -138,11 +138,13 @@ metadata). The pin at
 `trizod/dataset/pinned/TriZOD_test_set.fasta` (seed 42, sample fraction 0.25,
 redrawn 2026-08-11 from the final strict pool) held in dataset releases
 v0.4.1 and v0.4.2 exactly the **400** sequences of the v0.4.0 test set (`split ==
-"test_trizod"`), matched by sequence. Since v0.4.3 it holds **399**:
-`16887_1_1_1` was removed deliberately, because with the exact LACS port its
-residual H offset is 2.25 σ (v0.4.2: 1.95), above the strict limit of 2.0, so
-it is no longer strict. The provenance sidecar records both trims (the 52
-sequences of v0.4.1 and this one) and the SHA-256 of the 400-chain pin.
+"test_trizod"`), matched by sequence. Since v0.4.3 it holds **397**:
+`16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1` were removed deliberately,
+because with the exact LACS port (all fitted offsets applied) a residual
+POTENCI/AIC offset of each exceeds the strict limit of 2.0 σ (H 2.10, CB −2.32,
+H 2.36; v0.4.2: 1.95, 0, 1.92), so they are no longer strict. The provenance
+sidecar records both trims (the 52 sequences of v0.4.1 and these three) and the
+SHA-256 of the 400-chain pin.
 `trizod dataset test-set` resolves each pinned sequence against the **current
 strict pool** and writes `TriZOD_test_set.fasta` plus
 `TriZOD_test_set_labels.tsv` (`test_id`, `pinned_id`, `substituted`,
