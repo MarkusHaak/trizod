@@ -2007,6 +2007,17 @@ def build_shifts(
             chain=ri.chain_block(ri.bundle_pipeline_version(in_bundle)),
         )
     records = {rid: rec for rid, (_, rec) in labelled.items()}
+    unmarked = sorted(
+        rid
+        for rid, rec in records.items()
+        if "bbshift_atoms" not in rec or "lacs_fitted_atoms" not in rec
+    )
+    if unmarked:
+        raise SystemExit(
+            f"{len(unmarked)} scores records (e.g. {unmarked[:3]}) do not say which "
+            "atoms the scorer kept and LACS fitted (bbshift_atoms, "
+            "lacs_fitted_atoms): they were scored by older code; score again"
+        )
     print(f"\nbuilding shift table for {len(records)} chains from {pkl_dir} ...")
     if not pkl_dir.is_dir():
         raise SystemExit(f"BMRB pickle cache not found: {pkl_dir}")

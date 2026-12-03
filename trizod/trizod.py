@@ -598,6 +598,8 @@ def fill_row_data(
     row["bbshift_positions_post"] = np.nan
     for column in OFFSET_COLUMNS:
         row[column] = pd.NA
+    row["bbshift_atoms"] = None
+    row["lacs_fitted_atoms"] = None
     return _without_entry(row)
 
 
@@ -640,6 +642,9 @@ def create_peptide_dataframe(
     keyword_search_scope="all",
     progress=False,
 ):
+    for kind, names in (("keyword", keywords), ("cosolvent", perturbing_cosolvents)):
+        if any(not name for name in names):
+            raise ValueError(f"empty {kind}: it would match every text")
     data = []
     columns = [
         "entryID",

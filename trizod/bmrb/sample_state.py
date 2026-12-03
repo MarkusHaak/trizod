@@ -142,10 +142,10 @@ COSOLVENT_SPELLINGS = (
 )
 #: Alcohols and organic solvents, in the tier filter's spelling and order (they
 #: are the last entries of ``trizod.trizod.COSOLVENT_TOKENS`` and name its
-#: columns) and shared with the ``cosolvent_evidence`` annotation, so the two
-#: lists cannot disagree. The pattern-matched names are keys of
-#: ``COSOLVENT_PATTERNS``; the rest are plain whole words
-#: (``ORGANIC_SOLVENT_WORD_TOKENS``). Evidence, per spelling:
+#: filters, columns ``cosolvent:<token>``) and shared with the
+#: ``cosolvent_evidence`` annotation, so the two lists cannot disagree. The
+#: pattern-matched names are keys of ``COSOLVENT_PATTERNS``; the rest are plain
+#: whole words (``ORGANIC_SOLVENT_WORD_TOKENS``). Evidence, per spelling:
 #:
 #: * Methanol and ethanol (pattern; 2-mercaptoethanol, ethanolamine and
 #:   trifluoroethanol are not ethanol): melittin in 100 % methanol (bmr26334),

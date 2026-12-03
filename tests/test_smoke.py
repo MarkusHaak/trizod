@@ -158,14 +158,18 @@ def test_every_dataset_command_is_tested():
 
 
 @pytest.mark.parametrize(("command", "module"), DATASET_COMMANDS.items())
-def test_a_dataset_command_prints_the_module_help(capsys, command, module):
+def test_a_dataset_command_prints_the_module_help(capsys, monkeypatch, command, module):
+    """The module's help, under the command's name (argparse's prog)."""
     mod = importlib.import_module(f"trizod.dataset.{module}")
-    with pytest.raises(SystemExit):
-        mod.main(["--help"])
+    with monkeypatch.context() as m:
+        m.setattr(sys, "argv", [f"trizod dataset {command}"])
+        with pytest.raises(SystemExit):
+            mod.main(["--help"])
     expected = capsys.readouterr().out
     result = CliRunner().invoke(app, ["dataset", command, "--help"])
     assert result.exit_code == 0
     assert result.output == expected
+    assert result.output.startswith(f"usage: trizod dataset {command} ")
 
 
 @pytest.mark.parametrize(("command", "module"), DATASET_COMMANDS.items())

@@ -799,3 +799,17 @@ def test_staged_artefacts_pass_the_check():
     shifts = os.environ.get("TRIZOD_CHECK_SHIFTS")
     if shifts:
         assert shift_offset_mismatches(REAL_BUNDLE, Path(shifts)) == set()
+
+
+def test_records_scored_by_older_code_stop_the_shift_build(tmp_path):
+    """A record without bbshift_atoms / lacs_fitted_atoms cannot tell an offset
+    estimate of zero from a default: the shift build stops before reading any
+    chain, naming the records."""
+    old = {
+        t: [{k: v for k, v in r.items() if k != "lacs_fitted_atoms"} for r in SCORES[t]]
+        for t in TIERS
+    }
+    out = tmp_path / "trizod_shifts.parquet"
+    with pytest.raises(SystemExit, match="scored by older code"):
+        builder.build_shifts(write_bundle(tmp_path / "old", scores=old), out, tmp_path)
+    assert not out.exists()

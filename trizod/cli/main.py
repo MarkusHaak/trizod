@@ -13,6 +13,7 @@ two-phase argparse behaviour.
 
 import importlib
 import logging
+import sys
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
@@ -575,7 +576,13 @@ _FORWARD_OPTIONS = {
 
 def _add_dataset_command(name: str, module: str, summary: str) -> None:
     def command(ctx: typer.Context) -> None:
-        importlib.import_module(f"trizod.dataset.{module}").main(ctx.args)
+        main = importlib.import_module(f"trizod.dataset.{module}").main
+        # argparse names the program after sys.argv[0] in its usage and errors
+        argv0, sys.argv[0] = sys.argv[0], f"trizod dataset {name}"
+        try:
+            main(ctx.args)
+        finally:
+            sys.argv[0] = argv0
 
     dataset_app.command(name, help=summary, context_settings=_FORWARD_OPTIONS)(command)
 

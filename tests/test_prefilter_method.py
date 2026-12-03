@@ -246,3 +246,16 @@ def test_loss_report_counts_rows_with_a_missing_value(capsys):
     assert rows["missing values"] == (3, 1)  # only the row without bb shifts
     assert rows["ionic strength"] == (2, 1)  # the NaN row lacks a value too
     assert rows["method (sub-)type"] == (1, 0)
+
+
+@pytest.mark.parametrize("kind", ["keywords", "perturbing_cosolvents"])
+def test_an_empty_keyword_or_cosolvent_is_refused(kind):
+    """An empty spelling would match every text and drop every chain."""
+    import pandas as pd
+
+    from trizod.trizod import create_peptide_dataframe
+
+    lists = {"keywords": ["unfold"], "perturbing_cosolvents": ["urea"]}
+    lists[kind] = [lists[kind][0], ""]
+    with pytest.raises(ValueError, match="empty"):
+        create_peptide_dataframe(pd.DataFrame(), **lists)
