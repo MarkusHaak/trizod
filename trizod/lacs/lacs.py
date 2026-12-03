@@ -8,11 +8,13 @@ secondary shift of each target atom on the Y-axis.  A non-zero Y-intercept
 reveals the referencing offset.
 
 Port of ord.m (13C, 1HA) and ordN.m (15N, 1HN) of github.com/bmrb-io/LACS,
-with MATLAB's ``robustfit`` and ``mahal``. Two differences remain, each with
+with MATLAB's ``robustfit`` and ``mahal``. Three differences remain, each with
 its reason in docs/lacs.md:
 
 * the pH >= 4 random-coil table at every pH;
-* no post-fit constant for 15N and 1HN (issue #20).
+* no post-fit constant for 15N and 1HN (issue #20);
+* a constrained 15N/1HN line is refitted on the points left after outlier
+  removal, not on ordN.m's copy from the start of its last Mahalanobis pass.
 
 The offset keeps TriZOD's sign (+intercept: subtract it to correct). Where
 MATLAB stops with an error (a non-standard residue in the 13C input, too few
@@ -295,7 +297,7 @@ def _trim_ordn(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     Returns two masks: the points kept, and the points at the start of the
     last pass. ordN.m copies its points to ``X, Y`` at the start of each pass
     and never again, so the second mask is the ``X, Y`` it hands to its
-    bounded refit."""
+    bounded refit; TriZOD's refit uses the first (``_fit_ordn_line``)."""
     n = len(x)
     keep = np.ones(n, dtype=bool)
     last_pass = keep.copy()
@@ -324,8 +326,8 @@ class LacsFit:
     ``x``, ``y`` and ``index`` (0-based residue position) hold every point that
     passed the input filters. ``outlier``: 13C/1HA, the Mahalanobis flag, which
     ord.m only reports; 15N/1HN, the points ordN.m removes (Mahalanobis passes
-    and low weights) before its robust fit. A bounded refit still sees some of
-    them (see ``_fit_ordn_line``).
+    and low weights) before its robust fit; the bounded refit leaves them out too
+    (see ``_fit_ordn_line``).
     ``lines``: 13C/1HA, (intercept, slope) of the line through X < t and of the
     line through X > -t, None where a line has too few points; 15N/1HN, the one
     line. ``offset``: rounded to 0.01 ppm, positive = observed too high, None
@@ -485,11 +487,14 @@ def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
     removal would leave fewer than three points (MATLAB's robustfit would
     fail).
 
-    The slope rule counts the points left at the end. The bounded refit runs,
-    as in ordN.m, on the points at the start of the last Mahalanobis pass:
-    the points that pass removed and the low-weight points are still in.
+    The slope rule counts the points left at the end, and the bounded refit
+    runs on them. ordN.m runs it on its copy from the start of the last
+    Mahalanobis pass, with the points that pass removed and the low-weight
+    points still in. With up to 50 points the first removal ends the passes,
+    so that copy is every point and one wrong shift can move the offset by
+    ppm (the free NTAIL chain 6566_1_1_1: 0.47 -> 1.32 ppm from one Gly N).
     """
-    keep, last_pass = _trim_ordn(x, y)
+    keep, _ = _trim_ordn(x, y)
     while True:
         idx = np.where(keep)[0]
         intercept, slope, weights = _robustfit(x[idx], y[idx])
@@ -513,7 +518,7 @@ def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
         )
     )
     if constrained:
-        intercept, slope = _bounded_line_fit(x[last_pass], y[last_pass], bounds)
+        intercept, slope = _bounded_line_fit(x[keep], y[keep], bounds)
     return intercept, slope, keep, constrained
 
 

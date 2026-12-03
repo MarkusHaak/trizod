@@ -13,7 +13,8 @@ tiers and splits change, so retrain models trained on v{{previous_version}}.
 - **{{test_set_name}}** drops `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`
   (not strict after the LACS port).
 - **Re-referencing:** LACS ports BMRB's MATLAB program, differing only in the
-  pH ≥ 4 table at every pH and no fixed N/HN constant.
+  pH ≥ 4 table at every pH, no fixed N/HN constant and an N/HN refit without
+  outliers.
 - **G-scores** are float64, exact at the G cuts.
 - **Tiers:** 'NMR, 1 STRUCTURE' passes the method rule; entries without an
   experiment list are read; chains with known wrong 13C shifts leave training.
