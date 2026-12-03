@@ -76,6 +76,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_raw_scan as rs  # noqa: E402
 import style_paper as sp  # noqa: E402
 
+from trizod.dataset.release_info import K_MIN_RELIABLE  # noqa: E402
 from trizod.offsets import off_sigma_col  # noqa: E402
 
 SEED = 0
@@ -100,9 +101,12 @@ IONIC_ATOL = 0.01  # M; "equal ionic strength" (deposited values agree within 0.
 # 17 Nov 2026 sets both from the shared cuts (style_paper.G_CONF / G_DIS); until then the
 # band was G > 0.65 vs G < 0.35. (G_CONF vs G_ORD left 1 of 32 one-factor pairs ranked.)
 CROSS_HI, CROSS_LO = sp.G_CONF, sp.G_DIS
-RANK_REST_MAX = (
-    0.06  # the rest of the chain agrees: median |dG| of non-crossing residues < 0.06
-)
+# a residue counts in the ranking run only if both chains measured it with at least this
+# many shifts (the release's reliability cut): a crossing where one chain has 1-2 shifts
+# is missing data, not a switch. Until 3 Dec 2026 a pair ranked only if the rest of the
+# chain agreed (median |dG| of non-crossing residues < 0.06), a constant set after
+# inspecting the data; the LACS port moved the fold-switch pair across it (0.059 -> 0.063).
+RANK_K_MIN = K_MIN_RELIABLE
 RANK_DK_MAX = 2.0  # median shift counts k of the two chains differ by at most 2
 ONE_FACTOR_CSV = "one_factor_pairs.csv"
 
@@ -898,23 +902,43 @@ def _runs(mask: np.ndarray) -> list:
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1))
 
 
-def crossing_run(ga: np.ndarray, gb: np.ndarray) -> tuple:
+def crossing_run(
+    ga: np.ndarray,
+    gb: np.ndarray,
+    ka: np.ndarray | None = None,
+    kb: np.ndarray | None = None,
+) -> tuple:
     """Longest run of consecutive residues that cross between two G-score profiles: G >=
     CROSS_HI in one chain and G < CROSS_LO in the other, in the same direction throughout
-    the run. An unscored residue (NaN) breaks a run. Returns ``(length, start, end, side)``
-    with 0-based inclusive positions and ``side`` the chain ('a' or 'b') that is disordered
-    in the run; ``(0, -1, -1, '')`` when no residue crosses."""
+    the run. An unscored residue (NaN) breaks a run. With shift counts ``ka``/``kb``, a
+    residue counts only if both chains have at least RANK_K_MIN shifts there (a sparse
+    residue breaks the run). Returns ``(length, start, end, side)`` with 0-based inclusive
+    positions and ``side`` the chain ('a' or 'b') that is disordered in the run;
+    ``(0, -1, -1, '')`` when no residue crosses."""
     best = (0, -1, -1, "")
     with np.errstate(invalid="ignore"):
+        ok = (
+            (np.asarray(ka, float) >= RANK_K_MIN)
+            & (np.asarray(kb, float) >= RANK_K_MIN)
+            if ka is not None and kb is not None
+            else True
+        )
         sides = (
-            ("a", (ga >= CROSS_HI) & (gb < CROSS_LO)),
-            ("b", (gb >= CROSS_HI) & (ga < CROSS_LO)),
+            ("a", (ga >= CROSS_HI) & (gb < CROSS_LO) & ok),
+            ("b", (gb >= CROSS_HI) & (ga < CROSS_LO) & ok),
         )
     for side, m in sides:
         for s, e in _runs(m):
             if e - s + 1 > best[0]:
                 best = (int(e - s + 1), int(s), int(e), side)
     return best
+
+
+def ranks(run_len: int, medk_a: float, medk_b: float) -> bool:
+    """Whether a one-factor pair ranks: a well-measured crossing run (:func:`crossing_run`
+    with shift counts) and chains whose median shift counts differ by at most RANK_DK_MAX.
+    How much the rest of the chain differs is reported, not used."""
+    return bool(run_len >= 1 and abs(medk_a - medk_b) <= RANK_DK_MAX)
 
 
 def one_factor_pairs(
@@ -936,11 +960,12 @@ def one_factor_pairs(
        value of the changed factor.
     3. Ranking: by the longest crossing run (:func:`crossing_run`: confidently disordered,
        G >= CROSS_HI = G_CONF, in one chain and not disordered, G < CROSS_LO = G_DIS, in the
-       other; G > 0.65 vs G < 0.35 until 17 Nov 2026). A pair ranks only if it
-       has a crossing run, the rest of the chain agrees (median |dG| over the co-scored
-       residues that do not cross < RANK_REST_MAX) and the chains' median shift
-       counts k (over co-scored residues) differ by at most RANK_DK_MAX. Ties: lower
-       rest-of-chain median |dG|, then the chain IDs.
+       other; G > 0.65 vs G < 0.35 until 17 Nov 2026), counting only residues with at
+       least RANK_K_MIN shifts in both chains. A pair ranks only if it has such a run and
+       the chains' median shift counts k (over co-scored residues) differ by at most
+       RANK_DK_MAX (:func:`ranks`). ``rest_median_absdg`` (median |dG| over the co-scored
+       residues that do not cross) is reported, not used to rank (until 3 Dec 2026 a pair
+       also needed it below 0.06). Ties: lower rest-of-chain median |dG|, then the chain IDs.
 
     Returns one row per qualifying pair (``rank`` 1, 2, ... for ranked pairs, NaN
     otherwise), sorted by rank, then by run length and mean |dG|. ``mean_absdg`` is the
@@ -989,12 +1014,12 @@ def one_factor_pairs(
                 if m.sum() < ONE_FACTOR_MIN_RES:
                     continue
                 ad = np.abs(ga - gb)
-                L, s, e, side = crossing_run(ga, gb)
+                ka, kb = D.K_unf[ra["id"]], D.K_unf[rb["id"]]
+                L, s, e, side = crossing_run(ga, gb, ka, kb)
                 with np.errstate(invalid="ignore"):
                     cross = ((ga >= CROSS_HI) & (gb < CROSS_LO)) | ((gb >= CROSS_HI) & (ga < CROSS_LO))  # fmt: skip
                 n_cross = int(cross.sum())
                 rest = m & ~cross
-                ka, kb = D.K_unf[ra["id"]], D.K_unf[rb["id"]]
                 medk_a, medk_b = float(np.nanmedian(ka[m])), float(np.nanmedian(kb[m]))
                 rest_med = float(np.median(ad[rest])) if rest.any() else np.nan
                 rows.append({
@@ -1012,7 +1037,7 @@ def one_factor_pairs(
                     "disordered_in": (ra["id"] if side == "a" else rb["id"]) if L else "",
                     "n_cross_residues": n_cross, "rest_median_absdg": rest_med,
                     "medk_a": medk_a, "medk_b": medk_b,
-                    "rankable": bool(L >= 1 and rest_med < RANK_REST_MAX and abs(medk_a - medk_b) <= RANK_DK_MAX),
+                    "rankable": ranks(L, medk_a, medk_b),
                     "citation_title": _blank(ra["citation_title"]),
                     "citation_doi": _blank(ra["citation_doi"]),
                     "sequence": ra["sequence"],

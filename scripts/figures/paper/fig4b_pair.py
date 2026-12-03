@@ -9,9 +9,10 @@ strength, that differ in exactly ONE factor (temperature: |dT| >= 10 K at |dpH| 
 pH: |dpH| >= 1 at |dT| <= 2 K; ionic strength equal), with >= 50 co-scored residues. Pairs
 rank by their longest run of residues that cross from confidently disordered in one chain
 (G >= ``style_paper.G_CONF``) to not disordered in the other (G < ``style_paper.G_DIS``, the binary cut;
-``fig3_replicates.CROSS_HI`` / ``CROSS_LO``, G > 0.65 vs G < 0.35 until 17 Nov 2026), if the
-rest of the chain agrees (median |dG| < 0.06) and the median shift counts k differ by at
-most 2. Nothing is picked by hand: the generator draws whatever pair ranks
+``fig3_replicates.CROSS_HI`` / ``CROSS_LO``, G > 0.65 vs G < 0.35 until 17 Nov 2026),
+counting only residues with at least ``fig3_replicates.RANK_K_MIN`` (10) shifts in both
+chains, if the median shift counts k differ by at most 2 (until 3 Dec 2026 the rest of the
+chain also had to agree, median |dG| < 0.06). Nothing is picked by hand: the generator draws whatever pair ranks
 first, and fails loudly if none ranks.
 
 Left: the unfiltered G-score profiles of the two chains (``scores/unfiltered/scores.json``,
