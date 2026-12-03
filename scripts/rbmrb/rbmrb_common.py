@@ -14,7 +14,8 @@ to another release is a matter of environment variables, not edits:
 Relative values resolve against the data root (``$TRIZOD_DATA_ROOT``, else the
 checkout). A re-run on another release needs its own RBMRB_OUT. The release's
 ``lacs_off_<A>_ppm`` are the fitted LACS offsets, N and HN included (every fit is applied);
-the release must be built by this checkout's LACS code (analyse_lacs.py checks it).
+the release must be built by this checkout's LACS code from RBMRB_SNAPSHOT (analyse_lacs.py
+checks it).
 
 Run order: build_match.py; then analyse_coverage.py, analyse_deposited.py,
 analyse_panav.py, analyse_lacs.py and analyse_corrected.py (any order); then
@@ -100,13 +101,14 @@ def tz_lacs_fitted(df, atom: str):
     fitted.
 
     The release stores ``lacs_off_<A>_ppm = 0.0`` both for an offset fitted (or applied)
-    as zero and for no fit at all; the re-run of TriZOD's LACS on its own values
-    (``tzt_<A>``, analyse_lacs.py) is NaN only in the second case. rBMRB's unfitted
-    offsets are NaN too, so both sides drop unfitted lists alike. Every fitted offset is
-    applied, N and HN included, so a released value is the fit."""
+    as zero and for no fit at all; the re-run of TriZOD's LACS on the chain as the scorer
+    read it (``tzs_<A>``, analyse_lacs.run_scorer_reruns, which reproduces every released
+    offset) is NaN only in the second case. rBMRB's unfitted offsets are NaN too, so both
+    sides drop unfitted lists alike. Every fitted offset is applied, N and HN included, so
+    a released value is the fit."""
     tz = df[f"tz_{atom}"].astype(float)
-    tzt = df[f"tzt_{atom}"].astype(float)
-    return tz.where(~((tz == 0) & tzt.isna()), np.nan)
+    tzs = df[f"tzs_{atom}"].astype(float)
+    return tz.where(~((tz == 0) & tzs.isna()), np.nan)
 
 
 # ---------------------------------------------------------------------------- panav.jar

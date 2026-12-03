@@ -34,7 +34,7 @@ def test_unfitted_lists_are_counted_once(written):
     L = pd.DataFrame({"key": ["a", "b", "c", "d"]})
     for a in sn.ATOMS:
         P[f"tz_{a}"] = [nan if written else 0.0, 0.0, 0.4, nan]
-        P[f"tzt_{a}"] = [nan, 0.0, 0.4, nan]
+        P[f"tzs_{a}"] = [nan, 0.0, 0.4, nan]
         L[f"tz_lacs_off_{a}_ppm"] = [0.0, 0.0, 0.4, nan]
     assert sn.leave_out_unfitted(P, L) == dict.fromkeys(sn.ATOMS, 1)
     for a in sn.ATOMS:
@@ -61,11 +61,14 @@ def test_nonzero_and_shares_leave_unfitted_lists_out():
     assert al.frac_abs_le(s, 0.25) == pytest.approx(2 / 3)
 
 
-def _pairs(rel, tzt):
+def _pairs(rel, tzs, read=None):
+    """Released offsets and the re-run of TriZOD's LACS on the scorer's own input
+    (``tzs_<A>``; ``scorer_input_read`` False where the chain could not be read)."""
     X = pd.DataFrame({"key": [f"k{i}" for i in range(len(rel))]})
+    X["scorer_input_read"] = [True] * len(rel) if read is None else read
     for a in al.ATOMS:
         X[f"tz_lacs_off_{a}_ppm"] = np.float32(rel) if a == "N" else 0.0
-        X[f"tzt_{a}"] = tzt if a == "N" else nan
+        X[f"tzs_{a}"] = tzs if a == "N" else nan
     return X
 
 
@@ -77,3 +80,8 @@ def test_release_and_rerun_agreeing_on_every_fit_pass():
 def test_a_fit_the_release_lacks_or_reports_differently_stops_the_comparison():
     X = _pairs([0.0, 0.8, 0.8, 0.8], [0.4, nan, 0.9, 0.802])
     assert al.fit_disagreements(X) == {"N": ["k0", "k1", "k2"]}
+
+
+def test_a_chain_the_rerun_could_not_read_stops_the_comparison():
+    X = _pairs([0.0, 1.234], [nan, 1.234], read=[True, False])
+    assert al.fit_disagreements(X) == {"unread": ["k1"]}

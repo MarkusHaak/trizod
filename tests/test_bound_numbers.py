@@ -418,15 +418,16 @@ def test_main_checks_the_build_before_the_analysis(bn, tmp_path, monkeypatch):
 def test_rbmrb_takes_the_released_lacs_offsets_as_fitted():
     """The release applies every fitted LACS offset, N and HN included, so its
     lacs_off_<A>_ppm is the fit; the comparison with rBMRB keeps it and only marks
-    as unfitted (NaN) a released 0.0 whose re-run (tzt_<A>) fitted nothing."""
+    as unfitted (NaN) a released 0.0 whose re-run on the scorer's input (tzs_<A>)
+    fitted nothing."""
     import pandas as pd
 
     rc = _import("scripts/rbmrb", "rbmrb_common")
     assert not hasattr(rc, "applies_nh_rule")
     nan = float("nan")
-    df = pd.DataFrame({"tz_N": [0.0, 0.0, 1.2, 0.3], "tzt_N": [0.0, nan, 1.2, 0.3],
-                       "tz_H": [0.0, 0.05, -0.3, 0.0], "tzt_H": [nan, 0.05, -0.3, 0.0],
-                       "tz_CA": [0.0, 0.4, 0.0, 0.0], "tzt_CA": [0.05, 0.4, nan, 0.0]})  # fmt: skip
+    df = pd.DataFrame({"tz_N": [0.0, 0.0, 1.2, 0.3], "tzs_N": [0.0, nan, 1.2, 0.3],
+                       "tz_H": [0.0, 0.05, -0.3, 0.0], "tzs_H": [nan, 0.05, -0.3, 0.0],
+                       "tz_CA": [0.0, 0.4, 0.0, 0.0], "tzs_CA": [0.05, 0.4, nan, 0.0]})  # fmt: skip
     np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "N"), [0.0, nan, 1.2, 0.3])
     np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "H"), [nan, 0.05, -0.3, 0.0])
     np.testing.assert_array_equal(rc.tz_lacs_fitted(df, "CA"), [0.0, 0.4, nan, 0.0])
