@@ -4,12 +4,13 @@ Every script takes its inputs and output folder from here, so moving the compari
 to another release is a matter of environment variables, not edits:
 
   RBMRB_RELEASE    release folder (trizod_dataset.parquet, trizod_shifts.parquet);
-                   default data/release/trizod-dataset-v0.4.3
+                   default the build of record's (paper_config.RECORD_RELEASE under data/)
   RBMRB_SNAPSHOT   BMRB snapshot the release was built from;
                    default data/raw/bmrb_entries_2026-11-11
   RBMRB_PANAV_JAR  panav.jar offsets of that snapshot (scripts/fetch_panav_bmrb.py);
                    default data/interim/rebuild-2026-11-24/root/data/external/panav_offsets.json
-  RBMRB_OUT        output folder; default data/interim/rbmrb-compare-2026-11-27
+  RBMRB_OUT        output folder; default the build of record's run, the one behind the
+                   manuscript's numbers_rbmrb.tex (paper_config.RECORD_RBMRB under data/)
 
 Relative values resolve against the data root (``$TRIZOD_DATA_ROOT``, else the
 checkout). A re-run on another release needs its own RBMRB_OUT. The release's
@@ -40,6 +41,8 @@ from trizod import paths
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
 from paper_config import (  # noqa: E402
+    RECORD_RBMRB,
+    RECORD_RELEASE,
     code_digest,
     read_keyed,
     snapshot_digest,
@@ -55,14 +58,38 @@ def _path(env: str, default: str) -> Path:
 
 
 RB_DIR = ROOT / "data/external/rbmrb-zenodo-24023681/processed/data/rBMRB"
-REL = _path("RBMRB_RELEASE", "data/release/trizod-dataset-v0.4.3")
+REL = _path("RBMRB_RELEASE", str(Path("data") / RECORD_RELEASE))
 SNAP = _path("RBMRB_SNAPSHOT", "data/raw/bmrb_entries_2026-11-11")
 JAR = _path(
     "RBMRB_PANAV_JAR",
     "data/interim/rebuild-2026-11-24/root/data/external/panav_offsets.json",
 )
-BASE = _path("RBMRB_OUT", "data/interim/rbmrb-compare-2026-11-27")
+BASE = _path("RBMRB_OUT", str(Path("data") / RECORD_RBMRB))
 MATCH = BASE / "match"
+
+# rBMRB's screening filters (Screening_5_noref), entry level then list level, in the order
+# analyse_coverage.py applies them: a chain's coverage category is the first that drops it.
+# fig_rbmrb_comparison.py groups them (Supplementary Fig. 22a).
+ENTRY_FILTERS = [
+    "multi_entity",
+    "no_polypeptide",
+    "cs_read_fail",
+    "modified_residue",
+    "nonstd_sequence",
+    "no_backbone",
+    "solid_state",
+    "denatured",
+    "too_long",
+]
+LIST_FILTERS = [
+    "ph_missing",
+    "ph_out",
+    "temp_missing",
+    "temp_out",
+    "noref_empty",
+    "noref_mismatch",
+]
+ALL_FILTERS = ENTRY_FILTERS + LIST_FILTERS
 
 
 def log(msg: str) -> None:

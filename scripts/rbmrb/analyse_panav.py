@@ -31,7 +31,7 @@ Run (code worktree root)::
 
     uv run --with pyarrow --with scipy --with matplotlib python scripts/rbmrb/analyse_panav.py
 
-Outputs: ``data/interim/rbmrb-compare-2026-11-27/panav/`` -- results.json (every
+Outputs: ``$RBMRB_OUT/panav/`` -- results.json (every
 number), results.md, lists_panav.parquet (one row per rBMRB panav_v1 list with all
 three offsets), PNG diagnostics; the loop scan is cached in ../panav_loop_map.json.
 """

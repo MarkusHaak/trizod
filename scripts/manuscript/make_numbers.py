@@ -3719,7 +3719,7 @@ def sec_story_blueprint(C):
     R.add("nOneFactorSeqs", I(Pp.sequence.nunique()), "distinct sequences behind the one-factor pairs", src4, "r4")  # fmt: skip
     R.add("nOneFactorStudies", I(Pp.citation_title.str.casefold().nunique()), "distinct studies (citation titles) behind the one-factor pairs", src4, "r4")  # fmt: skip
     R.add("medAbsDGOneFactorPairs", F(Pp.mean_absdg.median(), 3), "median over the one-factor pairs of the per-pair mean |dG| over co-scored residues (the measure of the condition comparison, Fig. 4a)", src4, "r4")  # fmt: skip
-    R.add("nOneFactorPairsRanked", I(int(Pp.rankable.sum())), "one-factor pairs that rank (a crossing run of residues with k >= 10 in both chains; median k within 2)", src4, "r4")  # fmt: skip
+    R.add("nOneFactorPairsRanked", I(int(Pp.rankable.sum())), f"one-factor pairs that rank (a crossing run of residues with k >= {fr.RANK_K_MIN} in both chains; median k within {fr.RANK_DK_MAX:g})", src4, "r4")  # fmt: skip
     top = fr.top_one_factor_pair(Pp)
     if top is None:
         raise SystemExit("fig3_replicates.top_one_factor_pair: no pair ranks")

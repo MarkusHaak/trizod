@@ -41,10 +41,10 @@ Outputs (in --out): results.json, auc_by_tier.csv, auc_diff_vs_strict.csv, set_a
 roc_curves.csv, log.txt.
 
 Run:
-  source <build>/scripts/env_2026-11-24.sh
+  source <build>/scripts/env_<date>.sh   # e.g. env_2026-12-03b.sh of the build of record
   uv run --extra figures --with pyarrow python scripts/validation/threshold_calibration/disprot_tiers.py \
-      --scored-dir $R/data/interim/scored --release $B/release-0.4.1/trizod_dataset.parquet \
-      --out $T/data/interim/disprot-tiers-2026-11-28
+      --scored-dir $RB/root/data/interim/scored --release $RB/release/trizod_dataset.parquet \
+      --out $T/data/interim/disprot-tiers-2026-12-03b
 """
 
 from __future__ import annotations

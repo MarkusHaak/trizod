@@ -49,6 +49,21 @@ def test_crossing_residues_with_few_shifts_do_not_count(fr):
     assert (L, s, e, side) == (3, 8, 10, "a")  # 5 alone, then 8-10
 
 
+def test_every_crossing_residue_is_reported_only_well_measured_ones_rank(fr):
+    """``crossing_masks`` (n_cross_residues, the Fig. 4c shading) counts every crossing
+    residue; ``crossing_run`` (the rank) only those with k >= RANK_K_MIN in both chains."""
+    ga, gb = _profiles()
+    gb[15], ga[15] = 0.9, 0.05  # one residue crossing the other way
+    ga[2] = np.nan  # unscored: crosses in neither direction
+    ka = np.full(20, 15.0)
+    kb = np.full(20, 15.0)
+    kb[6:8] = 2.0
+    cross_a, cross_b = fr.crossing_masks(ga, gb)
+    assert np.flatnonzero(cross_a).tolist() == [5, 6, 7, 8, 9, 10]
+    assert np.flatnonzero(cross_b).tolist() == [15]
+    assert fr.crossing_run(ga, gb, ka, kb) == (3, 8, 10, "a")
+
+
 def test_a_crossing_measured_in_one_chain_only_does_not_rank(fr):
     ga, gb = _profiles(run=(5, 8))
     ka = np.full(20, 12.0)

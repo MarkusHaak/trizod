@@ -518,7 +518,7 @@ def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
         )
     )
     if constrained:
-        intercept, slope = _bounded_line_fit(x[keep], y[keep], bounds)
+        intercept, slope = _bounded_line_fit(x_kept, y[keep], bounds)
     return intercept, slope, keep, constrained
 
 

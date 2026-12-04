@@ -902,32 +902,31 @@ def _runs(mask: np.ndarray) -> list:
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1))
 
 
+def crossing_masks(ga: np.ndarray, gb: np.ndarray) -> tuple:
+    """The residues that cross between two G-score profiles, per direction: ``(a, b)``,
+    where ``a`` marks G >= CROSS_HI in chain a and G < CROSS_LO in chain b (``b`` the
+    reverse). An unscored residue (NaN) crosses in neither. Every crossing residue, however
+    many shifts it has: :func:`crossing_run` adds the shift-count gate of the ranking."""
+    with np.errstate(invalid="ignore"):
+        return (ga >= CROSS_HI) & (gb < CROSS_LO), (gb >= CROSS_HI) & (ga < CROSS_LO)
+
+
 def crossing_run(
-    ga: np.ndarray,
-    gb: np.ndarray,
-    ka: np.ndarray | None = None,
-    kb: np.ndarray | None = None,
+    ga: np.ndarray, gb: np.ndarray, ka: np.ndarray, kb: np.ndarray
 ) -> tuple:
-    """Longest run of consecutive residues that cross between two G-score profiles: G >=
-    CROSS_HI in one chain and G < CROSS_LO in the other, in the same direction throughout
-    the run. An unscored residue (NaN) breaks a run. With shift counts ``ka``/``kb``, a
-    residue counts only if both chains have at least RANK_K_MIN shifts there (a sparse
-    residue breaks the run). Returns ``(length, start, end, side)`` with 0-based inclusive
-    positions and ``side`` the chain ('a' or 'b') that is disordered in the run;
+    """Longest run of consecutive residues that cross between two G-score profiles
+    (:func:`crossing_masks`), in the same direction throughout the run, counting only
+    residues where both chains have at least RANK_K_MIN shifts (``ka``/``kb``; a sparse or
+    unscored residue breaks the run). Returns ``(length, start, end, side)`` with 0-based
+    inclusive positions and ``side`` the chain ('a' or 'b') that is disordered in the run;
     ``(0, -1, -1, '')`` when no residue crosses."""
     best = (0, -1, -1, "")
     with np.errstate(invalid="ignore"):
-        ok = (
-            (np.asarray(ka, float) >= RANK_K_MIN)
-            & (np.asarray(kb, float) >= RANK_K_MIN)
-            if ka is not None and kb is not None
-            else True
+        ok = (np.asarray(ka, float) >= RANK_K_MIN) & (
+            np.asarray(kb, float) >= RANK_K_MIN
         )
-        sides = (
-            ("a", (ga >= CROSS_HI) & (gb < CROSS_LO) & ok),
-            ("b", (gb >= CROSS_HI) & (ga < CROSS_LO) & ok),
-        )
-    for side, m in sides:
+    cross_a, cross_b = crossing_masks(ga, gb)
+    for side, m in (("a", cross_a & ok), ("b", cross_b & ok)):
         for s, e in _runs(m):
             if e - s + 1 > best[0]:
                 best = (int(e - s + 1), int(s), int(e), side)
@@ -964,8 +963,10 @@ def one_factor_pairs(
        least RANK_K_MIN shifts in both chains. A pair ranks only if it has such a run and
        the chains' median shift counts k (over co-scored residues) differ by at most
        RANK_DK_MAX (:func:`ranks`). ``rest_median_absdg`` (median |dG| over the co-scored
-       residues that do not cross) is reported, not used to rank (until 3 Dec 2026 a pair
-       also needed it below 0.06). Ties: lower rest-of-chain median |dG|, then the chain IDs.
+       residues that do not cross) is reported, not used to rank (the rule it was used in
+       until 3 Dec 2026: the comment at RANK_K_MIN). ``n_cross_residues`` counts every
+       crossing residue, sparse ones included. Ties: lower rest-of-chain median |dG|, then
+       the chain IDs.
 
     Returns one row per qualifying pair (``rank`` 1, 2, ... for ranked pairs, NaN
     otherwise), sorted by rank, then by run length and mean |dG|. ``mean_absdg`` is the
@@ -1016,8 +1017,7 @@ def one_factor_pairs(
                 ad = np.abs(ga - gb)
                 ka, kb = D.K_unf[ra["id"]], D.K_unf[rb["id"]]
                 L, s, e, side = crossing_run(ga, gb, ka, kb)
-                with np.errstate(invalid="ignore"):
-                    cross = ((ga >= CROSS_HI) & (gb < CROSS_LO)) | ((gb >= CROSS_HI) & (ga < CROSS_LO))  # fmt: skip
+                cross = np.logical_or(*crossing_masks(ga, gb))  # every crossing residue
                 n_cross = int(cross.sum())
                 rest = m & ~cross
                 medk_a, medk_b = float(np.nanmedian(ka[m])), float(np.nanmedian(kb[m]))

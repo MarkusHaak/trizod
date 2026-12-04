@@ -2,7 +2,7 @@
 """Match the rBMRB dataset (Zhao et al. 2026) to TriZOD release lists, chains and residues.
 
 Foundation tables for every downstream TriZOD-vs-rBMRB analysis. Read-only on all
-inputs; writes only under ``data/interim/rbmrb-compare-2026-11-27/match/`` (paths and
+inputs; writes only under ``$RBMRB_OUT/match/`` (paths and
 release: ``rbmrb_common.py``).
 
 Run (code worktree root)::

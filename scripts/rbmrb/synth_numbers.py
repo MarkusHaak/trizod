@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TriZOD vs rBMRB: one consolidated, re-computed number set for REPORT.md / PROPOSAL.md.
 
-Reads the per-analysis outputs under data/interim/rbmrb-compare-2026-11-27/ (match,
+Reads the per-analysis outputs under $RBMRB_OUT/ (match,
 coverage, deposited, lacs, panav, corrected; paths and release: rbmrb_common.py),
 re-computes the headline numbers from the row-level tables where that is cheap, and
 applies the corrections the one-off verifiers of 27 Nov 2026 asked for:
@@ -18,7 +18,7 @@ value) is left out, as rBMRB's unfitted lists are (rbmrb_common.tz_lacs_fitted).
 
 Run (code worktree root):
     uv run --with pyarrow --with scipy python scripts/rbmrb/synth_numbers.py
-Output: data/interim/rbmrb-compare-2026-11-27/synth/numbers.json (also printed).
+Output: $RBMRB_OUT/synth/numbers.json (also printed).
 """
 
 from __future__ import annotations

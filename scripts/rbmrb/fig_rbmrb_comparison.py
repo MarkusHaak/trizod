@@ -21,12 +21,12 @@ e  Negated rBMRB PANAV (makeshift) correction vs TriZOD total offset (LACS + res
    all matched rBMRB PANAV lists, per nucleus (the comparison of Supplementary Fig. S18
    with makeshift's PANAV in place of panav.jar).
 
-Inputs: data/interim/rbmrb-compare-2026-11-27/{coverage/chain_coverage.parquet,
+Inputs: $RBMRB_OUT/{coverage/chain_coverage.parquet,
 lacs/pairs.parquet, panav/lists_panav.parquet, corrected/scores.npz} (paths and
 release: rbmrb_common.py).
 Run (code worktree root):
     uv run --extra figures --with pyarrow --with scipy python scripts/rbmrb/fig_rbmrb_comparison.py
-Outputs: data/interim/rbmrb-compare-2026-11-27/fig_rbmrb_comparison.{pdf,png} and
+Outputs: $RBMRB_OUT/fig_rbmrb_comparison.{pdf,png} and
 fig_rbmrb_comparison_stats.json (every number drawn).
 """
 
@@ -38,8 +38,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from rbmrb_common import ALL_FILTERS, tz_lacs_fitted
 from rbmrb_common import BASE as B
-from rbmrb_common import tz_lacs_fitted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures" / "paper"))
 import style_paper as sp  # noqa: E402
@@ -87,18 +87,15 @@ GROUPS = [
         "pH or temperature outside\nor missing",
         ["ph_out", "ph_missing", "temp_out", "temp_missing"],
     ),
+]
+# every screening filter no group above names (rbmrb_common.ALL_FILTERS), so a new filter
+# lands here; the check in panel_a then catches only a category that is no filter at all
+GROUPS.append(
     (
         "Other filters",
-        [
-            "solid_state",
-            "denatured",
-            "too_long",
-            "no_backbone",
-            "noref_empty",
-            "noref_mismatch",
-        ],
-    ),
-]
+        [f for f in ALL_FILTERS if all(f not in cats for _, cats in GROUPS)],
+    )
+)
 
 
 def panel_a(fig):
@@ -109,12 +106,14 @@ def panel_a(fig):
     out = []
     for yi, (lab, cats) in zip(yy, GROUPS):
         g = C[C.coverage.isin(cats)]
-        n, dis = len(g), g.n_dis.sum() / g.n_sc.sum()
+        n_sc = int(g.n_sc.sum())
+        # a group without scored residues on this release has no fraction (no 0/0)
+        n, dis = len(g), (g.n_dis.sum() / n_sc if n_sc else np.nan)
         out.append(
             {
                 "group": lab.replace("\n", " "),
                 "chains": int(n),
-                "frac_dis": round(float(dis), 4),
+                "frac_dis": round(float(dis), 4) if n_sc else None,
             }
         )
         col = "0.30" if yi >= len(GROUPS) - 2 else "0.65"
@@ -138,9 +137,15 @@ def panel_a(fig):
                 ha="left",
                 fontsize=sp.FS_SMALL,
             )
-        ax.text(
-            8.6, yi, f"{100 * dis:.0f}%", va="center", ha="right", fontsize=sp.FS_SMALL
-        )
+        if n_sc:
+            ax.text(
+                8.6,
+                yi,
+                f"{100 * dis:.0f}%",
+                va="center",
+                ha="right",
+                fontsize=sp.FS_SMALL,
+            )
     ax.set_yticks(
         yy, [lab for lab, _ in GROUPS], fontsize=sp.FS_SMALL, linespacing=0.95
     )
