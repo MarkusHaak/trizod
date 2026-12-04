@@ -147,8 +147,6 @@ criterion below; never claim zero leakage) is built by a chain of subcommands
 - `docs/lacs.md` — LACS module: algorithm, differences from MATLAB, API
 - `docs/filtering.md` — filter descriptions and default values per stringency level
 - `docs/dataset/` — `dataset-construction.md`; the deposit templates `bundle-README.md`, `datasheet.md`, `CHANGELOG.md` (rendered by `trizod dataset finalize`; type no counts into them); `columns.md` (generated column dictionary)
-- `docs/archive/` — superseded / historical material
-- Historical working snapshots are archived under `docs/archive/` (dated `260415/` … `260625/`)
 
 ## Data
 - BMRB entries: `data/raw/bmrb_entries/` (not committed)

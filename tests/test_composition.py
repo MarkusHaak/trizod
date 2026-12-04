@@ -1,7 +1,6 @@
 """Molecular-composition classifier regressions (``trizod.dataset.composition``).
 
-Covers the four defects audited in ``docs/plans/2026-08-09-kuppel-review-response.md``
-§3.3/§3.4:
+Covers the four defects found in the August 2026 review of the classifier (PR #24):
 
 * ``has_metal`` was dead code — no ``_Entity.Type`` ever starts with ``metal``
   (histogram over 21,842 entity records: polymer 18,897 / non-polymer 2,926 /

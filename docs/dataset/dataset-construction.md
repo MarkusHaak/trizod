@@ -3,10 +3,8 @@
 A single end-to-end reference for how the TriZOD disorder dataset is built:
 dataset release **v0.4.3** with the TriZOD test set, data licensed
 **CC BY 4.0**, code **MIT** (BMRB acknowledged, no BMRB licence claimed). The
-figure
-`publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.drawio`
-visualises this pipeline; its caption text lives in
-[`figure-caption.md`](figure-caption.md).
+dataset-construction figure of the TriZOD paper visualises this pipeline; its
+caption text is in [`figure-caption.md`](figure-caption.md).
 
 A release is built end to end from one commit with `scripts/build_dataset.sh`
 (scoring, the dataset chain, both Parquets with the calibration, finalize; see

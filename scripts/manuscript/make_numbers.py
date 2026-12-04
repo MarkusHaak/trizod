@@ -2436,9 +2436,8 @@ def sec_chezod(C):
         status=st_run,
     )
     # Entries within 0.1 / 0.01 Z of CheZOD at every compared residue, computed from the run.
-    # Same definition as the 2026-06 documented counts (docs/archive/260611/
-    # chezod-faithful-excursion.md, "legacy verdict", scripts/validation/
-    # chezod_faithful_measure.py): best sequence-aligned record per entry
+    # Same definition as the "legacy verdict" of
+    # scripts/validation/chezod_faithful_measure.py: best sequence-aligned record per entry
     # (trizod.figures.chezod.best), residues both score, >= 5 of them, max |dZ| <= atol.
     f2c = paper("fig2c_chezod")
     res_po = f2c.per_entry(
