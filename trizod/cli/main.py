@@ -72,7 +72,10 @@ def score(
         ".",
         "--input-dir",
         "-d",
-        help="Directory that is searched recursively for BMRB .str files.",
+        help=(
+            "Directory with the BMRB .str files; if it holds none, its "
+            "subdirectories are searched, one level deep."
+        ),
     ),
     output_prefix: str = typer.Option(
         "./trizod_dataset",
@@ -216,7 +219,8 @@ def score(
         "--perturbing-cosolvents",
         help=(
             "Exclude entries with this chemical as a substring of a sample "
-            'component, case ignored. Repeat the flag for each chemical; "" '
+            "component, the solvent system or the sample details, case ignored."
+            ' Repeat the flag for each chemical; "" '
             "clears the list. Urea/GdmCl, TFE/HFIP and DMSO all take the "
             "sample out of aqueous buffer, where POTENCI and the LACS reference "
             "tables are parameterised; note the two halves bias in opposite "

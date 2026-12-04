@@ -490,7 +490,7 @@ def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
     The slope rule counts the points left at the end, and the bounded refit
     runs on them. ordN.m runs it on its copy from the start of the last
     Mahalanobis pass, with the points that pass removed and the low-weight
-    points still in. With up to 50 points the first removal ends the passes,
+    points still in. With fewer than 50 points the first removal ends the passes,
     so that copy is every point and one wrong shift can move the offset by
     ppm (the free NTAIL chain 6566_1_1_1: 0.47 -> 1.32 ppm from one Gly N).
     """
