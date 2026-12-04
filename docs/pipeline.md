@@ -1,305 +1,301 @@
-# TriZOD Pipeline
+# TriZOD scoring pipeline
 
-Detailed walkthrough of the TriZOD data processing pipeline, from raw BMRB
-NMR-STAR files to per-residue disorder scores.
+How `trizod` turns BMRB NMR-STAR files into per-residue disorder scores.
+`run_scoring_pipeline()` in `trizod/trizod.py` runs six stages:
 
-## Overview
+| Stage | What it does | Code |
+|---|---|---|
+| 1. Load entries | Find and parse the BMRB files | `pipeline.find_bmrb_files()`, `pipeline.load_bmrb_entries()` |
+| 2. Build the chain table | One row per chain: conditions, shift counts, flags | `create_peptide_dataframe()`, `fill_row_data()` |
+| 3. Pre-filter | Apply the filters of the chosen tier | `pipeline.prefilter_dataframe()` |
+| 4. Score | Re-reference, compare with POTENCI, compute Z- and G-scores | `compute_scores_row()`, `pipeline.compute_scores()` |
+| 5. Post-filter | Drop chains with too large an offset or too few shifts left | `pipeline.postfilter_dataframe()` |
+| 6. Output | Optional `.str` files, filter report, CSV or JSON | `print_filter_losses()`, `output_dataset()` |
 
-```
-BMRB NMR-STAR files
-    │
-    ▼
-1. Parse entries (bmrb.py)
-    │
-    ▼
-2. Build peptide DataFrame
-    │
-    ▼
-3. Pre-filter
-    │
-    ▼
-4. Compute scores (POTENCI + scoring)
-    │
-    ▼
-5. Post-filter
-    │
-    ▼
-6. Output (CSV / JSON)
-```
+`pipeline` is `trizod/pipeline.py`; the other functions are in `trizod/trizod.py`.
 
-## Stage 1: Parse BMRB Entries
+## Stage 1: Load the BMRB entries
 
-**Module**: `trizod/bmrb/bmrb.py`
+`find_bmrb_files()` collects the files in `--input-dir` that match `--BMRB-file-pattern`
+(default `bmr(\d+)_3\.str`). If the directory holds none, it looks in each of its
+subdirectories, one level deep. Entries that BMRB no longer lists
+(`trizod/dataset/data/withdrawn_entries.tsv`) are skipped.
 
-Each BMRB NMR-STAR file is parsed into a `BmrbEntry` object containing:
+`load_bmrb_entries()` parses each file into a `BmrbEntry` (`trizod/bmrb/bmrb.py`), or loads
+it from the [cache](#caches). An entry holds:
 
-- **Entity** — molecular identity: name, sequence, polymer type, fragment info
-- **Assembly** — composition (number of components, organic ligands, metal
-  ions), paramagnetic flag, per-entity physical state (e.g. native, denatured)
-- **SampleConditions** — temperature (K), pH, ionic strength (M), pressure
-- **ShiftTable(s)** — assigned chemical shifts per atom per residue
+- entities: name, sequence, paramagnetic flag;
+- assemblies: composition, paramagnetic flag, the physical state of each entity;
+- samples: components and solvent system;
+- sample conditions: temperature, pH, ionic strength and pressure, with their units;
+- shift tables: the assigned chemical shifts per residue and atom.
 
-The parser extracts structured data from the NMR-STAR tag-value format, handling
-missing fields, unit ambiguities (e.g. Celsius vs Kelvin), and multi-entity entries.
-An entry that cannot be parsed is left out; the run lists such entries grouped by
-reason (e.g. "no chemical shift data"), with their IDs.
+An entry that cannot be parsed is left out. The run lists these entries with their IDs,
+grouped by reason (for example "no chemical shift data").
 
-## Stage 2: Build Peptide DataFrame
+## Stage 2: Build the chain table
 
-**Module**: `trizod/trizod.py` → `create_peptide_dataframe()` + `fill_row_data()`
+`create_peptide_dataframe()` makes one row per chain, that is, per combination of shift
+table, entity assembly and entity. Most entries give one row; complexes and entries with
+several shift tables give more. The chain ID is
+`<entryID>_<stID>_<entity_assemID>_<entityID>`.
 
-Each BMRB entry can contain multiple shift tables, entity assemblies, and
-entities (chains). The DataFrame gets one row per unique
-`(shift_table, entity_assembly, entity)` combination — most entries produce a
-single row, but multi-chain complexes or entries with multiple shift tables
-produce several.
+`fill_row_data()` fills each row:
 
-Columns populated at this stage:
+| Group | Columns |
+|---|---|
+| IDs | `entryID`, `stID`, `entity_assemID`, `entityID` |
+| Sequence and metadata | `seq` (one-letter code), `entity_name`, `exp_method`, `exp_method_subtype`, `citation_title`, `citation_DOI` |
+| Conditions | `temperature` (K), `pH`, `ionic_strength` (M), `pressure_bar`, `temperature_placeholder` |
+| Shift counts | `total_bbshifts`, `bbshift_types` (how many of the 7 atom types), `bbshift_positions` (residues with at least one shift) |
+| Sample flags | `paramagnetic`, `physical_state`, `cosolvent_evidence`, `sample_state_evidence`, `membrane_mimetic`, `membrane_mimetic_sample`, and one column per keyword (`keyword:<kw>`) and per perturbing cosolvent (`cosolvent:<token>`, e.g. `cosolvent:urea`) |
+| Filled in Stage 4 | `zscores` and `gscores` (as chosen with `--score-types`), `k`, the 21 offset columns (`trizod.offsets.OFFSET_COLUMNS`), `bbshift_atoms`, `lacs_fitted_atoms`, `total_bbshifts_post`, `bbshift_types_post`, `bbshift_positions_post` |
 
-- **IDs**: `entryID`, `stID`, `entity_assemID`, `entityID`
-- **Conditions**: `temperature` (K), `pH`, `ionic_strength` (M)
-- **Sequence**: `seq` (one-letter code), used later for POTENCI predictions
-- **Shift statistics**: `total_bbshifts`, `bbshift_types` (how many of the 7
-  atom types are present), `bbshift_positions` (residues with at least one shift)
-- **Metadata**: `entity_name`, `exp_method`, `exp_method_subtype`,
-  `citation_title`, `citation_DOI`
-- **Flags**: `paramagnetic`, keyword booleans (`keyword:<kw>`) and
-  perturbing-cosolvent booleans (`cosolvent:<token>`, e.g. `cosolvent:urea`),
-  each in a column of its own (`pipeline.flag_column`), so no keyword or token
-  can replace another column or filter.
-- **Placeholders** (filled in Stage 4): `scores`, `k`, the 21 offset columns
-  `off_<atom>_sigma` / `lacs_off_<atom>_ppm` / `total_off_<atom>_ppm` for the
-  seven backbone atoms (`trizod.offsets.OFFSET_COLUMNS`),
-  `total_bbshifts_post`, `bbshift_types_post`, `bbshift_positions_post`
+Each keyword and cosolvent has a column of its own (`pipeline.flag_column()`), so no name
+can overwrite another column. The filters of Stage 3 read these columns;
+[filtering.md](filtering.md) says how each flag is set.
 
-The backbone shifts array (`seq_len x 7` float matrix + boolean mask) is not
-stored in the DataFrame — it is computed on the fly during Stage 4 scoring.
+### Which shifts are read
 
-Only backbone atom types defined in `BACKBONE_ATOMS` are retained. Pro-chiral
-methylene/methyl protons — glycine `HA2/HA3`, non-Ala `HB2/HB3`, and Ala
-`HB1/HB2/HB3` — are always collapsed into `HA`/`HB` via averaging (POTENCI only predicts
-the mean value, so stereospecific vs non-stereospecific makes no difference). Non-canonical residues are dropped from the shift table entirely (they remain as `X` placeholders in the sequence and
-contribute no shifts).
+`bmrb.get_valid_bbshifts()` reads the seven backbone atom types of `BACKBONE_ATOMS`:
+C, CA, CB, HA, H, N and HB.
+
+- Degenerate protons are averaged into one value: Gly HA2/HA3 into HA, HB2/HB3 into HB,
+  and Ala HB1/HB2/HB3 into HB. POTENCI predicts only the mean, so stereospecific
+  assignments make no difference.
+- Shifts on non-canonical residues are dropped. Such a residue keeps its place in the
+  sequence, as `X` or as the parent letter the deposited one-letter code gives it.
+- Shifts with a deposited error above 1.3 ppm are dropped, and so are shifts whose
+  ambiguity code is not 1, 2 or unset.
+- A table whose residues do not match the sequence, or that holds two different values
+  for one atom, gives no shifts at all. The row then has no shift count and fails the
+  missing-value check of Stage 3.
+
+The shift array is not kept in the table; Stage 4 reads it again.
 
 ## Stage 3: Pre-filter
 
-**Module**: `trizod/pipeline.py` → `prefilter_dataframe()`
+`prefilter_dataframe()` applies the filters of the tier chosen with `--filter-defaults`:
+`unfiltered`, `tolerant` (the default), `moderate` or `strict`. Each filter can be
+overridden with its own option. The filters cover the experiment method, the sample
+conditions (temperature, pH, ionic strength, pressure), shift coverage, the sequence, the
+deposited physical state, keywords, perturbing cosolvents, membrane mimetics and the
+paramagnetic flag. Their rules and per-tier values are in [filtering.md](filtering.md).
 
-Entries are filtered based on configurable criteria organized into four preset
-levels (`unfiltered`, `tolerant`, `moderate`, `strict`). Each filter can be
-overridden individually via CLI. See [filtering.md](filtering.md) for the
-complete filter reference with default values per tier.
+A row missing a required value (`exp_method`, `temperature`, `ionic_strength`, `pH`, `seq`
+or `total_bbshifts`) is rejected and reported as `missing values`. A filter that cannot
+judge a row (for example, no method recorded) rejects it.
 
-Rows missing any required value (`exp_method`, `temperature`,
-`ionic_strength`, `pH`, `seq`, or `total_bbshifts`) are rejected; the loss
-report lists them as `missing values`.
+Three tier settings are not filters. They decide how Stage 2 reads the sample conditions,
+and so which values the filters see:
 
-The filters cover the experiment method, the sample conditions (temperature, pH,
-ionic strength, pressure), shift coverage, the sequence, the deposited physical
-state, keywords, perturbing cosolvents, membrane mimetics and the paramagnetic
-flag. Their rules, searched fields and per-tier values are in
-[filtering.md](filtering.md) only.
+| Setting | What it does |
+|---|---|
+| `unit-assumptions` | Reads a temperature or ionic strength without a known unit as K or M. Off: such a value counts as missing |
+| `unit-corrections` | Corrects a unit that is most likely wrong: a temperature of 1 to 50 not marked °C or °F is read as °C, one of 50 to 100 as °F, and an ionic strength above 5 M as mM |
+| `default-conditions` | Uses pH 7, 0.1 M and 298 K where a value is missing. Off: the row is rejected |
 
-Note: the `unit-assumptions`, `unit-corrections`, and `default-conditions`
-settings in `filter_defaults` are **not filters** — they control how sample
-condition values are parsed in Stage 2 (whether to assume SI units for missing
-unit annotations, fix outlier temperatures, impute defaults for missing pH /
-temperature / ionic strength). They affect which values the physicochemical
-filters see, but are not filter criteria themselves.
+A deposited temperature of exactly 273 K is read as a placeholder, that is, as missing
+(298 K with `default-conditions`), unless the entry states 0 °C. The column
+`temperature_placeholder` marks these rows; see [filtering.md](filtering.md).
 
-`print_filter_losses()` reports per-filter counts: how many entries each filter
-removed, and how many were *uniquely* removed (would have passed if only that
-filter were disabled). The missing-value gate counts as one more filter, and a
-filter that cannot judge a row (no method recorded) counts as removing it.
+## Stage 4: Score
 
-## Stage 4: Compute Scores
+`compute_scores_row()` scores each row that passed, through `pipeline.compute_scores()`:
 
-**Modules**: `trizod/pipeline.py` → `compute_scores()`, `trizod/potenci/potenci.py`,
-`trizod/scoring/scoring.py`
+1. POTENCI predicts the random-coil shifts of the sequence ([4a](#4a-random-coil-prediction-potenci)).
+2. LACS removes a referencing offset per atom type from the observed shifts ([4b](#4b-lacs-offsets)).
+3. The differences from the prediction are divided by per-atom weights ([4c](#4c-weighted-secondary-shifts)).
+4. A residual offset per atom type is estimated against POTENCI and removed ([4d](#4d-potenciaic-offset)).
+5. Z- and G-scores are computed over three-residue windows ([4e](#4e-z-score-and-g-score)).
 
-This is the core computation, applied per row via `compute_scores_row()`
-(`trizod/trizod.py`):
+### Re-referencing modes
 
-### Re-referencing (`--rereference-mode`)
+A shift measured against a mis-set spectral reference carries the same offset as every
+other shift of its nucleus. `--rereference-mode` decides which corrections run:
 
-NMR chemical shifts can carry systematic **referencing errors** (a constant
-per-atom offset from a mis-set spectral reference). TriZOD corrects these before
-scoring; the strategy is chosen with `--rereference-mode`:
+| Mode | LACS (4b) | POTENCI/AIC offset (4d) |
+|---|---|---|
+| `both` (default) | yes | yes, on what LACS left |
+| `lacs` | yes | no |
+| `potenci-only` | no | yes: the method of the CheZOD program |
+| `none` | no | no: the shifts as deposited |
 
-- **`none`** — raw shifts, no correction.
-- **`lacs`** — LACS pre-correction only (`trizod/lacs/lacs.py`). LACS detects
-  offsets by regressing observed secondary shifts against the **Wishart (1995)
-  random-coil** reference, independent of POTENCI, and works on structured and
-  disordered residues alike. It is applied to the observed backbone shifts
-  **before** the POTENCI comparison below.
-- **`potenci-only`** — the POTENCI/AIC offset correction of §4c only (this is the
-  CheZOD-equivalent method; see [lacs.md](lacs.md) and the CheZOD reproduction).
-- **`both`** (default) — LACS pre-correction, then the POTENCI/AIC offset
-  correction of §4c on the residual. LACS handles the bulk referencing error;
-  the POTENCI/AIC step mops up residual per-atom biases POTENCI still sees.
+`--no-offset-correction` is the same as `--rereference-mode none`. With
+`--rereference-mode lacs` it keeps the LACS step; with `both` or `potenci-only` it is
+refused as a contradiction. `scripts/validation/reproduce_chezod.py` compares the
+`potenci-only` scores with the Z-scores CheZOD published.
 
-LACS offsets are applied as fitted for C, CA, CB, HA, N and HN, with no size
-limit; HB gets none. Applying small N and HN offsets is deliberate: the POTENCI
-residual-offset step follows anyway, and leaving them unapplied moved borderline
-chains across the strict offset limit (see [lacs.md](lacs.md#what-the-pipeline-applies)).
+### 4a. Random-coil prediction (POTENCI)
 
-`--no-offset-correction` scores the shifts as deposited, the same as
-`--rereference-mode none`. With `--rereference-mode lacs` it keeps the LACS step;
-with `both` or `potenci-only` it is refused as a contradiction.
+`potenci.get_pred_shifts()` predicts the shifts the sequence would have as a random coil
+at the sample's temperature, pH and ionic strength. The prediction includes:
 
-See [lacs.md](lacs.md) for the LACS algorithm and its differences from the
-original MATLAB implementation.
+- neighbour effects over a 5-residue window;
+- a temperature correction;
+- a pH correction for the titratable residues (D, E, H, C, K, R, Y), in which ionic
+  strength enters through Debye-Hückel screening. As in upstream POTENCI, the pH
+  correction is skipped at exactly pH 7.0, which includes every imputed pH.
 
-### 4a. POTENCI Random Coil Prediction
+POTENCI predicts nothing for the first and the last residue, for non-canonical residues,
+and for Pro H, Gly CB and Gly HB. It takes most of the run time (about 92 %, mostly the
+pKa fits of the pH correction). See [potenci.md](potenci.md).
 
-`potenci.get_pred_shifts()` predicts what chemical shifts would be expected for a
-disordered (random coil) version of the sequence, given the sample conditions
-(temperature, pH, ionic strength). This accounts for:
+### 4b. LACS offsets
 
-- Sequence-dependent neighbor effects (5-residue sliding window)
-- Temperature corrections
-- pH-dependent titration of ionizable residues (D, E, H, C, K, R, Y), skipped at
-  exactly pH 7.0 (see [potenci.md](potenci.md))
-- Ionic strength via Debye-Hückel electrostatics
+`scoring.apply_lacs_correction()` runs LACS (`trizod/lacs/lacs.py`, a port of BMRB's
+MATLAB program) on the observed shifts, independently of POTENCI. LACS takes secondary
+shifts from the Wishart et al. (1995) random-coil table and fits the secondary shift of
+each atom against the secondary (CA − CB) shift, which no referencing error affects; the
+intercept is the offset. It works on structured and disordered residues alike.
 
-POTENCI dominates pipeline runtime (~92%), primarily due to iterative pKa fitting
-with `scipy.optimize.curve_fit`.
+The offsets fitted for C, CA, CB, HA, H and N are subtracted as fitted, with no size
+limit; HB gets none. [lacs.md](lacs.md#what-the-pipeline-applies) explains why small N and
+H offsets are applied too, and lists the differences from the MATLAB program.
 
-### 4b. Secondary Chemical Shifts and Weighting
+### 4c. Weighted secondary shifts
 
-For each residue and atom type, the secondary chemical shift (SCS) is:
+For each residue and atom type, the secondary chemical shift (SCS) is
 
 ```
-SCS = observed_shift - predicted_shift
+SCS = observed shift - POTENCI prediction
 ```
 
-The result is a `(seq_len, 7)` array of differences — one column per backbone
-atom type. Each SCS is then divided by its atom-type-specific weight from
-`REFINED_WEIGHTS` in `trizod/constants.py`, the constants of the CheZOD program
-([chezod1_1.py](https://github.com/protein-nmr/CheZOD/blob/master/chezod1_1.py)),
-which gives their values but not their origin. The weights act as expected standard
-deviations, normalising each atom type so they contribute proportionally
-(e.g. N shifts vary over ~20 ppm while H shifts vary over ~3 ppm — without
-normalisation, N would dominate). The output is still a 2D array, not a single
-value per residue.
+Each SCS is divided by the weight of its atom type, `REFINED_WEIGHTS` in
+`trizod/constants.py`. The weights are the constants of the CheZOD program
+([chezod1_1.py](https://github.com/protein-nmr/CheZOD/blob/master/chezod1_1.py)), which
+gives their values but not their origin. They act as the expected spread of each atom type,
+so all types contribute on the same scale: the N weight (0.4722 ppm) is seven times the
+H weight (0.06708 ppm). A deposited shift that POTENCI does not predict is compared with
+nothing and counts nowhere, as in the CheZOD program.
 
-A deposited shift that POTENCI does not predict (Pro H, Gly CB and HB) is compared
-with nothing and counts nowhere, as in the CheZOD program.
+### 4d. POTENCI/AIC offset
 
-### 4c. POTENCI/AIC Offset Correction
+`scoring.get_offset_corrected_shifts()` estimates a residual offset per atom type between
+the observed shifts and POTENCI. Under `both` it works on the LACS-corrected shifts, so it
+catches only what LACS left; under `potenci-only` it is the only correction.
 
-`scoring.get_offset_corrected_shifts()` detects and corrects systematic biases
-between observed and POTENCI-predicted shifts. This addresses referencing
-errors or consistent prediction biases for individual atom types. Under the
-default `--rereference-mode both`, it operates on the LACS-precorrected shifts
-and so captures only the residual offset; under `potenci-only` it is the sole
-correction.
-
-The procedure:
-
-1. **Initial Z-scores**, per residue and per triplet, are computed from the raw
-   weighted SCS (no offset).
-2. **Outlier detection** (`get_outlier_mask()`): a residue is left out of the offset
-   estimate if its own Z exceeds 6, or if its triplet Z exceeds 6 and its own Z is
-   above 0; a single shift is left out if its weighted SCS exceeds 6.
-3. **Global offset** (`compute_offsets()`): per atom type, the mean weighted SCS
-   over the shifts not left out. It is accepted if at least 4 shifts remain and
-   `ln(sd₀/sd) × n − 1` is at least 6 (`sd₀` without, `sd` with the offset; the code
-   calls this `delta_AIC`). Otherwise the offset is 0.
-4. **Running offset** (`compute_running_offsets()`): the mean over a window of 9
-   consecutive detected shifts per atom type, at the one position with the lowest
-   mean standard deviation across atom types, subject to the same test (> 6, n = 9).
-   It is never applied. It only gives a second view of which shifts are outliers:
-   if the mean triplet Z with the running offset is not above the mean triplet Z
-   **with no offset**, the outliers of step 2 are determined again with the running
-   offset subtracted, and the global offset of step 3 is recomputed over the shifts
-   that remain, from the SCS without the running offset.
-5. The final weighted SCS use the global offset of step 3 (or its recomputation in
-   step 4), so a published offset is always a global mean or 0.
+1. **Initial Z-scores**, per residue and per triplet, are computed from the weighted SCS
+   without an offset.
+2. **Outliers** (`get_outlier_mask()`): a residue is left out of the estimate if its own Z
+   exceeds 6, or if its triplet Z exceeds 6 and its own Z is above 0. A single shift is
+   left out if its weighted SCS exceeds 6.
+3. **Global offset** (`compute_offsets()`): per atom type, the mean weighted SCS of the
+   shifts not left out. It is accepted if at least 4 shifts remain and
+   `ln(sd₀/sd) × n − 1` is at least 6 (`sd₀` without, `sd` with the offset; the code calls
+   this `delta_AIC`). Otherwise the offset is 0.
+4. **Running offset** (`compute_running_offsets()`): per atom type, the mean over a window
+   of 9 consecutive shifts of that type, at the one position with the lowest mean standard
+   deviation across atom types, subject to the same test (> 6, n = 9). It is never
+   applied; it only gives a second view of which shifts are outliers. If a running offset
+   passes the test and the mean triplet Z with it is not above the mean triplet Z without
+   any offset, step 2 is repeated with the running offset subtracted, and the global
+   offset of step 3 is recomputed over the shifts that remain, from the SCS without the
+   running offset.
+5. The final weighted SCS use the global offset of step 3, or its recomputation in step 4.
+   A published offset is therefore always a global mean or 0.
 
 The steps and thresholds follow the CheZOD program; the thresholds in Nielsen & Mulder
 (2016) differ.
 
-The result is recorded in three columns per backbone atom, in **two different
-units** (`trizod/offsets.py`):
+Each chain gets three offset columns per backbone atom, in two different units
+(`trizod/offsets.py`):
 
-| column | unit | what it is |
+| Column | Unit | What it is |
 |---|---|---|
-| `off_<atom>_sigma` | multiples of `REFINED_WEIGHTS[atom]` | what `compute_offsets()` returns — the mean of `(observed − POTENCI) / REFINED_WEIGHTS[atom]`. `--max-offset` is compared against **this** |
-| `lacs_off_<atom>_ppm` | ppm | the LACS offset applied, as fitted (no size limit, N and HN included), subtracted straight off the raw shift array; 0 where LACS fitted none, always 0 for HB |
-| `total_off_<atom>_ppm` | ppm | `lacs_off_<atom>_ppm + off_<atom>_sigma × REFINED_WEIGHTS[atom]` — the one number to subtract from a deposited shift to reproduce the shift TriZOD scored |
+| `off_<atom>_sigma` | multiples of `REFINED_WEIGHTS[atom]` | The POTENCI/AIC offset, as `compute_offsets()` returns it: the mean of `(observed − POTENCI) / REFINED_WEIGHTS[atom]`. `--max-offset` is compared with this column |
+| `lacs_off_<atom>_ppm` | ppm | The LACS offset, as fitted and subtracted from the observed shifts; 0 where LACS fitted none, always 0 for HB |
+| `total_off_<atom>_ppm` | ppm | `lacs_off_<atom>_ppm + off_<atom>_sigma × REFINED_WEIGHTS[atom]`: the one number to subtract from a deposited shift to get the shift TriZOD scored |
 
-Adding the first two together is a unit error of tens of ppm (the release
-metadata `offset_columns` states the largest); that is what
-the third column exists to prevent. The conversion is written down once, in
-`trizod.offsets.total_offset_ppm()`.
+Never add the first two columns: that is a unit error of tens of ppm (the release metadata
+`offset_columns` states the largest). The third column exists for this; the
+conversion is written once, in `trizod.offsets.total_offset_ppm()`.
 
-`bbshift_atoms` (the backbone atom types the scorer kept a value of) and
-`lacs_fitted_atoms` (those LACS fitted an offset for) say which of these offsets
-are estimates; the offset of any other atom is 0.0 by default, and the shift
-table publishes no corrected value for it.
+`bbshift_atoms` (the atom types the scorer kept a shift of) and `lacs_fitted_atoms` (those
+LACS fitted an offset for) say which offsets are estimates. The offset of any other atom
+type is 0.0 by default, and the release's shift table (`trizod_shifts.parquet`) gives no
+corrected value for it.
 
-### 4d. Z-score and G-score
+### 4e. Z-score and G-score
 
-Both scores are computed over a **3-residue window** (`convert_to_triplet_data()`):
-the weighted, offset-corrected SCS of residues i-1, i and i+1, each capped at 4 in size. The
-number of shifts in that window is `k`.
+Both scores are computed over a **3-residue window** (`convert_to_triplet_data()`): the
+weighted, offset-corrected SCS of residues i−1, i and i+1, each capped at 4. The number of
+shifts in the window is `k`.
 
-The CheZOD **Z-score** is a normal deviate. The sum of squares (RSS) of the `k` values
-is compared with the chi-squared distribution with `k` degrees of freedom through the
-transform of Canal (2005), a combination of the sixth, third and square roots of
-`RSS/k` (`chi2_cdf_approx()`, which despite its name returns no CDF value). Higher
-Z-scores indicate more ordered (structured) residues; lower scores indicate disorder.
+The CheZOD **Z-score** is a normal deviate. The sum of squares (RSS) of the `k` values is
+compared with the chi-squared distribution with `k` degrees of freedom through the
+transform of Canal (2005), a combination of the sixth, third and square roots of `RSS/k`
+(`chi2_cdf_approx()`, which despite its name returns no CDF value). Higher Z-scores mean
+more ordered residues; lower ones mean disorder.
 
-The TriZOD **G-score** is a separate scoring function, not a normalisation of the
-Z-score. It is the geometric mean, over the same `k` values, of the Gaussian density
-at half the weighted SCS relative to its peak, rescaled to [0, 1]:
+The TriZOD **G-score** is a separate scoring function, not a normalisation of the Z-score.
+It is the geometric mean, over the same `k` values, of the Gaussian density at half the
+weighted SCS relative to its peak, rescaled to [0, 1]:
 
 ```
 G = (exp(-RSS / 8k) - exp(-2)) / (1 - exp(-2))
 ```
 
-1 means random coil, 0 means every shift deviates by at least 4 weights. The mean of
-G under random coil hardly depends on `k` (0.88 at k = 1, 0.86 at k = 21), but its
-spread does (standard deviation 0.15 and 0.04 for independent standard-normal
-values), so scores with few shifts are noisier.
+G = 1 means random coil; G = 0 means every shift deviates by at least 4 weights. The mean
+of G under random coil hardly depends on `k` (0.88 at k = 1, 0.86 at k = 21), but its
+spread does (standard deviation 0.15 and 0.04 for independent standard-normal values), so
+scores from few shifts are noisier.
 
-A residue without shifts of its own is scored from its neighbours', if they have any.
-Residues before the first or after the last compared shift receive `NaN`, which always
-includes the two terminal residues (POTENCI predicts none).
-
-### Caches (`--cache-dir`, default `./tmp`)
-
-Three caches make a re-run fast. Each key holds everything its content depends on,
-so a stale entry is a miss, never a wrong hit:
-
-| cache | key |
-|---|---|
-| `bmrb_entries/<id>.pkl` | the parsed entry, stamped with `bmrb_parser_version()` (the parser and `trizod/constants.py`, which it reads at parse time) and the SHA-256 of its `.str` file; another parser or another file contents is a miss |
-| `potenci/<hash>.json` | sequence, temperature, pH, ionic strength, the pH-correction flag (`ph_corr`) and `potenci_cache_version()` (POTENCI code and coefficient tables) |
-| `wSCS/<chain>_<mode>_v<scoring>_p<parser>_i<inputs>.npz` | chain IDs, re-referencing mode, `scoring_cache_version()` (LACS, scoring, POTENCI code and tables, constants), the parser version, and a digest of the file contents, sequence and conditions (which the unit and default options change) |
-
-The versions are digests of the source files (`trizod/provenance.py`), so any edit to
-the code or tables starts a new cache.
+A residue without shifts of its own is scored from its neighbours' shifts, if they have
+any. Residues before the first or after the last compared shift get `NaN`; this always
+includes the first and last residue, which POTENCI does not predict.
 
 ## Stage 5: Post-filter
 
-**Module**: `trizod/pipeline.py` → `postfilter_dataframe()`
+After the offset step, `compute_scores()` compares the absolute value of each
+`off_<atom>_sigma` with `--max-offset`, in sigma units, never ppm. An offset above the
+limit is set to `NaN`. `postfilter_dataframe()` then rejects a row if:
 
-After scoring, a row is rejected if:
+- an offset was rejected. With `--reject-shift-type-only`, only that atom type is left out
+  of the scores, and the rest of the chain is scored;
+- the shifts left after scoring no longer meet the minimum shift types, positions or
+  fraction; or
+- a score could not be computed.
 
-- An offset exceeds `--max-offset` (indicating unreliable data). The comparison is
-  against `off_<atom>_sigma`, in sigma units — never ppm. With
-  `--reject-shift-type-only`, only that atom type is dropped and the rest is scored
-- The shifts left after scoring no longer meet the minimum shift types, positions
-  or fraction, or a score could not be computed
+The tier defaults of `--max-offset` and `--reject-shift-type-only` are in
+[filtering.md](filtering.md).
 
 ## Stage 6: Output
 
-**Module**: `trizod/trizod.py` → `output_dataset()`
+With `--emit-str <dir>`, the run first writes one re-referenced NMR-STAR file per chain
+that passed: `<dir>/bmr<entryID>_<stID>_<entity_assemID>_<entityID>_rereferenced.str`. It
+holds the backbone shifts with the LACS offsets subtracted, and a `trizod_rereferencing`
+saveframe with the LACS, POTENCI/AIC and total offsets, the re-referencing mode and the
+pipeline version. The file uses NMR-STAR syntax with its own layout and is not a complete
+NMR-STAR 3 entry; `trizod/io/str_writer.py` lists its tags.
 
-Only rows that pass all filters are written, as CSV (the default: one line per
-residue with `k`, Z-score and G-score) or with `--output-format json` as one JSON
-record per row: sequence, sample conditions, metadata, the per-residue scores,
-the offsets applied, and which atoms were kept (`bbshift_atoms`) and LACS-fitted
-(`lacs_fitted_atoms`). The dataset build reads the JSON.
+`print_filter_losses()` then prints the filter report. For each filter it gives how many
+rows the filter removed, and how many it alone removed (they would pass without that
+filter); the missing-value check counts as a filter. It covers both filter stages and the
+offsets rejected per atom type.
+
+`output_dataset()` writes the rows that passed every filter:
+
+| `--output-format` | File | Content |
+|---|---|---|
+| `csv` (default) | `<output-prefix>.csv` | One line per residue: the chain IDs, `entity_name`, `seq_index`, `seq`, `k` and the scores |
+| `json` | `<output-prefix>.json` | JSON Lines, one record per chain: sequence, sample conditions and flags, metadata, the per-residue `k` and scores, the 21 offset columns, `bbshift_atoms` and `lacs_fitted_atoms`. The dataset build reads this format |
+
+The scores are those of `--score-types` (default: `zscores` and `gscores`), rounded to
+`--precision` decimals (default 4). `--include-shifts` adds the deposited backbone shifts,
+one column per atom type; with `--no-shift-averaging`, each proton of a degenerate group
+gets its own column.
+
+## Caches
+
+`--cache-dir` (default `./tmp`) holds three caches that make a re-run fast. Each key holds
+everything its content depends on, so a stale entry is a miss, never a wrong hit:
+
+| Cache | Key |
+|---|---|
+| `bmrb_entries/<id>.pkl` | The parsed entry, stamped with `bmrb_parser_version()` (the parser and `trizod/constants.py`, which it reads at parse time) and the SHA-256 of its `.str` file. Other parser code or other file contents is a miss |
+| `potenci/<hash>.json` | Sequence, temperature, pH, ionic strength, the pH-correction flag and `potenci_cache_version()` (POTENCI code and coefficient tables) |
+| `wSCS/<chain>_<mode>_v<scoring>_p<parser>_i<inputs>.npz` | Chain IDs, re-referencing mode, `scoring_cache_version()` (LACS, scoring, POTENCI code and tables, constants), the parser version, and a digest of the file contents, sequence and conditions (which the unit and default settings change) |
+
+The versions are digests of the source files (`trizod/provenance.py`), so any edit to the
+code or tables starts a new cache.

@@ -26,7 +26,6 @@ WORDING_SCOPE = [
     *TEMPLATES,
     DOCS / "dataset-construction.md",
     DOCS / "columns.md",
-    DOCS / "figure-caption.md",
     ROOT / "CITATION.cff",
     ROOT / ".zenodo.json",
     ROOT / "CLAUDE.md",

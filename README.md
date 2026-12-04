@@ -1,66 +1,101 @@
 # TriZOD
 
-Novel, continuous, per-residue disorder scores from protein NMR experiments stored in the BMRB database.
+Per-residue protein disorder scores from the NMR chemical shifts in the Biological
+Magnetic Resonance Data Bank (BMRB), and the dataset built from them.
 
-## Description
+## What TriZOD is
 
-TriZOD computes per-residue disorder scores from NMR chemical shift data in the Biological Magnetic Resonance Data Bank (BMRB). It extends the CheZOD scoring framework with quantitative statistical descriptors, offering nuanced analysis of intrinsically disordered regions. The CheZOD Z-score measures how much experimentally determined chemical shifts deviate from random coil predictions. The TriZOD G-score scores the same deviations on a scale from 0 (ordered) to 1 (disordered) whose mean hardly depends on the number of available shifts.
+TriZOD reads the backbone chemical shifts of each protein chain in a BMRB NMR-STAR file
+and compares them with the random-coil shifts that
+[POTENCI](https://github.com/protein-nmr/POTENCI) predicts for the chain's sequence and
+sample conditions. It first corrects referencing errors: LACS offsets, then a residual
+offset per atom type. From the deviations it computes two scores per residue:
 
-## Architecture
+- the CheZOD **Z-score**, as in the CheZOD program: higher means more ordered;
+- the TriZOD **G-score**, from 0 (ordered) to 1 (random coil, disordered), whose mean
+  hardly depends on the number of shifts available.
 
-TriZOD consists of four core modules:
+Four filter tiers (`unfiltered`, `tolerant`, `moderate`, `strict`) decide which entries
+are scored. The documentation explains each step:
 
-- **`trizod/bmrb/`** — Parses BMRB NMR-STAR files into structured data (entities, assemblies, sample conditions, shift tables)
-- **`trizod/potenci/`** — Predicts random coil chemical shifts using the [POTENCI](https://github.com/protein-nmr/POTENCI) algorithm ([docs](docs/potenci.md))
-- **`trizod/lacs/`** — Estimates and removes referencing offsets before scoring, after the LACS method ([docs](docs/lacs.md))
-- **`trizod/scoring/`** — Computes per-residue CheZOD Z-scores and TriZOD G-scores from experimental vs. predicted shifts
+- [docs/pipeline.md](docs/pipeline.md): the scoring pipeline, step by step
+- [docs/filtering.md](docs/filtering.md): the filters and their defaults per tier
+- [docs/lacs.md](docs/lacs.md) and [docs/potenci.md](docs/potenci.md): re-referencing and random-coil prediction
+- [docs/dataset/dataset-construction.md](docs/dataset/dataset-construction.md): how the released dataset is built
 
-The main pipeline (`trizod/trizod.py`, `trizod/pipeline.py`) orchestrates these modules. See [docs/pipeline.md](docs/pipeline.md) for a detailed walkthrough.
+## Install and run
 
-## Installation
-
-With [uv](https://docs.astral.sh/uv/) (Python 3.11 or newer):
+TriZOD needs Python 3.11 or newer. Install it with [uv](https://docs.astral.sh/uv/):
 
 ```bash
+git clone https://github.com/MarkusHaak/trizod.git
+cd trizod
 uv sync
 ```
 
-The dataset build also needs [MMseqs2](https://github.com/soedinglab/MMseqs2) on `PATH` (the releases are built with version 18-8cc5c).
-
-## Usage
-
-Score a directory of BMRB NMR-STAR files (`bmr<id>_3.str`):
+Score a directory of BMRB NMR-STAR files (`bmr<id>_3.str`, in the directory itself or one
+level down, as in `bmr<id>/bmr<id>_3.str`):
 
 ```bash
-uv run trizod --input-dir <bmrb dir> --output-prefix scores --output-format json --filter-defaults strict
+uv run trizod --input-dir <bmrb dir> --filter-defaults strict --output-format json --output-prefix scores
 ```
 
-`uv run trizod --help` lists every option, `uv run trizod dataset --help` the steps of the dataset build; [scripts/build_dataset.sh](scripts/build_dataset.sh) builds a release end to end from one commit: scoring, the dataset chain, both Parquets with the threshold calibration, and the deposit folder.
+This writes `scores.json`, one JSON record per chain that passes the filters, and prints
+how many chains each filter removed. The main options:
 
-## Datasets
+| Option | Default | What it sets |
+|---|---|---|
+| `--input-dir`, `-d` | `.` | Directory with the `.str` files |
+| `--filter-defaults` | `tolerant` | Filter tier; each filter also has its own option that overrides the tier |
+| `--output-format` | `csv` | `csv` (one line per residue) or `json` (one record per chain) |
+| `--output-prefix` | `./trizod_dataset` | Output path without the extension |
+| `--rereference-mode` | `both` | `both`, `lacs`, `potenci-only` or `none` ([docs/pipeline.md](docs/pipeline.md#re-referencing-modes)) |
+| `--emit-str` | off | Directory for one re-referenced NMR-STAR file per scored chain |
+| `--cache-dir` | `./tmp` | Caches that make a re-run fast |
+| `--processes` | `8` | Worker processes |
 
-The current re-referenced dataset is v0.4.3, published on Zenodo under the concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963), which always resolves to the latest version (v0.4.3: [10.5281/zenodo.24784439](https://doi.org/10.5281/zenodo.24784439); v0.4.2: [10.5281/zenodo.24722871](https://doi.org/10.5281/zenodo.24722871); v0.4.1: [10.5281/zenodo.24478790](https://doi.org/10.5281/zenodo.24478790); v0.4.0: [10.5281/zenodo.24346183](https://doi.org/10.5281/zenodo.24346183); v0.3.0: [10.5281/zenodo.21381698](https://doi.org/10.5281/zenodo.21381698); v0.2.0: [10.5281/zenodo.21309964](https://doi.org/10.5281/zenodo.21309964)). The dataset before the Zenodo releases is at [10.6084/m9.figshare.25792035](https://www.doi.org/10.6084/m9.figshare.25792035). What changed in each version, and the known issues, are in the deposit's `CHANGELOG.md` (rendered from [docs/dataset/CHANGELOG.md](docs/dataset/CHANGELOG.md)) and `known_issues.tsv`.
+`uv run trizod --help` lists every option. `uv run trizod dataset --help` lists the steps
+that build the released dataset, and [scripts/build_dataset.sh](scripts/build_dataset.sh)
+runs them end to end from one commit. The dataset build also needs
+[MMseqs2](https://github.com/soedinglab/MMseqs2) on `PATH`; the releases are built with
+version 18-8cc5c.
 
-Four nested datasets of increasing filter stringency are provided: unfiltered, tolerant, moderate, and strict. See [docs/filtering.md](docs/filtering.md) for the complete filter reference and default values.
+## Dataset
 
-## Releases & re-referenced dataset
+The current release is v0.4.3 on Zenodo:
+[10.5281/zenodo.24784439](https://doi.org/10.5281/zenodo.24784439). The concept DOI
+[10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963) always resolves to the
+latest version. Earlier versions (v0.2.0 to v0.4.2) are on the same Zenodo record, and
+their DOIs are in [CITATION.cff](CITATION.cff). The dataset from before the Zenodo
+releases is on figshare: [10.6084/m9.figshare.25792035](https://www.doi.org/10.6084/m9.figshare.25792035).
 
-The pipeline writes one re-referenced file in NMR-STAR syntax (`.str`) per scored chain when run with `--emit-str <dir>`. It follows its own layout and is not a complete NMR-STAR 3 deposition. Each file contains the backbone shifts after LACS pre-correction plus an auxiliary saveframe recording the LACS offsets, POTENCI residual offsets, the re-referencing mode, and the pipeline version. The tags and loops are listed in the docstrings of [trizod/io/str_writer.py](trizod/io/str_writer.py).
-
-The full re-referenced TriZOD dataset is published on Zenodo (concept DOI [10.5281/zenodo.21309963](https://doi.org/10.5281/zenodo.21309963); current version v0.4.3), distributed as two Parquet tables (the chains and their chemical shifts) with short documentation and one build-record archive; the test sets are rows of the chain table (column `split`); `trizod dataset finalize` assembles the deposit ([docs/dataset/dataset-construction.md](docs/dataset/dataset-construction.md)). The repository ships [`.zenodo.json`](.zenodo.json) and [`CITATION.cff`](CITATION.cff) describing the deposit.
-
-Local release artefacts (uncommitted, gitignored) live under `data/interim/scored/<tier>/`.
+The release has two Parquet tables: `trizod_dataset.parquet` (one row per chain: G-scores,
+sample conditions, tiers, split) and `trizod_shifts.parquet` (every assigned shift, raw and
+re-referenced). The four tiers are nested. The test sets, the TriZOD test
+set and CheZOD117, are rows of the chain table (column `split`). Training chains are
+separated from the test sets at 30 % identity over 80 % of either chain, searched in both
+directions. Each release also carries a column dictionary, a datasheet, a `CHANGELOG.md`
+(rendered from [docs/dataset/CHANGELOG.md](docs/dataset/CHANGELOG.md)),
+`known_issues.tsv` and an archive of the build record.
 
 ## Tests
 
 ```bash
 uv sync --group dev
-uv run --with pyarrow python -m pytest tests/          # the gate (keep `python -m`)
+uv run --with pyarrow python -m pytest tests/
 uv run ruff check trizod/ tests/ && uv run ruff format --check trizod/ tests/
 ```
 
-The data-backed tests read the data root from `TRIZOD_DATA_ROOT` (a checkout holding `data/`; a git worktree has none) and the BMRB snapshot from `TRIZOD_BMRB_DIR`; without them they skip. The full-dataset regression (`-m slow`) re-scores a seeded subset of a named build (`TRIZOD_REGRESSION_BUILD`, e.g. `rebuild-2026-11-17d`) and compares every field with that build's `scores.json`.
+Keep `python -m`: a bare `pytest` can skip the Parquet tests silently. Tests that need
+data read `TRIZOD_DATA_ROOT` (a checkout holding `data/`) and `TRIZOD_BMRB_DIR` (the BMRB
+snapshot), and are skipped without them. The full-dataset regression runs only with
+`-m slow` and `TRIZOD_REGRESSION_BUILD=<build under data/interim>`; it re-scores a seeded
+subset of that build and compares every field with its `scores.json`.
 
-## Project status
+## Citation and licences
 
-Under active development
+Cite the dataset with the DOI of the version you used. [CITATION.cff](CITATION.cff) lists
+the authors and every version DOI. The data are licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), the code is MIT
+([LICENSE](LICENSE)). The data derive from BMRB entries; please also acknowledge the
+[BMRB](https://bmrb.io).
