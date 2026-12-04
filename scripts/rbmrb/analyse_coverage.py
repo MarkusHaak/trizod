@@ -12,10 +12,10 @@ Paths and release: ``rbmrb_common.py``.
 
 Inputs (read-only)
 ------------------
-* ``data/interim/rbmrb-compare-2026-11-27/match/lists.parquet`` (build_match.py): one row
+* ``$RBMRB_OUT/match/lists.parquet`` (build_match.py): one row
   per rBMRB key ``<entry>_<k>`` with its snapshot ``st_id`` and the matched TriZOD chain.
 * ``trizod_dataset.parquet`` of the release (``rbmrb_common.REL``; v0.4.1: 17,403 chains).
-* ``data/interim/rbmrb-compare-2026-11-27/match/residues.parquet`` (overlap residue counts).
+* ``$RBMRB_OUT/match/residues.parquet`` (overlap residue counts).
 * The 2026-11-11 BMRB snapshot (``data/raw/bmrb_entries_2026-11-11``), parsed with pynmrstar.
 
 What it does
@@ -66,7 +66,7 @@ What it does
    metadata) on the overlap vs the rest, with 95 % intervals from a bootstrap over
    sequence groups (``sequence_group``: chains of one sequence move together).
 
-Writes ``data/interim/rbmrb-compare-2026-11-27/coverage/``: results.json (every number),
+Writes ``$RBMRB_OUT/coverage/``: results.json (every number),
 results.md, chain_coverage.parquet, snapshot_entry_features.parquet,
 snapshot_list_features.parquet, rbmrb_unmatched_lists.tsv and PNG diagnostics.
 """
@@ -83,7 +83,9 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from rbmrb_common import (
+    ALL_FILTERS,
     BASE,
+    ENTRY_FILTERS,
     MATCH,
     REL,
     SNAP,
@@ -159,26 +161,6 @@ NOREF_MISMATCH = {
     "19825_1",
 }  # Screening_5_noref cell 3
 
-ENTRY_FILTERS = [
-    "multi_entity",
-    "no_polypeptide",
-    "cs_read_fail",
-    "modified_residue",
-    "nonstd_sequence",
-    "no_backbone",
-    "solid_state",
-    "denatured",
-    "too_long",
-]
-LIST_FILTERS = [
-    "ph_missing",
-    "ph_out",
-    "temp_missing",
-    "temp_out",
-    "noref_empty",
-    "noref_mismatch",
-]
-ALL_FILTERS = ENTRY_FILTERS + LIST_FILTERS
 # README "Order and counts" (original run on the 16,991-entry dump)
 README_COUNTS = {
     "dump_entries": 16991,

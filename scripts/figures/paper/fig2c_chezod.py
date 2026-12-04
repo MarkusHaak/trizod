@@ -9,9 +9,8 @@ published CheZOD1325 Z-scores, for two re-referencing modes:
   Input: ``trizod_potenci_only.json`` of the CheZOD reproduction run that
   ``style_paper.CHEZOD_VER`` names (``paper_config.Build.chezod_ver``,
   ``$TRIZOD_CHEZOD_VER``), the folder ``make_numbers`` reads for the
-  ``\\maeCheZODPotenciOnly*`` macros. The paper's run is the release-code run of
-  2026-11-28 (snapshot 2026-11-11,
-  ``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``), read with
+  ``\\maeCheZODPotenciOnly*`` macros. The paper's run is the release-code run of the
+  build of record (``data/<paper_config.RECORD_CHEZOD>``), read with
   ``trizod.figures.chezod.load_trizod``, which refuses a run made before the
   offset-column rename (the June 2026 run). ``--potenci-only PATH`` reads another run.
 

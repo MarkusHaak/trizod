@@ -1,7 +1,7 @@
 """Re-referencing ablation: does re-referencing make replicate labels agree better?
 
 The unfiltered tier of the release is re-scored with ``--rereference-mode`` none, potenci-only
-and lacs (same inputs and arguments as the release run, ``rebuild-2026-11-17d``); "both" is the
+and lacs (same inputs and arguments as the release run, ``paper_config.RECORD_NAME``); "both" is the
 release's own unfiltered ``scores.json`` (a re-run of "both" on a subset reproduced it record
 for record, ``<ablation>/subset_check/check_result.json``). The labels of each mode are then
 compared between replicate chains, with the paper's definitions (``scripts/figures/paper/
@@ -38,15 +38,15 @@ fig3_replicates.py``, nothing re-implemented):
 * context: how far each mode moves the labels of all chains against the release.
 
 Inputs: ``--ablation`` (``<dir>/scored/<mode>/scores.json``; default
-``$TRIZOD_REREF_ABLATION`` or ``<checkout>/data/interim/rereferencing-ablation-2026-12-03b``),
+``$TRIZOD_REREF_ABLATION`` or ``<checkout>/data/<paper_config.RECORD_ABLATION>``),
 ``--both`` (default: the release bundle's ``scores/unfiltered/scores.json``), and the build
-that ``paper_config`` resolves (source ``env_2026-11-24.sh`` first).
+that ``paper_config`` resolves (source the build's ``env_<date>.sh`` first).
 Outputs (in ``--out``, default the ablation folder): results.json, chain_accounting.csv,
 pair_accounting.csv, agreement_by_mode.csv, paired_differences.csv, offset_interaction.csv,
 offset_split_sensitivity.csv, label_shift_vs_release.csv, pairs_fixed.csv, log.txt.
 
 Run (code checkout; the scoring runs are ``<ablation>/scripts/run_scoring.sh``):
-  source <build>/scripts/env_2026-11-24.sh
+  source <build>/scripts/env_<date>.sh   # e.g. env_2026-12-03b.sh of the build of record
   uv run --extra figures --with pyarrow python scripts/validation/rereferencing_ablation.py
 """
 
@@ -102,9 +102,7 @@ PAIR_SETS = {
     "same_condition": "same-condition replicate pairs (fig3_replicates.condition_pairs, cond == same; Fig. 4a)",
     "all_replicates": "all replicate pairs of the unfiltered tier (fig3_replicates.pair_table; Fig. 4b, rRepFigUnfiltered)",
 }
-DEFAULT_ABLATION = (
-    pc.CHECKOUT / "data" / "interim" / "rereferencing-ablation-2026-12-03b"
-)
+DEFAULT_ABLATION = pc.CHECKOUT / "data" / pc.RECORD_ABLATION
 LOG: list[str] = []
 
 

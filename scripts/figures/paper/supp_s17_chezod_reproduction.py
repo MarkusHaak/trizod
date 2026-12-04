@@ -22,8 +22,7 @@ Panels
 Inputs (read-only): CheZOD1325 published scores (``data/external/chezod/protein_nmr_1325``),
 ``trizod_potenci_only.json`` of the CheZOD reproduction run that ``style_paper.CHEZOD_VER``
 names (``paper_config.Build.chezod_ver``, ``$TRIZOD_CHEZOD_VER``; the paper's run is the
-release-code run of 2026-11-28 on the 2026-11-11 snapshot,
-``data/interim/chezod_verification_2026-11-28/snapshot_2026-11-11``), and the release labels
+release-code run of the build of record, ``data/<paper_config.RECORD_CHEZOD>``), and the release labels
 of the selected build (bundle ``scores/unfiltered/scores.json``) for the released mode.
 The per-entry statistics use the same helpers as ``scripts/validation/reproduce_chezod.py``.
 

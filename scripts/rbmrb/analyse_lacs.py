@@ -48,7 +48,7 @@ redone when the match tables, the snapshot, TriZOD's LACS or parser code or this
 change):
     uv run --with pyarrow --with scipy --with scikit-learn --with matplotlib \
         python scripts/rbmrb/analyse_lacs.py [--force]
-Outputs: data/interim/rbmrb-compare-2026-11-27/lacs/
+Outputs: $RBMRB_OUT/lacs/
     results.json, results.md, reruns.parquet, pairs.parquet, outliers.csv, *.png
 """
 
@@ -82,6 +82,7 @@ from scipy import stats
 from scipy.optimize import minimize_scalar
 
 from trizod.provenance import bmrb_parser_version, file_sha256, scoring_cache_version
+from trizod.shifts.extract import entry_chains
 
 OUT = BASE / "lacs"
 ATOMS = ["CA", "CB", "C", "N", "H"]
@@ -370,7 +371,7 @@ def run_reruns(inputs: dict) -> pd.DataFrame:
         )
         tl._NCORR = orig
         # TriZOD algorithm on the representative chain's deposited values, unfiltered
-        # (the scorer's input: run_scorer_reruns)
+        # (the scorer's filtered input is tzs: run_scorer_reruns)
         r3 = (
             tl.compute_lacs_offsets(seq, nums, {a: tzv[a] for a in ATOMS})
             if np.isfinite(tzv["CA"]).any()
@@ -402,9 +403,9 @@ def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
     where LACS fitted no offset) and ``scorer_input_read`` (False: the chain could not be
     read).
 
-    The chain (``entry_id``, ``st_id``, ``tz_entity_assem_id``, ``tz_entity_id``) is read
-    from SNAP by TriZOD's parser and taken through the steps of
-    ``trizod.pipeline.compute_scores`` up to LACS: ``BmrbEntry.get_peptide_shifts``,
+    The chain (``trizod_id``) is read from SNAP by TriZOD's parser and taken through the
+    steps of ``trizod.pipeline.compute_scores`` up to LACS: ``BmrbEntry.get_peptide_shifts``
+    (``trizod.shifts.extract.entry_chains``),
     ``bmrb.get_valid_bbshifts`` on the entity's sequence (drops Val_err above 1.3 ppm and
     ambiguity codes other than 1, 2 or none, averages degenerate partners), then
     ``scoring.apply_lacs_correction``. The shift Parquet cannot stand in for it: it
@@ -413,27 +414,25 @@ def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
     from trizod.bmrb import bmrb
     from trizod.scoring import scoring
 
-    log = logging.getLogger("trizod")
-    level = log.level
-    log.setLevel(logging.CRITICAL)  # per-chain parser notes; an unread chain is counted
     rows = []
     t0 = time.time()
     M = L[L.match_status == "matched"]
+    # per-chain parser notes off (an unread chain is counted: scorer_input_read), and back
+    # to the caller's level however the loop ends
+    before = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
     try:
         for i, (entry_id, g) in enumerate(M.groupby("entry_id", sort=False)):
             try:
                 entry = bmrb.BmrbEntry(str(entry_id), SNAP / f"bmr{entry_id}")
-                chains = entry.get_peptide_shifts()
+                chains = {c: (s, sh) for c, s, sh in entry_chains(entry, set(g.trizod_id))}  # fmt: skip
             except Exception:  # noqa: BLE001 - reported by fit_disagreements
-                entry, chains = None, {}
+                chains = {}
             for r in g.itertuples():
                 row = {"key": r.key, "scorer_input_read": False}
                 row.update({f"tzs_{a}": np.nan for a in ATOMS})
-                ids = (str(r.st_id), str(r.tz_entity_assem_id), str(r.tz_entity_id))
-                bb = None
-                if ids in chains:
-                    seq = entry.entities[ids[2]].seq
-                    bb = bmrb.get_valid_bbshifts(chains[ids][0], seq)
+                seq, shifts = chains.get(r.trizod_id, (None, None))
+                bb = None if seq is None else bmrb.get_valid_bbshifts(shifts, seq)
                 if bb is not None:
                     _, offsets, fitted = scoring.apply_lacs_correction(*bb, seq)
                     row["scorer_input_read"] = True
@@ -442,7 +441,7 @@ def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
             if (i + 1) % 1000 == 0:
                 print(f"  scorer-input re-runs, entries {i + 1:,}  {time.time() - t0:.0f}s", flush=True)  # fmt: skip
     finally:
-        log.setLevel(level)
+        logging.disable(before)
     return pd.DataFrame(rows)
 
 
@@ -568,6 +567,7 @@ def main():
         code=code_digest(
             run_reruns,
             run_scorer_reruns,
+            entry_chains,
             build_inputs,
             ms_lacs,
             _huber,
@@ -700,8 +700,8 @@ def main():
             "rb_x_tz_after_makeshift_deadband": {r: {c: int(ct2.loc[r, c]) for c in ct2.columns} for r in ct2.index},
             "tz_zero_not_fitted(tzs none)": int((z & tzs_none).sum()),
             "tz_zero_fitted_as_zero(tzs value)": int((z & ~tzs_none).sum()),
-            "tz_nonzero_reproduced_by_unfiltered_values_frac(tzt,|d|<=0.005)": float(
-                ((tzrel - X[f"tzt_{a}"]).abs() <= 0.005)[~z & X[f"tzt_{a}"].notna()].mean()),
+            f"tz_nonzero_reproduced_by_unfiltered_values_frac(tzt,|d|<={FIT_TOL})": float(
+                ((tzrel - X[f"tzt_{a}"]).abs() <= FIT_TOL)[~z & X[f"tzt_{a}"].notna()].mean()),
         }  # fmt: skip
         # decision agreement after applying makeshift's dead band to TriZOD
         fit = X.in_lacs_v1 & X[f"rb_{a}"].notna()

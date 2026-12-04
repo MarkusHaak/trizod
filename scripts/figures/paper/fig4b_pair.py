@@ -10,10 +10,10 @@ pH: |dpH| >= 1 at |dT| <= 2 K; ionic strength equal), with >= 50 co-scored resid
 rank by their longest run of residues that cross from confidently disordered in one chain
 (G >= ``style_paper.G_CONF``) to not disordered in the other (G < ``style_paper.G_DIS``, the binary cut;
 ``fig3_replicates.CROSS_HI`` / ``CROSS_LO``, G > 0.65 vs G < 0.35 until 17 Nov 2026),
-counting only residues with at least ``fig3_replicates.RANK_K_MIN`` (10) shifts in both
-chains, if the median shift counts k differ by at most 2 (until 3 Dec 2026 the rest of the
-chain also had to agree, median |dG| < 0.06). Nothing is picked by hand: the generator draws whatever pair ranks
-first, and fails loudly if none ranks.
+counting only residues with at least ``fig3_replicates.RANK_K_MIN`` shifts in both chains,
+if the median shift counts k differ by at most ``fig3_replicates.RANK_DK_MAX``. Nothing is
+picked by hand: the generator draws whatever pair ranks first, and fails loudly if none
+ranks.
 
 Left: the unfiltered G-score profiles of the two chains (``scores/unfiltered/scores.json``,
 ``fig3_replicates.Data.G_unf``, the labels of the condition comparison in Fig. 4a), solid
@@ -102,10 +102,8 @@ def profiles(D: fr.Data, top) -> pd.DataFrame:
     """One row per residue: G and k of both chains, crossing flags (1-based residue)."""
     ga, gb = D.G_unf[top.a], D.G_unf[top.b]
     ka, kb = D.K_unf[top.a], D.K_unf[top.b]
-    with np.errstate(invalid="ignore"):
-        # a disordered, b not disordered (below the binary cut)
-        cross_a = (ga >= fr.CROSS_HI) & (gb < fr.CROSS_LO)
-        cross_b = (gb >= fr.CROSS_HI) & (ga < fr.CROSS_LO)
+    # every crossing residue is shaded, sparse ones included (the ranking run is k-gated)
+    cross_a, cross_b = fr.crossing_masks(ga, gb)
     seq = top.sequence
     return pd.DataFrame(
         {

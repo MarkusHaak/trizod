@@ -52,7 +52,7 @@ is skipped when scores.npz was made from the same job files with the same scorin
 (key in scores.npz.key.json), unless ``--rescore``. ``analyse`` stops on a stale
 scores.npz. Paths and release: ``rbmrb_common.py``.
 
-Outputs: ``data/interim/rbmrb-compare-2026-11-27/corrected/``: results.json (every
+Outputs: ``$RBMRB_OUT/corrected/``: results.json (every
 number), results.md, residual_hist.png, gscore_delta.png, job_*.npz/json and
 scores.npz (re-scoring inputs/outputs), chains.parquet (per-chain summary),
 analyse_corrected.log.

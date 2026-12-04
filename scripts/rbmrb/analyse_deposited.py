@@ -3,7 +3,7 @@
 
 A parser cross-check: two independent NMR-STAR readers (makeshift 0.2.0 in the rBMRB
 curation; pynmrstar in TriZOD) applied to overlapping BMRB entries. Read-only on all
-inputs; writes only under ``data/interim/rbmrb-compare-2026-11-27/deposited/``.
+inputs; writes only under ``$RBMRB_OUT/deposited/``.
 
 Run (code worktree root)::
 

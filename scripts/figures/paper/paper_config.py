@@ -129,18 +129,25 @@ BUILD_OF_RECORD = "trizod-af777c4"  # pipeline_version of the bundle behind v0.4
 RECORD_VERSION = (
     "0.4.3"  # its dataset_version (release_info.DATASET_VERSION when built)
 )
+# the date tag of the build and of the analysis runs made on it (paper_inputs.sh): one edit
+# moves every RECORD_* folder below to the next build
+RECORD_TAG = "2026-12-03b"
 RECORD_NAME = (
-    "rebuild-2026-12-03b"  # <checkout>/data/interim/<RECORD_NAME>: root/, the log
+    f"rebuild-{RECORD_TAG}"  # <checkout>/data/interim/<RECORD_NAME>: root/, log
 )
-RECORD_BUNDLE = "trizod-dataset-0.4.3"
+RECORD_BUNDLE = f"trizod-dataset-{RECORD_VERSION}"  # build_dataset.sh names it so
 RECORD_LOG = "build.log"
 # below <checkout>/data: the published Parquet pair, the CheZOD1325 reproduction run (LACS
-# off, release code, 2026-12-03) and the threshold framework run of the release
+# off, release code), the threshold framework run of the release, the re-referencing
+# ablation (scripts/validation/rereferencing_ablation.py, Supplementary Fig. 6d) and the
+# rBMRB comparison (scripts/rbmrb/, numbers_rbmrb.tex) of its code
 RECORD_RELEASE = Path("release") / f"trizod-dataset-v{RECORD_VERSION}"
 RECORD_CHEZOD = (
-    Path("interim") / "chezod_verification_2026-12-03b" / "snapshot_2026-11-11"
+    Path("interim") / f"chezod_verification_{RECORD_TAG}" / "snapshot_2026-11-11"
 )
-RECORD_FRAMEWORK = Path("interim") / "rebuild-2026-12-03b" / "calibration"
+RECORD_FRAMEWORK = Path("interim") / RECORD_NAME / "calibration"
+RECORD_ABLATION = Path("interim") / f"rereferencing-ablation-{RECORD_TAG}"
+RECORD_RBMRB = Path("interim") / f"rbmrb-compare-{RECORD_TAG}"
 BUILD_VARS = (
     "TRIZOD_BUILD_DIR",
     "TRIZOD_RELEASE_DIR",
