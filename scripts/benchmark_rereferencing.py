@@ -16,7 +16,7 @@ determined; coverage gives the share each method determined.
 
 Usage:
     uv run python scripts/benchmark_rereferencing.py
-    uv run python scripts/benchmark_rereferencing.py --output docs/archive/260415/benchmark-rereferencing.md
+    uv run python scripts/benchmark_rereferencing.py --output benchmark-rereferencing.md
 """
 
 import argparse

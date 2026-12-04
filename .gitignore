@@ -33,18 +33,9 @@ tools/
 # single-folder convenience but is never tracked by this public repo.
 /publication/
 
-# Internal docs — archived under docs/archive/ (mostly ignored; only the
-# expert-review record + LACS validation report are tracked). The `dir/*` +
-# `!dir/file` idiom is required: a file cannot be re-included if its parent
-# directory itself is excluded.
-docs/archive/_planning/*
-!docs/archive/_planning/suggested_improvements.md
-docs/archive/260415/*
-!docs/archive/260415/lacs-validation-report.md
+# Historical working docs are not part of this repo; local copies stay untracked
+docs/archive/
 docs/pipeline-overview.md
-
-# Per-pair CSP review (regenerable via the binding CSP grid script)
-docs/archive/260505/csp_pairs/
 
 # OS
 .DS_Store

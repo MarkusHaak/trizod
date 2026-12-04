@@ -1,13 +1,9 @@
 # Figure caption — TriZOD dataset-construction figure
 
-The figure is maintained as **TikZ/LaTeX** (canonical):
-
-- `publication/manuscript/Figures/2026-06-22_TriZOD_redundancy_reduction.tex` (+ `.pdf`)
-- Superseded checkpoints live in `Figures/archive/` (see its `README.md` for the
-  drawio → precolor → colorblind → twinpanel → mirrored → current progression).
+The figure is drawn in **TikZ/LaTeX** with the manuscript, outside this repository.
 
 The **authoritative caption** is the `\caption{}` for `fig:redundancy_reduction` in
-`Article.tex`; the text below mirrors it for reference and cross-checking. The
+the manuscript; the text below mirrors it for reference and cross-checking. The
 construction is documented in [`dataset-construction.md`](dataset-construction.md).
 
 > **2026-11-17 wording note (release audit G36).** The numbers below are from the
