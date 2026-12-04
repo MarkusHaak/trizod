@@ -1,0 +1,478 @@
+# Designed protein chains (BMRB entities) in the TriZOD release, curated by hand 2026-11-24.
+# Screened: every chain of the 2026-11-11 build (17,403 chains). Flagged when any of
+#   bmrb_syn   BMRB _Entity_natural_src organism "synthetic construct" / NCBI taxid 32630
+#   pdb_syn    the entry's own PDB structure (_Related_entries) has a synthetic-construct source (RCSB)
+#   pdb_denovo that PDB entry is classed or keyworded DE NOVO PROTEIN (RCSB)
+#   text       design wording in BMRB title/keywords/entity name/citation title or PDB keywords
+#   same_sequence  the sequence of a listed designed entity, deposited again (added 2026-12-02)
+# 917 flagged entities were read and classified by hand; only the designed ones are listed.
+# design_class: de_novo    = sequence designed from scratch
+#               redesigned = natural protein substantially re-engineered by design
+# Not designed: point mutants, fusions/tags, synthetic peptides of natural sequence,
+# library/phage-selected binders (affibodies, beta-wrapins, anticalins), CS-Rosetta models.
+# See trizod/dataset/designed.py. The build reads only this file and design_class_exceptions.tsv.
+entry_id	entity_id	design_class	signals	note
+1445	1	de_novo	text	Synthetic designed helical model peptide
+1446	1	de_novo	text	Synthetic designed helical model peptide
+3404	1	de_novo	text	Designed AEKAAKE amphipathic helix model peptide
+4065	1	de_novo	text	Designed four-helix-bundle peptide
+4126	1	de_novo	text	alpha3D de novo three-helix bundle
+4347	1	de_novo	pdb_denovo,text	Alpha2D de novo four-helix bundle
+4493	1	redesigned	text	Ubiquitin computationally designed hydrophobic core 1D7
+4656	1	redesigned	text	Granulin A fragment stabilised by design into hairpin stack
+4663	1	redesigned	pdb_denovo,text	Ubiquitin core-redesign variant 1D8
+4713	1	redesigned	text	WW prototype designed from family consensus
+5151	1	redesigned	text	Protein G core redesigned by ORBIT
+5152	1	redesigned	text	Protein G core redesigned by ORBIT
+5183	1	de_novo	text	BetaCore designed four-stranded sheet
+5183	2	de_novo	text	BetaCore designed four-stranded sheet
+5292	1	redesigned	pdb_denovo,text	Trp-cage TC5b miniprotein from exendin fragment
+5356	1	de_novo	text	DeGrado alpha3-type designed three-helix bundle
+5613	1	de_novo	pdb_denovo,text	Designed minimal disulfide beta-hairpin scaffold
+5687	1	de_novo	text	Hecht binary-patterned de novo protein library
+5694	1	de_novo	pdb_denovo,text	Chignolin designed hairpin peptide
+5747	1	de_novo	text	DF1 de novo diiron four-helix bundle
+6063	1	redesigned	pdb_denovo,text	E6AP helix grafted onto zinc finger scaffold
+6064	1	redesigned	pdb_denovo,text	E6AP helix grafted onto zinc finger scaffold
+6088	1	redesigned	pdb_denovo,text	E6AP helix grafted onto Trp-cage scaffold
+6260	1	de_novo	pdb_denovo,text	Designed heterodimeric coiled coil IAAL-E3
+6260	2	de_novo	pdb_denovo,text	Designed heterodimeric coiled coil K3
+6301	1	de_novo	text	Designed heterodimeric leucine zipper, idealized heptads
+6301	2	de_novo	text	Designed heterodimeric leucine zipper, idealized heptads
+6302	1	de_novo	pdb_denovo,text	DF2 de novo diiron four-helix bundle
+6303	1	de_novo	pdb_denovo,text	DF de novo diiron four-helix bundle
+6325	1	redesigned	text	CBP zinc fold mutagenised/grafted by design
+6326	1	redesigned	text	CBP zinc fold mutagenised/grafted by design
+6327	1	redesigned	text	CBP zinc fold mutagenised/grafted by design
+6328	1	redesigned	text	CBP zinc fold mutagenised/grafted by design
+6329	1	redesigned	text	CBP zinc fold mutagenised/grafted by design
+6493	1	redesigned	text	Computationally redesigned U1A RRM
+6530	1	redesigned	text	WW domain designed by statistical coupling analysis
+6552	1	redesigned	text	Redesigned apocytochrome b562
+6553	1	redesigned	text	Redesigned apocytochrome b562
+6560	1	redesigned	pdb_denovo,text	Redesigned apocytochrome b562
+6679	1	redesigned	text	GA/GB protein G switch design variant
+6680	1	redesigned	text	GA/GB protein G switch design variant
+6886	1	de_novo	same_sequence	Designed amphipathic His-rich peptide LAH4
+7101	1	de_novo	pdb_denovo,text	Top7 de novo designed fold
+7102	1	redesigned	pdb_denovo,text	Computationally redesigned procarboxypeptidase domain
+7247	1	de_novo	text	DFsc single-chain de novo diiron bundle
+7282	1	de_novo	pdb_denovo,text	Designed helical peptide from restricted libraries
+7283	1	de_novo	pdb_denovo,text	Designed hairpin-helix peptide
+7284	1	de_novo	pdb_denovo,text	Designed hairpin-helix peptide
+7367	1	redesigned	text	Tat-derived beta-hairpin peptidomimetic on designed template
+7401	1	redesigned	pdb_denovo,text	Full-sequence computational design of engrailed homeodomain
+11021	1	de_novo	pdb_denovo,text	CLN025 chignolin-variant designed hairpin
+11524	1	de_novo	text	Artificial designed protein AF.2A1 (chignolin-based)
+11544	1	redesigned	text	Consensus-designed armadillo repeat protein
+11544	2	redesigned	text	Consensus-designed armadillo repeat protein
+11548	1	redesigned	text	Consensus-designed armadillo repeat protein
+15021	1	de_novo	pdb_denovo,text	Designed four-helix bundle with anesthetic pockets
+15107	1	de_novo	pdb_denovo,text	Chignolin-family designed hairpin mutant
+15118	1	redesigned	bmrb_syn,text	Designed LPS-binding peptide from FhuA motif
+15169	1	redesigned	pdb_syn,pdb_denovo,text	Trp-cage miniprotein
+15384	1	de_novo	pdb_denovo,text	Designed four-helix bundle 4HB
+15408	1	redesigned	text	Computationally designed GB1 variant
+15413	1	redesigned	text	Designed LPS-binding peptide from FhuA motif
+15437	1	de_novo	pdb_denovo,text	S836 de novo binary-patterned four-helix bundle
+15478	1	de_novo	pdb_denovo,text	M7 computationally designed artificial fold
+15535	1	redesigned	pdb_syn,pdb_denovo,text	GA88 protein G fold-switch design
+15537	1	redesigned	pdb_syn,pdb_denovo,text	GB88 protein G fold-switch design
+15544	1	redesigned	text	Designed LPS-binding peptide from FhuA motif
+15879	1	de_novo	pdb_syn,pdb_denovo,text	FSD-1 full-sequence design variant
+15946	1	redesigned	pdb_denovo,text	aPP miniature protein with grafted binding residues
+16022	1	de_novo	pdb_denovo,text	Designed prebiotic-type helical peptide KIA7W
+16023	1	de_novo	pdb_denovo,text	Designed prebiotic-type helical peptide KIA7H
+16116	1	redesigned	text	GA95 protein G fold-switch design
+16117	1	redesigned	text	GB95 protein G fold-switch design
+16187	1	redesigned	pdb_denovo,text	Zinc finger scaffold with grafted segment
+16332	1	de_novo	pdb_syn,pdb_denovo,text	Designed amphipathic His-rich peptide LAH4
+16333	1	de_novo	same_sequence	Designed amphipathic His-rich peptide LAH4
+16387	1	de_novo	pdb_syn,pdb_denovo,text	OR15 de novo ferredoxin-like fold
+16400	1	de_novo	pdb_denovo,text	Designed synthetic collagen heterotrimer peptide
+16562	1	de_novo	pdb_syn,pdb_denovo,text	De novo designed Rossmann 2x2 fold
+16716	1	redesigned	text	Consensus-designed DARPin
+16717	1	redesigned	text	Consensus-designed DARPin
+16718	1	redesigned	text	Consensus-designed DARPin
+17291	1	redesigned	text	Designed helical extension fused to PP-fold agonist
+17304	1	de_novo	pdb_syn,pdb_denovo,text	De novo designed Rossmann 2x3 fold
+17306	1	redesigned	pdb_denovo,text	Consensus ankyrin repeat protein NRC
+17390	1	de_novo	pdb_syn,pdb_denovo,text	De novo designed P-loop NTPase fold
+17438	1	de_novo	pdb_syn,pdb_denovo,text	Designed cationic amphipathic antimicrobial peptide
+17441	1	de_novo	pdb_syn,pdb_denovo,text	Designed cationic amphipathic antimicrobial peptide
+17442	1	de_novo	pdb_syn,pdb_denovo,text	Designed cationic amphipathic antimicrobial peptide
+17612	1	redesigned	pdb_denovo,text	Natural protein with redesigned hydrophobic core
+17613	1	de_novo	pdb_syn,pdb_denovo,text	De novo designed P-loop NTPase fold
+17669	1	redesigned	pdb_denovo,text	Trp-cage miniprotein with D-amino acid
+17749	1	de_novo	pdb_denovo,text	DFsc-type de novo diiron bundle
+17751	1	de_novo	pdb_denovo,text	DFsc-type de novo diiron bundle
+17839	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	GA98 protein G fold-switch design
+17840	1	redesigned	pdb_syn,pdb_denovo,text	GB98 protein G fold-switch design
+17841	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	GB98 fold-switch design variant
+17843	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	GB98 fold-switch design variant
+17991	1	redesigned	text	Water-soluble computationally redesigned nAChR TM domain
+17992	1	redesigned	text	computationally redesigned water-soluble analogue of nAChR transmembrane domain
+17993	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed coiled-coil scaffold carrying GPCR loop
+18023	1	redesigned	pdb_denovo,text	cyclic Trp-cage miniprotein derived from exendin fragment
+18044	1	redesigned	text	computationally designed chimera from fragments of natural folds
+18126	1	redesigned	pdb_syn,pdb_denovo,text	designed Z domain with engineered lanthanide-binding loop
+18145	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, IF3-like fold
+18161	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, PFK fold
+18284	1	de_novo	text	de novo designed antifreeze peptide
+18286	1	de_novo	text	de novo designed antifreeze peptide
+18289	1	de_novo	text	de novo designed antifreeze peptide
+18337	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, P-loop NTPase fold
+18372	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, P-loop NTPase fold
+18429	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed four-helix bundle
+18465	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, Rossmann fold
+18510	1	redesigned	pdb_denovo,text	designed chimera of natural mu-conotoxins KIIIA and BuIIIC
+18519	1	redesigned	pdb_denovo,text	retro variant of Trp-cage miniprotein
+18536	1	redesigned	text	kalata B1 cyclotide with grafted GHRW epitope loop
+18561	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, PFK fold
+18684	1	redesigned	pdb_syn,pdb_denovo,text	designer chimeric peptide combining HBD2 and HBD3
+18703	1	de_novo	pdb_denovo,text	alpha3C de novo designed three-helix bundle
+19180	1	redesigned	pdb_syn,pdb_denovo,text	circular permutant of Trp-cage miniprotein
+19183	1	redesigned	pdb_syn,pdb_denovo,text	engineered Trp-cage miniprotein variant
+19205	1	redesigned	text	knottin scaffold with engineered RGD binding loop
+19230	1	redesigned	pdb_syn,text	MCoTI cyclotide grafted with p53-mimetic PMI epitope
+19404	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed Top7-fold protein Top7m13
+19503	1	redesigned	text	circular permutant of WW domain with loop excised
+19504	1	redesigned	text	designed hub-linked miniprotein from natural fragments
+19505	1	redesigned	pdb_syn,pdb_denovo,text	engineered strand-swapped WW domain dimer design
+19585	1	redesigned	pdb_denovo,text	computationally designed dimer based on engrailed homeodomain
+19668	1	de_novo	pdb_syn,pdb_denovo,text	alpha3Y de novo designed three-helix bundle
+19769	1	redesigned	text	designed Z domain variant with lanthanide-binding tag
+19811	1	redesigned	pdb_syn,pdb_denovo,text	full computational sequence redesign on ubiquitin template
+19865	1	redesigned	text	lasso peptide scaffold with grafted RGDF integrin epitope
+19879	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	full computational sequence design on natural template 1cy5
+20009	1	de_novo	pdb_denovo,text	CLN025 designed chignolin beta-hairpin miniprotein
+20050	1	redesigned	text	designed cyclic D-Pro pentapeptide mimic of BDNF loop
+20054	1	de_novo	pdb_denovo,text	designed KIA model helical peptide
+20055	1	de_novo	pdb_denovo,text	designed KIA model helical peptide
+20057	1	de_novo	text	de novo designed antimicrobial peptide
+20058	1	de_novo	text	de novo designed antimicrobial peptide
+20059	1	de_novo	text	de novo designed antimicrobial peptide
+20060	1	de_novo	text	de novo designed antimicrobial peptide
+20061	1	de_novo	text	de novo designed antimicrobial peptide
+20076	1	redesigned	pdb_denovo,text	Trp-cage TC5b variant miniprotein
+21000	1	redesigned	text	lasso peptide scaffold with grafted RGD integrin epitope
+25018	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed ferredoxin-fold protein LFR1
+25061	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein
+25062	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein
+25067	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein
+25152	1	redesigned	pdb_syn,text	MCoTI-II cyclotide with grafted Abl-binding epitope
+25165	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein FR55
+25177	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed three-helix bundle metal-sequestering peptide
+25335	1	de_novo	text	designed antimicrobial peptide VG16KRKP
+25367	1	redesigned	text	consensus-designed armadillo repeat protein
+25408	1	de_novo	text	designed antimicrobial peptide VG16KRKP
+25409	1	de_novo	text	designed antimicrobial peptide VG16KRKP
+25558	1	de_novo	text	MAX1 designed self-assembling hydrogel peptide
+25611	1	de_novo	pdb_syn,text	NESG de novo designed protein FDA_60
+25612	1	de_novo	pdb_syn,text	NESG de novo designed ferredoxin-fold protein sfr3
+25634	1	redesigned	pdb_syn,pdb_denovo,text	consensus-designed albumin-binding domain
+25662	1	de_novo	pdb_syn,pdb_denovo,text	NESG de novo designed protein, Rossmann fold
+25664	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed Top7 variant Top7NNSTYCC
+25666	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed Top7 variant Top7NNSTYCC
+25673	1	de_novo	pdb_syn,pdb_denovo,text	designed three-stranded parallel beta-sheet model peptide
+25749	1	de_novo	pdb_syn,pdb_denovo,text	lipidated designed antimicrobial peptide VG16KRKP
+25751	1	de_novo	pdb_syn,pdb_denovo,text	designed antimicrobial peptide VG16KRKP homodimer
+25758	1	redesigned	pdb_syn,text	engineered ShK-derived toxin with many substitutions
+25764	1	de_novo	pdb_denovo,text	designed two-stranded parallel beta-sheet model peptide
+25765	1	de_novo	pdb_denovo,text	designed two-stranded parallel beta-sheet model peptide
+25813	1	redesigned	pdb_syn,pdb_denovo,text	designed cyclic peptide built on alpha-MSH pharmacophore
+25814	1	redesigned	pdb_syn,pdb_denovo,text	designed cyclic peptide built on alpha-MSH pharmacophore
+25820	1	redesigned	pdb_syn,pdb_denovo,text	designed cyclic peptide built on alpha-MSH pharmacophore
+25844	1	redesigned	pdb_denovo,text	knottin scaffold grafted with integrin avb6 recognition site
+25845	1	redesigned	pdb_denovo,text	knottin scaffold grafted with integrin avb6 recognition site
+25846	1	de_novo	pdb_syn,pdb_denovo,text	in silico designed antimicrobial peptide Lavracin
+25850	1	de_novo	pdb_syn,pdb_denovo,text	NESG designed helical protein DA05
+25868	1	de_novo	pdb_syn,pdb_denovo,text	NESG designed helical protein DA05R1
+25911	1	de_novo	pdb_syn	designed antimicrobial peptide VG16KRKP
+25916	1	redesigned	bmrb_syn,text	AMP designed bioinformatically from natural L39E fragment
+25941	1	redesigned	pdb_syn	retro-sequence variant of natural LL-37 fragment KR-12
+25982	1	de_novo	pdb_syn,pdb_denovo,text	designed four-stranded beta-arch model peptide
+25994	1	redesigned	text	designed sequence on natural backbone template 1r26
+26045	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed miniprotein HHH_06
+26046	1	de_novo	pdb_syn,pdb_denovo,text	de novo designed miniprotein EEH_04
+26590	1	redesigned	text	consensus-designed TEM beta-lactamase with 19 mutations
+26632	1	redesigned	text	computationally core-repacked GB1 design variant
+26892	1	redesigned	text	designed chimeric peptide built around Trp-cage motif
+26944	1	redesigned	text	stabilised TGF-b2 monomer with seven designed mutations
+26995	1	redesigned	text	consensus-designed homeodomain
+27030	1	redesigned	text	designed dynamic GB1 pentamutant DANCER-0
+27031	1	redesigned	text	designed dynamic GB1 hexamutant DANCER-1
+27032	1	redesigned	text	designed dynamic GB1 pentamutant DANCER-3
+27269	1	de_novo	text	de novo designed disulfide-rich miniprotein gHEEE_02
+27343	1	redesigned	text	computationally redesigned GB1 sequence variant
+27344	1	redesigned	text	computationally redesigned GA domain sequence variant
+27345	1	redesigned	text	computationally redesigned SH3 domain sequence variant
+27420	1	de_novo	text	de novo designed miniprotein gHH_44
+27481	1	de_novo	text	DFsc de novo designed single-chain di-iron protein
+27757	1	redesigned	pdb_syn,pdb_denovo,text	engineered scaffold protein derived from papillomavirus protein
+30000	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	NESG de novo designed P-loop fold protein
+30067	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	de novo designed miniprotein EHE_06
+30069	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	de novo designed miniprotein EEHE_02
+30118	1	redesigned	text	Rosetta core-repacked redesign of HIF-2 alpha PAS-B
+30128	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	NESG de novo designed beta-sheet protein
+30129	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	NESG de novo designed beta-sheet protein
+30138	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	de novo designed peptide NC_HEE_D1
+30140	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	de novo designed peptide NC_EHE_D1
+30141	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	de novo designed peptide NC_EEH_D2
+30142	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed peptide NC_EEH_D1, de novo design series
+30143	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed peptide NC_cHH_D1, de novo design series
+30144	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed peptide NC_cHh_DL_D1, de novo design series
+30145	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed peptide NC_cHHH_D1, de novo design series
+30146	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed peptide NC_cEE_D1, de novo design series
+30185	1	de_novo	text	PS1 designed four-helix-bundle maquette, idealised heptads
+30186	1	de_novo	text	PS1 designed four-helix-bundle maquette, holo form
+30203	1	de_novo	pdb_denovo,text	Invented Ala-rich model helix with cyclic tetrapeptide cap
+30204	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo mini protein gHH_44
+30220	1	redesigned	pdb_denovo,text	Computationally designed GB1 tetramutant NERD-C
+30221	1	redesigned	pdb_denovo,text	Computationally designed GB1 pentamutant NERD-S
+30222	1	redesigned	pdb_denovo,text	Computationally designed GB1 pentamutant DANCER-2
+30223	1	redesigned	pdb_denovo,text	Computationally designed GB1 pentamutant DANCER-2, minor species
+30227	1	de_novo	bmrb_syn,pdb_syn	Designed catalytic zinc-binding amyloid heptapeptide
+30240	1	de_novo	pdb_denovo,text	De novo mini protein HHH_rd1_0142
+30241	1	de_novo	pdb_denovo,text	De novo mini protein EEHEE_rd3_1049
+30242	1	de_novo	pdb_denovo,text	De novo mini protein EHEE_rd1_0284
+30249	1	de_novo	pdb_denovo,text	De novo mini protein HEEH_rd4_0097
+30263	1	redesigned	bmrb_syn,pdb_syn,text	Designed antimicrobial variant of natural glycine-rich peptide
+30267	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo covalently constrained meso-size peptide scaffold
+30274	1	redesigned	pdb_denovo,text	Designed cyclic peptide on sunflower SFTI scaffold
+30281	1	redesigned	text	Engineered cyclic peptide, grafted human epitope design
+30312	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo mini protein gHEEE_02
+30319	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo covalently constrained meso-size scaffold
+30320	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo covalently constrained meso-size scaffold, two repeats
+30333	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo constrained capped-strapped peptide
+30355	1	de_novo	pdb_denovo,text	De novo designed macrocycle Design8.1
+30356	1	de_novo	pdb_denovo,text	De novo designed macrocycle design7.1
+30357	1	de_novo	pdb_denovo,text	De novo designed macrocycle design8.2
+30358	1	de_novo	pdb_denovo,text	De novo designed macrocycle design9.1
+30359	1	de_novo	pdb_denovo,text	De novo designed macrocycle design10.1
+30362	1	de_novo	pdb_denovo,text	De novo designed macrocycle design12_ss
+30363	1	de_novo	pdb_denovo,text	De novo designed macrocycle design14_ss
+30365	1	de_novo	pdb_denovo,text	De novo designed macrocycle design7.3a
+30366	1	de_novo	pdb_denovo,text	De novo designed macrocycle design7.3a
+30394	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed phosphate-loop (P-loop) protein
+30395	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed phosphate-loop (P-loop) protein
+30408	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Rationally designed analog of PaAMP1 ribosomal-protein template
+30442	1	redesigned	text	Designed antimicrobial peptide derived from MerP sequence
+30453	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Trp-cage miniprotein, redesigned natural exendin fragment
+30474	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed heterodimer chain
+30474	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed heterodimer chain
+30480	1	redesigned	text	Consensus-designed intein, N-fragment
+30480	2	redesigned	text	Consensus-designed intein, C-fragment
+30486	1	redesigned	bmrb_syn	Designed peptide mimetic of natural Rbfox2 RRM surface
+30487	1	redesigned	bmrb_syn	Designed peptide mimetic of natural Rbfox2 RRM surface
+30488	1	redesigned	bmrb_syn	Designed peptide mimetic of natural Rbfox2 RRM surface
+30489	1	redesigned	bmrb_syn	Designed peptide mimetic of natural Rbfox2 RRM surface
+30490	1	redesigned	bmrb_syn	Designed peptide mimetic of natural Rbfox2 RRM surface
+30495	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed double-stranded beta-helix
+30496	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Backbone mimic of a de novo designed disulfide-rich protein
+30497	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Backbone mimic of a de novo designed disulfide-rich protein
+30498	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Backbone mimic of a de novo designed disulfide-rich protein
+30499	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Backbone mimic of a de novo designed disulfide-rich protein
+30516	1	redesigned	bmrb_syn,pdb_syn,text	Rationally designed analog of PaAMP1 ribosomal-protein template
+30520	1	redesigned	text	Consensus-designed human beta-defensin
+30524	1	de_novo	bmrb_syn,pdb_syn,text	Database-designed antimicrobial peptide DFT503
+30525	1	redesigned	bmrb_syn,pdb_syn,text	Engineered knottin 2.5F with designed integrin-binding loop
+30527	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein Foldit3
+30532	1	redesigned	text	Single mutant of computationally designed GB1 variant DANCER3
+30557	1	de_novo	bmrb_syn,pdb_syn	Designed Trp/Arg-rich antimicrobial nonapeptide WW291
+30558	1	de_novo	bmrb_syn,pdb_syn	Designed Trp/Arg-rich antimicrobial nonapeptide WW295
+30573	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Computationally designed protein XAA mutant M4L
+30574	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Computationally designed protein XAA
+30706	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed Rossmann fold protein ROS2_49223
+30707	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed Rossmann fold protein ROS2_835
+30708	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed Rossmann fold protein ROS2_36830
+30753	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed transmembrane beta-barrel TMB2.3
+30763	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed Rossmann 2x3 fold protein r2x3_168
+30802	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed Rossmann 3x3 fold protein r3x3_bp3
+30844	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed minimal thioredoxin fold protein
+30890	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein 0515
+30899	2	redesigned	bmrb_syn,pdb_syn	Cyclotide scaffold grafted with designed binding epitope
+30901	1	redesigned	pdb_denovo,text	Designed fold-switch variant of natural protein
+30902	1	redesigned	pdb_denovo,text	Designed fold-switch variant of natural protein
+30904	1	redesigned	pdb_denovo,text	Designed fold-switch variant of natural protein
+30905	1	redesigned	pdb_denovo,text	Designed fold-switch variant of natural protein
+30970	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed cold-unfolding four-helix bundle
+30974	1	de_novo	bmrb_syn,pdb_denovo,text	De novo model mini protein HEEH_TK_rd5_0341
+30976	1	redesigned	text	Rationally designed analog of natural peptide Ltc-3a
+30997	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Rosetta-designed cyclic peptide D9.16
+31001	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Rosetta-designed cyclic peptide D9.16
+31017	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed small beta-barrel 29_bp_sh3
+31018	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed small beta-barrel 33_bp_sh3
+31033	1	de_novo	pdb_denovo,text	De novo model mini protein HEEH_TK_rd5_0958
+31045	1	redesigned	text	Computationally designed variant of natural mastoparan
+31047	1	redesigned	text	Computationally designed variant of natural mastoparan
+31048	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31049	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31050	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31051	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31052	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31053	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31071	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31072	1	redesigned	pdb_denovo,text	Designed miniprotein oPPalpha, backbone-modified loop
+31081	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo mini protein EHEE_rd2_0005
+31082	1	de_novo	pdb_denovo,text	De novo model miniprotein EEHEE_rd4_0871
+31083	1	de_novo	pdb_denovo,text	De novo model miniprotein EEHEE_rd4_0642
+31084	1	de_novo	pdb_denovo,text	De novo model miniprotein HHH_rd4_0518
+31093	1	redesigned	text	Antimicrobial peptide rationally designed from Cry10Aa sequence
+31094	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Machine-learning de novo designed peptide BH33
+31095	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Machine-learning de novo designed peptide BH21
+31096	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Machine-learning de novo designed peptide PH1
+31101	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Machine-learning de novo designed peptide BH26
+31119	1	de_novo	bmrb_syn,pdb_syn	Designed 12-mer model peptide probing helix N-cap
+31123	1	de_novo	bmrb_syn,pdb_syn	Designed 12-mer model peptide with synthetic N-cap
+31136	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein F3 parent
+31137	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein 312 parent
+31151	1	redesigned	pdb_denovo,text	Miniature protein ZF5.3, redesigned natural zinc finger
+31181	1	redesigned	pdb_denovo,text	Lanthanide binding tag engineered from calmodulin EF-hand loop
+31182	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Engineered troponin C EF-hand design I89
+31183	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Engineered troponin C EF-hand design I89, apo state 2
+31184	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Engineered troponin C EF-hand design S89
+31185	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Designed alternative conformation of troponin C domain
+31186	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Engineered troponin C EF-hand design I89, apo state 1
+31236	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed lasso peptide LR4-814
+31237	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed lasso peptide LR4-488
+31240	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin model peptide
+31240	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin model peptide
+31241	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31241	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31242	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31242	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31243	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31243	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed parallel beta hairpin, backbone-modified
+31262	1	redesigned	text	Antimicrobial peptide KI17 rationally designed from talisin
+31265	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed peptide macrocycle MC4H
+31266	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed peptide macrocycle MC4H-MeAMeH
+31311	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed tau-binding protein TBPHF6-11
+34031	1	redesigned	text	Designed monomeric miniprotein, stability engineering study
+34032	1	redesigned	text	Designed helix grafted on natural S. mutans PPII miniprotein scaffold
+34033	1	redesigned	text	Designed helix grafted on natural S. mutans PPII miniprotein scaffold
+34119	1	redesigned	text	Exendin-4/glucagon hybrid analogue, many designed substitutions
+34222	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed macrocyclic melanocortin peptidomimetic, non-natural residues
+34295	1	redesigned	text	Rationally redesigned miniprotein with designed helix sequence
+34304	1	redesigned	bmrb_syn,pdb_syn,text	Computationally designed domain rebuilt from two natural fragments
+34305	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Trpzip2 designed beta-hairpin peptide
+34306	1	de_novo	bmrb_syn,pdb_syn	Trpzip2 designed beta-hairpin peptide
+34314	1	redesigned	bmrb_syn,pdb_syn	Chimera of natural lytic peptide and designed KLLKLLKK helix
+34315	1	de_novo	bmrb_syn,pdb_syn	Fully invented KLLKLLKK model lytic peptide
+34316	1	redesigned	bmrb_syn,pdb_syn	Chimera of designed KLLKLLKK segment and natural lytic peptide
+34380	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed cyclic Cdc42-inhibitor peptide, invented sequence
+34400	1	de_novo	bmrb_syn,pdb_syn	Designed Arg/Trp model cell-penetrating peptide
+34452	1	redesigned	text	Designed/reconstructed ancestral HemD-like fold protein
+34470	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Computationally designed PD-1 inhibitor peptide
+34474	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Computationally designed PD-1 inhibitor peptide
+34481	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein S0_2.126
+34488	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed scaffold (topological rescaffolding), GCSF agonist
+34489	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed scaffold (topological rescaffolding), GCSF agonist
+34518	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo maquette helical bundle
+34613	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Boskar4, de novo designed G-CSF agonist
+34703	1	redesigned	bmrb_syn,pdb_syn,text	Engineered scorpion-toxin scaffold with many designed substitutions
+34707	1	redesigned	bmrb_syn,pdb_syn,text	Designed/consensus armadillo repeat protein
+34718	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Consensus-designed helix-turn-helix miniprotein
+34922	1	de_novo	bmrb_syn,pdb_syn	Invented synthetic antimicrobial hexapeptide amphiphile
+34926	1	redesigned	text	Helix-shuffled redesign of protein A domain B
+34927	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34928	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34930	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34931	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34932	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34933	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34934	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34935	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34936	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34937	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34941	1	redesigned	pdb_denovo,text	Disulfide-cyclised Trp-cage/exenatide chimera
+34943	1	redesigned	pdb_denovo,text	Disulfide-cyclised Trp-cage/exenatide chimera
+34944	1	redesigned	pdb_denovo,text	Disulfide-cyclised Trp-cage/exenatide chimera
+34945	1	redesigned	pdb_denovo,text	Disulfide-cyclised Trp-cage/exenatide chimera
+34949	1	redesigned	pdb_denovo,text	Disulfide-cyclised Trp-cage/exenatide chimera
+34950	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34951	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34952	1	redesigned	pdb_denovo,text	Trp-cage/exenatide chimera, designed miniprotein from natural fragments
+34956	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed cyclic Cdc42-binding peptide, invented sequence
+34957	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed cyclic Cdc42-binding peptide, invented sequence
+34958	2	de_novo	bmrb_syn,pdb_syn	Designed cyclic Cdc42-inhibitor peptide, invented sequence
+34959	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed miniaturized helical peptide, non-natural residues
+34959	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed miniaturized helical peptide, non-natural residues
+34962	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed miniaturized helical peptide, non-natural residues
+34962	2	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed miniaturized helical peptide, non-natural residues
+34977	1	de_novo	pdb_denovo,text	De novo designed monoheme protein m4D2
+35004	2	de_novo	bmrb_syn,pdb_syn	Invented designed phosphopeptide ligand (LYR-tide)
+35005	2	de_novo	bmrb_syn,pdb_syn	Invented designed phosphopeptide ligand (SPY-tide)
+35032	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed xeno peptide with non-canonical amino acids
+36023	1	redesigned	pdb_denovo,text	SFTI scaffold grafted with bradykinin loop, chimeric design
+36024	1	redesigned	pdb_denovo,text	SFTI scaffold grafted with bradykinin loop, chimeric design
+36038	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	Designed antimicrobial peptide VG13P, de novo per metadata
+36044	1	de_novo	same_sequence	designed antimicrobial peptide VG16KRKP, gold nanoparticle-tagged
+36136	1	redesigned	bmrb_syn,pdb_syn,pdb_denovo,text	Designed variant of natural Raf RBD ubiquitin-like domain
+36149	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed antimicrobial peptide WS2-KG18
+36150	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed antimicrobial peptide WS2-VR18
+36265	1	de_novo	same_sequence	designed antimicrobial peptide VG16KRKP
+36266	1	de_novo	same_sequence	designed antimicrobial peptide VG16KRKP
+36305	1	de_novo	pdb_denovo,text	De novo designed Rossmann2x2 fold
+36327	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36328	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36329	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36330	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36331	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36332	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36333	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel knot fold
+36334	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein with novel fold
+36335	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed asymmetric all-helical protein
+36336	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed asymmetric all-helical protein
+36337	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed asymmetric all-helical protein
+36338	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed asymmetric all-helical protein
+36339	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed asymmetric all-helical protein
+36347	1	de_novo	bmrb_syn,pdb_syn,text	Invented designed model antimicrobial peptide VV14
+36450	1	de_novo	bmrb_syn,pdb_syn,text	De novo designed antimicrobial peptide VR18
+36451	1	de_novo	bmrb_syn,pdb_syn,text	De novo designed antimicrobial peptide VR18
+36457	1	de_novo	bmrb_syn,pdb_syn,text	Designed disulfide-rich peptide scaffold, invented sequence
+36459	1	de_novo	bmrb_syn,pdb_syn,text	Designed disulfide-rich peptide scaffold, invented sequence
+36460	1	de_novo	bmrb_syn,pdb_syn,text	Designed disulfide-rich peptide scaffold, invented sequence
+36461	1	redesigned	bmrb_syn,pdb_syn,text	Disulfide-rich scaffold with grafted natural miniprotein helix
+36462	1	de_novo	bmrb_syn,pdb_syn,text	Designed disulfide-rich peptide scaffold, invented sequence
+36724	1	de_novo	same_sequence	De novo designed antimicrobial peptide VR18
+36752	1	de_novo	bmrb_syn,pdb_syn,pdb_denovo,text	De novo designed protein A339
+50529	1	redesigned	text	SFTI-1 scaffold extensively re-engineered into MASP2 inhibitor
+50827	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+50828	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+50829	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+50907	1	redesigned	text	Designed fold-switch variant of natural protein G domain
+50909	1	redesigned	text	Designed fold-switch variant of natural protein G domain
+50910	1	redesigned	text	Designed fold-switch variant of natural protein G domain
+50978	1	redesigned	text	Trp-cage-type designed miniprotein variant
+50979	1	redesigned	text	Chimera of LL-37 fragment and Trp-cage helix
+50980	1	redesigned	text	Antimicrobial peptide/Trp-cage chimeric designed miniprotein
+50981	1	redesigned	text	Antimicrobial peptide/Trp-cage chimeric designed miniprotein
+50982	1	redesigned	text	Antimicrobial peptide/Trp-cage chimeric designed miniprotein
+50983	1	redesigned	text	Antimicrobial peptide/Trp-cage chimeric designed miniprotein
+51239	1	redesigned	text	Designed/consensus armadillo repeat protein
+51240	1	redesigned	text	Designed/consensus armadillo repeat protein
+51290	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+51291	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+51292	1	redesigned	text	Designed armadillo repeat protein, Cys point mutant
+51338	1	redesigned	text	Designed fold-switch protein G variant Sa1
+51339	1	redesigned	text	Designed fold-switch protein G variant Sa1
+51377	1	redesigned	text	Rosetta-designed immunogen, epitope grafted onto scaffold
+51719	1	redesigned	text	Designed fold-switch variant of natural protein G domain
+52114	1	redesigned	text	Stabilised/redesigned WW domain scaffold for miniprotein design
+52384	1	de_novo	text	De novo designed transmembrane beta barrel
+52579	1	redesigned	same_sequence	Trp-cage/exenatide chimera Ex-4-Tc5bQR, designed miniprotein from natural fragments
+52600	1	de_novo	text	De novo designed naphthalenediimide-binding protein
+52768	1	de_novo	text	De novo designed protein x56
+52993	1	de_novo	same_sequence	Trpzip2 designed beta-hairpin peptide
+53123	1	de_novo	text	Designed protein TFD-EE with engineered metal site
+53124	1	de_novo	text	Designed protein TFD-EH
+53269	1	de_novo	text	Artificial designed intrinsically disordered protein
+53279	1	de_novo	text	Artificial designed intrinsically disordered protein
+53304	1	de_novo	text	KABLE designed helical ligand-binding protein
+53305	1	de_novo	text	KABLE designed helical ligand-binding protein
+53306	1	de_novo	text	KABLE designed helical ligand-binding protein
+53610	1	de_novo	text	KABLE1 designed helical ligand-binding protein
+53613	1	de_novo	text	KABLE1 designed helical ligand-binding protein
+54045	1	de_novo	text	Rocklin-style de novo designed miniprotein EHEE_rd2_0005
+54046	1	de_novo	text	Rocklin-style de novo designed miniprotein EHEE_rd2_0005
