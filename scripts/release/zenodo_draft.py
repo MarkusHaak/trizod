@@ -65,9 +65,17 @@ METADATA_KEYS = (
     "contributors",
     "language",
 )
+#: The record metadata: the repository's GitHub-Zenodo file.
+METADATA = Path(__file__).resolve().parents[2] / ".zenodo.json"
+#: The file the record page opens with (the upload form's "default preview").
+DEFAULT_PREVIEW = "README.md"
+#: The records API (InvenioRDM) serialisation; the legacy deposit API has no
+#: default preview.
+RDM_JSON = "application/vnd.inveniordm.v1+json"
 
 
 def _token() -> str:
+    """The Zenodo token: the keychain's, else $ZENODO_TOKEN; stops without one."""
     # The keychain wins: a ZENODO_TOKEN left in the shell profile for another
     # project may lack the rights on this record (it answered 403).
     try:
@@ -91,6 +99,8 @@ def _token() -> str:
 
 
 def _session():
+    """A requests session that sends the token (requests is imported here: the
+    tests and --dry-run need no network library)."""
     import requests
 
     s = requests.Session()
@@ -99,6 +109,7 @@ def _session():
 
 
 def _check(r, what: str):
+    """The JSON of response ``r`` (empty: {}); stops on an HTTP error."""
     if not r.ok:
         sys.exit(f"{what} failed: HTTP {r.status_code} {r.text[:500]}")
     return r.json() if r.content else {}
@@ -126,17 +137,14 @@ def _call(send, what: str, tries: int = 7):
 
 
 def _digest(path: Path, algorithm: str) -> str:
+    """The hex digest of the file at ``path``."""
     with path.open("rb") as fh:
         return hashlib.file_digest(fh, algorithm).hexdigest()
 
 
-#: The record metadata: the repository's GitHub-Zenodo file.
-METADATA = Path(__file__).resolve().parents[2] / ".zenodo.json"
-#: The file the record page opens with (the upload form's "default preview").
-DEFAULT_PREVIEW = "README.md"
-#: The records API (InvenioRDM) serialisation; the legacy deposit API has no
-#: default preview.
-RDM_JSON = "application/vnd.inveniordm.v1+json"
+def _read_deposition(s, draft_id: int) -> dict:
+    """The deposition ``draft_id`` as the legacy deposit API shows it."""
+    return _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
 
 
 def _require_files(paths: list[Path]) -> None:
@@ -169,6 +177,8 @@ def release_files(folder: Path, version: str | None) -> list[Path]:
             problems.append(f"missing: {name}")
         elif _digest(p, "sha256") != sha:
             problems.append(f"another SHA-256 than in SHA256SUMS: {name}")
+    if not problems and "croissant.json" not in on_disk:
+        problems.append("no croissant.json, whose version the release must match")
     if not problems:
         released = json.loads(on_disk["croissant.json"].read_text()).get("version")
         if released != version:
@@ -206,6 +216,9 @@ def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
 
 
 def load_metadata(meta_path: Path, tag_url: str | None) -> dict:
+    """The deposit metadata from ``meta_path`` (a ``.zenodo.json``): its
+    ``METADATA_KEYS``, today's date, a DOI to reserve and, with ``tag_url``,
+    the code tag as a related identifier."""
     z = json.loads(Path(meta_path).read_text())
     md = {k: z[k] for k in METADATA_KEYS if k in z}
     md["publication_date"] = datetime.date.today().isoformat()
@@ -225,7 +238,8 @@ def load_metadata(meta_path: Path, tag_url: str | None) -> dict:
 
 
 def show(s, draft: int) -> dict:
-    d = _call(lambda: s.get(f"{API}/deposit/depositions/{draft}"), "read draft")
+    """Print a draft's state, metadata summary and files; return it."""
+    d = _read_deposition(s, draft)
     md = d.get("metadata", {})
     pre = md.get("prereserve_doi", {})
     print(f"draft {d['id']}: state {d.get('state')}, submitted {d.get('submitted')}")
@@ -241,6 +255,7 @@ def show(s, draft: int) -> dict:
 
 
 def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
+    """Upload ``paths`` into the draft's bucket, each checked by its MD5."""
     bucket = draft["links"]["bucket"]
     for p in paths:
         size = p.stat().st_size
@@ -263,6 +278,7 @@ def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
 def new_version(
     s, record: int, files_dir: Path, tag_url: str | None, dry: bool, meta: Path
 ):
+    """Create a new version draft of ``record`` and :func:`fill` it."""
     md = load_metadata(meta, tag_url)
     paths = release_files(files_dir, md.get("version"))
     print(f"new version of record {record}: {len(paths)} files from {files_dir}")
@@ -292,7 +308,7 @@ def fill(
     files. Ends by opening the record page on README.md when the draft has one."""
     md = load_metadata(meta, tag_url)
     paths = release_files(files_dir, md.get("version")) if upload_files else []
-    draft = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
+    draft = _read_deposition(s, draft_id)
     if draft.get("submitted"):
         sys.exit("that deposition is published; files can only change in a new version")
     if isinstance(draft["metadata"].get("prereserve_doi"), dict):
@@ -311,6 +327,7 @@ def fill(
 
 
 def _filenames(deposition: dict) -> set[str]:
+    """The names of a deposition's files."""
     return {f["filename"] for f in deposition.get("files", [])}
 
 
@@ -319,7 +336,7 @@ def reserve_doi(s, draft_id: int) -> str:
 
     The legacy view reports a ``prereserve_doi`` that the records API has not reserved;
     without this step the upload form still says "No, I need one"."""
-    rdm = {"Accept": "application/vnd.inveniordm.v1+json"}
+    rdm = {"Accept": RDM_JSON}
     d = _call(
         lambda: s.get(f"{API}/records/{draft_id}/draft", headers=rdm), "read pids"
     )
@@ -335,8 +352,10 @@ def reserve_doi(s, draft_id: int) -> str:
 
 
 def replace_files(s, draft_id: int, paths: list[Path], dry: bool):
+    """Replace the draft's files named like ``paths`` with them (and keep
+    README.md the default preview)."""
     _require_files(paths)
-    d = _call(lambda: s.get(f"{API}/deposit/depositions/{draft_id}"), "read draft")
+    d = _read_deposition(s, draft_id)
     if d.get("submitted"):
         sys.exit("that deposition is published; files can only change in a new version")
     names = {p.name for p in paths}
@@ -355,26 +374,27 @@ def replace_files(s, draft_id: int, paths: list[Path], dry: bool):
 
 
 def main(argv=None):
+    """Run one subcommand (module docstring: usage)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("new-version")
-    a.add_argument("--record", type=int, required=True)
-    a.add_argument("--files", type=Path, required=True)
-    a.add_argument("--tag-url", default=None)
-    a.add_argument("--dry-run", action="store_true")
-    a.add_argument("--metadata", type=Path, default=METADATA)
-    b = sub.add_parser("replace-files")
-    b.add_argument("--draft", type=int, required=True)
-    b.add_argument("paths", type=Path, nargs="+")
-    b.add_argument("--dry-run", action="store_true")
-    c = sub.add_parser("show")
-    c.add_argument("--draft", type=int, required=True)
-    f = sub.add_parser("fill")
-    f.add_argument("--draft", type=int, required=True)
-    f.add_argument("--files", type=Path, required=True)
-    f.add_argument("--tag-url", default=None)
-    f.add_argument("--metadata-only", action="store_true")
-    f.add_argument("--metadata", type=Path, default=METADATA)
+    new_cmd = sub.add_parser("new-version")
+    new_cmd.add_argument("--record", type=int, required=True)
+    new_cmd.add_argument("--files", type=Path, required=True)
+    new_cmd.add_argument("--tag-url", default=None)
+    new_cmd.add_argument("--dry-run", action="store_true")
+    new_cmd.add_argument("--metadata", type=Path, default=METADATA)
+    replace_cmd = sub.add_parser("replace-files")
+    replace_cmd.add_argument("--draft", type=int, required=True)
+    replace_cmd.add_argument("paths", type=Path, nargs="+")
+    replace_cmd.add_argument("--dry-run", action="store_true")
+    show_cmd = sub.add_parser("show")
+    show_cmd.add_argument("--draft", type=int, required=True)
+    fill_cmd = sub.add_parser("fill")
+    fill_cmd.add_argument("--draft", type=int, required=True)
+    fill_cmd.add_argument("--files", type=Path, required=True)
+    fill_cmd.add_argument("--tag-url", default=None)
+    fill_cmd.add_argument("--metadata-only", action="store_true")
+    fill_cmd.add_argument("--metadata", type=Path, default=METADATA)
     args = ap.parse_args(argv)
     if args.cmd == "new-version" and args.dry_run:
         new_version(

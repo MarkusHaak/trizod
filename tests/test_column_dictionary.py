@@ -124,10 +124,11 @@ def test_the_offset_and_flag_texts_say_what_the_columns_hold():
 
 
 def test_the_dictionary_flag_does_not_skip_a_restamp(tmp_path):
-    """--write-column-dictionary used to return before --restamp-shifts ran."""
+    """--write-column-dictionary used to return before --restamp-shifts ran:
+    the restamp now runs, and fails on the shift table that is not there."""
     bundle = write_bundle(tmp_path / "bundle")
     out = tmp_path / "columns.md"
-    with pytest.raises(OSError):
+    with pytest.raises(FileNotFoundError, match=r"missing\.parquet"):
         builder.main(
             [
                 "--write-column-dictionary",

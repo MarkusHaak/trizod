@@ -98,10 +98,11 @@ def _bare_run(tmp_path, data, *args, uniprot=True, earlier=True):
             "--data-root",
             str(data),
             *args,
-        ],  # fmt: skip
+        ],
         env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)},
         capture_output=True,
         text=True,
+        check=False,  # the callers assert the stop and its message
     )
 
 

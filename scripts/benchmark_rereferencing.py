@@ -29,9 +29,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import trizod.potenci.potenci as potenci
 from trizod.constants import BACKBONE_ATOMS, REFINED_WEIGHTS
 from trizod.lacs import compute_lacs_offsets
+from trizod.potenci import potenci
 from trizod.scoring.scoring import (
     compare_to_predicted,
     compute_offsets,
@@ -42,7 +42,7 @@ from trizod.scoring.scoring import (
     get_outlier_mask,
 )
 
-logging.basicConfig(level=logging.WARNING)
+logger = logging.getLogger(__name__)
 
 # --- Test sequences (diverse length and composition) ---
 SEQUENCES = {
@@ -106,6 +106,18 @@ OFFSET_SCENARIOS = {
         "HB": 0.05,
     },
 }
+
+# --- Benchmark tiers (Reid Alderson's proposal) ---
+# (tier_name, noise_frac, ss_fraction): noise_frac scales the Gaussian noise
+# (standard deviation noise_frac x REFINED_WEIGHTS of the atom), ss_fraction
+# the secondary-structure perturbations of the first and last 30 % of residues.
+TIERS = [
+    ("T1_clean", 0.0, 0.0),
+    ("T2_low_noise", 0.05, 0.0),
+    ("T2_high_noise", 0.15, 0.0),
+    ("T3_ss_clean", 0.0, 1.0),
+    ("T3_ss_noisy", 0.10, 1.0),
+]
 
 # --- Secondary structure perturbations (Tier 3) ---
 # Typical secondary chemical shifts from Wishart & Sykes 1994
@@ -290,26 +302,20 @@ def run_benchmark():
     - Tier 1: pure random coil + offset only
     - Tier 2: + Gaussian noise (low and high)
     - Tier 3: + secondary structure perturbations (60% of residues perturbed)
-    """
-    # Define tiers: (tier_name, noise_frac, ss_fraction)
-    tiers = [
-        ("T1_clean", 0.0, 0.0),
-        ("T2_low_noise", 0.05, 0.0),
-        ("T2_high_noise", 0.15, 0.0),
-        ("T3_ss_clean", 0.0, 1.0),
-        ("T3_ss_noisy", 0.10, 1.0),
-    ]
 
+    The tiers are ``TIERS``. Returns one dict per (sequence, scenario, tier,
+    method, atom): the case and :func:`evaluate_recovery` of it.
+    """
     all_results = []
 
     for seq_name, seq in SEQUENCES.items():
-        logging.warning(f"Processing {seq_name} (len={len(seq)})...")
+        logger.warning("Processing %s (len=%d)...", seq_name, len(seq))
 
         # Generate POTENCI predictions
         shifts_arr, mask, predshiftdct = generate_potenci_shifts(seq)
 
         for offset_name, offsets in OFFSET_SCENARIOS.items():
-            for tier_name, noise_frac, ss_frac in tiers:
+            for tier_name, noise_frac, ss_frac in TIERS:
                 # one noise draw per case, so the cases are independent
                 seed = zlib.crc32(f"{seq_name}|{offset_name}|{tier_name}".encode())
                 corrupted = corrupt_shifts(
@@ -396,16 +402,7 @@ def format_summary(results):
         "",
     ]
 
-    # --- Coverage: share of cases with an offset ---
-    lines.extend(["## Coverage (share of cases with an offset)", ""])
-    lines.append("| Method | " + " | ".join(atoms) + " |")
-    lines.append("| ------ | " + " | ".join(["----:"] * len(atoms)) + " |")
-    for method in methods:
-        row = f"| {method} |"
-        for at in atoms:
-            rows = [r for r in results if r["method"] == method and r["atom"] == at]
-            row += f" {np.mean([r['error'] is not None for r in rows]):.0%} |"
-        lines.append(row)
+    lines.extend(_coverage_table(results, methods, atoms))
 
     # --- MAE by method and atom type ---
     lines.extend(["", "## Mean Absolute Error (ppm) by atom type", ""])
@@ -418,10 +415,30 @@ def format_summary(results):
     )
     lines.append("")
     lines.extend(_mae_table(common, "tier", tiers, methods))
+    lines.extend(_recovery_table(common, methods, atoms))
+    lines.extend(_per_sequence_table(common, methods))
+    return "\n".join(lines)
 
-    # --- Recovery rate by offset magnitude ---
+
+def _coverage_table(results, methods, atoms):
+    """Share of the cases each method returned an offset for, per atom."""
+    lines = ["## Coverage (share of cases with an offset)", ""]
+    lines.append("| Method | " + " | ".join(atoms) + " |")
+    lines.append("| ------ | " + " | ".join(["----:"] * len(atoms)) + " |")
+    for method in methods:
+        row = f"| {method} |"
+        for at in atoms:
+            rows = [r for r in results if r["method"] == method and r["atom"] == at]
+            row += f" {np.mean([r['error'] is not None for r in rows]):.0%} |"
+        lines.append(row)
+    return lines
+
+
+def _recovery_table(common, methods, atoms):
+    """Share of the scored offsets each method recovered within the atom's
+    POTENCI weight, per offset scenario and overall."""
     tol = ", ".join(f"{at} {REFINED_WEIGHTS[at]:.2f}" for at in atoms)
-    lines.extend(["", "## Recovery rate by offset scenario", ""])
+    lines = ["", "## Recovery rate by offset scenario", ""]
     lines.append(
         f"Share of offsets recovered to within the atom's POTENCI weight ({tol} "
         "ppm). Offsets no larger than that weight are not scored."
@@ -440,9 +457,12 @@ def format_summary(results):
             row += f" {np.mean([r['detected'] for r in sr]):.1%} |" if sr else " N/A |"
         rate = np.mean([r["detected"] for r in scored]) if scored else np.nan
         lines.append(row + f" {rate:.1%} |")
+    return lines
 
-    # --- Per-sequence ---
-    lines.extend(["", "## Per-sequence MAE (ppm, common cases)", ""])
+
+def _per_sequence_table(common, methods):
+    """MAE (ppm) per method for each test sequence."""
+    lines = ["", "## Per-sequence MAE (ppm, common cases)", ""]
     lines.append("| Sequence | Len | " + " | ".join(methods) + " |")
     lines.append("| -------- | --: | " + " | ".join(["----:"] * len(methods)) + " |")
     for seq_name, seq in SEQUENCES.items():
@@ -455,11 +475,12 @@ def format_summary(results):
             ]
             row += f" {np.mean(errs):.3f} |" if errs else " N/A |"
         lines.append(row)
-
-    return "\n".join(lines)
+    return lines
 
 
 def main():
+    """Run the benchmark and print (and with --output write) the report."""
+    logging.basicConfig(level=logging.WARNING)
     parser = argparse.ArgumentParser(
         description="Benchmark re-referencing methods with synthetic data"
     )
@@ -478,7 +499,7 @@ def main():
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report + "\n")
-        logging.warning(f"Report written to {args.output}")
+        logger.warning("Report written to %s", args.output)
 
 
 if __name__ == "__main__":

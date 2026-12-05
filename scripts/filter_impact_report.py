@@ -46,10 +46,11 @@ from trizod.trizod import (
 
 pandarallel.initialize(verbose=0, nb_workers=4)
 
-# Silence noisy sub-loggers
+# Progress at INFO; the per-entry parser and scoring messages are silenced
 logging.basicConfig(level=logging.INFO, format="%(levelname)s : %(message)s")
 logging.getLogger("trizod.bmrb").setLevel(logging.CRITICAL)
 logging.getLogger("trizod.scoring").setLevel(logging.CRITICAL)
+logger = logging.getLogger(__name__)
 
 TIERS = list(filter_defaults.index)
 
@@ -136,7 +137,7 @@ def build_dataframes(input_dir, cache_dir, tiers):
     Path(cache_dir, "bmrb_entries").mkdir(parents=True, exist_ok=True)
     global_entries, failed = load_bmrb_entries(bmrb_files, cache_dir=cache_dir)
     if failed:
-        logging.warning(f"Failed loading {len(failed)} of {len(bmrb_files)} files")
+        logger.warning("Failed loading %d of %d files", len(failed), len(bmrb_files))
 
     keywords = _union(tiers, "keywords-blacklist")
     cosolvents = _union(tiers, "perturbing-cosolvents")
@@ -147,7 +148,7 @@ def build_dataframes(input_dir, cache_dir, tiers):
         if key in frames:
             continue
         kwargs = tier_frame_kwargs(tier)
-        logging.info(f"Building peptide DataFrame for {dict(kwargs)} ...")
+        logger.info("Building peptide DataFrame for %s ...", dict(kwargs))
         frames[key] = create_peptide_dataframe(
             global_entries,
             perturbing_cosolvents=cosolvents,
@@ -159,10 +160,18 @@ def build_dataframes(input_dir, cache_dir, tiers):
 
 def analyse_tier(df, tier):
     """Run prefilter for a given tier and return per-filter impact stats."""
-    _result = prefilter_dataframe(df.copy(), **tier_prefilter_kwargs(tier))
-    # every criterion of prefilter_dataframe, the missing-value gate included,
-    # which counts against every other filter's "unique"
-    df_filtered, all_filters = _result[0], _result[6]
+    # all_filters (prefilter_dataframe's sels_all_pre): every criterion, the
+    # missing-value gate included, which counts against every other filter's
+    # "unique"; the other selections are its parts
+    (
+        df_filtered,
+        _missing_vals,
+        _sels_pre,
+        _sels_kws,
+        _sels_cosolvent,
+        _sels_paramag,
+        all_filters,
+    ) = prefilter_dataframe(df.copy(), **tier_prefilter_kwargs(tier))
 
     # Compute per-filter: total filtered, uniquely filtered
     results = []
@@ -243,6 +252,7 @@ def format_terminal(all_results, total_entries):
 
 
 def main():
+    """Print the per-tier filter impact (and with --output write it as Markdown)."""
     parser = argparse.ArgumentParser(
         description="Analyse per-filter impact across BMRB entries"
     )
@@ -273,17 +283,19 @@ def main():
     )
     args = parser.parse_args()
 
-    logging.info("Loading BMRB entries and building DataFrames...")
+    logger.info("Loading BMRB entries and building DataFrames...")
     frames = build_dataframes(args.input_dir, args.cache_dir, args.tiers)
     total_entries = len(next(iter(frames.values())))
-    logging.info(
-        f"{len(frames)} DataFrame(s) of {total_entries} rows "
-        f"for {len(args.tiers)} tier(s)"
+    logger.info(
+        "%d DataFrame(s) of %d rows for %d tier(s)",
+        len(frames),
+        total_entries,
+        len(args.tiers),
     )
 
     all_results = {}
     for tier in args.tiers:
-        logging.info(f"Analysing {tier} tier...")
+        logger.info("Analysing %s tier...", tier)
         results, total, passing = analyse_tier(frames[frame_key(tier)], tier)
         all_results[tier] = (results, total, passing)
 
@@ -292,7 +304,7 @@ def main():
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(format_markdown(all_results, total_entries))
-        logging.info(f"Markdown report written to {args.output}")
+        logger.info("Markdown report written to %s", args.output)
 
 
 if __name__ == "__main__":

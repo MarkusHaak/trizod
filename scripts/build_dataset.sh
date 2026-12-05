@@ -111,7 +111,9 @@ done
 [ -n "$BMRB" ] || die "--bmrb-dir (or TRIZOD_BMRB_DIR) is required: the dated snapshot"
 [ -n "$XREF" ] || die "--xref-sources is required: the dated cross-reference sources"
 [ -n "$OUT" ] || die "--out is required"
-# paths are taken relative to the caller's directory
+# paths are taken relative to the caller's directory: abs resolves a directory
+# that must exist (and fails without one), absf makes a file path absolute
+# without checking it (an empty one stays empty)
 abs() { (cd "$CALLER" && cd "$1" 2>/dev/null && pwd); }
 absf() { case "$1" in ""|/*) echo "$1" ;; *) echo "$CALLER/$1" ;; esac; }
 BMRB="$(abs "$BMRB")" || die "no snapshot directory $BMRB"
@@ -203,7 +205,7 @@ T0=$(date +%s)
 elapsed() { echo "$(( ($(date +%s) - T0) / 60 )) min"; }
 
 # ---- 0. scoring: reuse only scores of this code and snapshot ----
-score=1
+score=1  # 0 once the existing scores pass the stamp check
 CHECK_ARGS=(--scored-dir "$SCORED" --bmrb-dir "$BMRB")
 [ "$ALLOW_DIRTY" = 1 ] || CHECK_ARGS+=(--require-clean)
 if [ "$RESCORE" = 0 ] && [ -e "$SCORED" ]; then
