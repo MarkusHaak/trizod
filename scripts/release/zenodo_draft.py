@@ -166,9 +166,17 @@ def release_files(folder: Path, version: str | None) -> list[Path]:
         sys.exit(f"{folder} holds no files; nothing was changed on Zenodo")
     if "SHA256SUMS" not in on_disk:
         sys.exit(f"{folder} holds no SHA256SUMS; nothing was changed on Zenodo")
+    sums, problems = {}, []
     lines = on_disk["SHA256SUMS"].read_text().splitlines()
-    sums = dict(reversed(line.split("  ", 1)) for line in lines)
-    problems = [
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue  # a blank line lists no file
+        sha, sep, name = line.partition("  ")
+        if not sep:
+            problems.append(f"SHA256SUMS line {i} is not '<sha256>  <name>': {line!r}")
+            continue
+        sums[name] = sha
+    problems += [
         f"not in SHA256SUMS: {n}" for n in on_disk.keys() - {"SHA256SUMS", *sums}
     ]
     for name, sha in sums.items():

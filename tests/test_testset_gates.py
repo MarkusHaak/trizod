@@ -315,6 +315,18 @@ def test_every_problem_is_reported_at_once(tmp_path):
 
 
 @requires_mmseqs
+def test_an_id_in_both_chezod117_files_stops_the_build(tmp_path):
+    """The released and the original CheZOD117 sequences share no ID; one would
+    replace the other in the checks without notice."""
+    root, wd, chains = _setup(tmp_path, CLEAN)
+    _, released, original = _chains()
+    write_chezod117(root, released, {**original, "19482_1_1_1": chains[KEPT]})
+    with pytest.raises(SystemExit, match="test-set ID collision: 19482_1_1_1"):
+        _run(root, wd)
+    assert not (wd / "testset" / "TriZOD_test_set.fasta").exists()
+
+
+@requires_mmseqs
 def test_the_checks_need_the_original_chezod117_sequences(tmp_path):
     root, wd, _ = _setup(tmp_path, CLEAN)
     resolve_paths(root=root).chezod117_original.unlink()

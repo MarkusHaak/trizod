@@ -23,6 +23,12 @@ analyse_panav.py, analyse_lacs.py and analyse_corrected.py (any order); then
 fig_rbmrb_comparison.py (Supplementary Fig. 22) and synth_numbers.py (synth/numbers.json,
 the source of the manuscript's numbers_rbmrb.tex).
 
+One input is placed by hand, not downloaded: analyse_deposited.py reads makeshift's
+``bmrb_stats.csv`` (makeshift/data/bmrb_stats.csv of makeshift 0.2.0,
+github.com/WaymentSteeleLab/makeshift @1bee3eb; rBMRB's 5-SD mask) from
+``$RBMRB_OUT/makeshift_src/bmrb_stats.csv``, or from the copy an earlier run left in
+``$RBMRB_OUT/deposited/``.
+
 The cache helpers (:func:`cached`, :func:`stamp`) keep a key next to each expensive
 intermediate: the digests of its inputs and of the code that made it. A cache whose
 key differs is recomputed, never reused.

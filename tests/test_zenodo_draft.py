@@ -166,6 +166,42 @@ def test_a_folder_without_croissant_json_changes_nothing(tmp_path):
         zd.release_files(folder, "9.9.9")
 
 
+def _release_folder(tmp_path, sums_text: str):
+    """A release folder with README.md and croissant.json (version 9.9.9) and the
+    given SHA256SUMS text; ``{readme}`` and ``{croissant}`` stand for their hashes."""
+    folder = tmp_path / "release"
+    folder.mkdir()
+    (folder / "README.md").write_text("x")
+    (folder / "croissant.json").write_text('{"version": "9.9.9"}')
+    digests = {
+        key: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        for key, name in (("readme", "README.md"), ("croissant", "croissant.json"))
+    }
+    (folder / "SHA256SUMS").write_text(sums_text.format(**digests))
+    return folder
+
+
+def test_a_malformed_sha256sums_line_changes_nothing(tmp_path):
+    """A SHA256SUMS line without the two-space separator stops with the usual
+    message, naming the line, instead of a ValueError traceback."""
+    folder = _release_folder(
+        tmp_path, "{croissant}  croissant.json\n{readme} README.md\n"
+    )
+    with pytest.raises(
+        SystemExit, match=r"SHA256SUMS line 2 .*README\.md.*Nothing was changed"
+    ):
+        zd.release_files(folder, "9.9.9")
+
+
+def test_blank_lines_in_sha256sums_are_ignored(tmp_path):
+    """A blank line lists no file, so it is skipped, not reported."""
+    folder = _release_folder(
+        tmp_path, "{croissant}  croissant.json\n\n{readme}  README.md\n\n"
+    )
+    names = [p.name for p in zd.release_files(folder, "9.9.9")]
+    assert names == ["README.md", "SHA256SUMS", "croissant.json"]
+
+
 def test_replacing_the_readme_sets_it_as_the_preview_again(tmp_path, monkeypatch):
     readme = tmp_path / "README.md"
     readme.write_text("x")

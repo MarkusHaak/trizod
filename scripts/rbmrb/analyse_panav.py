@@ -38,8 +38,8 @@ three offsets), PNG diagnostics; the loop scan is cached in ../panav_loop_map.js
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 
 import numpy as np
 import pandas as pd
@@ -691,7 +691,13 @@ def flags(res: pd.DataFrame, T: pd.DataFrame) -> None:
 # main
 # ----------------------------------------------------------------------------------
 def main() -> int:
-    refresh = "--refresh" in sys.argv
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--refresh",
+        action="store_true",
+        help="rescan the snapshot's loop order instead of reading panav_loop_map.json",
+    )
+    refresh = ap.parse_args().refresh
     OUT.mkdir(parents=True, exist_ok=True)
 
     L = pd.read_parquet(MATCH / "lists.parquet")

@@ -92,7 +92,7 @@ import shutil
 from pathlib import Path
 
 from trizod.dataset import mmseqs as mm
-from trizod.dataset.chezod_overlap import chezod1325_records
+from trizod.dataset.chezod_overlap import chezod1325_records, read_chezod117
 from trizod.dataset.ids import natural_key
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
 from trizod.dataset.paths import add_path_arguments, resolve_paths
@@ -582,7 +582,7 @@ def main(argv=None) -> None:
                 f"CheZOD117 sequences not found at {src}: the test set is checked "
                 "against every released and original CheZOD117 sequence"
             )
-    chezod117 = {**read_fasta(paths.chezod117), **read_fasta(paths.chezod117_original)}
+    chezod117 = read_chezod117(paths.chezod117, paths.chezod117_original)
     work = out / "_checks"
     if work.exists():
         shutil.rmtree(work)

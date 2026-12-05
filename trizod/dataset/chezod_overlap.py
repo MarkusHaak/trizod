@@ -43,6 +43,20 @@ def chezod1325_records(path: Path) -> dict[str, str]:
     return recs
 
 
+def read_chezod117(released: Path, original: Path) -> dict[str, str]:
+    """CheZOD117 as a leakage target, ``{id: sequence}``: the released chains
+    plus the original SETH sequences. As in the combined leakage-target file
+    (``redundancy.build_combined_testset``), no ID may be in both files."""
+    released_recs, original_recs = read_fasta(released), read_fasta(original)
+    shared = sorted(released_recs.keys() & original_recs.keys())
+    if shared:
+        raise SystemExit(
+            f"test-set ID collision: {', '.join(shared)} in both "
+            f"{Path(released).name} and {Path(original).name}"
+        )
+    return {**released_recs, **original_recs}
+
+
 def load_chezod_sets(root=None) -> dict[str, dict[str, str]]:
     """``{set name: {id: sequence}}`` for ``CHEZOD_SETS``, read from the
     repository ``root``'s ``data/external``. A missing file is an error."""
@@ -56,10 +70,7 @@ def load_chezod_sets(root=None) -> dict[str, dict[str, str]]:
     if missing:
         raise SystemExit(f"CheZOD sequence files not found: {missing}")
     return {
-        "chezod117": {
-            **read_fasta(paths.chezod117),
-            **read_fasta(paths.chezod117_original),
-        },
+        "chezod117": read_chezod117(paths.chezod117, paths.chezod117_original),
         "chezod1325": chezod1325_records(paths.chezod1325_txt),
         "chezod1174": read_fasta(paths.chezod1174),
     }

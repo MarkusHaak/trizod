@@ -157,11 +157,13 @@ def stats(cz: dict, recs: list[dict]) -> dict | None:
     """Per-entry concordance stats between CheZOD and the best TriZOD record.
 
     The residues compared are those both score, after the alignment of :func:`best`.
-    Returns None for fewer than :data:`MIN_COMPARED_RESIDUES` of them. Besides the
-    statistics, the result holds the compared residues themselves: ``pos`` (1-based
-    CheZOD residue numbers), ``cz`` and ``tz`` (the CheZOD and the TriZOD Z-scores
-    there)."""
+    Returns None for no record or for fewer than :data:`MIN_COMPARED_RESIDUES` of
+    them. Besides the statistics, the result holds the compared residues themselves:
+    ``pos`` (1-based CheZOD residue numbers), ``cz`` and ``tz`` (the CheZOD and the
+    TriZOD Z-scores there)."""
     rec, off = best(cz, recs)
+    if rec is None:
+        return None
     pos, cz_z, tz_z = [], [], []
     for k, cv in enumerate(cz["z"]):
         m = k + off

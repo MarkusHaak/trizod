@@ -18,8 +18,9 @@ Inputs
   that has at least one non-exact or one-sided cell, to say *why*.
 * makeshift's ``bmrb_stats.csv`` (makeshift 0.2.0 @1bee3eb,
   ``makeshift/data/bmrb_stats.csv``; the ``_BMRB_STATS`` table behind the 5-SD mask of
-  Screening_5_noref ``_bmrb_outlier``). A copy is written next to the outputs. Read as
-  data only; no makeshift code is run.
+  Screening_5_noref ``_bmrb_outlier``), placed by hand at
+  ``$RBMRB_OUT/makeshift_src/bmrb_stats.csv``. A copy is written next to the outputs
+  and read when the source is gone. Read as data only; no makeshift code is run.
 
 Definitions
 -----------
@@ -77,6 +78,13 @@ def log(msg: str) -> None:
 def load_stats() -> dict:
     """makeshift's ``_BMRB_STATS`` as ``{(residue, atom): (mean, sd)}`` (ppm); the source
     file, when present, is copied next to the outputs first."""
+    if not STATS_SRC.exists() and not STATS_COPY.exists():
+        raise SystemExit(
+            f"makeshift's bmrb_stats.csv not found: put makeshift/data/bmrb_stats.csv "
+            f"of makeshift 0.2.0 (github.com/WaymentSteeleLab/makeshift @1bee3eb) at "
+            f"{STATS_SRC}. It is rBMRB's _BMRB_STATS table (the 5-SD mask), read as "
+            f"data only; an earlier run's copy at {STATS_COPY} would do as well."
+        )
     OUT.mkdir(parents=True, exist_ok=True)
     if STATS_SRC.exists():
         shutil.copyfile(STATS_SRC, STATS_COPY)
