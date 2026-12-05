@@ -100,6 +100,9 @@ for the user's approval before committing.
 - `trizod/figures/chezod.py` — CheZOD1325 loaders and the per-entry comparison, used by
   `scripts/figures/paper` and `scripts/validation`. `best()` takes the record with the
   most identical residues in the local alignment.
+- `trizod/figures/build_entries.py` — a build's parsed entries from its pickle cache,
+  for Supp. Fig. S3. Pickles of other parsing code are re-parsed in memory from the raw
+  snapshot, once the file matches the hash its pickle recorded.
 - `trizod/paths.py`, `trizod/offsets.py` — repository paths, and the offset column
   names and units.
 

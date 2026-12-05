@@ -170,7 +170,7 @@ NMR-STAR files (`paper_raw_scan.py`).
 | Fig. 5c, baselines against the replicate ceiling | `supp_s10_baselines.py` (`draw_main`) | `fig5c_baselines.pdf`; `fig5_data/fig5c_*` | Parquet, tiers, MMseqs2; intervals resample homology components (`test_component`) |
 | S1, training and test sets | none: TikZ `S1.tex` in the draft | | |
 | S2, G-score theory | `supp_s2_gscore_theory.py` | `S2.pdf`; `suppfigs_b_data/S2_summary.json` | Parquet, `trizod.scoring` |
-| S3, filter losses per tier | `supp_s3_filter_losses.py` | `S3.pdf`; `suppfigs_a_data/S3_filter_losses.csv`, `S3_cosolvent_groups.csv` | build log, the build's pickles (`TRIZOD_PKL_DIR`), `filter_defaults` |
+| S3, filter losses per tier | `supp_s3_filter_losses.py` | `S3.pdf`; `suppfigs_a_data/S3_filter_losses.csv`, `S3_cosolvent_groups.csv` | build log, the build's pickles (`TRIZOD_PKL_DIR`; stale ones re-parsed from the raw snapshot), `filter_defaults` |
 | S4, ionic strength, pressure, physical state | `supp_s4_conditions.py` | `S4.pdf`; `suppfigs_a_data/S4_*` | Parquet, tiers, raw scan, `filter_defaults` |
 | S5, composition | `supp_s5_composition.py` | `S5.pdf`; `suppfigs_a_data/S5_*` | Parquet, tiers, raw scan |
 | S6, re-referencing | `supp_s6_rereferencing.py` | `S6.pdf`; `suppfigs_c_data/S6*` | Parquet, shifts, unfiltered tier, `external/bmrb_lacs/`, the ablation (`TRIZOD_REREF_ABLATION`; without it panel d is left out) |
@@ -213,7 +213,10 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
 - **Re-scoring.** Three steps run scoring or filtering code, each in a subprocess without
   pyarrow, and only when their cache misses or on `--recompute` / `--refresh`: S6c
   re-scores 150 sampled chains with `get_offset_corrected_shifts()`; Fig. 4d re-scores its
-  case chains; S3 rebuilds the pre-filter frames from the build's pickles (about 10 min).
+  case chains; S3 rebuilds the pre-filter frames from the build's pickles (about 10 min),
+  re-parsing in memory those written by other parsing code from the build's raw snapshot
+  (`trizod.figures.build_entries`), after checking each file against the hash its pickle
+  recorded.
 - **Caches.** Intermediates are cached under `tmp/` of the code checkout (or
   `$TRIZOD_CACHE_DIR`): `manuscript_numbers/`, `paper_figures/` (raw scan, deposited
   conditions, entry authors, S3 cosolvent groups), `paper_figs/` (PANAV loop map, S6c

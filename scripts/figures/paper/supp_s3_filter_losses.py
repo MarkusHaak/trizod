@@ -27,9 +27,12 @@ The recomputation rebuilds the tolerant, moderate and strict pre-filter frames f
 build's BmrbEntry pickles (``$TRIZOD_PKL_DIR``, default ``<root>/tmp/bmrb_entries``; read
 only, never re-pickled) with ``trizod.trizod.create_peptide_dataframe`` and
 ``trizod.pipeline.prefilter_dataframe``, in a subprocess that never imports pyarrow
-(about 10 min); the result is cached in ``<cache>/paper_figures/S3_cosolvent_groups.json``,
-keyed by the pipeline version, the pickles, the filter code and the groups
-(``paper_config.keyed_json``).
+(about 10 min). A pickle written by other parsing code is re-parsed, in memory, from the
+build's raw snapshot (``style_paper.RAW_BMRB``) after a check that the file is the one the
+build parsed (``trizod.figures.build_entries``), so a parser change never blocks the
+figure; the check against the log below still decides. The result is cached in
+``<cache>/paper_figures/S3_cosolvent_groups.json``, keyed by the pipeline version, the
+pickles, the parser, the filter code and the groups (``paper_config.keyed_json``).
 
 Panel b lists every pre-scoring criterion of the log: a criterion that is neither in
 ``PRE_ROWS`` nor a keyword or cosolvent term stops the script, so a new filter cannot
@@ -58,6 +61,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import style_paper as sp  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
+
+from trizod.provenance import bmrb_parser_version  # noqa: E402
 
 LOG = sp.REBUILD_LOG
 TIERS = sp.TIERS
@@ -234,24 +239,22 @@ logging.disable(logging.CRITICAL)
 warnings.simplefilter("ignore")
 from pandarallel import pandarallel
 from trizod.dataset.withdrawn import load_withdrawn
-from trizod.pipeline import load_cached_entry, prefilter_dataframe
+from trizod.figures.build_entries import load_build_entries
+from trizod.pipeline import prefilter_dataframe
 from trizod.trizod import create_peptide_dataframe, filter_defaults
 
-pkl_dir, job_fp, out_fp = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+pkl_dir, raw_dir = Path(sys.argv[1]), Path(sys.argv[2])
+job_fp, out_fp = sys.argv[3], sys.argv[4]
 job = json.loads(Path(job_fp).read_text())
-withdrawn = set(load_withdrawn())
-entries = {}
-for fp in sorted(pkl_dir.glob("*.pkl")):
-    if fp.stem in withdrawn:
-        continue
-    e = load_cached_entry(fp)  # None if stamped by other parsing code
-    if e is None:
-        raise SystemExit(f"stale or unreadable pickle {fp}: not the build's parser")
-    entries[fp.stem] = e
+pandarallel.initialize(verbose=0, progress_bar=False)
+# pickles of other parsing code are re-parsed from the build's raw snapshot, in memory
+entries, reparsed = load_build_entries(pkl_dir, raw_dir, skip=set(load_withdrawn()))
+if reparsed:
+    print(f"  S3: re-parsed {len(reparsed)} entries pickled by other parsing code, "
+          f"from {raw_dir}", file=sys.stderr, flush=True)
 bmrb_entries = pd.DataFrame(
     [(e,) for e in entries.values()], index=list(entries), columns=["entry"]
 )
-pandarallel.initialize(verbose=0, progress_bar=False)
 out = {"n_entries": len(bmrb_entries), "tiers": {}}
 for tier in job["tiers"]:
     p = filter_defaults.loc[tier]
@@ -337,8 +340,8 @@ def cosolvent_group_counts(B: dict) -> dict:
         job.write_text(json.dumps({"tiers": tiers, "groups": COSOLVENT_GROUPS}))
         code.write_text(_GROUP_WORKER)
         env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-        subprocess.run(["uv", "run", "python", str(code), str(PKL_DIR), str(job), str(out)],
-                       check=True, cwd=sp.REPO, env=env)  # fmt: skip
+        subprocess.run(["uv", "run", "python", str(code), str(PKL_DIR), str(sp.RAW_BMRB),
+                        str(job), str(out)], check=True, cwd=sp.REPO, env=env)  # fmt: skip
         res = json.loads(out.read_text())
         for f in (job, out, code):
             f.unlink()
@@ -352,8 +355,10 @@ def cosolvent_group_counts(B: dict) -> dict:
         ),
         "filters": [
             sp.pc.file_sha256(sp.REPO / "trizod" / f)
-            for f in ("trizod.py", "pipeline.py")
+            for f in ("trizod.py", "pipeline.py", "figures/build_entries.py")
         ],
+        # stale pickles are re-parsed by this parser (trizod.figures.build_entries)
+        "parser": bmrb_parser_version(),
         "code": sp.pc.code_digest(_GROUP_WORKER),
         "job": {"tiers": tiers, "groups": COSOLVENT_GROUPS},
     }
