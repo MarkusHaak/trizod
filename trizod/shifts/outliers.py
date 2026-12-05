@@ -61,6 +61,8 @@ MAD_Z_DECIMALS = 2
 #: The committed reference table.
 MAD_REFERENCE_PATH = Path(__file__).with_name("mad_reference.csv")
 
+#: Columns of a reference table, in file order: the group, the number of values
+#: behind its statistics, their median and their raw (unscaled) MAD.
 REFERENCE_COLUMNS = ["comp_id", "atom_id", "n", "median_ppm", "mad_ppm"]
 
 #: Every group a complete reference covers: 20 residues x 4 atoms, minus GLY CB.
@@ -68,6 +70,7 @@ EXPECTED_GROUPS = frozenset(
     (aa, atom) for aa in AA3TO1 for atom in MAD_K if (aa, atom) != ("GLY", "CB")
 )
 
+#: The key of a reference group.
 _GROUP = ["comp_id", "atom_id"]
 
 

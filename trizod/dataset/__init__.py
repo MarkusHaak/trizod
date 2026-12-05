@@ -1,7 +1,8 @@
 """Dataset-build chain for TriZOD.
 
-Promotes the dataset-construction scripts (formerly under docs/260520/scripts/
-and docs/260623/scripts/) into importable, work-dir-parameterized modules:
+The dataset-construction steps and their helpers as importable,
+work-dir-parameterized modules (the steps run as ``trizod dataset <step>``;
+``docs/dataset/dataset-construction.md`` describes the chain):
 
     scored        -- the SCORED_BY.json stamp of the scored tiers (which code
                      and snapshot scored them)

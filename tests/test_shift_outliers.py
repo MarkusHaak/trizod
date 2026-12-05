@@ -5,9 +5,9 @@ skewing a predictor's train/validation/test losses and removed them with a media
 absolute deviation filter per residue type x atom: k = 8 scaled MADs (1.4826 x
 MAD) for C, CA and N, 12 for CB, nothing for protons. The release ships that rule
 as two columns rather than a filter -- the continuous ``mad_z`` and the boolean
-``is_far_outlier`` -- so nothing is dropped and the scores are untouched. The medians and MADs come from
-a reference table frozen in the repository, so the flag does not drift with the
-next BMRB snapshot.
+``is_far_outlier`` -- so nothing is dropped and the scores are untouched. The
+medians and MADs come from a reference table frozen in the repository, so the
+flag does not drift with the next BMRB snapshot.
 """
 
 import pandas as pd
@@ -31,6 +31,7 @@ def _frame(rows):
 
 
 def _stats(ref, comp_id, atom_id):
+    """The row of reference table ``ref`` for one ``(comp_id, atom_id)`` group."""
     return ref.set_index(["comp_id", "atom_id"]).loc[(comp_id, atom_id)]
 
 

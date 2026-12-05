@@ -34,8 +34,26 @@ NA = 999.0  # CheZOD sentinel for terminal / no-data residues
 #: emitter's spelling.
 POTENCI_SIGMA_COLS = [off_sigma_col(a) for a in ATOMS]
 
+#: :func:`stats` compares an entry only where both score at least this many residues.
+MIN_COMPARED_RESIDUES = 5
 
-def load_chezod(chezod_dir):
+#: :func:`classify`: an entry whose Pearson r is at least this is correlated.
+CORRELATED_PEARSON = 0.9
+#: :func:`classify`: a correlated entry agrees up to this MAE (Z units); above
+#: it the two Z-score profiles are shifted against each other.
+AGREE_MAX_MAE = 1.0
+#: :func:`classify`: an uncorrelated entry up to this MAE is put down to low
+#: variance (little to correlate), not to a genuine difference.
+LOW_VARIANCE_MAX_MAE = 0.8
+
+
+def _nonblank_lines(path: Path) -> list[str]:
+    """The lines of ``path`` that are not blank, right-stripped, in file order."""
+    with path.open() as fh:
+        return [line.rstrip() for line in fh if line.strip()]
+
+
+def load_chezod(chezod_dir: str | Path) -> dict[str, dict]:
     """Load CheZOD1325 published sequences + Z-scores from ``chezod_dir``.
 
     Reads ``allseqs1325.txt`` (``<id> <seq>``) line-aligned with
@@ -45,27 +63,27 @@ def load_chezod(chezod_dir):
     length are left out. Raises if the two files have different line counts.
     """
     chezod_dir = Path(chezod_dir)
-    seqs, scores = (
-        [x.rstrip() for x in (chezod_dir / name).open() if x.strip()]
-        for name in ("allseqs1325.txt", "allscores1325newest.txt")
-    )
+    seqs = _nonblank_lines(chezod_dir / "allseqs1325.txt")
+    scores = _nonblank_lines(chezod_dir / "allscores1325newest.txt")
     if len(seqs) != len(scores):
         raise ValueError(
             f"{chezod_dir}: {len(seqs)} sequence lines but {len(scores)} score lines"
         )
     out = {}
-    for sl, scl in zip(seqs, scores):
-        p = sl.split(None, 1)
-        if len(p) < 2 or not p[0].isdigit():
+    for seq_line, score_line in zip(seqs, scores):
+        parts = seq_line.split(None, 1)
+        if len(parts) < 2 or not parts[0].isdigit():
             continue
-        seq = p[1].replace(" ", "")
-        vals = [float(v) for v in scl.strip().strip("[]").split(",") if v.strip()]
+        seq = parts[1].replace(" ", "")
+        vals = [
+            float(v) for v in score_line.strip().strip("[]").split(",") if v.strip()
+        ]
         if len(vals) == len(seq):
-            out[p[0]] = {"seq": seq, "z": [None if v == NA else v for v in vals]}
+            out[parts[0]] = {"seq": seq, "z": [None if v == NA else v for v in vals]}
     return out
 
 
-def load_trizod(path, offsets: bool = True):
+def load_trizod(path: str | Path, offsets: bool = True) -> dict[str, list[dict]]:
     """Load a TriZOD ``scores.json`` (JSONL) keyed by entry ID.
 
     Returns ``{entry_id: [{"seq", "z", "off"}, ...]}`` where ``off`` is the max
@@ -77,21 +95,22 @@ def load_trizod(path, offsets: bool = True):
     sequence and the Z-scores (``off`` is None), for checks that need no
     offsets; :func:`summarize` needs them.
     """
-    by = {}
-    for line in Path(path).open():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        off = None
-        if offsets:
-            # None means every atom's offset is null, i.e. nothing measurable --
-            # distinct from a missing column (raises) and from a measured 0.0.
-            off = max_abs_offset(r, POTENCI_SIGMA_COLS)
-            off = 0.0 if off is None else off
-        by.setdefault(str(r["entryID"]), []).append(
-            {"seq": r["seq"] or "", "z": r["zscores"] or [], "off": off}
-        )
-    return by
+    by_entry = {}
+    with Path(path).open() as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            off = None
+            if offsets:
+                # None means every atom's offset is null, i.e. nothing measurable
+                # -- distinct from a missing column (raises) and from a measured 0.0.
+                off = max_abs_offset(rec, POTENCI_SIGMA_COLS)
+                off = 0.0 if off is None else off
+            by_entry.setdefault(str(rec["entryID"]), []).append(
+                {"seq": rec["seq"] or "", "z": rec["zscores"] or [], "off": off}
+            )
+    return by_entry
 
 
 def identical_pairs(a: str, b: str) -> list[tuple[int, int]]:
@@ -118,89 +137,94 @@ def diagonal(pairs: list[tuple[int, int]]) -> int:
     return max((r for r in runs if count[r[0]] == top), key=lambda r: r[1])[0]
 
 
-def best(cz, recs):
+def best(cz: dict, recs: list[dict]) -> tuple[dict | None, int]:
     """Return (record, offset): the TriZOD record whose sequence best matches the
     CheZOD sequence, and the ungapped offset that puts CheZOD residue ``k`` on
     record residue ``k + offset``.
 
     Each record is aligned to the CheZOD sequence (:func:`identical_pairs`); the
     record with the most identical pairs wins (ties: the first). The offset is
-    the one most of them share (:func:`diagonal`)."""
-    bn, bo, br = -1, 0, None
-    for r in recs:
-        pairs = identical_pairs(cz["seq"], r["seq"])
-        if len(pairs) > bn:
-            bn, bo, br = len(pairs), diagonal(pairs), r
-    return br, bo
+    the one most of them share (:func:`diagonal`). No record: ``(None, 0)``."""
+    best_n, best_offset, best_rec = -1, 0, None
+    for rec in recs:
+        pairs = identical_pairs(cz["seq"], rec["seq"])
+        if len(pairs) > best_n:
+            best_n, best_offset, best_rec = len(pairs), diagonal(pairs), rec
+    return best_rec, best_offset
 
 
-def stats(cz, recs):
+def stats(cz: dict, recs: list[dict]) -> dict | None:
     """Per-entry concordance stats between CheZOD and the best TriZOD record.
 
     The residues compared are those both score, after the alignment of :func:`best`.
-    Returns None for fewer than 5 of them. Besides the statistics, the result holds
-    the compared residues themselves: ``pos`` (1-based CheZOD residue numbers),
-    ``cz`` and ``tz`` (the CheZOD and the TriZOD Z-scores there)."""
+    Returns None for no record or for fewer than :data:`MIN_COMPARED_RESIDUES` of
+    them. Besides the statistics, the result holds the compared residues themselves:
+    ``pos`` (1-based CheZOD residue numbers), ``cz`` and ``tz`` (the CheZOD and the
+    TriZOD Z-scores there)."""
     rec, off = best(cz, recs)
-    pos, a, b = [], [], []
+    if rec is None:
+        return None
+    pos, cz_z, tz_z = [], [], []
     for k, cv in enumerate(cz["z"]):
         m = k + off
         if 0 <= m < len(rec["z"]) and cv is not None and rec["z"][m] is not None:
             pos.append(k + 1)
-            a.append(cv)
-            b.append(rec["z"][m])
-    if len(a) < 5:
+            cz_z.append(cv)
+            tz_z.append(rec["z"][m])
+    if len(cz_z) < MIN_COMPARED_RESIDUES:
         return None
-    a, b = np.array(a, float), np.array(b, float)
-    d = np.abs(a - b)
+    cz_z, tz_z = np.array(cz_z, float), np.array(tz_z, float)
+    abs_err = np.abs(cz_z - tz_z)
     return {
         "rec": rec,
-        "pearson": float(pearsonr(a, b)[0]),
-        "mae": float(np.mean(d)),
-        "max_abs_err": float(np.max(d)),
-        "mean_shift": float(b.mean() - a.mean()),
-        "n": len(a),
+        "pearson": float(pearsonr(cz_z, tz_z)[0]),
+        "mae": float(np.mean(abs_err)),
+        "max_abs_err": float(np.max(abs_err)),
+        "mean_shift": float(tz_z.mean() - cz_z.mean()),
+        "n": len(cz_z),
         "seq_match": cz["seq"] == rec["seq"],
         "pos": np.array(pos),
-        "cz": a,
-        "tz": b,
+        "cz": cz_z,
+        "tz": tz_z,
     }
 
 
-def classify(p, m):
-    """Bucket an (pearson, mae) pair into agree / offset_shift / low_variance / genuine."""
-    if p >= 0.9 and m <= 1.0:
+def classify(p: float, m: float) -> str:
+    """Bucket a (pearson ``p``, mae ``m``) pair into agree / offset_shift /
+    low_variance / genuine, at :data:`CORRELATED_PEARSON`, :data:`AGREE_MAX_MAE`
+    and :data:`LOW_VARIANCE_MAX_MAE`."""
+    if p >= CORRELATED_PEARSON and m <= AGREE_MAX_MAE:
         return "agree"
-    if p >= 0.9 and m > 1.0:
+    if p >= CORRELATED_PEARSON and m > AGREE_MAX_MAE:
         return "offset_shift"
-    if p < 0.9 and m <= 0.8:
+    if p < CORRELATED_PEARSON and m <= LOW_VARIANCE_MAX_MAE:
         return "low_variance"
     return "genuine"
 
 
-def summarize(chezod, trizod, label):
+def summarize(chezod: dict, trizod: dict, label: str) -> tuple[dict, list[dict]]:
     """Aggregate per-entry concordance into a summary dict + sorted genuine list."""
     cats, maes, genuine = {}, [], []
     for eid, cz in chezod.items():
         recs = trizod.get(eid)
         if not recs:
             continue
-        s = stats(cz, recs)
-        if s is None:
+        entry_stats = stats(cz, recs)
+        if entry_stats is None:
             continue
-        c = classify(s["pearson"], s["mae"])
-        cats[c] = cats.get(c, 0) + 1
-        maes.append(s["mae"])
-        if c == "genuine":
+        category = classify(entry_stats["pearson"], entry_stats["mae"])
+        cats[category] = cats.get(category, 0) + 1
+        maes.append(entry_stats["mae"])
+        if category == "genuine":
             genuine.append(
                 {
                     "bmrb_id": eid,
-                    "pearson": round(s["pearson"], 3),
-                    "mae": round(s["mae"], 3),
-                    "mean_shift_tz_minus_cz": round(s["mean_shift"], 2),
-                    "max_potenci_off": round(s["rec"]["off"], 2),
-                    "seq_match": s["seq_match"],
-                    "n": s["n"],
+                    "pearson": round(entry_stats["pearson"], 3),
+                    "mae": round(entry_stats["mae"], 3),
+                    "mean_shift_tz_minus_cz": round(entry_stats["mean_shift"], 2),
+                    "max_potenci_off": round(entry_stats["rec"]["off"], 2),
+                    "seq_match": entry_stats["seq_match"],
+                    "n": entry_stats["n"],
                 }
             )
     maes = np.array(maes)

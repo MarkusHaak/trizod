@@ -31,7 +31,7 @@ from pathlib import Path
 from trizod import paths
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
-import paper_config as cfg  # noqa: E402  (the G-score cuts: G_ORD, G_DIS, G_CONF)
+import paper_config as cfg  # the G-score cuts: G_ORD, G_DIS, G_CONF
 
 CUTS = (cfg.G_ORD, cfg.G_DIS, cfg.G_CONF)
 G_ORD_TXT, G_DIS_TXT, G_CONF_TXT = (f"{g:.2f}" for g in CUTS)
@@ -82,7 +82,11 @@ def check_release(R: dict, release: Path | None) -> None:
         )
 
 
+# ----------------------------------------------------------------------------------
+# formatting: None (a value the framework could not estimate) prints as "NA"
+# ----------------------------------------------------------------------------------
 def num(x, d: int = 2) -> str:
+    """``x`` with ``d`` decimals and a text-mode minus (``\\textminus{}``)."""
     if x is None:
         return "NA"
     s = f"{x:.{d}f}"
@@ -98,6 +102,7 @@ def f3(x) -> str:
 
 
 def pct(x, d: int = 1) -> str:
+    """A fraction ``x`` in percent, without the percent sign."""
     return "NA" if x is None else num(100 * x, d)
 
 
@@ -109,6 +114,7 @@ def lr(x) -> str:
 
 
 def n(x) -> str:
+    """An integer with plain thousands commas (``4,108``)."""
     return "NA" if x is None else f"{int(x):,}"
 
 
@@ -116,43 +122,14 @@ def yes(b) -> str:
     return "yes" if b else "no"
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument(
-        "--framework-dir", type=Path, help="output dir of framework/compute.py"
-    )
-    ap.add_argument(
-        "--release",
-        type=Path,
-        default=os.environ.get("TRIZOD_RELEASE_DIR"),
-        help="release dir (trizod_dataset.parquet with the calibration metadata)",
-    )
-    args = ap.parse_args()
-    fdir = _dir(args.framework_dir)
-    R = json.loads((fdir / "results.json").read_text())
-    check_release(R, args.release)
-    fw_paper = [f"{float(v):.2f}" for v in R["settings"]["paper_values"]]
-    if fw_paper != [e[3] for e in EDGES]:
-        raise SystemExit(
-            f"framework paper values {fw_paper} != paper_config cuts {[e[3] for e in EDGES]}: "
-            f"rerun framework/compute.py with the paper_config cuts ({fdir})"
-        )
-    C = R["calibration"]
-    est = C["primary_estimator"]
-    E = C["estimators"]
-    m: list[tuple[str, str, str]] = []
-
-    def add(name: str, value: str, what: str) -> None:
-        m.append((name, value, what))
-
-    def add3(name: str, v: list, fmt, what: str) -> None:
-        """[point, lo, hi] -> name, nameLo, nameHi."""
-        add(name, fmt(v[0]), what)
-        add(f"{name}Lo", fmt(v[1]), "95 % CI, lower")
-        add(f"{name}Hi", fmt(v[2]), "95 % CI, upper")
-
-    # ---- analysis set and references
+# ----------------------------------------------------------------------------------
+# macro groups, in the order of numbers_threshold.tex. ``add(name, value, what)`` appends
+# one macro; ``add3(name, [point, lo, hi], fmt, what)`` adds name, nameLo and nameHi.
+# R is results.json, C its "calibration", E the estimators, est the primary one, cons
+# its consensus pool and pc its paper-value check.
+# ----------------------------------------------------------------------------------
+def analysis_set_macros(add, add3, R: dict, C: dict) -> None:
+    """Analysis set and references: chains, clusters, residues, AUCs, joins and hetNOE."""
     S = R["analysis_set"]
     acc = {a["step"]: a for a in S["accounting"]}
     first = S["accounting"][0]
@@ -265,8 +242,9 @@ def main() -> None:
             "Spearman rho of G and hetNOE, analysis-set fit residues",
         )
 
-    # ---- prevalence
-    cons = E[est]["consensus"]
+
+def prevalence_macros(add, add3, C: dict, cons: dict) -> None:
+    """Prevalence: the stated reference-consensus pi and the alternative priors."""
     add3(
         "thrPrior",
         cons["pi"],
@@ -295,8 +273,9 @@ def main() -> None:
                     f"cut at posterior {lev} under the mixture prior",
                 )
 
-    # ---- cuts, paper values and the reporting rule
-    pc = C["paper_check"][est]
+
+def cut_macros(add, add3, E: dict, est: str, cons: dict, pc: dict) -> None:
+    """Cuts, paper values and the reporting rule."""
     for tag, key, lev, paper in EDGES:
         add(f"thrPaper{tag}", paper, f"published value at posterior {lev}")
         add3(
@@ -346,7 +325,9 @@ def main() -> None:
         "% of bootstraps in which 0.95 is never reached",
     )
 
-    # ---- LR and posterior at the published values (LR prevalence-free; posterior at the stated pi)
+
+def likelihood_ratio_macros(add, add3, C: dict, E: dict, cons: dict) -> None:
+    """LR and posterior at the published values (LR prevalence-free; posterior at the stated pi)."""
     for tag, _, lev, paper in EDGES:
         v = cons["at_paper_values"][paper]
         add3(f"thrLR{tag}", v["LR"], lr, f"consensus LR at G = {paper}")
@@ -413,7 +394,9 @@ def main() -> None:
             f"posterior of the {zn} zone at \\thrPrior",
         )
 
-    # ---- sensitivity: pools, hetNOE field-aware cut
+
+def sensitivity_macros(add, add3, E: dict, est: str) -> None:
+    """Sensitivity: pools, hetNOE field-aware cut."""
     for pool, tag in (
         ("structural_only", "StructOnly"),
         ("hetnoe_only", "NoeOnly"),
@@ -441,7 +424,9 @@ def main() -> None:
                 f"reference {r} alone, at its own prevalence: cuts at 0.10 / 0.50 / 0.90",
             )
 
-    # ---- precision check (looser tier, own LR and prevalence)
+
+def precision_check_macros(add, add3, R: dict, est: str) -> None:
+    """Precision check (looser tier, own LR and prevalence)."""
     P = R.get("precision_check")
     if P:
         add("thrPrecisionTier", P["tier"], "tier of the precision check (and stricter)")
@@ -464,7 +449,9 @@ def main() -> None:
                 f"cut of the precision-check set ({key})",
             )
 
-    # ---- transport: the same LR at other prevalences
+
+def transport_macros(add, R: dict) -> None:
+    """Transport: the same LR at other prevalences."""
     tr = {t["set"]: t for t in R.get("transport", [])}
     if "test_trizod" in tr:
         t = tr["test_trizod"]
@@ -480,7 +467,9 @@ def main() -> None:
                 f"posterior at G = {paper} on the TriZOD test set",
             )
 
-    # ---- zone shares per tier at the published values
+
+def zone_share_macros(add, R: dict) -> None:
+    """Zone shares per tier at the published values."""
     zs = {(z["set"], z["cuts_from"]): z for z in R.get("zone_shares", [])}
     for tag, key in TIER_TAGS:
         z = zs.get((key, "paper_values"))
@@ -507,7 +496,9 @@ def main() -> None:
             f"% residues G >= {G_DIS_TXT}, {key}",
         )
 
-    # ---- replicate agreement (same conditions) at the published values
+
+def replicate_macros(add, add3, R: dict) -> None:
+    """Replicate agreement (same conditions) at the published values."""
     rp = R.get("replicates", {})
     for tag, key in (("", "analysis_set"), ("All", "all_unbound_chains")):
         v = rp.get(key, {}).get("paper_values")
@@ -541,7 +532,9 @@ def main() -> None:
                 f"% binary-call flips between replicates, {zn} zone",
             )
 
-    # ---- k >= 10 usage check
+
+def k_check_macros(add, add3, R: dict) -> None:
+    """k >= 10 usage check."""
     k = R.get("k_check")
     if k:
         add("thrKCheckTier", k["tier"], "tier of the k check (and stricter)")
@@ -575,6 +568,63 @@ def main() -> None:
                 f"posterior of G >= {G_CONF_TXT} at \\thrPrior, {key}",
             )
 
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument(
+        "--framework-dir", type=Path, help="output dir of framework/compute.py"
+    )
+    ap.add_argument(
+        "--release",
+        type=Path,
+        default=os.environ.get("TRIZOD_RELEASE_DIR"),
+        help="release dir (trizod_dataset.parquet with the calibration metadata)",
+    )
+    args = ap.parse_args()
+    fdir = _dir(args.framework_dir)
+    R = json.loads((fdir / "results.json").read_text())
+    check_release(R, args.release)
+    fw_paper = [f"{float(v):.2f}" for v in R["settings"]["paper_values"]]
+    if fw_paper != [e[3] for e in EDGES]:
+        raise SystemExit(
+            f"framework paper values {fw_paper} != paper_config cuts {[e[3] for e in EDGES]}: "
+            f"rerun framework/compute.py with the paper_config cuts ({fdir})"
+        )
+    C = R["calibration"]
+    est = C["primary_estimator"]
+    E = C["estimators"]
+    m: list[tuple[str, str, str]] = []
+
+    def add(name: str, value: str, what: str) -> None:
+        """One macro: name, formatted value and its description."""
+        m.append((name, value, what))
+
+    def add3(name: str, v: list, fmt, what: str) -> None:
+        """[point, lo, hi] -> name, nameLo, nameHi."""
+        add(name, fmt(v[0]), what)
+        add(f"{name}Lo", fmt(v[1]), "95 % CI, lower")
+        add(f"{name}Hi", fmt(v[2]), "95 % CI, upper")
+
+    cons = E[est]["consensus"]
+    pc = C["paper_check"][est]
+    analysis_set_macros(add, add3, R, C)
+    prevalence_macros(add, add3, C, cons)
+    cut_macros(add, add3, E, est, cons, pc)
+    likelihood_ratio_macros(add, add3, C, E, cons)
+    sensitivity_macros(add, add3, E, est)
+    precision_check_macros(add, add3, R, est)
+    transport_macros(add, R)
+    zone_share_macros(add, R)
+    replicate_macros(add, add3, R)
+    k_check_macros(add, add3, R)
+
+    names = [k_ for k_, _, _ in m]
+    duplicates = sorted({k_ for k_ in names if names.count(k_) > 1})
+    if duplicates:  # LaTeX refuses a macro defined twice
+        raise SystemExit(
+            f"duplicate macro names {duplicates}; {args.out} was not written"
+        )
     lines = [
         "% Generated by scripts/manuscript/threshold_numbers.py -- do not edit by hand.",
         f"% Input: {fdir.name} (release {'/'.join(Path(R['inputs']['release']).parts[-3:])},"
@@ -582,8 +632,6 @@ def main() -> None:
     ]
     lines += [f"\\newcommand{{\\{k_}}}{{{v}}}  % {w}" for k_, v, w in m]
     args.out.write_text("\n".join(lines) + "\n")
-    names = {k_ for k_, _, _ in m}
-    assert len(names) == len(m), "duplicate macro names"
     print(f"wrote {len(m)} macros to {args.out}")
     flags = [v["flag"] for v in pc.values() if v["flag"]]
     print(

@@ -15,9 +15,8 @@ import shutil
 import pandas as pd
 import pytest
 
-import trizod.pipeline as pipeline
 from tests.conftest import requires_bmrb_data
-from trizod import paths
+from trizod import paths, pipeline, provenance
 from trizod.bmrb import bmrb
 from trizod.provenance import bmrb_parser_version, file_sha256
 
@@ -176,8 +175,6 @@ def test_parse_bmrb_file_rewrites_the_pickle_with_the_version(tmp_path):
 @pytest.fixture
 def parser_copy(tmp_path, monkeypatch):
     """A copy of the package files the version could read, and the version."""
-    import trizod.provenance as provenance
-
     root = tmp_path / "trizod"
     for rel in ("bmrb/bmrb.py", "constants.py", "scoring/scoring.py"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -211,8 +208,6 @@ def test_version_ignores_the_scoring_code(parser_copy):
 
 
 def test_parser_and_scoring_versions_differ():
-    import trizod.provenance as provenance
-
     assert bmrb_parser_version() != provenance.scoring_cache_version()
 
 

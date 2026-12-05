@@ -293,7 +293,63 @@ def code_version() -> str:
     return file_sha256(Path(__file__))[:12]
 
 
-def read_ids(scored_dir: Path, tier: str):
+#: Keys of the counter cache that stamp it rather than hold counters.
+_CACHE_STAMPS = ("ids", "source_ids", "parser_version", "code")
+
+
+def save_counters(cache: Path, ids, arrays, source_ids: list[str]) -> None:
+    """Cache the counters of :func:`collect`, stamped with the scored chains
+    they were counted for (``source_ids``), the parser and this script."""
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        cache,
+        ids=ids,
+        source_ids=np.array(sorted(source_ids)),
+        parser_version=np.array(bmrb_parser_version()),
+        code=np.array(code_version()),
+        **arrays,
+    )
+    print(f"cached per-chain counters -> {cache}")
+
+
+def load_counters(cache: Path, source_ids: list[str]):
+    """``(ids, arrays)`` from a counter cache of :func:`save_counters`; stops
+    when it was counted for other scored chains than ``source_ids``, or by
+    other parsing or counting code."""
+    print(f"reusing per-chain counters from {cache}")
+    with np.load(cache, allow_pickle=False) as cached:
+        # `report()` drops any chain the cache does not know (`if c in idx`), so
+        # a cache predating a rescore silently shrinks every denominator -- and
+        # this script is the stated source for the manuscript's side-chain
+        # numbers. The input set is stamped on write and compared here rather
+        # than the output ids, which legitimately omit chains with no usable
+        # shift table.
+        stamped_ids = (
+            set(cached["source_ids"].tolist()) if "source_ids" in cached.files else None
+        )
+        if stamped_ids != set(source_ids):
+            raise SystemExit(
+                f"{cache} was built from a different scored set "
+                f"({'unstamped' if stamped_ids is None else len(stamped_ids)} vs "
+                f"{len(source_ids)} chains). Delete it and re-run."
+            )
+        for name, now in (
+            ("parser_version", bmrb_parser_version()),
+            ("code", code_version()),
+        ):
+            was = str(cached[name]) if name in cached.files else "unstamped"
+            if was != now:
+                raise SystemExit(
+                    f"{cache} was built by other parsing or counting code "
+                    f"({name} {was}, now {now}). Delete it and re-run."
+                )
+        ids = cached["ids"]
+        arrays = {k: cached[k] for k in cached.files if k not in _CACHE_STAMPS}
+    return ids, arrays
+
+
+def read_ids(scored_dir: Path, tier: str) -> list[str]:
+    """The chain IDs of a scored tier's ``scores.json``, in file order."""
     path = scored_dir / tier / "scores.json"
     if not path.exists():
         raise SystemExit(f"missing scored tier: {path}")
@@ -301,15 +357,20 @@ def read_ids(scored_dir: Path, tier: str):
         return [json.loads(ln)["ID"] for ln in fh if ln.strip()]
 
 
-def pct(num, den):
+def pct(num, den) -> str:
+    """``num / den`` as a percentage to one decimal, ``n/a`` when ``den`` is 0."""
     return f"{100.0 * num / den:.1f} %" if den else "n/a"
 
 
-def frac(num, den):
+def frac(num, den) -> str:
+    """``num / den`` to three decimals, ``n/a`` when ``den`` is 0."""
     return f"{num / den:.3f}" if den else "n/a"
 
 
 def report(ids, arrays, tier_ids) -> str:
+    """The Markdown report: the counters ``arrays`` of the chains ``ids``
+    (:func:`collect`), summed over the scored chains of each tier
+    (``tier_ids``); a chain without counters is left out and counted."""
     idx = {cid: i for i, cid in enumerate(ids)}
     out = ["# Side-chain chemical-shift coverage", ""]
     out.append(
@@ -325,8 +386,17 @@ def report(ids, arrays, tier_ids) -> str:
         sel[tier] = rows
         no_table[tier] = len(tier_ids[tier]) - len(rows)
 
-    # --- bulk ------------------------------------------------------------
-    out.append("## Bulk")
+    out += _bulk_section(arrays, sel, no_table)
+    out += _completeness_section(arrays, sel)
+    out += _methyl_section(arrays, sel)
+    out += _aromatic_section(arrays, sel)
+    return "\n".join(out)
+
+
+def _bulk_section(arrays, sel, no_table) -> list[str]:
+    """Chains, side-chain shift counts and nuclei per tier; ``sel`` holds each
+    tier's row indices into ``arrays``, ``no_table`` its chains left out."""
+    out = ["## Bulk"]
     out.append("")
     out.append(
         "| tier | chains | chains with side chains | total side-chain shifts | "
@@ -359,9 +429,13 @@ def report(ids, arrays, tier_ids) -> str:
         f"(chain, seq_id, atom_id) are kept."
     )
     out.append("")
+    return out
 
-    # --- completeness ----------------------------------------------------
-    out.append("## Per-residue side-chain completeness")
+
+def _completeness_section(arrays, sel) -> list[str]:
+    """Observed over expected side-chain atoms per tier, over all and over the
+    assigned residues, and per residue type."""
+    out = ["## Per-residue side-chain completeness"]
     out.append("")
     out.append(
         "`all residues` divides by every canonical residue of the sequence; "
@@ -407,9 +481,12 @@ def report(ids, arrays, tier_ids) -> str:
             cells.append(frac(arrays["sc_obs"][rows, i].sum(), den))
         out.append(f"| {aa} | {EXPECTED_N[i]} | " + " | ".join(cells) + " |")
     out.append("")
+    return out
 
-    # --- methyl-TROSY ----------------------------------------------------
-    out.append("## Methyl-TROSY (ILVMA) 13C coverage")
+
+def _methyl_section(arrays, sel) -> list[str]:
+    """Methyl-TROSY carbons observed per tier, overall and per residue type."""
+    out = ["## Methyl-TROSY (ILVMA) 13C coverage"]
     out.append("")
     out.append(
         "ILE CD1, LEU CD1/CD2, VAL CG1/CG2, MET CE, ALA CB. ALA CB is a "
@@ -428,9 +505,13 @@ def report(ids, arrays, tier_ids) -> str:
             cells.append(pct(obs[i], res_seq[i] * METHYL_N[i]))
         out.append(f"| {tier} | " + " | ".join(cells) + " |")
     out.append("")
+    return out
 
-    # --- aromatics -------------------------------------------------------
-    out.append("## Aromatic ring 13C/15N coverage")
+
+def _aromatic_section(arrays, sel) -> list[str]:
+    """Aromatic ring carbons and nitrogens observed per tier, overall and per
+    residue type."""
+    out = ["## Aromatic ring 13C/15N coverage"]
     out.append("")
     out.append("| tier | overall | " + " | ".join(sorted(AROMATIC_RING)) + " |")
     out.append("|---|---|" + "---|" * len(AROMATIC_RING))
@@ -444,10 +525,11 @@ def report(ids, arrays, tier_ids) -> str:
             cells.append(frac(obs[i], res_seq[i] * AROMATIC_N[i]))
         out.append(f"| {tier} | " + " | ".join(cells) + " |")
     out.append("")
-    return "\n".join(out)
+    return out
 
 
 def main(argv=None) -> None:
+    """Count (or reuse the cached counters), then write or print the report."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--scored-dir",
@@ -486,53 +568,12 @@ def main(argv=None) -> None:
         print(f"{tier:>10}: {len(tier_ids[tier])} scored chains")
 
     if args.cache and args.cache.exists():
-        print(f"reusing per-chain counters from {args.cache}")
-        cached = np.load(args.cache, allow_pickle=False)
-        # `report()` drops any chain the cache does not know (`if c in idx`), so
-        # a cache predating a rescore silently shrinks every denominator -- and
-        # this script is the stated source for the manuscript's side-chain
-        # numbers. The input set is stamped on write and compared here rather
-        # than the output ids, which legitimately omit chains with no usable
-        # shift table.
-        source_ids = (
-            set(cached["source_ids"].tolist()) if "source_ids" in cached.files else None
-        )
-        if source_ids != set(tier_ids["unfiltered"]):
-            raise SystemExit(
-                f"{args.cache} was built from a different scored set "
-                f"({'unstamped' if source_ids is None else len(source_ids)} vs "
-                f"{len(tier_ids['unfiltered'])} chains). Delete it and re-run."
-            )
-        for name, now in (
-            ("parser_version", bmrb_parser_version()),
-            ("code", code_version()),
-        ):
-            was = str(cached[name]) if name in cached.files else "unstamped"
-            if was != now:
-                raise SystemExit(
-                    f"{args.cache} was built by other parsing or counting code "
-                    f"({name} {was}, now {now}). Delete it and re-run."
-                )
-        ids = cached["ids"]
-        arrays = {
-            k: cached[k]
-            for k in cached.files
-            if k not in ("ids", "source_ids", "parser_version", "code")
-        }
+        ids, arrays = load_counters(args.cache, tier_ids["unfiltered"])
     else:
         ids, arrays = collect(tier_ids["unfiltered"], args.pkl_dir, args.bmrb_dir)
         print(f"collected counters for {len(ids)} chains")
         if args.cache:
-            args.cache.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(
-                args.cache,
-                ids=ids,
-                source_ids=np.array(sorted(tier_ids["unfiltered"])),
-                parser_version=np.array(bmrb_parser_version()),
-                code=np.array(code_version()),
-                **arrays,
-            )
-            print(f"cached per-chain counters -> {args.cache}")
+            save_counters(args.cache, ids, arrays, tier_ids["unfiltered"])
 
     md = report(ids, arrays, tier_ids)
     if args.output:

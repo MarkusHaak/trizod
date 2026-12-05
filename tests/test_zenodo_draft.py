@@ -6,6 +6,7 @@ a draft file and then failed to upload), and the record page opens on README.md.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -125,6 +126,80 @@ def test_set_default_preview_refuses_a_published_record():
     with pytest.raises(SystemExit, match="published"):
         zd.set_default_preview(zen, DRAFT)
     assert [c[0] for c in zen.calls] == ["GET"]
+
+
+def test_a_dry_run_new_version_checks_the_files_and_sends_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    folder = tmp_path / "release"
+    folder.mkdir()
+    (folder / "README.md").write_text("x")
+    (folder / "croissant.json").write_text(json.dumps({"version": "9.9.9"}))
+    (folder / "SHA256SUMS").write_text(
+        "".join(
+            f"{hashlib.sha256((folder / name).read_bytes()).hexdigest()}  {name}\n"
+            for name in ("README.md", "croissant.json")
+        )
+    )
+    meta = tmp_path / "zenodo.json"
+    meta.write_text(json.dumps({"title": "TriZOD", "version": "9.9.9"}))
+    monkeypatch.setattr(zd, "_session", lambda: pytest.fail("a dry run connected"))
+    zd.main(
+        ["new-version", "--record", "1", "--files", str(folder), "--dry-run"]
+        + ["--metadata", str(meta)]
+    )
+    out = capsys.readouterr().out
+    assert "new version of record 1: 3 files" in out
+    assert "dry run: nothing sent" in out
+
+
+def test_a_folder_without_croissant_json_changes_nothing(tmp_path):
+    """The release version is read from croissant.json; a folder without one
+    (but with a consistent SHA256SUMS) stops with the usual message instead of
+    a KeyError traceback."""
+    folder = tmp_path / "release"
+    folder.mkdir()
+    (folder / "README.md").write_text("x")
+    digest = hashlib.sha256(b"x").hexdigest()
+    (folder / "SHA256SUMS").write_text(f"{digest}  README.md\n")
+    with pytest.raises(SystemExit, match=r"croissant\.json.*Nothing was changed"):
+        zd.release_files(folder, "9.9.9")
+
+
+def _release_folder(tmp_path, sums_text: str):
+    """A release folder with README.md and croissant.json (version 9.9.9) and the
+    given SHA256SUMS text; ``{readme}`` and ``{croissant}`` stand for their hashes."""
+    folder = tmp_path / "release"
+    folder.mkdir()
+    (folder / "README.md").write_text("x")
+    (folder / "croissant.json").write_text('{"version": "9.9.9"}')
+    digests = {
+        key: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        for key, name in (("readme", "README.md"), ("croissant", "croissant.json"))
+    }
+    (folder / "SHA256SUMS").write_text(sums_text.format(**digests))
+    return folder
+
+
+def test_a_malformed_sha256sums_line_changes_nothing(tmp_path):
+    """A SHA256SUMS line without the two-space separator stops with the usual
+    message, naming the line, instead of a ValueError traceback."""
+    folder = _release_folder(
+        tmp_path, "{croissant}  croissant.json\n{readme} README.md\n"
+    )
+    with pytest.raises(
+        SystemExit, match=r"SHA256SUMS line 2 .*README\.md.*Nothing was changed"
+    ):
+        zd.release_files(folder, "9.9.9")
+
+
+def test_blank_lines_in_sha256sums_are_ignored(tmp_path):
+    """A blank line lists no file, so it is skipped, not reported."""
+    folder = _release_folder(
+        tmp_path, "{croissant}  croissant.json\n\n{readme}  README.md\n\n"
+    )
+    names = [p.name for p in zd.release_files(folder, "9.9.9")]
+    assert names == ["README.md", "SHA256SUMS", "croissant.json"]
 
 
 def test_replacing_the_readme_sets_it_as_the_preview_again(tmp_path, monkeypatch):

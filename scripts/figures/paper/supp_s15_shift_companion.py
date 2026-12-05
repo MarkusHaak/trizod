@@ -106,6 +106,7 @@ METHYL_LABEL = (
 
 
 def fmt(n) -> str:
+    """``n`` as an integer with thousands separators."""
     return f"{int(n):,}"
 
 
@@ -119,6 +120,9 @@ def source_class(sh) -> np.ndarray:
 
 
 def load():
+    """``(sh, main, tier_ids)``: every row of the shifts Parquet (the columns the panels
+    read, strings as categories), the release chains' IDs and sequences, and the per-tier
+    IDs."""
     sh = pq.read_table(
         sp.PQ_SHIFTS,
         columns=[
@@ -167,22 +171,18 @@ def observed_counts(sh, atom_sets: dict, backbone: bool) -> pd.DataFrame:
     return t.reindex(columns=scc.AA3, fill_value=0)
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    DATA_OUT = sp.out_dir(DATA_SUBDIR)
-    sh, main_df, tids = load()
-    summ: dict = {"rows": len(sh)}
-
-    # ---- a: class x nucleus x offset_source ----------------------------------------
+def source_table(sh: pd.DataFrame) -> pd.DataFrame:
+    """Panel a counts: shifts per (class, nucleus) row and :func:`source_class` column;
+    adds the class column ``cls`` to ``sh``."""
     sh["cls"] = np.where(sh.is_backbone, "backbone", "side chain")
     ct = pd.crosstab([sh.cls, sh.atom_type.astype(str)], source_class(sh))
-    ct = ct.reindex(columns=SOURCES, fill_value=0)
-    summ["class_nucleus_source"] = {
-        f"{a} {b}": r.to_dict() for (a, b), r in ct.iterrows()
-    }
-    print(ct)
+    return ct.reindex(columns=SOURCES, fill_value=0)
 
-    # ---- b-d: per-chain counters ---------------------------------------------------
+
+def coverage(sh: pd.DataFrame, main_df: pd.DataFrame, tids: dict):
+    """Per-tier counts of panels b-d: ``(completeness by residue type, overall
+    completeness, methyl coverage, aromatic coverage, side-chain shifts per chain
+    statistics, side-chain shifts of every chain)``."""
     res = residue_counts(main_df)
     sc_rows = sh[~sh.is_backbone]
     obs = observed_counts(sh, scc.EXPECTED_SIDECHAIN, backbone=False)
@@ -230,38 +230,11 @@ def main():
             "q1": float(v.quantile(0.25)),
             "q3": float(v.quantile(0.75)),
         }
-    summ["completeness_overall"] = {t: round(v, 3) for t, v in comp_overall.items()}
-    summ["completeness_by_residue"] = {
-        t: {k: round(float(x), 3) for k, x in v.items() if np.isfinite(x)}
-        for t, v in comp.items()
-    }
-    summ["methyl_coverage"] = {
-        t: {k: round(100 * x, 1) for k, x in v.items()} for t, v in meth.items()
-    }
-    summ["aromatic_coverage"] = {
-        t: {k: round(x, 3) for k, x in v.items()} for t, v in aro.items()
-    }
-    summ["sidechain_per_chain"] = sc_stats
-    print(
-        json.dumps(
-            {
-                k: summ[k]
-                for k in (
-                    "completeness_overall",
-                    "methyl_coverage",
-                    "aromatic_coverage",
-                    "sidechain_per_chain",
-                )
-            },
-            indent=1,
-        )
-    )
+    return comp, comp_overall, meth, aro, sc_stats, n_sc
 
-    # ---------------- figure ----------------------------------------------------------
-    W, H = sp.W_DOUBLE, 107.0
-    fig = sp.figure(W, H)
 
-    # a stacked bars
+def _panel_sources(fig, ct: pd.DataFrame) -> None:
+    """Panel a: shifts (millions) per class and nucleus, stacked by offset source."""
     ax = sp.axes_mm(fig, 20, 17, 52, 31)
     rows = [
         ("backbone", "H"),
@@ -334,7 +307,11 @@ def main():
     )  # fmt: skip
     sp.fig_label(fig, "a", 0, 1)
 
-    # b completeness heatmap (residue type x tier)
+
+def _panel_completeness(fig, comp: dict, comp_overall: dict) -> None:
+    """Panel b: side-chain completeness heatmap (residue type x tier)."""
+    from matplotlib.transforms import blended_transform_factory, offset_copy
+
     aas = [aa for i, aa in enumerate(scc.AA3) if scc.EXPECTED_N[i] > 0]
     mat = np.array([[comp[t][aa] for t in TIERS] for aa in aas])
     mat = np.vstack([mat, [comp_overall[t] for t in TIERS]])
@@ -361,8 +338,6 @@ def main():
     ax.set_yticklabels(labels, fontsize=sp.FS_TICK)
     # tier headers without rotation (figure review item 16): the 7-mm columns are too
     # narrow for "unfiltered" or "moderate", so the headers alternate between two lines
-    from matplotlib.transforms import blended_transform_factory, offset_copy
-
     ax.set_xticks([])
     trh = blended_transform_factory(ax.transData, ax.transAxes)
     for j, t in enumerate(TIERS):
@@ -383,7 +358,9 @@ def main():
     )
     sp.fig_label(fig, "b", 78, 1)
 
-    # c methyl + aromatic coverage
+
+def _panel_methyl_aromatic(fig, meth: dict, aro: dict) -> None:
+    """Panel c: methyl and aromatic ring coverage per tier."""
     ax = sp.axes_mm(fig, 137, 13, 19, 84)
     items = [("Methyls", meth, "overall")] + [
         (lab, meth, aa) for aa, lab in METHYL_LABEL
@@ -424,7 +401,9 @@ def main():
     # tier colours and markers: the shared legend in panel d
     sp.fig_label(fig, "c", 122, 1)
 
-    # d side-chain shifts per chain ECDF
+
+def _panel_sidechain_ecdf(fig, main_df: pd.DataFrame, tids: dict, n_sc) -> None:
+    """Panel d: side-chain shifts per chain, ECDF per tier, with the tier legend."""
     ax = sp.axes_mm(fig, 20, 64, 52, 33)
     for t in TIERS:
         ids = [i for i in main_df.id if i in tids[t]]
@@ -461,6 +440,60 @@ def main():
         handlelength=1.8,
     )
     sp.fig_label(fig, "d", 0, 59)
+
+
+def main():
+    """Count, draw S15 and write ``S15a_class_nucleus_source.csv`` and
+    ``S15_summary.json``; returns the summary."""
+    sp.parse_args(sp.cli(__doc__))
+    DATA_OUT = sp.out_dir(DATA_SUBDIR)
+    sh, main_df, tids = load()
+    summ: dict = {"rows": len(sh)}
+
+    # ---- a: class x nucleus x offset_source ----------------------------------------
+    ct = source_table(sh)
+    summ["class_nucleus_source"] = {
+        f"{a} {b}": r.to_dict() for (a, b), r in ct.iterrows()
+    }
+    print(ct)
+
+    # ---- b-d: per-chain counters ---------------------------------------------------
+    comp, comp_overall, meth, aro, sc_stats, n_sc = coverage(sh, main_df, tids)
+    summ["completeness_overall"] = {t: round(v, 3) for t, v in comp_overall.items()}
+    summ["completeness_by_residue"] = {
+        t: {k: round(float(x), 3) for k, x in v.items() if np.isfinite(x)}
+        for t, v in comp.items()
+    }
+    summ["methyl_coverage"] = {
+        t: {k: round(100 * x, 1) for k, x in v.items()} for t, v in meth.items()
+    }
+    summ["aromatic_coverage"] = {
+        t: {k: round(x, 3) for k, x in v.items()} for t, v in aro.items()
+    }
+    summ["sidechain_per_chain"] = sc_stats
+    print(
+        json.dumps(
+            {
+                k: summ[k]
+                for k in (
+                    "completeness_overall",
+                    "methyl_coverage",
+                    "aromatic_coverage",
+                    "sidechain_per_chain",
+                )
+            },
+            indent=1,
+        )
+    )
+
+    # ---------------- figure ----------------------------------------------------------
+    W, H = sp.W_DOUBLE, 107.0
+    fig = sp.figure(W, H)
+
+    _panel_sources(fig, ct)
+    _panel_completeness(fig, comp, comp_overall)
+    _panel_methyl_aromatic(fig, meth, aro)
+    _panel_sidechain_ecdf(fig, main_df, tids, n_sc)
 
     out = sp.save(fig, "S15")
     print("wrote", out)

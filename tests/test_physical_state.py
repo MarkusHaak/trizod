@@ -21,8 +21,6 @@ import logging
 import pandas as pd
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
-import trizod.bmrb.sample_state as sample_state
 from tests._stubs import (
     Entry,
     Sample,
@@ -33,6 +31,7 @@ from tests._stubs import (
 )
 from tests.conftest import BMRB_DIR, requires_bmrb_data
 from trizod import paths
+from trizod.bmrb import bmrb, sample_state
 from trizod.bmrb.sample_state import (
     PHYSICAL_STATE_KEEP,
     is_physical_state_denied,
@@ -462,7 +461,7 @@ def test_corroboration_defaults_to_absent():
 
 
 @pytest.mark.parametrize(
-    "texts,expected",
+    ("texts", "expected"),
     [
         (["8 M urea"], True),
         (["in the presence of 8 M urea"], True),

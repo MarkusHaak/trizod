@@ -52,6 +52,28 @@ def test_a_missing_set_is_an_error(tmp_path):
         co.load_chezod_sets(root=tmp_path)
 
 
+@pytest.mark.parametrize(
+    "original_seq", ["GHC" * 20, "MKV" * 20], ids=["other_sequence", "same_sequence"]
+)
+def test_an_id_in_both_chezod117_files_is_an_error(tmp_path, original_seq):
+    """No ID may be in both the released and the original CheZOD117 FASTA, as in
+    the combined leakage-target file of the redundancy step: merged, one
+    sequence would replace the other without notice."""
+    _write_sets(
+        tmp_path,
+        {"19482": "MKV" * 20},
+        {"19482": original_seq},
+        {"26672": "QSY" * 20},
+        {"dss1": "PEN" * 20},
+    )
+    with pytest.raises(
+        SystemExit,
+        match=r"test-set ID collision: 19482 in both CheZOD117_test_set\.fasta and "
+        r"CheZOD117_test_set_sequences\.fasta",
+    ):
+        co.load_chezod_sets(root=tmp_path)
+
+
 @requires_mmseqs
 def test_overlapping_chains_are_flagged_identical_sequences_alike(tmp_path):
     rng = random.Random(1325)

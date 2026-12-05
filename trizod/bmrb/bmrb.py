@@ -1,3 +1,31 @@
+"""NMR-STAR v3 parsing of one BMRB entry, and the shift tables read from it.
+
+:class:`BmrbEntry` reads a ``bmr<ID>_3.str`` file with pynmrstar into plain
+Python objects, one class per saveframe category the pipeline needs: the
+assemblies (:class:`Assembly`), entities (:class:`Entity`), non-polymer
+components (:class:`ChemComp`), samples (:class:`Sample`), sample conditions
+(:class:`SampleConditions`), the experiment list (:class:`ExperimentList`) and
+the assigned chemical shift lists (:class:`ShiftTable`).
+:meth:`BmrbEntry.get_peptide_shifts` links the shifts of each L-polypeptide
+chain to its conditions, assembly and samples.
+
+A loop is read by zipping the tag columns read from it, so a loop that lacks
+one of those tags reads as no rows (``Assembly.entity_assembly_rows`` pads
+instead).
+
+Deposited values are kept as deposited strings; the getters of
+:class:`SampleConditions` convert them to pH, K, M and bar, with the repairs
+and defaults their docstrings state. :func:`get_valid_bbshifts` builds the
+backbone shift arrays the scorer reads, and :func:`get_deposited_shifts` the
+long shift table of the release.
+
+This file is hashed into ``provenance.bmrb_parser_version()``, the key of the
+``tmp/bmrb_entries/`` pickle cache, and into the score stamp: any edit, a
+comment included, re-parses every cached entry. The attribute names of the
+parsed classes are public: the pipeline, the dataset build and the scripts
+read them, and the pickles store them.
+"""
+
 import logging
 import re
 from collections import namedtuple
@@ -9,6 +37,10 @@ import pynmrstar
 
 from trizod.constants import AA3TO1, BACKBONE_ATOMS
 from trizod.provenance import bmrb_parser_version, file_sha256
+
+#: The logger of every parse message. Named ``trizod.bmrb``, not ``__name__``:
+#: the CLI and the scripts silence it by that name.
+log = logging.getLogger("trizod.bmrb")
 
 # One ``_Entity_assembly`` record, with the tags that describe *how* an entity
 # appears in an assembly. ``Assembly.entities`` keeps its historical 4-tuple
@@ -31,6 +63,33 @@ EntityAssemblyRow = namedtuple(
 def get_tag_vals(
     sf, tag, warn=None, default=None, strip_str=False, indices=None, empty_val_str="."
 ):
+    """The values of ``tag`` in the saveframe ``sf``, as deposited strings.
+
+    Parameters
+    ----------
+    sf : pynmrstar.Saveframe
+        The saveframe to read.
+    tag : str
+        Full tag name, a saveframe tag (``"_Entity.ID"``) or a loop tag
+        (``"_Atom_chem_shift.Val"``).
+    warn : str, optional
+        Logged as a warning when the tag cannot be read.
+    default
+        Returned when the tag cannot be read.
+    strip_str : bool
+        Strip surrounding whitespace from every value.
+    indices : int or list of int, optional
+        Return only the value at this index (a scalar), or at these indices.
+    empty_val_str : str
+        The NMR-STAR null value, returned as ``""``; a falsy value keeps it.
+
+    Returns
+    -------
+    list of str, str or ``default``
+        Every value of the tag (one per loop row), or the ``indices``
+        selection. ``default`` when the tag is absent or ``indices`` lies
+        outside the values: any exception is read as "not deposited".
+    """
     try:
         vals = sf.get_tag(tag)
         if strip_str:
@@ -45,8 +104,8 @@ def get_tag_vals(
         return vals
     except Exception:
         if warn:
-            logging.getLogger("trizod.bmrb").warning(warn)
-        logging.getLogger("trizod.bmrb").debug(f"failed to retrieve tag {tag}")
+            log.warning(warn)
+        log.debug("failed to retrieve tag %s", tag)
     return default
 
 
@@ -97,7 +156,7 @@ def agrees_with_comp_index(seq: str, comp_seq: str) -> bool:
     """
     if len(seq) > len(comp_seq):
         return False
-    head = all(c == "X" or s == c for s, c in zip(seq, comp_seq))
+    head = all(c in ("X", s) for s, c in zip(seq, comp_seq))
     return head and set(comp_seq[len(seq) :]) <= {"X"}
 
 
@@ -121,6 +180,15 @@ def entity_sequence(one_letter: str | None, comp_seq: str | None) -> str | None:
 
 
 class Entity:
+    """An ``entity`` saveframe: one distinct molecule of the entry.
+
+    ``seq`` is the one-letter sequence of a polymer (:func:`normalize_sequence`).
+    For a polypeptide, the comp index replaces a code that is absent or
+    disagrees with it (:func:`entity_sequence`); None when there is neither. The other
+    attributes are the deposited tag values (``""`` for the NMR-STAR null,
+    None when the tag is absent).
+    """
+
     def __init__(self, sf):
         super().__init__()
         self.id = get_tag_vals(sf, "_Entity.ID", indices=0)
@@ -153,16 +221,19 @@ class Entity:
             )
             seq = entity_sequence(self.seq, comp_seq)
             if seq != self.seq:
-                logging.getLogger("trizod.bmrb").info(
-                    f"entity {self.id}: one-letter code disagrees with the comp "
-                    "index, using the comp index"
+                log.info(
+                    "entity %s: one-letter code disagrees with the comp index, "
+                    "using the comp index",
+                    self.id,
                 )
             self.seq = seq
         self.paramagnetic = get_tag_vals(sf, "_Entity.Paramagnetic", indices=0)
 
     def __str__(self):
         if self.seq is not None:
-            seq_str = f', seq="{self.seq[:10] + "..." if isinstance(self.seq, str) and len(self.seq) > 13 else self.seq}"'
+            long_seq = isinstance(self.seq, str) and len(self.seq) > 13
+            shown = self.seq[:10] + "..." if long_seq else self.seq
+            seq_str = f', seq="{shown}"'
         else:
             seq_str = ""
         return f'(Entity {self.id}: name="{self.name}", type="{self.type}"{seq_str})'
@@ -172,6 +243,13 @@ class Entity:
 
 
 class Assembly:
+    """An ``assembly`` saveframe: the molecular system and the entities in it.
+
+    ``entities`` holds one ``(ID, Entity_ID, Entity_label, Physical_state)``
+    tuple per ``_Entity_assembly`` row, the entity assembly ID first;
+    ``entity_assembly_rows`` the full rows, as :data:`EntityAssemblyRow`.
+    """
+
     def __init__(self, sf):
         super().__init__()
         self.name = get_tag_vals(sf, "_Assembly.Name", indices=0)
@@ -444,6 +522,18 @@ def _temperature_rank(type_):
 
 
 class SampleConditions:
+    """A ``sample_conditions`` saveframe: the conditions of one condition list.
+
+    ``pH``, ``temperature``, ``ionic_strength`` and ``pressure`` hold the
+    deposited ``(Val, Val_units)`` of the ``_Sample_condition_variable`` row
+    read for each quantity, ``(None, None)`` when there is none. Of several pH
+    or temperature rows, a row whose value holds a number beats one without,
+    then a plain pH beats a pH* and a pD (``PH_SCALE_RANK``) and a plain
+    temperature beats a controller setting (``_temperature_rank``); among
+    equals, and for ionic strength and pressure, the last row wins. The
+    ``get_*`` methods convert the values (pH, K, M, bar).
+    """
+
     def __init__(self, sf):
         super().__init__()
         self.id = get_tag_vals(sf, "_Sample_condition_list.ID", indices=0)
@@ -488,16 +578,14 @@ class SampleConditions:
                 if temperature_rank is None or rank <= temperature_rank:
                     self.temperature, temperature_rank = (val, unit), rank
             else:
-                logging.getLogger("trizod.bmrb").debug(
-                    f"Skipping sample condition {t} = {val} {unit}"
-                )
+                log.debug("Skipping sample condition %s = %s %s", t, val, unit)
 
     def convert_val(self, val, return_unit=False):
         """The number in a deposited value (see ``parse_condition_value``), NaN
         when there is none; with ``return_unit``, ``(number, unit-in-value)``."""
         num, unit = parse_condition_value(val)
         if np.isnan(num):
-            logging.getLogger("trizod.bmrb").debug(f"failed to convert value {val}")
+            log.debug("failed to convert value %s", val)
         return (num, unit) if return_unit else num
 
     def get_pH_scale(self):
@@ -519,21 +607,24 @@ class SampleConditions:
             # rounded so a pD of 6.8 is stored as 6.4, not 6.3999999999999995
             val = round(val - PD_TO_PH_STAR_OFFSET, 10)
         if not np.isnan(val) and not PH_RANGE[0] <= val <= PH_RANGE[1]:
-            logging.getLogger("trizod.bmrb").info(
-                f"Impossible pH {val} for sample condition {self.id}, invalid (NaN)"
+            log.info(
+                "Impossible pH %s for sample condition %s, invalid (NaN)", val, self.id
             )
             return np.nan
         if np.isnan(val) and return_default:
-            logging.getLogger("trizod.bmrb").info(
-                f"No information on pH for sample condition {self.id}, assuming 7.0"
+            log.info(
+                "No information on pH for sample condition %s, assuming 7.0", self.id
             )
             return 7.0
         return val
 
     def _missing_temperature(self, return_default):
+        """298 K, the default for an absent temperature, with
+        ``return_default``; else NaN."""
         if return_default:
-            logging.getLogger("trizod.bmrb").info(
-                f"No information on temperature for sample condition {self.id}, assuming 298 K"
+            log.info(
+                "No information on temperature for sample condition %s, assuming 298 K",
+                self.id,
             )
             return 298.0
         return np.nan
@@ -557,11 +648,17 @@ class SampleConditions:
         over Val_units. An absent value is 298 K with ``return_default``, else
         NaN; a recorded value outside ``TEMPERATURE_RANGE_K`` is invalid and NaN
         regardless of ``return_default``. The 273 K placeholder
-        (``is_temperature_placeholder``) is absent, not recorded."""
+        (``is_temperature_placeholder``) is absent, not recorded.
+
+        An unknown unit is read as K with ``assume_si``; without it the result
+        is None. With ``fix_outliers``, a value not marked as °C or °F is read
+        as °C in [1, 50) and as °F in [50, 100]."""
         if self.is_temperature_placeholder():
-            logging.getLogger("trizod.bmrb").info(
-                f"Placeholder temperature {self.temperature[0]} K for sample "
-                f"condition {self.id}, read as not deposited"
+            log.info(
+                "Placeholder temperature %s K for sample condition %s, "
+                "read as not deposited",
+                self.temperature[0],
+                self.id,
             )
             return self._missing_temperature(return_default)
         val, unit_in_val = self.convert_val(self.temperature[0], return_unit=True)
@@ -579,26 +676,22 @@ class SampleConditions:
             const0, const1, factor = 0.0, 0.0, 1.0
         elif assume_si:
             const0, const1, factor = 0.0, 0.0, 1.0
-            logging.getLogger("trizod.bmrb").info(
-                f"Temperature unit unknown: {unit}, assuming K"
-            )
+            log.info("Temperature unit unknown: %s, assuming K", unit)
         else:
             return None
         if fix_outliers and const1 == 0.0:  # not explicitly °C or °F
             if 1 <= val < 50:
-                logging.getLogger("trizod.bmrb").info(
-                    f"Very low temperature: {val}, assuming unit should be °C"
-                )
+                log.info("Very low temperature: %s, assuming unit should be °C", val)
                 const0, const1, factor = 0.0, 273.15, 1.0
             elif 50 <= val <= 100:
                 const0, const1, factor = -32.0, 273.15, 5.0 / 9.0
-                logging.getLogger("trizod.bmrb").info(
-                    f"Low temperature: {val}, assuming unit should be °F"
-                )
+                log.info("Low temperature: %s, assuming unit should be °F", val)
         kelvin = (val + const0) * factor + const1
         if not TEMPERATURE_RANGE_K[0] <= kelvin <= TEMPERATURE_RANGE_K[1]:
-            logging.getLogger("trizod.bmrb").info(
-                f"Impossible temperature {kelvin} K for sample condition {self.id}, invalid (NaN)"
+            log.info(
+                "Impossible temperature %s K for sample condition %s, invalid (NaN)",
+                kelvin,
+                self.id,
             )
             return np.nan
         return kelvin
@@ -606,31 +699,44 @@ class SampleConditions:
     def get_ionic_strength(
         self, return_default=True, assume_si=True, fix_outliers=True
     ):
+        """Ionic strength in M. A unit written into the value ('5 mM') is used
+        over Val_units: mM is divided by 1,000; M and the ionic-strength symbol
+        mu (``IONIC_STRENGTH_MU_UNITS``) are molar; an unknown unit is read as
+        M with ``assume_si``, else the result is NaN.
+
+        A 0 deposited without a unit (``IONIC_STRENGTH_NO_UNIT``) is a
+        placeholder, read as absent. An absent value is 0.1 M with
+        ``return_default``, else None; a negative one is invalid, NaN at every
+        tier. With ``fix_outliers``, a molar value above 5 is read as mM."""
         val, unit_in_val = self.convert_val(self.ionic_strength[0], return_unit=True)
         # a unit written into the value ('5 mM') is used over Val_units
         unit = self.ionic_strength[1]
         if unit_in_val in ("M", "mM") or unit_in_val.lower() in IONIC_STRENGTH_MU_UNITS:
             unit = unit_in_val
         if val == 0 and _key(unit) in IONIC_STRENGTH_NO_UNIT:
-            logging.getLogger("trizod.bmrb").info(
-                f"Ionic strength 0 without a unit for sample condition {self.id}, "
-                "a placeholder: read as not deposited"
+            log.info(
+                "Ionic strength 0 without a unit for sample condition %s, "
+                "a placeholder: read as not deposited",
+                self.id,
             )
             val = np.nan
         if not np.isnan(val) and val < 0:
             # recorded but impossible: invalid (NaN) at every tier, no default
-            logging.getLogger("trizod.bmrb").info(
-                f"Negative ionic strength {val} for sample condition {self.id}, invalid (NaN)"
+            log.info(
+                "Negative ionic strength %s for sample condition %s, invalid (NaN)",
+                val,
+                self.id,
             )
             return np.nan
         if np.isnan(val):
             if return_default:
-                logging.getLogger("trizod.bmrb").info(
-                    f"No information on ionic strength for sample condition {self.id}, assuming 0.1 M"
+                log.info(
+                    "No information on ionic strength for sample condition %s, "
+                    "assuming 0.1 M",
+                    self.id,
                 )
                 return 0.1
-            else:
-                return None
+            return None
         if unit == "M":
             const1, factor = 0.0, 1.0
         elif unit == "mM":
@@ -640,9 +746,7 @@ class SampleConditions:
             const1, factor = 0.0, 1.0
         elif assume_si:
             const1, factor = 0.0, 1.0
-            logging.getLogger("trizod.bmrb").info(
-                f"Ionic strength unit unknown: {unit}, assuming M"
-            )
+            log.info("Ionic strength unit unknown: %s, assuming M", unit)
         else:
             return np.nan
         # Only the high side is repaired. Values deposited in mM below 1 mM
@@ -650,9 +754,7 @@ class SampleConditions:
         # likely molar, but no single rule also fixes 19732, deposited as 0 M,
         # so they stay as deposited and are listed as known issues.
         if fix_outliers and factor == 1.0 and val > 5:
-            logging.getLogger("trizod.bmrb").info(
-                f"High ionic strength: {val}, assuming unit should be mM"
-            )
+            log.info("High ionic strength: %s, assuming unit should be mM", val)
             factor = 0.001
         return val * factor + const1
 
@@ -679,8 +781,8 @@ class SampleConditions:
             return PRESSURE_UNITS_TO_BAR["atm"]
         bar = self.convert_val(text) * factor  # NaN stays NaN
         if _key(unit) == "bar" and HPA_AS_BAR_RANGE[0] <= bar <= HPA_AS_BAR_RANGE[1]:
-            logging.getLogger("trizod.bmrb").info(
-                f"Pressure {val} bar for sample condition {self.id} read as hPa"
+            log.info(
+                "Pressure %s bar for sample condition %s read as hPa", val, self.id
             )
             bar *= PRESSURE_UNITS_TO_BAR["hpa"]
         return bar
@@ -693,6 +795,10 @@ class SampleConditions:
 
 
 class Sample:
+    """A ``sample`` saveframe. ``components`` holds one ``(ID, Assembly_ID,
+    Entity_ID, Mol_common_name, Concentration_val, Concentration_val_units)``
+    tuple per ``_Sample_component`` row."""
+
     def __init__(self, sf):
         super().__init__()
         self.id = get_tag_vals(sf, "_Sample.ID", indices=0)
@@ -728,6 +834,12 @@ class Sample:
 
 
 class ExperimentList:
+    """The ``experiment_list`` saveframe. ``experiments`` holds one ``(ID,
+    Name, Raw_data_flag, Sample_ID, Sample_label, Sample_state,
+    Sample_condition_list_ID, Sample_condition_list_label,
+    Mass_spectrometer_ID, Mass_spectrometer_label)`` tuple per
+    ``_Experiment`` row."""
+
     def __init__(self, sf=None):
         """``sf`` None: an entry that deposits no experiment list (an empty one)."""
         super().__init__()
@@ -760,6 +872,16 @@ class ExperimentList:
 
 
 class ShiftTable:
+    """An ``assigned_chemical_shifts`` saveframe: one assigned shift list.
+
+    ``conditions`` is the ID of its sample condition list. ``experiments``
+    holds one ``(Experiment_ID, Experiment_name, Sample_ID, Sample_state)``
+    tuple per ``_Chem_shift_experiment`` row. ``shifts`` maps
+    ``(Entity_assembly_ID, Entity_ID)`` to the ``_Atom_chem_shift`` rows of
+    that chain, in deposited order, each a tuple of the fields
+    ``_SHIFT_TUPLE_FIELDS`` names.
+    """
+
     def __init__(self, sf):
         super().__init__()
         self.id = get_tag_vals(sf, "_Assigned_chem_shift_list.ID", indices=0)
@@ -797,9 +919,7 @@ class ShiftTable:
         )
         shifts = {}
         for shift in self.shifts:
-            if (shift[0], shift[1]) not in shifts:
-                shifts[(shift[0], shift[1])] = []
-            shifts[(shift[0], shift[1])].append(shift)
+            shifts.setdefault((shift[0], shift[1]), []).append(shift)
         self.shifts = shifts
 
     def __str__(self):
@@ -813,8 +933,8 @@ def _by_unique_id(objs, noun, entry_id):
     """``{obj.id: obj}`` of parsed saveframes; ValueError when two share an ID."""
     ids = [obj.id for obj in objs]
     if len(ids) != len(set(ids)):
-        logging.getLogger("trizod.bmrb").error(
-            f"BMRB entry {entry_id} contains {noun} saveframes with non-unique ID"
+        log.error(
+            "BMRB entry %s contains %s saveframes with non-unique ID", entry_id, noun
         )
         raise ValueError(f"non-unique {noun} IDs in {entry_id}")
     return {obj.id: obj for obj in objs}
@@ -837,6 +957,23 @@ def entry_citation(citations):
 
 
 class BmrbEntry:
+    """One parsed BMRB entry, ``bmr<ID>_3.str``.
+
+    The entry-level text (``title``, ``details``, the method, and the
+    ``citation_*`` fields of the entry citation) and the saveframes the
+    pipeline reads, each keyed by its ID: ``assemblies``, ``entities``,
+    ``chem_comps``, ``samples``, ``conditions`` and ``shift_tables``. The
+    ``experiment_list`` is empty when none is deposited; ``experiment_dict``
+    maps an experiment ID to its ``ExperimentList.experiments`` tuple.
+    :meth:`get_peptide_shifts` links the shifts of each L-polypeptide chain to
+    the rest. ``parser_version`` and ``source_sha256`` are part of the cache
+    keys.
+
+    Raises ``ValueError`` when the file is missing, holds no assembly, entity
+    or chemical-shift saveframe, two saveframes of one category with the same
+    ID, or more than one experiment list.
+    """
+
     def __init__(self, id_, bmrb_dir):
         super().__init__()
         self.source = None
@@ -866,26 +1003,92 @@ class BmrbEntry:
         self.experiment_dict = {}
         self.shift_tables = {}
 
-        self.entry_path = Path(bmrb_dir) / f"bmr{id_}"
-        fn3 = self.entry_path / f"bmr{id_}_3.str"
-        if not fn3.exists():
-            logging.getLogger("trizod.bmrb").debug(
-                f"Bio-Star file for BMRB entry {id_} not found in directory {self.entry_path}"
-            )
-            # try to find str file in bmrb_dir
-            self.entry_path = Path(bmrb_dir)
-            fn3 = self.entry_path / f"bmr{id_}_3.str"
-            if not fn3.exists():
-                logging.getLogger("trizod.bmrb").error(
-                    f"Bio-Star file for BMRB entry {id_} not found, file {fn3} does not exist"
-                )
-                raise ValueError(f"file not found: {fn3}")
-
+        fn3 = self._find_str_file(id_, bmrb_dir)
         self.source = str(fn3)
         # the contents parsed: part of the keys of the pickle and wSCS caches
         self.source_sha256 = file_sha256(fn3)
         entry = pynmrstar.Entry.from_file(str(fn3))
-        # entry info
+        self._read_entry_information(entry)
+        self._read_entry_citation(entry)
+
+        entry_assemblies = entry.get_saveframes_by_category("assembly")
+        if len(entry_assemblies) == 0:
+            log.error("BMRB entry %s contains no assembly information", id_)
+            raise ValueError(f"no assembly information in {id_}")
+        self.assemblies = _by_unique_id(
+            [Assembly(sf) for sf in entry_assemblies], "assembly", id_
+        )
+
+        entry_entities = entry.get_saveframes_by_category("entity")
+        if len(entry_entities) == 0:
+            log.error("BMRB entry %s contains no entity information", id_)
+            raise ValueError(f"no entity information in {id_}")
+        self.entities = _by_unique_id(
+            [Entity(sf) for sf in entry_entities], "entity", id_
+        )
+
+        # chem_comp saveframes are optional (only entries with non-polymer
+        # components carry them) and their ID may be unset, so this is a
+        # best-effort lookup table rather than a validated mapping.
+        self.chem_comps = {}
+        for sf in entry.get_saveframes_by_category("chem_comp"):
+            comp = ChemComp(sf)
+            if comp.id:
+                self.chem_comps[comp.id] = comp
+
+        entry_samples = entry.get_saveframes_by_category("sample")
+        if len(entry_samples) == 0:
+            log.warning("BMRB entry %s contains no sample information", id_)
+        self.samples = _by_unique_id(
+            [Sample(sf) for sf in entry_samples], "sample", id_
+        )
+
+        entry_conditions = entry.get_saveframes_by_category("sample_conditions")
+        if len(entry_conditions) == 0:
+            log.warning("BMRB entry %s contains no sample condition information", id_)
+        self.conditions = _by_unique_id(
+            [SampleConditions(sf) for sf in entry_conditions], "condition", id_
+        )
+
+        self._read_experiment_list(entry, id_)
+        self._hand_down_zero_celsius_evidence()
+
+        entry_shift_tables = entry.get_saveframes_by_category(
+            "assigned_chemical_shifts"
+        )
+        if len(entry_shift_tables) == 0:
+            log.error("BMRB entry %s contains no chemical shift information", id_)
+            raise ValueError(f"no chemical shift data in {id_}")
+        self.shift_tables = _by_unique_id(
+            [ShiftTable(sf) for sf in entry_shift_tables], "shift table", id_
+        )
+
+    def _find_str_file(self, id_, bmrb_dir):
+        """``bmr<ID>_3.str`` in ``<bmrb_dir>/bmr<ID>/``, else directly in
+        ``bmrb_dir``; sets ``entry_path`` to the directory that holds it.
+        ValueError when neither does."""
+        self.entry_path = Path(bmrb_dir) / f"bmr{id_}"
+        fn3 = self.entry_path / f"bmr{id_}_3.str"
+        if not fn3.exists():
+            log.debug(
+                "Bio-Star file for BMRB entry %s not found in directory %s",
+                id_,
+                self.entry_path,
+            )
+            self.entry_path = Path(bmrb_dir)
+            fn3 = self.entry_path / f"bmr{id_}_3.str"
+            if not fn3.exists():
+                log.error(
+                    "Bio-Star file for BMRB entry %s not found, file %s does not exist",
+                    id_,
+                    fn3,
+                )
+                raise ValueError(f"file not found: {fn3}")
+        return fn3
+
+    def _read_entry_information(self, entry):
+        """The ``entry_information`` saveframe: type, title, details, method and
+        structure keywords (left at their defaults when it is absent)."""
         entry_information = entry.get_saveframes_by_category("entry_information")
         if entry_information:
             self.type = get_tag_vals(entry_information[0], "_Entry.Type", indices=0)
@@ -903,7 +1106,9 @@ class BmrbEntry:
                 entry_information[0], "_Struct_keywords.Keywords", default=[]
             )
 
-        # citation info: the entry citation, not the first in file order
+    def _read_entry_citation(self, entry):
+        """The ``citation_*`` fields, from the entry citation, not the first in
+        file order (:func:`entry_citation`)."""
         citations = entry.get_saveframes_by_category("citations")
         if citations:
             citation = entry_citation(citations)
@@ -919,63 +1124,20 @@ class BmrbEntry:
                 citation, "_Citation_keyword.Keyword", default=[]
             )
 
-        # Assembly info
-        entry_assemblies = entry.get_saveframes_by_category("assembly")
-        if len(entry_assemblies) == 0:
-            logging.getLogger("trizod.bmrb").error(
-                f"BMRB entry {id_} contains no assembly information"
-            )
-            raise ValueError(f"no assembly information in {id_}")
-        self.assemblies = _by_unique_id(
-            [Assembly(sf) for sf in entry_assemblies], "assembly", id_
-        )
+    def _read_experiment_list(self, entry, id_):
+        """``experiment_list`` and ``experiment_dict``.
 
-        entry_entities = entry.get_saveframes_by_category("entity")
-        if len(entry_entities) == 0:
-            logging.getLogger("trizod.bmrb").error(
-                f"BMRB entry {id_} contains no entity information"
-            )
-            raise ValueError(f"no entity information in {id_}")
-        self.entities = _by_unique_id(
-            [Entity(sf) for sf in entry_entities], "entity", id_
-        )
-
-        # chem_comp saveframes are optional (only entries with non-polymer
-        # components carry them) and their ID may be unset, so this is a
-        # best-effort lookup table rather than a validated mapping.
-        self.chem_comps = {}
-        for sf in entry.get_saveframes_by_category("chem_comp"):
-            comp = ChemComp(sf)
-            if comp.id:
-                self.chem_comps[comp.id] = comp
-
-        entry_samples = entry.get_saveframes_by_category("sample")
-        if len(entry_samples) == 0:
-            logging.getLogger("trizod.bmrb").warning(
-                f"BMRB entry {id_} contains no sample information"
-            )
-        self.samples = _by_unique_id(
-            [Sample(sf) for sf in entry_samples], "sample", id_
-        )
-
-        entry_conditions = entry.get_saveframes_by_category("sample_conditions")
-        if len(entry_conditions) == 0:
-            logging.getLogger("trizod.bmrb").warning(
-                f"BMRB entry {id_} contains no sample condition information"
-            )
-        self.conditions = _by_unique_id(
-            [SampleConditions(sf) for sf in entry_conditions], "condition", id_
-        )
-
-        # The experiment list is optional evidence: get_peptide_shifts needs it
-        # only to resolve the Experiment_IDs a shift table cites. 28 entries of
-        # the 2026-11-11 snapshot deposit none (bmr6588, 6985) and are read with
-        # an empty one; no entry deposits several.
+        The experiment list is optional evidence: get_peptide_shifts needs it
+        only to resolve the Experiment_IDs a shift table cites. 28 entries of
+        the 2026-11-11 snapshot deposit none (bmr6588, 6985) and are read with
+        an empty one; no entry deposits several (ValueError).
+        """
         entry_experiment_lists = entry.get_saveframes_by_category("experiment_list")
         if len(entry_experiment_lists) > 1:
-            logging.getLogger("trizod.bmrb").error(
-                f"BMRB entry {id_} contains more than one experiment list, "
-                "currently not supported"
+            log.error(
+                "BMRB entry %s contains more than one experiment list, "
+                "currently not supported",
+                id_,
             )
             raise ValueError(
                 f"expected at most 1 experiment list in {id_}, "
@@ -984,15 +1146,17 @@ class BmrbEntry:
         if entry_experiment_lists:
             self.experiment_list = ExperimentList(entry_experiment_lists[0])
         else:
-            logging.getLogger("trizod.bmrb").warning(
-                f"BMRB entry {id_} contains no experiment list"
-            )
+            log.warning("BMRB entry %s contains no experiment list", id_)
         self.experiment_dict = {e[0]: e for e in self.experiment_list.experiments}
 
-        # A deposited 273 K is a placeholder unless the entry itself says 0 C
-        # (TEMPERATURE_PLACEHOLDER_VALUES). The evidence is entry-wide -- one
-        # sentence in the experiment list covers every condition list -- so it
-        # is decided here and handed down to each SampleConditions.
+    def _hand_down_zero_celsius_evidence(self):
+        """Set ``zero_celsius_stated`` on the entry and on every condition list.
+
+        A deposited 273 K is a placeholder unless the entry itself says 0 C
+        (TEMPERATURE_PLACEHOLDER_VALUES). The evidence is entry-wide -- one
+        sentence in the experiment list covers every condition list -- so it is
+        decided here and handed down to each SampleConditions.
+        """
         corroborating_texts = [self.details, self.experiment_list.details]
         corroborating_texts += [s.details for s in self.samples.values()]
         for cond in self.conditions.values():
@@ -1001,70 +1165,41 @@ class BmrbEntry:
         for cond in self.conditions.values():
             cond.zero_celsius_stated = self.zero_celsius_stated
 
-        entry_shift_tables = entry.get_saveframes_by_category(
-            "assigned_chemical_shifts"
-        )
-        if len(entry_shift_tables) == 0:
-            logging.getLogger("trizod.bmrb").error(
-                f"BMRB entry {id_} contains no chemical shift information"
-            )
-            raise ValueError(f"no chemical shift data in {id_}")
-        self.shift_tables = _by_unique_id(
-            [ShiftTable(sf) for sf in entry_shift_tables], "shift table", id_
-        )
-
     def get_peptide_shifts(self):
+        """The shifts of every L-polypeptide chain, with what they were
+        measured in.
+
+        Returns
+        -------
+        dict
+            ``{(shift table ID, entity assembly ID, entity ID): (shifts,
+            condition list ID, assembly ID, sample IDs)}``, in shift-table
+            order. ``shifts`` are the chain's ``ShiftTable.shifts`` tuples;
+            ``sample IDs`` those of :meth:`_referenced_sample_ids`, possibly
+            empty.
+
+        A shift table is skipped, with an error logged, when its condition
+        list, a cited experiment or a cited sample is missing; a chain, when no
+        assembly or more than one holds its entity assembly, or its entity or
+        the entity's (polymer) type is missing. Chains of other entity or
+        polymer types are left out silently.
+        """
         peptide_shifts = {}
         for stID, st in self.shift_tables.items():
             condID = st.conditions
             if condID is None or condID not in self.conditions:
-                logging.getLogger("trizod.bmrb").error(
-                    f"skipping shift table {stID} due to missing conditions entry: {condID}"
+                log.error(
+                    "skipping shift table %s due to missing conditions entry: %s",
+                    stID,
+                    condID,
                 )
                 continue
-            exp_missing = False
-            sampleIDs = []
-            experimentIDs = []
-            for eID, _, sID, _ in st.experiments:
-                # An entry without experiments (no experiment list) cannot
-                # resolve a cited Experiment_ID; its Sample_ID still counts.
-                if eID and self.experiment_dict:
-                    if eID not in self.experiment_dict:
-                        exp_missing = True
-                        break
-                    experimentIDs.append(eID)
-                if sID:
-                    sampleIDs.append(sID)
-            if exp_missing:
-                logging.getLogger("trizod.bmrb").error(
-                    f"skipping shift table {stID} due to missing experiment entry: {eID}"
-                )
+            sampleIDs = self._referenced_sample_ids(stID, st)
+            if sampleIDs is None:
                 continue
-            if len(sampleIDs) == 0:
-                logging.getLogger("trizod.bmrb").debug(
-                    "missing sample ID references in shift table, trying to retrive from list of experiment IDs"
-                )
-                sampleIDs = [self.experiment_dict[eID][3] for eID in experimentIDs]
-            sampleIDs = set(sampleIDs)
-            sample_missing = False
-            for sID in sampleIDs:
-                if sID and sID not in self.samples:
-                    sample_missing = True
-                    break
-            if sample_missing:
-                # conservatively reject entries with false links to non-existing samples
-                logging.getLogger("trizod.bmrb").error(
-                    f"skipping shift table {stID}, sample ID {sID} unknown."
-                )
-                continue
-            sampleIDs = [sID.strip() for sID in set(sampleIDs) if sID in self.samples]
-            if not sampleIDs:
-                # do not require link to samples - only necessary if filtered for cosolvents
-                logging.getLogger("trizod.bmrb").warning(
-                    f"sample ID(s) unknown for shift table {stID}."
-                )
             for (entity_assemID, entityID), shifts in st.shifts.items():
-                # check if there is ambiguity if the entityID tag in matching assemblies is not tested (might be empty)
+                # The assemblies that hold this entity assembly. A row with an
+                # empty Entity_ID tag is accepted unless that is ambiguous.
                 assemID = [
                     (self.assemblies[assem].id, e[1])
                     for assem in self.assemblies
@@ -1074,8 +1209,9 @@ class BmrbEntry:
                 if len(assemID) > 1:
                     # if so, enforce same entityID
                     # should be extremely rare, only few entries have multiple assemblies...
-                    logging.getLogger("trizod.bmrb").info(
-                        "ambiguity with respect to correct assemly, enforcing matching, non-empty entityID"
+                    log.info(
+                        "ambiguity with respect to correct assemly, enforcing "
+                        "matching, non-empty entityID"
                     )
                     assemID = [
                         (self.assemblies[assem].id, e[1])
@@ -1084,45 +1220,66 @@ class BmrbEntry:
                         if e[0] == entity_assemID and e[1] == entityID
                     ]
                     if len(assemID) > 1:
-                        logging.getLogger("trizod.bmrb").error(
-                            f"skipping shifts for entity {entityID} due to ambiguity with respect to correct assemly: {assemID}"
+                        log.error(
+                            "skipping shifts for entity %s due to ambiguity with "
+                            "respect to correct assemly: %s",
+                            entityID,
+                            assemID,
                         )
                         continue
                 if len(assemID) == 0:
-                    logging.getLogger("trizod.bmrb").error(
-                        f"skipping shift table {stID}, could not associate it with any assembly"
+                    log.error(
+                        "skipping shift table %s, could not associate it with any "
+                        "assembly",
+                        stID,
                     )
                     continue
                 assemID, entityID_ = assemID[0]
                 if entityID_ != entityID:
-                    logging.getLogger("trizod.bmrb").warning(
-                        f"Unambiguously using assembly {assemID} with empty entityID tag for assembly entity {entity_assemID}, assuming it is {entityID}"
+                    log.warning(
+                        "Unambiguously using assembly %s with empty entityID tag for "
+                        "assembly entity %s, assuming it is %s",
+                        assemID,
+                        entity_assemID,
+                        entityID,
                     )
 
                 if entity_assemID is None or entity_assemID not in [
                     e[0]
                     for assem in self.assemblies
                     for e in self.assemblies[assem].entities
-                ]:  # self.assemblies:
-                    logging.getLogger("trizod.bmrb").error(
-                        f"skipping shifts for entity {entityID} due to missing assembly entity entry: {entity_assemID}"
+                ]:
+                    log.error(
+                        "skipping shifts for entity %s due to missing assembly "
+                        "entity entry: %s",
+                        entityID,
+                        entity_assemID,
                     )
                     continue
                 if entityID is None or entityID not in self.entities:
-                    logging.getLogger("trizod.bmrb").error(
-                        f"skipping shifts for assembly {entity_assemID} due to missing entity entry: {entityID}"
+                    log.error(
+                        "skipping shifts for assembly %s due to missing entity "
+                        "entry: %s",
+                        entity_assemID,
+                        entityID,
                     )
                     continue
                 entity = self.entities[entityID]
                 if not entity.type:
-                    logging.getLogger("trizod.bmrb").error(
-                        f"skipping shifts for assembly {entity_assemID} due to missing entity type: {entityID}"
+                    log.error(
+                        "skipping shifts for assembly %s due to missing entity "
+                        "type: %s",
+                        entity_assemID,
+                        entityID,
                     )
                     continue
                 if entity.type == "polymer":
                     if not entity.polymer_type:
-                        logging.getLogger("trizod.bmrb").error(
-                            f"skipping shifts for assembly {entity_assemID} due to missing polymer type for entity: {entityID}"
+                        log.error(
+                            "skipping shifts for assembly %s due to missing "
+                            "polymer type for entity: %s",
+                            entity_assemID,
+                            entityID,
                         )
                         continue
                     if entity.polymer_type == "polypeptide(L)":
@@ -1134,16 +1291,67 @@ class BmrbEntry:
                         )
         return peptide_shifts
 
+    def _referenced_sample_ids(self, stID, st):
+        """The IDs (stripped) of the samples the shift table ``st`` was measured
+        in: its ``_Chem_shift_experiment.Sample_ID`` values, else the samples
+        of the experiments it cites. Empty, with a warning, when it names none.
+
+        None, with an error logged, when it cites an experiment the experiment
+        list lacks, or a sample the entry lacks: the caller skips the table. An
+        entry without an experiment list cannot resolve a cited Experiment_ID,
+        so the citation is ignored there.
+        """
+        exp_missing = False
+        sampleIDs = []
+        experimentIDs = []
+        for eID, _, sID, _ in st.experiments:
+            # An entry without experiments (no experiment list) cannot
+            # resolve a cited Experiment_ID; its Sample_ID still counts.
+            if eID and self.experiment_dict:
+                if eID not in self.experiment_dict:
+                    exp_missing = True
+                    break
+                experimentIDs.append(eID)
+            if sID:
+                sampleIDs.append(sID)
+        if exp_missing:
+            log.error(
+                "skipping shift table %s due to missing experiment entry: %s",
+                stID,
+                eID,
+            )
+            return None
+        if len(sampleIDs) == 0:
+            log.debug(
+                "missing sample ID references in shift table, trying to retrive "
+                "from list of experiment IDs"
+            )
+            sampleIDs = [self.experiment_dict[eID][3] for eID in experimentIDs]
+        sampleIDs = set(sampleIDs)
+        sample_missing = False
+        for sID in sampleIDs:
+            if sID and sID not in self.samples:
+                sample_missing = True
+                break
+        if sample_missing:
+            # conservatively reject entries with false links to non-existing samples
+            log.error("skipping shift table %s, sample ID %s unknown.", stID, sID)
+            return None
+        sampleIDs = [sID.strip() for sID in set(sampleIDs) if sID in self.samples]
+        if not sampleIDs:
+            # do not require link to samples - only necessary if filtered for cosolvents
+            log.warning("sample ID(s) unknown for shift table %s.", stID)
+        return sampleIDs
+
     def __str__(self):
         def pplist(items):
             if len(items) == 0:
                 return "[]"
-            elif len(items) == 1:
-                return f"[{str(items[0])}]"
-            else:
-                return "[\n    " + "\n    ".join([str(e) for e in items]) + "\n]"
+            if len(items) == 1:
+                return f"[{items[0]!s}]"
+            return "[\n    " + "\n    ".join([str(e) for e in items]) + "\n]"
 
-        s = f"bmr{self.id}:\n" + "\n  ".join(
+        return f"bmr{self.id}:\n" + "\n  ".join(
             [
                 f"id = {self.id}",
                 f"citation_title = {self.citation_title}",
@@ -1158,7 +1366,6 @@ class BmrbEntry:
                 f"shifts = {pplist(list(self.shift_tables.values()))}",
             ]
         )
-        return s
 
     def __repr__(self):
         return f"<bmr{self.id}>"
@@ -1202,16 +1409,14 @@ def _canonical_shift_frame(shifts, seq):
     df = pd.DataFrame(shifts, columns=_SHIFT_TUPLE_FIELDS)
     try:
         df["seq_id"] = df["seq_id"].astype(int)
-        assert np.all(df["seq_id"] >= 1)
-    except (ValueError, AssertionError):
-        logging.getLogger("trizod.bmrb").error(
-            "conversion to integer failed for at least one position index"
-        )
+        valid_seq_ids = bool(np.all(df["seq_id"] >= 1))  # Seq_ID is 1-based
+    except ValueError:
+        valid_seq_ids = False
+    if not valid_seq_ids:
+        log.error("conversion to integer failed for at least one position index")
         return None
     if np.any(df["seq_id"] > len(seq)):
-        logging.getLogger("trizod.bmrb").error(
-            "shift array sequence longer than polymer sequence"
-        )
+        log.error("shift array sequence longer than polymer sequence")
         return None
     # only canonical residues, and they must match the sequence. .map() and a
     # positional take, not .replace(dict): pandas runs one masked pass per dict
@@ -1221,16 +1426,12 @@ def _canonical_shift_frame(shifts, seq):
     df = df.loc[df["comp_id"].isin(AA3TO1.keys())]
     aa1 = df["comp_id"].map(AA3TO1).to_numpy()
     if np.any(aa1 != np.array(list(seq))[df["seq_id"].to_numpy() - 1]):
-        logging.getLogger("trizod.bmrb").error(
-            "canonical amino acid mismatch between sequence and shift array"
-        )
+        log.error("canonical amino acid mismatch between sequence and shift array")
         return None
     try:
         df["val_ppm"] = df["val_ppm"].astype(float)  # throws on failed conversion
     except ValueError:
-        logging.getLogger("trizod.bmrb").error(
-            "conversion to float failed for at least one shift value"
-        )
+        log.error("conversion to float failed for at least one shift value")
         return None
     df["val_err_ppm"] = pd.to_numeric(df["val_err_ppm"], errors="coerce")
     return df
@@ -1269,7 +1470,9 @@ def get_valid_bbshifts(shifts, seq, filter_amb=True, max_err=1.3, averaging=True
     df = df.loc[df["atom_id"].isin(bb_atm_ids + BB_EXTRA_ATOM_IDS)]
     df["pos"] = df["seq_id"] - 1
     df["atm_id_single"] = df["atom_id"]
-    # look for non-standard shifts
+    # degenerate partners share one slot: HB2/HB3 (Ala: HB1-3) -> HB, Gly
+    # HA2/HA3 -> HA. A partner left without a slot (HA2 outside Gly, HB1
+    # outside Ala) rejects the table.
     df.loc[
         (df["comp_id"] != "ALA") & df["atom_id"].isin(["HB2", "HB3"]), "atm_id_single"
     ] = "HB"
@@ -1281,25 +1484,19 @@ def get_valid_bbshifts(shifts, seq, filter_amb=True, max_err=1.3, averaging=True
         (df["comp_id"] == "GLY") & df["atom_id"].isin(["HA2", "HA3"]), "atm_id_single"
     ] = "HA"
     if np.any(~df["atm_id_single"].isin(bb_atm_ids)):
-        logging.getLogger("trizod.bmrb").error(
-            "found unexpected shift for a canonical amino acid in shift table"
-        )
+        log.error("found unexpected shift for a canonical amino acid in shift table")
         return None
     # duplicated shifts
     dupl = df[
         ["pos", "atm_id_single", "atom_id", "val_ppm", "val_err_ppm"]
     ].duplicated()  # identical rows
     if np.any(dupl):
-        logging.getLogger("trizod.bmrb").warning(
-            "multiple identical shifts found for the same position and atom_id"
-        )
+        log.warning("multiple identical shifts found for the same position and atom_id")
     df = df.loc[~dupl]
     # conflicting data
     conflicting = df[["pos", "atm_id_single", "atom_id"]].duplicated(keep=False)
     if np.any(conflicting):
-        logging.getLogger("trizod.bmrb").error(
-            "multiple shifts found for the same position and atom_id"
-        )
+        log.error("multiple shifts found for the same position and atom_id")
         return None
     # averaging
     if averaging:
@@ -1340,7 +1537,7 @@ SIDECHAIN_COLUMNS = [c for c in SHIFT_COLUMNS if c != "is_backbone"]
 #: as it does for the scorer (``SCORED_AMBIGUITY_CODES``). Anything else
 #: becomes null: non-numeric text, and two '11' typos on released chains
 #: (27967_1_1_1 C, 34041_1_1_1 H), which the scorer drops.
-DEPOSITED_AMBIGUITY_CODES = range(0, 10)
+DEPOSITED_AMBIGUITY_CODES = range(10)
 
 
 def get_deposited_shifts(shifts, seq):
@@ -1406,14 +1603,10 @@ def get_deposited_shifts(shifts, seq):
     # represent them and rejecting the chain outright would lose far more
     dupl = df[SHIFT_COLUMNS].duplicated()
     if np.any(dupl):
-        logging.getLogger("trizod.bmrb").warning(
-            "multiple identical shifts found for the same position and atom_id"
-        )
+        log.warning("multiple identical shifts found for the same position and atom_id")
         df = df.loc[~dupl]
     if np.any(df[["seq_id", "atom_id"]].duplicated(keep=False)):
-        logging.getLogger("trizod.bmrb").warning(
-            "conflicting shifts found for the same position and atom_id"
-        )
+        log.warning("conflicting shifts found for the same position and atom_id")
     df = df[SHIFT_COLUMNS].sort_values(["seq_id", "atom_id"], kind="stable")
     return df.reset_index(drop=True)
 

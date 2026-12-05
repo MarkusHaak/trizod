@@ -17,8 +17,8 @@ and the emitted column names say so:
 
 Adding the first two together is a unit error of tens of ppm (the release
 metadata ``offset_columns`` states the largest: 128.3 ppm in v0.4.2,
-51071_1_1_1 N). That is exactly why ``total_off_<atom>_ppm`` exists: nobody downstream should ever have
-to do this arithmetic by hand.
+51071_1_1_1 N). That is exactly why ``total_off_<atom>_ppm`` exists: nobody
+downstream should ever have to do this arithmetic by hand.
 
 Why this is not in ``trizod.constants``
 ---------------------------------------

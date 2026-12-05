@@ -36,10 +36,12 @@ ATOMS = list(WIN)
 
 
 def J(p: str) -> dict:
+    """The JSON file ``p`` under RBMRB_OUT."""
     return json.loads((B / p).read_text())
 
 
 def pear(x, y) -> float:
+    """Pearson r over the finite pairs."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     m = np.isfinite(x) & np.isfinite(y)
     return float(np.corrcoef(x[m], y[m])[0, 1])
@@ -98,6 +100,7 @@ def n_correction(v2: pd.DataFrame) -> dict:
 
 
 def share(df, mask) -> dict:
+    """Chains, scored residues and the share of them with G >= 0.35 in ``df[mask]``."""
     g = df[mask]
     return {
         "n_chains": int(len(g)),
@@ -106,14 +109,11 @@ def share(df, mask) -> dict:
     }
 
 
-def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    R: dict = {}
-
-    # ---------------------------------------------------------------- rBMRB side
-    L = pd.read_parquet(B / "match/lists.parquet")
+# ---------------------------------------------------------------------------- sections
+def rbmrb_side(L: pd.DataFrame) -> dict:
+    """rBMRB's key and entry counts and how many of its lists match TriZOD."""
     mt = L.match_status == "matched"
-    R["rbmrb"] = {
+    return {
         "noref_keys": int(L.in_noref_v1.sum()),
         "noref_entries": int(L.loc[L.in_noref_v1, "entry_id"].nunique()),
         "v2_keys": int(L.in_lacs_v2.sum()),
@@ -127,12 +127,15 @@ def main() -> None:
         "match_status_v2": L[L.in_lacs_v2].match_status.value_counts().to_dict(),
     }
 
-    # ---------------------------------------------------------------- coverage
+
+def coverage() -> tuple[dict, dict]:
+    """The coverage numbers (overlap residues as a share of all scored residues) and the
+    disorder shares of the chain groups (post-dump chains also removed)."""
     C = pd.read_parquet(B / "coverage/chain_coverage.parquet")
     cov = J("coverage/results.json")
     ov = cov["overlap"]
     tot = int(C.n_sc.sum())
-    R["coverage"] = {
+    out = {
         "trizod_chains": int(len(C)),
         "chains_in_noref": int(C.in_rbmrb.sum()),
         "chains_in_v2": int(C.in_lacs_v2.sum()),
@@ -180,12 +183,14 @@ def main() -> None:
         dis[f"train_{t}_out_pre_dump"] = share(C, s & ~C.in_rbmrb & ~C.after_dump)
     for r in ["denatured", "temp_out", "multi_entity", "ph_out", "solid_state"]:
         dis[f"first_reason={r}"] = share(C, C.coverage == r)
-    R["disorder"] = dis
-    R["coverage"]["coverage_categories"] = C.coverage.value_counts().to_dict()
+    out["coverage_categories"] = C.coverage.value_counts().to_dict()
+    return out, dis
 
-    # ---------------------------------------------------------------- deposited
+
+def deposited() -> dict:
+    """The deposited-shift parity: list-mean and representative-chain views."""
     D = J("deposited/results.json")
-    R["deposited"] = {
+    return {
         "listmean_5atoms": D["totals_5atoms"],
         "listmean_same_version_5atoms": D["same_version"]["5atoms"],
         "rep_chain_5atoms": D["totals_5atoms_chain_view"],
@@ -200,38 +205,41 @@ def main() -> None:
         "drift_lists": D["same_version"]["drift_lists"],
     }
 
-    # ---------------------------------------------------------------- LACS
+
+def lacs(L: pd.DataFrame) -> dict:
+    """LACS offsets, rBMRB vs TriZOD, on the matched lacs_v2 lists, TriZOD's unfitted
+    lists left out; the N table swap and N against both PANAV runs."""
     P = pd.read_parquet(B / "lacs/pairs.parquet")
     unfitted = leave_out_unfitted(P, L)
     v2 = P[(P.match_status == "matched") & P.in_lacs_v2]
     v1 = P[(P.match_status == "matched") & P.in_lacs_v1]
-    lacs = {
+    out = {
         "n_lists_v2_matched": int(len(v2)),
         "tz_unfitted_lists_left_out(all pairs)": unfitted,
     }
     for a in ATOMS:
-        lacs[a] = stats_d(v2[f"tz_{a}"], v2[f"rb_{a}"], a)
+        out[a] = stats_d(v2[f"tz_{a}"], v2[f"rb_{a}"], a)
         nz = v2[(v2[f"rb_{a}"] != 0) & (v2[f"tz_{a}"] != 0)]
-        lacs[a]["both_nonzero"] = stats_d(nz[f"tz_{a}"], nz[f"rb_{a}"], a)
-        lacs[a]["rb_exact_zero_frac"] = round(float((v2[f"rb_{a}"] == 0).mean()), 4)
+        out[a]["both_nonzero"] = stats_d(nz[f"tz_{a}"], nz[f"rb_{a}"], a)
+        out[a]["rb_exact_zero_frac"] = round(float((v2[f"rb_{a}"] == 0).mean()), 4)
     # N: table swap on identical input
     nzr = v2[v2.rb_N.notna() & (v2.rb_N != 0)]
-    lacs["N_rb_nonzero_minus_tz_release"] = round(
+    out["N_rb_nonzero_minus_tz_release"] = round(
         float(np.nanmedian(nzr.rb_N - nzr.tz_N)), 4
     )
-    lacs["N_rb_nonzero_minus_tzr_msb(table swapped)"] = {
+    out["N_rb_nonzero_minus_tzr_msb(table swapped)"] = {
         "median": round(float(np.nanmedian(nzr.rb_N - nzr.tzr_msb_N)), 4),
         "n": int((nzr.rb_N - nzr.tzr_msb_N).notna().sum()),
     }
     sm = v1[["ms_raw_N", "tzr_N", "tzr_msb_N"]].dropna()
-    lacs["N_same_input_ms_minus_tzr"] = round(
+    out["N_same_input_ms_minus_tzr"] = round(
         float(np.median(sm.ms_raw_N - sm.tzr_N)), 4
     )
-    lacs["N_same_input_ms_minus_tzr_msb"] = round(
+    out["N_same_input_ms_minus_tzr_msb"] = round(
         float(np.median(sm.ms_raw_N - sm.tzr_msb_N)), 4
     )
-    lacs["N_same_input_n"] = int(len(sm))
-    lacs["N_correction_v2_matched"] = n_correction(v2)
+    out["N_same_input_n"] = int(len(sm))
+    out["N_correction_v2_matched"] = n_correction(v2)
     # N vs PANAV (window |.|<=6), lacs_v1 matched
     tri = {}
     for nm, col in [("tz_lacs", "tz_N"), ("rb_lacs", "rb_N")]:
@@ -248,10 +256,12 @@ def main() -> None:
                     "median": round(float(np.median(y[col] - y[pc])), 3),
                     "n": int(len(y)),
                 }
-    lacs["N_vs_panav"] = tri
-    R["lacs"] = lacs
+    out["N_vs_panav"] = tri
+    return out
 
-    # ---------------------------------------------------------------- PANAV
+
+def panav() -> dict:
+    """makeshift's PANAV against panav.jar and TriZOD, and its flags."""
     Q = pd.read_parquet(B / "panav/lists_panav.parquet")
     qm = Q[Q.match_status == "matched"]
     pan = {
@@ -297,9 +307,12 @@ def main() -> None:
         }
         for a in ["CA", "CB", "C", "N", "H", "HA"]
     }
-    R["panav"] = pan
+    return pan
 
-    # ---------------------------------------------------------------- corrected / G
+
+def corrected(R: dict) -> None:
+    """R["corrected_shifts_raw_identical"] (rBMRB - TriZOD corrected shifts) and
+    R["gscore"] (the G-score sensitivity against TriZOD's own offsets)."""
     CR = J("corrected/results.json")
     A = CR["A_corrected_shifts"]
     R["corrected_shifts_raw_identical"] = {
@@ -331,6 +344,18 @@ def main() -> None:
     }
     R["gscore"]["validation"] = G["validation_vs_released_gscores"]
     R["gscore"]["by_chain_disorder"] = G["by_chain_disorder"]
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    R: dict = {}
+    L = pd.read_parquet(B / "match/lists.parquet")
+    R["rbmrb"] = rbmrb_side(L)
+    R["coverage"], R["disorder"] = coverage()
+    R["deposited"] = deposited()
+    R["lacs"] = lacs(L)
+    R["panav"] = panav()
+    corrected(R)
 
     (OUT / "numbers.json").write_text(json.dumps(R, indent=1, default=str))
     print(json.dumps(R, indent=1, default=str))

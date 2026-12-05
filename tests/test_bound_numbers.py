@@ -8,19 +8,23 @@ the small helpers. The full runs need the release and are done by hand
 (``scripts/figures/paper/README.md``).
 """
 
+import hashlib
 import importlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 def _import(sub: str, mod: str):
+    """Import the script module ``mod`` of the folder ``sub`` (scripts are no package)."""
     path = str(REPO / sub)
     if path not in sys.path:
         sys.path.insert(0, path)
@@ -65,9 +69,9 @@ def test_macro_writer_format(bn):
 def test_macro_writer_rejects_bad_names(bn):
     M = bn.Macros()
     M.add("nBoundEntries", "3{,}510", "x")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="duplicate macro nBoundEntries"):
         M.add("nBoundEntries", "1", "duplicate")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="bad macro name 'n2Bound'"):
         M.add("n2Bound", "1", "digits are not allowed in LaTeX macro names")
 
 
@@ -95,7 +99,6 @@ def test_direction_switch_lengths_and_lower_cut():
     """The switch lengths and the 0.35 cut of Supplementary Note 8."""
     pytest.importorskip("matplotlib")
     fb = _import("scripts/figures/paper", "fig4d_bound")
-    pd = fb.pd
     # pair 0: one residue at 0.10 and one at 0.30; pair 1: the reverse of a 0.30 switch
     r = pd.DataFrame(
         {
@@ -150,8 +153,6 @@ def test_uniprot_numbers(fb):
 
 
 def _toy_chains():
-    import pandas as pd
-
     # one sequence group: bound chain B (entry 1), unbound U1 (entry 2), U2 (entry 1,
     # same entry as B) and U3 (entry 3)
     return pd.DataFrame({
@@ -170,43 +171,36 @@ def test_candidate_pairs_and_orientation(fb):
     assert list(cand.kind) == ["bf", "bf", "ff", "ff", "ff"]
     o = fb.orient(cand.copy())
     bf = o[o.kind == "bf"]
-    assert (bf.ref == bf.b).all() and (
-        bf.oth == bf.a
-    ).all()  # ref = unbound, oth = bound
+    # ref = unbound, oth = bound
+    assert (bf.ref == bf.b).all()
+    assert (bf.oth == bf.a).all()
     assert set(o.ref).isdisjoint({"B"})
 
 
 def test_switch_sign_convention(fb):
     """A bound-ordered switch (ref = unbound disordered, oth = bound ordered) is forward."""
-    import pandas as pd
-
     pr = pd.DataFrame({"pid": [0, 1, 2], "sg": ["fwd", "rev", "none"],
                        "clu": ["c1", "c2", "c3"]})  # fmt: skip
     res = pd.DataFrame({"pid": [0, 0, 1, 2], "gr": [0.80, 0.50, 0.05, 0.40],
                         "go": [0.05, 0.50, 0.90, 0.40]})  # fmt: skip
     s = fb._seq_table(pr, res, np.array([0, 1, 2]), np.ones(len(res), bool))
-    assert (
-        s.loc["fwd", "net"] > 0
-        and s.loc["rev", "net"] < 0
-        and s.loc["none", "net"] == 0
-    )
+    assert s.loc["fwd", "net"] > 0
+    assert s.loc["rev", "net"] < 0
+    assert s.loc["none", "net"] == 0
     out = fb._summary(s)
     assert (out["seq_fwd"], out["seq_rev"], out["seq_flip"]) == (1, 1, 2)
     assert out["seq_tie"] == 1 and out["seq_none"] == 1
 
 
 def test_redeposition_rule(fb):
-    import pandas as pd
-
     idx = pd.MultiIndex.from_product(
         [range(1, 11), ["CA", "N"]], names=["seq_id", "atom_id"]
     )
     a = pd.Series(np.linspace(50, 60, 20), index=idx)
     assert fb.is_redeposition(a, a + 0.004) == (True, 20)
     assert fb.is_redeposition(a, a + 0.01) == (False, 20)
-    assert (
-        fb.is_redeposition(a.iloc[:19], a.iloc[:19])[0] is False
-    )  # < 20 shared shifts
+    # fewer than 20 shared shifts
+    assert fb.is_redeposition(a.iloc[:19], a.iloc[:19])[0] is False
 
 
 # ----------------------------------------------------------------------------------
@@ -219,9 +213,8 @@ def test_texmacros_writer(tmp_path):
     assert tm.F(-0.002) == "0.00"  # no negative zero
     out = tmp_path / "sub" / "numbers_x.tex"
     tm.write_macros(out, ["% header"], {"nX": ("1{,}2", "a count")}, "src: here")
-    assert (
-        out.read_text() == "% header\n\\newcommand{\\nX}{1{,}2} % a count | src: here\n"
-    )
+    expected = "% header\n\\newcommand{\\nX}{1{,}2} % a count | src: here\n"
+    assert out.read_text() == expected
 
 
 def test_cys_redox_classes():
@@ -238,8 +231,6 @@ def test_cys_redox_classes():
 def test_missed_partners_follow_known_issues(bn):
     """Supplementary Note 7 cites known_issues.tsv for the chains whose partner is named only
     as a sample component: the macros count exactly the file's is_bound_partner_not_listed rows."""
-    import pandas as pd
-
     ki = pd.DataFrame({
         "chain_id": ["1_1_1_1", "2_1_1_1", "3_1_1_1", "3_1_1_1", "4_1_1_1"],
         "issue": ["is_bound_partner_not_listed"] * 3 + ["few_scored_residues", "is_bound_cap_only"],
@@ -258,8 +249,6 @@ def test_missed_partners_follow_known_issues(bn):
 def test_leak_counts_by_direction(bn):
     """Bound chains meeting the leakage criterion in either search direction; the forward
     search (bound chains as queries) is the build's orientation."""
-    import pandas as pd
-
     from trizod.dataset import mmseqs
 
     H = mmseqs.LeakageHit
@@ -267,9 +256,8 @@ def test_leak_counts_by_direction(bn):
     hits = [
         H("sgB1", "sgT1", direction=mmseqs.FORWARD, **kw),
         H("sgB2", "sgT1", direction=mmseqs.REVERSE, **kw),
-        H(
-            "sgB3", "sgT2", direction=mmseqs.FORWARD, **{**kw, "bits": 20.0}
-        ),  # below the floor
+        # below the bit floor: no leak
+        H("sgB3", "sgT2", direction=mmseqs.FORWARD, **{**kw, "bits": 20.0}),
         H("sgB3", "sgC1", direction=mmseqs.FORWARD, **kw),
     ]
     b = pd.DataFrame({"sequence_group": ["sgB1", "sgB2", "sgB3", "sgB1"]})
@@ -293,18 +281,19 @@ def _fake_mmseqs(d: Path, version: str) -> str:
     return str(exe)
 
 
+def _text_key(*parts) -> str:
+    """Stand-in for fig4d_bound.text_key: a short digest of ``parts``."""
+    return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
 def _leak_stub(tmp_path, exe: str, version: str):
     """fig4d_bound stand-in for :func:`bound_numbers.leakage`: its MMseqs2 binary and the
     version that the MANIFEST check returns."""
-    import hashlib
 
     class FB:
         CACHE = tmp_path / "cache"
         MMSEQS = exe
-
-        @staticmethod
-        def text_key(*parts):
-            return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()[:16]
+        text_key = staticmethod(_text_key)
 
         @staticmethod
         def mmseqs_version():
@@ -314,8 +303,6 @@ def _leak_stub(tmp_path, exe: str, version: str):
 
 
 def _leak_chains():
-    import pandas as pd
-
     return pd.DataFrame({
         "id": ["b1", "t1", "c1"], "is_bound": [True, False, False], "n_scored": [20] * 3,
         "split": ["train", "test_trizod", "test_chezod117"],
@@ -327,8 +314,6 @@ def test_leakage_runs_the_build_mmseqs(bn, tmp_path, monkeypatch):
     """The bound-chain leakage search runs the build's MMseqs2 (fig4d_bound.MMSEQS, checked
     against the MANIFEST), not whatever mmseqs is first on PATH. Its cache is keyed by the
     version that ran."""
-    import os
-
     from trizod.dataset import mmseqs
 
     runs = []
@@ -407,7 +392,7 @@ def test_main_checks_the_build_before_the_analysis(bn, tmp_path, monkeypatch):
             raise AssertionError("analysis reached")
 
     monkeypatch.setattr(bn, "paper", lambda mod: FB)
-    with pytest.raises(SystemExit, match="0.4.2"):
+    with pytest.raises(SystemExit, match=r"0\.4\.2"):
         bn.main(["--out-dir", str(tmp_path)])
     assert calls == [("one_build", "build"), ("current", "build", "0.4.2")]
     SP.version = "0.4.3"
@@ -420,8 +405,6 @@ def test_rbmrb_takes_the_released_lacs_offsets_as_fitted():
     lacs_off_<A>_ppm is the fit; the comparison with rBMRB keeps it and only marks
     as unfitted (NaN) a released 0.0 whose re-run on the scorer's input (tzs_<A>)
     fitted nothing."""
-    import pandas as pd
-
     rc = _import("scripts/rbmrb", "rbmrb_common")
     assert not hasattr(rc, "applies_nh_rule")
     nan = float("nan")
@@ -436,18 +419,11 @@ def test_rbmrb_takes_the_released_lacs_offsets_as_fitted():
 def test_cytc_cache_follows_the_search_options(bn, tmp_path, monkeypatch):
     """The cytochrome c search is cached per inputs: a change of its MMseqs2 options must
     not reuse hits found with the old ones (bug98)."""
-    import hashlib
-
-    import pandas as pd
-
     runs = []
 
     class FB:
         CACHE = tmp_path
-
-        @staticmethod
-        def text_key(*parts):
-            return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()[:16]
+        text_key = staticmethod(_text_key)
 
         @staticmethod
         def mmseqs_version():
@@ -566,10 +542,19 @@ def test_registry_rejects_non_numbers(mn):
     R = mn.Registry()
     R.add("nGood", "1{,}2", "d", "s", "r1")
     assert R.value("nGood") == "1,2"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="nBad is not a number"):
         R.add("nBad", "nan", "d", "s", "r1")
-    with pytest.raises(ValueError):
-        R.add("nGood", "3", "d", "s", "r1")  # duplicate
+    with pytest.raises(ValueError, match="duplicate macro nGood"):
+        R.add("nGood", "3", "d", "s", "r1")
+
+
+def test_registry_value_names_a_missing_macro(mn):
+    """Reading back a macro that no earlier section added stops with an error naming it
+    (it was a bare StopIteration)."""
+    R = mn.Registry()
+    R.add("nGood", "1", "d", "s", "r1")
+    with pytest.raises(KeyError, match="nMissing"):
+        R.value("nMissing")
 
 
 def test_figure_tables_go_to_the_figure_directory(mn, tmp_path):
@@ -626,9 +611,8 @@ def test_dropped_before_dedup_counts_every_screen(mn):
     f = {"initial_rows": 17466, "dropped_withdrawn": 0, "dropped_short": 1407,
          "dropped_bound": 4348, "dropped_placeholder": 105, "dropped_excluded": 2,
          "kept_rows_after_filters": 11604}  # fmt: skip
-    assert (
-        mn.dropped_before_dedup(f) == f["initial_rows"] - f["kept_rows_after_filters"]
-    )
+    kept = f["kept_rows_after_filters"]
+    assert mn.dropped_before_dedup(f) == f["initial_rows"] - kept
     # a build from before the withdrawn, placeholder and exclusion screens
     assert mn.dropped_before_dedup({"dropped_short": 5, "dropped_bound": 7}) == 12
 
@@ -636,8 +620,6 @@ def test_dropped_before_dedup_counts_every_screen(mn):
 def test_first_exclusion_reason(mn):
     """Bound > short > placeholder > curated (exclusion table) > test copy > pool copy >
     homolog: a curated chain is never counted as a duplicate or a test homologue."""
-    import pandas as pd
-
     ex = pd.DataFrame({
         "id": ["b", "s", "p", "c", "cb", "t", "q", "h"],
         "is_bound": [True, False, False, False, True, False, None, False],
@@ -660,5 +642,6 @@ def test_main_needs_the_data_root(mn, tmp_path, monkeypatch):
     args = ["--out-dir", str(tmp_path / "numbers"), "--work-dir", str(tmp_path / "w")]
     with pytest.raises(SystemExit, match="TRIZOD_DATA_ROOT"):
         mn.main(args)
-    with pytest.raises(OSError):  # past the check: the release Parquet is missing
+    # past the check: the release Parquet is missing
+    with pytest.raises(FileNotFoundError, match=r"trizod_dataset\.parquet"):
         mn.main([*args, "--root", str(tmp_path)])

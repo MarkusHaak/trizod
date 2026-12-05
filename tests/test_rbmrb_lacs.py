@@ -20,13 +20,13 @@ pytest.importorskip("pyarrow")
 pytest.importorskip("scipy")
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "rbmrb"))
-import analyse_lacs as al  # noqa: E402
-import synth_numbers as sn  # noqa: E402
+import analyse_lacs as al
+import synth_numbers as sn
 
 nan = float("nan")
 
 
-@pytest.mark.parametrize("written", [True, False])
+@pytest.mark.parametrize("written", [True, False], ids=["nan_written", "zero_written"])
 def test_unfitted_lists_are_counted_once(written):
     # a: not fitted (released 0.0, no re-run fit); b: fitted as 0.0; d: not released.
     # pairs.parquet holds NaN for a as analyse_lacs writes it now, 0.0 in older files.
@@ -55,9 +55,13 @@ def test_tz_medians_leave_unfitted_lists_out():
     assert out["median_tz_lacs_off_N_raised"] == -0.4
 
 
-def test_nonzero_and_shares_leave_unfitted_lists_out():
+def test_nonzero_leaves_unfitted_lists_out():
     s = pd.Series([0.0, nan, 0.2, -1.0, nan])
     assert al.nonzero(s).tolist() == [False, False, True, True, False]
+
+
+def test_shares_leave_unfitted_lists_out():
+    s = pd.Series([0.0, nan, 0.2, -1.0, nan])
     assert al.frac_abs_le(s, 0.25) == pytest.approx(2 / 3)
 
 
@@ -85,3 +89,29 @@ def test_a_fit_the_release_lacks_or_reports_differently_stops_the_comparison():
 def test_a_chain_the_rerun_could_not_read_stops_the_comparison():
     X = _pairs([0.0, 1.234], [nan, 1.234], read=[True, False])
     assert al.fit_disagreements(X) == {"unread": ["k1"]}
+
+
+def test_a_failing_rerun_leaves_the_lacs_n_table_as_it_was(monkeypatch):
+    """run_reruns swaps trizod.lacs.lacs._NCORR for makeshift's N baseline; an error
+    in the loop must not leave the swapped table for the rest of the process."""
+    import trizod.lacs.lacs as tl
+
+    orig = tl._NCORR
+    monkeypatch.setattr(tl, "_NCORR", orig)  # restored after the test, whatever happens
+    monkeypatch.setattr(
+        al, "ms_lacs", lambda seq, vals, split=None: dict.fromkeys(al.ATOMS, (nan, nan))
+    )
+    tables = []
+
+    def fail_on_the_swapped_table(seq, nums, obs):
+        tables.append(tl._NCORR)
+        if tl._NCORR is not orig:
+            raise RuntimeError("fit failed")
+        return {}
+
+    monkeypatch.setattr(tl, "compute_lacs_offsets", fail_on_the_swapped_table)
+    vals = {a: np.full(6, nan) for a in al.ATOMS}
+    with pytest.raises(RuntimeError, match="fit failed"):
+        al.run_reruns({"k": ("ACDEFG", vals, vals)})
+    assert tables[-1] is not orig  # the swap happened
+    assert tl._NCORR is orig

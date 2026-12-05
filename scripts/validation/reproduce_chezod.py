@@ -46,13 +46,37 @@ CHEZOD = paths.EXT_CHEZOD_1325
 PO = paths.INTERIM_CHEZOD_VERIFICATION / "trizod_potenci_only.json"
 BOTH = paths.INTERIM_SCORED / "unfiltered" / "scores.json"
 OUT = paths.INTERIM_CHEZOD_VERIFICATION
+# a genuine discrepancy counts as driven by the offset correction above either value
+OFFSET_DRIVEN_SHIFT_Z = 0.8  # |mean Z shift TriZOD - CheZOD|
+OFFSET_DRIVEN_POTENCI_SIGMA = 2.0  # largest POTENCI offset, in sigma
+N_GENUINE_SHOWN = 12
+# columns of reproduce_genuine.csv when there is no genuine discrepancy to take them from
+GENUINE_FIELDS = [
+    "bmrb_id",
+    "pearson",
+    "mae",
+    "mean_shift_tz_minus_cz",
+    "max_potenci_off",
+    "seq_match",
+    "n",
+]
+
+
+def _run_info_file(po: Path) -> Path:
+    """``RUN_INFO.json`` next to the scores ``po``."""
+    return Path(po).parent / "RUN_INFO.json"
+
+
+def _read_run_info(f: Path) -> dict:
+    """The run record ``f``; {} when there is none."""
+    return json.loads(f.read_text()) if f.is_file() else {}
 
 
 def record_run_info(po: Path) -> Path:
     """Stamp ``RUN_INFO.json`` next to the scores ``po`` (other keys kept) with the code
     that scored them and their SHA-256. Called right after scoring, by the same code."""
-    f = Path(po).parent / "RUN_INFO.json"
-    info = json.loads(f.read_text()) if f.is_file() else {}
+    f = _run_info_file(po)
+    info = _read_run_info(f)
     info.update(
         scoring_cache_version=provenance.scoring_cache_version(),
         bmrb_parser_version=provenance.bmrb_parser_version(),
@@ -83,12 +107,13 @@ def score(subset: Path, po: Path, processes: int) -> Path:
 
 def stamped(po: Path) -> bool:
     """Whether RUN_INFO.json next to ``po`` was written by the scoring of this file."""
-    f = Path(po).parent / "RUN_INFO.json"
-    info = json.loads(f.read_text()) if f.is_file() else {}
+    info = _read_run_info(_run_info_file(po))
     return info.get("potenci_only_sha256") == provenance.file_sha256(po)
 
 
 def main(argv=None):
+    """Optionally score the subset, then compare both runs with CheZOD and write
+    reproduce_summary.json and reproduce_genuine.csv to the run dir."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument(
         "--score", type=Path, help="score this subset of CheZOD entries first"
@@ -100,14 +125,14 @@ def main(argv=None):
     ap.add_argument(
         "--released", type=Path, help="the released unfiltered scores.json (LACS on)"
     )
-    a = ap.parse_args(argv)
+    args = ap.parse_args(argv)
     global PO, OUT, BOTH
-    if a.run_dir:
-        OUT, PO = a.run_dir, a.run_dir / "trizod_potenci_only.json"
-    if a.released:
-        BOTH = a.released
-    if a.score:
-        score(a.score, PO, a.processes)
+    if args.run_dir:
+        OUT, PO = args.run_dir, args.run_dir / "trizod_potenci_only.json"
+    if args.released:
+        BOTH = args.released
+    if args.score:
+        score(args.score, PO, args.processes)
     elif not stamped(PO):
         print(
             f"NOTE: RUN_INFO.json does not describe {PO} (not scored by --score, or "
@@ -125,7 +150,8 @@ def main(argv=None):
     off_driven = sum(
         1
         for g in po_genuine
-        if abs(g["mean_shift_tz_minus_cz"]) > 0.8 or g["max_potenci_off"] >= 2.0
+        if abs(g["mean_shift_tz_minus_cz"]) > OFFSET_DRIVEN_SHIFT_Z
+        or g["max_potenci_off"] >= OFFSET_DRIVEN_POTENCI_SIGMA
     )
     summary = {
         "potenci_only_reproduction": po_sum,
@@ -138,19 +164,7 @@ def main(argv=None):
     (OUT / "reproduce_summary.json").write_text(json.dumps(summary, indent=2))
     # A faithful reproduction can legitimately yield zero genuine discrepancies,
     # so fall back to the known field schema rather than indexing po_genuine[0].
-    genuine_fields = (
-        list(po_genuine[0].keys())
-        if po_genuine
-        else [
-            "bmrb_id",
-            "pearson",
-            "mae",
-            "mean_shift_tz_minus_cz",
-            "max_potenci_off",
-            "seq_match",
-            "n",
-        ]
-    )
+    genuine_fields = list(po_genuine[0].keys()) if po_genuine else GENUINE_FIELDS
     with (OUT / "reproduce_genuine.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=genuine_fields)
         w.writeheader()
@@ -166,7 +180,7 @@ def main(argv=None):
         f"\nGenuine (potenci-only): {len(po_genuine)}; "
         f"offset-correction-driven (|mean shift|>0.8 or POTENCI off>=2 sigma): {off_driven}"
     )
-    for g in po_genuine[:12]:
+    for g in po_genuine[:N_GENUINE_SHOWN]:
         print(
             f"  bmr{g['bmrb_id']}: r={g['pearson']} mae={g['mae']} "
             f"shift={g['mean_shift_tz_minus_cz']:+.2f} "

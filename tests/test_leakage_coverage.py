@@ -388,7 +388,7 @@ def test_gate_passes_clean_bundle_and_leaves_it_untouched(tmp_path, capsys):
 
 
 def test_gate_still_fails_on_exact_sequence_match(tmp_path):
-    train, test = _fixture_seqs()
+    _, test = _fixture_seqs()
     leaked = {"905_1_1_1": test[FRAG_TEST]}
     bundle = _make_bundle(tmp_path, leaked, test)
     with pytest.raises(SystemExit, match="exact-sequence"):
@@ -433,7 +433,7 @@ def test_leakage_search_aligns_every_pair_without_the_kmer_prefilter(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "test_cov, train_cov, as_test, as_either",
+    ("test_cov", "train_cov", "as_test", "as_either"),
     [
         (1.0, 0.3, True, True),  # training construct contains the test chain
         (0.5, 1.0, False, True),  # test chain contains the training chain
@@ -927,7 +927,7 @@ def _run_build_script(
             "--version",
             "9.9",
             *args,
-        ],  # fmt: skip
+        ],
         check=check,
         env=env,
         capture_output=True,
@@ -943,14 +943,18 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     scoring = [c for c in calls if c.startswith("run trizod --input-dir")]
     assert len(scoring) == 4 and all("--rereference-mode both" in c for c in scoring)
     assert any("trizod.dataset.scored write" in c for c in calls)
-    chain = [c.split(" --root")[0] for c in calls if " trizod dataset " in c]
+    chain = [
+        c.split(" --root")[0]
+        for c in calls
+        if " trizod dataset " in c or "trizod.dataset.finalize" in c
+    ]
     assert chain == [
         "run trizod dataset build",
         "run trizod dataset test-set",
         "run trizod dataset redundancy",
         "run trizod dataset representatives",
         "run trizod dataset package --version 9.9",
-        "run --with pyarrow trizod dataset finalize --parquet "
+        "run --with pyarrow python -m trizod.dataset.finalize --parquet "
         f"{out}/parquet/trizod_dataset.parquet --shifts "
         f"{out}/parquet-uncalibrated/trizod_shifts.parquet --bundle "
         f"{out}/build/release_bundle/trizod-dataset-9.9 --bmrb-dir "
@@ -974,7 +978,7 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     cal = next(c for c in calls if "framework/compute.py" in c)
     assert f"--build-dir {out}/build " in cal
     assert f"--bmrb-dir {tmp_path}/bmrb_entries_2030-01-01 " in cal
-    fin = next(c for c in calls if "dataset finalize" in c)
+    fin = next(c for c in calls if "trizod.dataset.finalize" in c)
     assert (
         f"--calibration-input {out}/parquet-uncalibrated/trizod_dataset.parquet" in fin
     )
@@ -1025,6 +1029,7 @@ def test_build_script_needs_the_dated_snapshot(tmp_path):
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert run.returncode != 0 and "--bmrb-dir" in run.stderr
 

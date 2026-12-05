@@ -2,7 +2,7 @@
 
 import pytest
 
-import trizod.potenci.potenci as potenci
+from trizod.potenci import potenci
 
 # Reference values generated on main branch (commit 8905a85)
 # Sequence: AAGDTFKISELVK, T=298K, pH=7.0, ion=0.1M, no pH correction
@@ -23,41 +23,33 @@ REFERENCE_VALUES = [
 ]
 
 
+def _reference_prediction(pH=REFERENCE_PH, use_ph_corr=False):
+    """POTENCI on the reference sequence and conditions."""
+    return potenci.get_pred_shifts(
+        REFERENCE_SEQUENCE,
+        REFERENCE_TEMPERATURE,
+        pH,
+        REFERENCE_ION,
+        use_ph_corr=use_ph_corr,
+    )
+
+
 class TestPredictions:
     """Test POTENCI predictions against known reference values."""
 
-    def test_predictions_match_reference(self):
-        result = potenci.get_pred_shifts(
-            REFERENCE_SEQUENCE,
-            REFERENCE_TEMPERATURE,
-            REFERENCE_PH,
-            REFERENCE_ION,
-            use_ph_corr=False,
-        )
-
-        for res_num, aa, atom_type, expected in REFERENCE_VALUES:
-            actual = result[(res_num, aa)][atom_type]
-            assert actual == pytest.approx(expected, abs=1e-6), (
-                f"Mismatch for residue {res_num}{aa} {atom_type}: "
-                f"expected {expected}, got {actual}"
-            )
+    @pytest.mark.parametrize(
+        ("res_num", "aa", "atom_type", "expected"),
+        REFERENCE_VALUES,
+        ids=[f"{n}{aa}-{atom}" for n, aa, atom, _ in REFERENCE_VALUES],
+    )
+    def test_predictions_match_reference(self, res_num, aa, atom_type, expected):
+        actual = _reference_prediction()[(res_num, aa)][atom_type]
+        assert actual == pytest.approx(expected, abs=1e-6)
 
     def test_predictions_with_ph_correction(self):
         """POTENCI with pH correction should produce different results from pH=7."""
-        result_no_ph = potenci.get_pred_shifts(
-            REFERENCE_SEQUENCE,
-            REFERENCE_TEMPERATURE,
-            REFERENCE_PH,
-            REFERENCE_ION,
-            use_ph_corr=False,
-        )
-        result_with_ph = potenci.get_pred_shifts(
-            REFERENCE_SEQUENCE,
-            REFERENCE_TEMPERATURE,
-            5.5,  # different pH
-            REFERENCE_ION,
-            use_ph_corr=True,
-        )
+        result_no_ph = _reference_prediction()
+        result_with_ph = _reference_prediction(pH=5.5, use_ph_corr=True)
         # D (Asp) is pH-sensitive; its shifts should differ at pH 5.5 vs 7.0
         d_ca_no_ph = result_no_ph[(4, "D")]["CA"]
         d_ca_with_ph = result_with_ph[(4, "D")]["CA"]
@@ -69,13 +61,7 @@ class TestEdgeCases:
 
     def test_terminal_residues_excluded(self):
         """POTENCI should not predict shifts for terminal residues."""
-        result = potenci.get_pred_shifts(
-            REFERENCE_SEQUENCE,
-            REFERENCE_TEMPERATURE,
-            REFERENCE_PH,
-            REFERENCE_ION,
-            use_ph_corr=False,
-        )
+        result = _reference_prediction()
         # First residue (1, 'A') and last residue (13, 'K') should be absent
         assert (1, "A") not in result
         residue_nums = [k[0] for k in result]
@@ -83,13 +69,6 @@ class TestEdgeCases:
 
     def test_glycine_has_no_cb(self):
         """Glycine should not have CB or HB predictions."""
-        result = potenci.get_pred_shifts(
-            REFERENCE_SEQUENCE,
-            REFERENCE_TEMPERATURE,
-            REFERENCE_PH,
-            REFERENCE_ION,
-            use_ph_corr=False,
-        )
-        gly_shifts = result[(3, "G")]
+        gly_shifts = _reference_prediction()[(3, "G")]
         assert "CB" not in gly_shifts
         assert "HB" not in gly_shifts

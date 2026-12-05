@@ -50,6 +50,7 @@ YEAR_BINS = [
     (2016, 2020, "2016–20"),
     (2021, None, "≥2021"),  # open: every later deposition is in it
 ]
+TEST_SETS = ("TriZOD test set", "CheZOD117")  # drawn with thicker lines in a and b
 SET_COLORS = {
     **sp.TIER_COLORS,
     "TriZOD test set": sp.CAT["test"],
@@ -59,10 +60,18 @@ N_ORG = 10
 
 
 def fmt(n) -> str:
+    """``n`` as an integer with thousands separators."""
     return f"{int(n):,}"
 
 
+def set_line_style(k: str):
+    """Line style of chain set ``k`` in a and b: CheZOD117 dashed, every other set solid."""
+    return (0, (3, 1)) if k == "CheZOD117" else "-"
+
+
 def load():
+    """``(df, sets)``: the released chains with their raw submission date (``sub``), year
+    and source organism (``org``), and the six chain sets of the figure by name."""
     df = sp.load_main(["id", "entry_id", "entity_id", "length", "split"])
     raw = rs.scan_raw()
     sub = df.entry_id.map(lambda e: raw.get(str(e), {}).get("sub"))
@@ -81,17 +90,16 @@ def load():
 
 
 def year_bin(y):
+    """Label of the ``YEAR_BINS`` bin holding year ``y`` (None outside all bins)."""
     for lo, hi, lab in YEAR_BINS:
         if (lo is None or y >= lo) and (hi is None or y <= hi):
             return lab
     return None
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    DATA_OUT = sp.out_dir(DATA_SUBDIR)
-    df, sets = load()
-    names = list(sets)
+def length_year_summary(sets: dict) -> dict:
+    """Set sizes, length quantiles, deposition-year bins, missing years, year range and
+    placeholder dates of every chain set."""
     summ: dict = {"sets": {k: len(v) for k, v in sets.items()}}
 
     # lengths
@@ -123,8 +131,15 @@ def main():
     summ["placeholder_1995_07_31_chains"] = {
         k: int((v["sub"] == "1995-07-31").sum()) for k, v in sets.items()
     }
+    return summ
 
-    # organisms
+
+def organism_table(df, sets: dict):
+    """``(table, rows, counts)``: share table of source organisms (rows: the ``N_ORG``
+    most frequent named organisms of the unfiltered tier, then synthetic constructs, other
+    named organisms and none recorded; columns: the sets), its row order, and the counts of
+    distinct names. Adds the column ``org_cat`` to ``df``."""
+
     def org_cat(o):
         if o is None or (isinstance(o, float) and np.isnan(o)) or o in (".", "?", ""):
             return "not recorded"
@@ -154,50 +169,30 @@ def main():
         .fillna(0)
         .astype(int)
     )
-    summ["organisms"] = org_tab.to_dict()
-    summ["organism_distinct_names_unfiltered"] = int(
-        len(named) + ("synthetic construct" in vc)
-    )
-    summ["organism_other_named_distinct"] = n_other_names
-    print(
-        json.dumps(
-            {
-                k: summ[k]
-                for k in (
-                    "sets",
-                    "length",
-                    "year_bins",
-                    "year_missing",
-                    "year_range",
-                    "placeholder_1995_07_31_chains",
-                )
-            },
-            indent=1,
-        )
-    )
-    print(org_tab)
+    counts = {
+        "organism_distinct_names_unfiltered": int(
+            len(named) + ("synthetic construct" in vc)
+        ),
+        "organism_other_named_distinct": n_other_names,
+    }
+    return org_tab, cols, counts
 
-    # ---------------- figure ----------------------------------------------------------
-    W, H = sp.W_DOUBLE, 104.0  # c transposed (organisms as rows) since 12 Nov 2026
-    fig = sp.figure(W, H)
 
-    # 160 mm grid: a (ECDF) and b (year bars, legend above in two rows) on top, the
-    # organism heat map c below: organisms as rows and the six sets as columns, so every
-    # label is horizontal (figure review item 16: no rotated tick labels)
-    # a length ECDF
+def _panel_length(fig, sets: dict) -> None:
+    """Panel a: chain length ECDF of every set, with the legend of the sets."""
     ax = sp.axes_mm(fig, 11, 9, 50, 34)
     handles = []
     for k, v in sets.items():
         x = np.sort(v.length.to_numpy())
         y = np.arange(1, len(x) + 1) / len(x)
-        test = k in ("TriZOD test set", "CheZOD117")
+        test = k in TEST_SETS
         ax.step(
             x,
             y,
             where="post",
             color=SET_COLORS[k],
             lw=1.0 if test else 0.8,
-            ls="-" if not test else (0, (3, 1)) if k == "CheZOD117" else "-",
+            ls=set_line_style(k),
         )
         handles.append(
             Line2D(
@@ -205,7 +200,7 @@ def main():
                 [],
                 color=SET_COLORS[k],
                 lw=1.0,
-                ls=(0, (3, 1)) if k == "CheZOD117" else "-",
+                ls=set_line_style(k),
                 label=k,
             )
         )
@@ -229,21 +224,24 @@ def main():
     )
     sp.fig_label(fig, "a", 0.5, 3)
 
-    # b deposition year, cumulative (sets styled as in a); guides at the bin edges
+
+def _panel_year(fig, sets: dict) -> None:
+    """Panel b: deposition year, cumulative (sets styled as in a); guides at the bin
+    edges."""
     ax = sp.axes_mm(fig, 97, 9, 59, 34)
     y0, y1 = 1995, max(int(v.year.max()) for v in sets.values())
     years = np.arange(y0, y1 + 1)
     for k, v in sets.items():
         yrs = np.sort(v.year.dropna().to_numpy())
         cum = np.searchsorted(yrs, years, side="right") / len(yrs)
-        test = k in ("TriZOD test set", "CheZOD117")
+        test = k in TEST_SETS
         ax.step(
             np.r_[y0 - 1, years, y1 + 1],
             np.r_[0.0, cum, 1.0],
             where="post",
             color=SET_COLORS[k],
             lw=1.0 if test else 0.8,
-            ls=(0, (3, 1)) if k == "CheZOD117" else "-",
+            ls=set_line_style(k),
         )
     for _lo, hi, _ in YEAR_BINS[:-1]:
         ax.axvline(hi, color="#E6E6E6", lw=0.4, zorder=0)
@@ -255,7 +253,9 @@ def main():
     ax.set_ylabel("Cumulative share of chains")
     sp.fig_label(fig, "b", 65, 3)
 
-    # c organisms heatmap (rows = organism categories, columns = sets)
+
+def _panel_organisms(fig, sets: dict, names: list, cols: list, org_tab, W, H) -> None:
+    """Panel c: organisms heatmap (rows = organism categories, columns = sets)."""
     top_c = 52
     n_org = len(cols)
     row_h, col_w = 3.0, 17.0
@@ -303,6 +303,47 @@ def main():
     fig.text(4.5 / W, 1 - (top_c + 0.2) / H, "Chains by source organism (% of the set)",
              ha="left", va="top", fontsize=sp.FS_BODY)  # fmt: skip
     sp.fig_label(fig, "c", 0.5, top_c)
+
+
+def main():
+    """Draw S5 and write ``S5_chains.csv`` and ``S5_summary.json``; returns the summary."""
+    sp.parse_args(sp.cli(__doc__))
+    DATA_OUT = sp.out_dir(DATA_SUBDIR)
+    df, sets = load()
+    names = list(sets)
+    summ = length_year_summary(sets)
+
+    org_tab, cols, org_counts = organism_table(df, sets)
+    summ["organisms"] = org_tab.to_dict()
+    summ |= org_counts
+    print(
+        json.dumps(
+            {
+                k: summ[k]
+                for k in (
+                    "sets",
+                    "length",
+                    "year_bins",
+                    "year_missing",
+                    "year_range",
+                    "placeholder_1995_07_31_chains",
+                )
+            },
+            indent=1,
+        )
+    )
+    print(org_tab)
+
+    # ---------------- figure ----------------------------------------------------------
+    W, H = sp.W_DOUBLE, 104.0  # c transposed (organisms as rows) since 12 Nov 2026
+    fig = sp.figure(W, H)
+
+    # 160 mm grid: a (ECDF) and b (year bars, legend above in two rows) on top, the
+    # organism heat map c below: organisms as rows and the six sets as columns, so every
+    # label is horizontal (figure review item 16: no rotated tick labels)
+    _panel_length(fig, sets)
+    _panel_year(fig, sets)
+    _panel_organisms(fig, sets, names, cols, org_tab, W, H)
 
     out = sp.save(fig, "S5")
     print("wrote", out)

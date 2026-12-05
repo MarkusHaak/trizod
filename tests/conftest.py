@@ -73,7 +73,7 @@ def ensure_subset_symlinks():
     target = BMRB_DIR.resolve()
     if existing == expected and all(
         (SUBSET_DIR / n).exists()
-        and Path(os.readlink(SUBSET_DIR / n)) == (target / n).resolve()
+        and (SUBSET_DIR / n).readlink() == (target / n).resolve()
         for n in existing
     ):
         return  # already set up and valid

@@ -53,6 +53,7 @@ def repo_root() -> Path:
 
 
 def _env_path(name: str) -> Path | None:
+    """The resolved path in environment variable ``name``; None if unset or blank."""
     value = os.environ.get(name, "").strip()
     return Path(value).expanduser().resolve() if value else None
 

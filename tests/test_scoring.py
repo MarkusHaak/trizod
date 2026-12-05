@@ -68,13 +68,15 @@ class _Entry:
         return self._shifts
 
 
+def _predict_random_coil(seq, *args):
+    """Stand-in for ``potenci.get_pred_shifts``: ``PREDICTED`` at every residue."""
+    return {(i + 1, aa): dict(PREDICTED) for i, aa in enumerate(seq)}
+
+
 def score(monkeypatch, seq, diffs, pH=7.0, **kwargs):
     """``compute_scores`` on a chain whose weighted differences are ``diffs``
     (one ``{atom: d}`` per residue); POTENCI predicts ``PREDICTED``."""
-    monkeypatch.setattr(
-        "trizod.potenci.potenci.get_pred_shifts",
-        lambda seq, *args: {(i + 1, aa): dict(PREDICTED) for i, aa in enumerate(seq)},
-    )
+    monkeypatch.setattr("trizod.potenci.potenci.get_pred_shifts", _predict_random_coil)
     kwargs = {"score_types": ["zscores", "gscores"], **kwargs}
     (z, g), k, cmp_mask, offsets, _, lacs, _, _ = compute_scores(
         _Entry(seq, diffs), "1", "1", "1", seq, 0.1, pH, 298.0, **kwargs
@@ -296,7 +298,7 @@ def test_the_ph_correction_rule_is_part_of_potenci(monkeypatch):
 
     def predict(seq, temperature, pH, ion, use_ph_corr):
         asked.append(use_ph_corr)
-        return {(i + 1, aa): dict(PREDICTED) for i, aa in enumerate(seq)}
+        return _predict_random_coil(seq)
 
     monkeypatch.setattr(potenci, "uses_ph_corr", lambda pH: True)
     monkeypatch.setattr(potenci, "get_pred_shifts", predict)
@@ -316,10 +318,7 @@ def test_cached_shifts_of_a_revised_file_are_not_reused(monkeypatch, tmp_path):
         return real(*args, **kwargs)
 
     monkeypatch.setattr(scoring, "get_offset_corrected_shifts", counting)
-    monkeypatch.setattr(
-        "trizod.potenci.potenci.get_pred_shifts",
-        lambda seq, *args: {(i + 1, aa): dict(PREDICTED) for i, aa in enumerate(seq)},
-    )
+    monkeypatch.setattr("trizod.potenci.potenci.get_pred_shifts", _predict_random_coil)
     for digest in ("deposited", "deposited", "revised"):
         entry = _Entry(LONG, OFFSET_DIFFS)
         entry.source_sha256 = digest

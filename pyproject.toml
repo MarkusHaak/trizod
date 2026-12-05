@@ -43,18 +43,32 @@ Repository = "https://github.com/MarkusHaak/trizod"
 [project.scripts]
 trizod = "trizod.cli.main:app"
 
-[tool.pytest.ini_options]
+[tool.pytest]
+minversion = "9.0"
 testpaths = ["tests"]
-markers = [
-    "slow: marks tests that run the full dataset pipeline (deselect with '-m \"not slow\"')",
+addopts = ["-ra", "-m", "not slow"]  # no --strict-* here: pytest 9.0.x ignores them in addopts
+strict = true  # strict_config, strict_markers, strict_xfail, strict_parametrization_ids
+filterwarnings = [
+    "error",
+    # Third-party: pandarallel's reduce step calls pd.concat(copy=False), deprecated in pandas 3.
+    "ignore:The copy keyword is deprecated:pandas.errors.Pandas4Warning",
 ]
-addopts = "-m 'not slow'"
+log_level = "INFO"
+markers = [
+    "slow: full-dataset pipeline runs (select with -m slow; needs TRIZOD_REGRESSION_BUILD)",
+]
 
 [tool.ruff]
 target-version = "py311"
+show-fixes = true
+# Never add `unsafe-fixes = true`: unsafe fixes rewrite numeric semantics.
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM"]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "C4", "SIM",
+    "RUF", "PGH", "PIE", "NPY", "PLE", "PLW", "LOG", "G", "FLY", "ICN", "TID",
+    "PT", "PERF", "FURB", "RET", "ISC", "T20", "PTH", "ARG", "C90", "PLR",
+]
 ignore = [
     "N803",   # argument name should be lowercase (scientific convention: T, Ion, pH, etc.)
     "N806",   # variable name should be lowercase (scientific convention: N, I, E, etc.)
@@ -63,16 +77,48 @@ ignore = [
     "N818",   # exception name should end in Error (legacy naming: Found, etc.)
     "E741",   # ambiguous variable name (l, I, E — standard in scientific code)
     "E501",   # line too long (formatter handles what it can; remaining are data/strings)
-    "SIM115", # open file with context handler (POTENCI CSV I/O)
     # zip() without strict= (newly active at py310+). The existing zip() calls have
     # not been audited for equal lengths; strict=True would raise where they
     # currently truncate, so adopting it is a separate, behaviour-changing change.
     "B905",
+    # scientific text and data
+    "RUF001", "RUF002", "RUF003",  # Greek letters and ± in strings
+    "RUF012",  # ClassVar annotations: noise
+    "RUF005",  # [x] + y -> [x, *y]: wrong when y is an ndarray
+    "RUF046",  # int(round(x)): type-dependent churn
+    # pylint limits that do not fit scientific APIs
+    "PLR2004",  # magic values: physical constants and cuts
+    "PLR0913", "PLR0917", "PLR0914", "PLR0911", "PLR1702",
+    "PLR6301", "PLR6201",
+    "PLR0124",  # x != x is the NaN idiom
+    "PLW2901", "PLW0603", "PLW1514",
+    # micro-optimisations with unsafe fixes
+    "PERF203", "PERF401",
+    "PT018",  # composite assertions: unsafe fix
 ]
+# Rewrites that can change values, order or output stay manual, even under --unsafe-fixes.
+unfixable = [
+    "E711", "E712", "PD002", "PLR6104", "PLR1714", "FURB171", "FURB192", "C419",
+    "B905", "T201", "PLW1514", "F841", "UP031", "FLY002", "PLW3301", "SIM103",
+    "PLW0108",
+]
+extend-unsafe-fixes = ["FURB136", "PLR1730"]  # min/max rewrites: never automatic
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-branches = 15
+max-statements = 75
+max-args = 8
 
 [tool.ruff.lint.per-file-ignores]
 # str+Enum -> StrEnum would change str()/format() of the Typer CLI enums.
 "trizod/cli/main.py" = ["UP042"]
+"trizod/pipeline.py" = ["T20"]  # prints the filter-loss table on purpose
+"trizod/dataset/*.py" = ["T20"]  # release CLIs report to stdout
+"scripts/**" = ["T20", "C901", "PLR0912", "PLR0915", "PTH", "ARG"]
+"tests/**" = ["T20", "ARG", "C901", "PLR0912", "PLR0915"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["trizod"]
@@ -81,9 +127,13 @@ known-first-party = ["trizod"]
 # Typer's API intentionally calls typer.Option()/typer.Argument() in defaults.
 extend-immutable-calls = ["typer.Option", "typer.Argument"]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"numpy.random.RandomState".msg = "Legacy RNG. Do not migrate existing calls (the stream changes); new code takes a seeded numpy.random.Generator."
+"numpy.random.seed".msg = "Global RNG state. New code takes a seeded numpy.random.Generator."
+
 [dependency-groups]
 dev = [
-    "pytest>=8.4.2",
+    "pytest>=9.0",  # the native [tool.pytest] table needs pytest 9
     "ruff>=0.15.5",
     # pulls in the figures extra so the tests of the figure scripts run under
     # the standard `uv sync` / `uv run pytest` dev workflow (matplotlib is

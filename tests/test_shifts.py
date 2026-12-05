@@ -162,7 +162,7 @@ def test_backbone_rows_keep_the_values_the_scorer_filters_out():
     assert _row(df, 1, "CB")["ambiguity_code"] == 3
     assert _row(df, 1, "CA")["val_err_ppm"] == 9.90
     # the scoring path sees neither
-    arr, mask = get_valid_bbshifts(shifts, "L")
+    _, mask = get_valid_bbshifts(shifts, "L")
     assert not mask.any()
 
 
@@ -527,7 +527,7 @@ def test_a_frame_without_the_outlier_columns_is_refused(tmp_path):
     from trizod.shifts import write_shift_parquet
 
     bare = annotate_offsets(get_deposited_shifts(TOY_SHIFTS, TOY_SEQ), TOY_RECORD)
-    with pytest.raises(ValueError, match="is_far_outlier.*mad_z"):
+    with pytest.raises(ValueError, match=r"is_far_outlier.*mad_z"):
         write_shift_parquet(
             [("1_1_1_1", bare)], tmp_path / "s.parquet", mad_reference=MAD_REFERENCE
         )
@@ -540,7 +540,7 @@ def test_shift_parquet_round_trip_and_join(tmp_path):
 
     main = {"17665_1_1_1": TOY_SEQ, "17665_2_1_1": TOY_SEQ}
     frames = [(cid, _toy_table()) for cid in main]
-    path, n_rows = write_shift_parquet(
+    path, _ = write_shift_parquet(
         frames, tmp_path / "trizod_shifts.parquet", mad_reference=MAD_REFERENCE
     )
 
@@ -567,6 +567,31 @@ def test_shift_parquet_round_trip_and_join(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
+def _real_entry(entry_id):
+    """BMRB entry ``entry_id`` parsed from BMRB_DIR; the test skips without it."""
+    from trizod.bmrb import bmrb
+
+    entry_dir = BMRB_DIR / f"bmr{entry_id}"
+    if not entry_dir.exists():
+        pytest.skip(f"BMRB {entry_id} not in BMRB_DIR")
+    return bmrb.BmrbEntry(entry_id, entry_dir)
+
+
+def _potenci_predictions(entry, cond_id, seq):
+    """POTENCI predictions for ``seq`` at its sample conditions, with the
+    defaults and pH correction the scorer uses."""
+    from trizod.potenci import potenci
+
+    cond = entry.conditions[cond_id]
+    return potenci.get_pred_shifts(
+        seq,
+        cond.get_temperature(return_default=True),
+        cond.get_pH(return_default=True),
+        cond.get_ionic_strength(return_default=True),
+        cond.get_pH(return_default=True) != 7.0,
+    )
+
+
 @requires_bmrb_data
 @pytest.mark.parametrize(
     ("entry_id", "two_offsets"), [("17665", True), ("16663", False), ("25501", True)]
@@ -578,28 +603,16 @@ def test_corrected_column_reproduces_the_scored_shift(entry_id, two_offsets):
     true if the sigma offset was scaled and the ppm offset was not.
 
     ``two_offsets``: the entry has an atom with a LACS and a POTENCI offset."""
-    import trizod.bmrb.bmrb as bmrb
-    import trizod.potenci.potenci as potenci
     from trizod.scoring.scoring import get_offset_corrected_shifts
 
-    entry_dir = BMRB_DIR / f"bmr{entry_id}"
-    if not entry_dir.exists():
-        pytest.skip(f"BMRB {entry_id} not in BMRB_DIR")
-    entry = bmrb.BmrbEntry(entry_id, entry_dir)
+    entry = _real_entry(entry_id)
 
     n_checked, both = 0, set()
     for (_, _, e_id), (shifts, cond_id, _, _) in entry.get_peptide_shifts().items():
         seq = entry.entities[e_id].seq
         if not seq or get_valid_bbshifts(shifts, seq) is None:
             continue
-        cond = entry.conditions[cond_id]
-        predshiftdct = potenci.get_pred_shifts(
-            seq,
-            cond.get_temperature(return_default=True),
-            cond.get_pH(return_default=True),
-            cond.get_ionic_strength(return_default=True),
-            cond.get_pH(return_default=True) != 7.0,
-        )
+        predshiftdct = _potenci_predictions(entry, cond_id, seq)
         ret = get_offset_corrected_shifts(seq, shifts, predshiftdct)
         if ret is None:
             continue
@@ -646,28 +659,16 @@ def test_the_scorer_names_the_slots_it_read_and_the_offsets_lacs_fitted(entry_id
     """The scorer states the slots it kept a value of, and the atoms LACS
     fitted: CA is not among them where LACS could not fit, and its 0.0 is a
     default (16663: two chains of 21 and 30 residues)."""
-    import trizod.bmrb.bmrb as bmrb
-    import trizod.potenci.potenci as potenci
     from trizod.scoring.scoring import get_offset_corrected_shifts
 
-    entry_dir = BMRB_DIR / f"bmr{entry_id}"
-    if not entry_dir.exists():
-        pytest.skip(f"BMRB {entry_id} not in BMRB_DIR")
-    entry = bmrb.BmrbEntry(entry_id, entry_dir)
+    entry = _real_entry(entry_id)
     fitted = []
     for (_, _, e_id), (shifts, cond_id, _, _) in entry.get_peptide_shifts().items():
         seq = entry.entities[e_id].seq
         valid = get_valid_bbshifts(shifts, seq) if seq else None
         if valid is None:
             continue
-        cond = entry.conditions[cond_id]
-        predshiftdct = potenci.get_pred_shifts(
-            seq,
-            cond.get_temperature(return_default=True),
-            cond.get_pH(return_default=True),
-            cond.get_ionic_strength(return_default=True),
-            cond.get_pH(return_default=True) != 7.0,
-        )
+        predshiftdct = _potenci_predictions(entry, cond_id, seq)
         ret = get_offset_corrected_shifts(seq, shifts, predshiftdct)
         if ret is None:
             continue
@@ -684,8 +685,6 @@ def test_the_scorer_names_the_slots_it_read_and_the_offsets_lacs_fitted(entry_id
 @requires_bmrb_data
 def test_scoring_is_bit_identical_with_and_without_the_shift_table():
     """Building the published table must not perturb the scoring path."""
-    import trizod.bmrb.bmrb as bmrb
-    import trizod.potenci.potenci as potenci
     from trizod.scoring.scoring import (
         compute_gscores,
         compute_zscores,
@@ -693,22 +692,12 @@ def test_scoring_is_bit_identical_with_and_without_the_shift_table():
         get_offset_corrected_shifts,
     )
 
-    entry_dir = BMRB_DIR / "bmr17665"
-    if not entry_dir.exists():
-        pytest.skip("BMRB 17665 not in BMRB_DIR")
-    entry = bmrb.BmrbEntry("17665", entry_dir)
+    entry = _real_entry("17665")
     (_, _, e_id), (shifts, cond_id, _, _) = next(
         iter(entry.get_peptide_shifts().items())
     )
     seq = entry.entities[e_id].seq
-    cond = entry.conditions[cond_id]
-    predshiftdct = potenci.get_pred_shifts(
-        seq,
-        cond.get_temperature(return_default=True),
-        cond.get_pH(return_default=True),
-        cond.get_ionic_strength(return_default=True),
-        cond.get_pH(return_default=True) != 7.0,
-    )
+    predshiftdct = _potenci_predictions(entry, cond_id, seq)
 
     def score():
         ret = get_offset_corrected_shifts(seq, shifts, predshiftdct)

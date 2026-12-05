@@ -20,17 +20,28 @@ the dataset chain do not need it); it is imported lazily here, exactly like
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import pandas as pd
 
+from trizod.constants import AA3TO1
 from trizod.shifts.correct import (
     OFFSET_SOURCES,
     SIDECHAIN_CARBON_LACS_ATOM,
     SIDECHAIN_MAX_ABS_LACS_PPM,
     unit_error_text,
 )
-from trizod.shifts.outliers import MAD_K, MAD_TO_SIGMA, MAD_Z_DECIMALS, MadReference
+from trizod.shifts.outliers import (
+    MAD_K,
+    MAD_TO_SIGMA,
+    MAD_Z_DECIMALS,
+    MadReference,
+    load_mad_reference,
+)
 
 #: ``0.01`` for ``MAD_Z_DECIMALS = 2``, as the metadata states it.
 _MAD_Z_STEP = f"{10**-MAD_Z_DECIMALS:g}"
@@ -334,14 +345,14 @@ def shift_schema(mad_reference: MadReference):
 
 
 def write_shift_parquet(
-    frames,
-    out_path,
+    frames: Iterable[tuple[str, pd.DataFrame]],
+    out_path: Path | str,
     compression_level: int = 19,
     batch_rows: int = 500_000,
     *,
     mad_reference: MadReference,
     stats: ShiftTableStats | None = None,
-):
+) -> tuple[Path, int]:
     """Stream ``(chain_id, DataFrame)`` pairs into the released shift Parquet.
 
     ``frames`` must be ordered by ``chain_id`` and each frame sorted by
@@ -440,8 +451,6 @@ class ShiftTableStats:
     """
 
     def __init__(self):
-        from collections import Counter
-
         self.rows = 0
         self.chains = 0
         self.backbone_rows = 0
@@ -459,11 +468,9 @@ class ShiftTableStats:
         self.not_covered_comp_ids = Counter()
         self.not_covered_chains = 0
 
-    def add_raw(self, cid: str, shifts) -> None:
+    def add_raw(self, cid: str, shifts) -> None:  # noqa: ARG002 - same call shape as add_frame
         """One chain's raw ``ShiftTable.shifts`` tuples (comp_id at index 3),
         for a chain whose table the extraction accepted."""
-        from trizod.constants import AA3TO1
-
         self.raw_chains += 1
         self.raw_values += len(shifts)
         excluded = [row[3] for row in shifts if row[3] not in AA3TO1]
@@ -505,7 +512,7 @@ class ShiftTableStats:
 
     def counts(self) -> dict:
         """Every count, JSON-ready."""
-        dep = self.raw_values
+        deposited = self.raw_values
         top = self.not_covered_comp_ids.most_common(TOP_NOT_COVERED)
         return {
             "rows": self.rows,
@@ -542,8 +549,12 @@ class ShiftTableStats:
             "not_covered": (
                 {
                     "values": self.not_covered_values,
-                    "deposited_values": dep,
-                    "share": round(self.not_covered_values / dep, 6) if dep else None,
+                    "deposited_values": deposited,
+                    "share": (
+                        round(self.not_covered_values / deposited, 6)
+                        if deposited
+                        else None
+                    ),
                     "comp_ids": len(self.not_covered_comp_ids),
                     "chains": self.not_covered_chains,
                     "of_chains": self.raw_chains,
@@ -557,12 +568,10 @@ class ShiftTableStats:
     def metadata(self) -> dict[str, str]:
         """``counts`` plus the ``not_covered`` and ``key_uniqueness`` text with
         this table's numbers."""
-        import json
-
-        c = self.counts()
-        meta = {"counts": json.dumps(c, sort_keys=True)}
-        nc = c["not_covered"]
-        if isinstance(nc, dict):
+        counts = self.counts()
+        meta = {"counts": json.dumps(counts, sort_keys=True)}
+        nc = counts["not_covered"]
+        if isinstance(nc, dict):  # else: the raw shifts were not read
             pct = f"{100 * nc['share']:.3f} %" if nc["share"] is not None else "–"
             meta["not_covered"] = (
                 "Shifts assigned to a NON-CANONICAL residue or group are excluded, "
@@ -576,14 +585,14 @@ class ShiftTableStats:
                 "groups). Read those from the BMRB entry directly. Per-Comp_ID "
                 "counts: counts.not_covered"
             )
-        d = c["duplicate_keys"]
+        dup = counts["duplicate_keys"]
         chains = sorted(
-            set(d["same_value_by_chain"]) | set(d["different_value_by_chain"])
+            set(dup["same_value_by_chain"]) | set(dup["different_value_by_chain"])
         )
         meta["key_uniqueness"] = (
             "(id, seq_id, atom_id) is unique except where a deposition states one "
-            f"atom twice: {d['same_value']} keys repeat the same value under "
-            f"different Ambiguity_codes and {d['different_value']} keys carry two "
+            f"atom twice: {dup['same_value']} keys repeat the same value under "
+            f"different Ambiguity_codes and {dup['different_value']} keys carry two "
             "different values (a partial-occupancy or two-state pair, e.g. both "
             "conformers of a side chain), in "
             + (", ".join(chains) if chains else "no chain")
@@ -593,7 +602,9 @@ class ShiftTableStats:
         return meta
 
 
-def iter_file_frames(path, columns=None):
+def iter_file_frames(
+    path: Path | str, columns: list[str] | None = None
+) -> Iterator[tuple[str, pd.DataFrame]]:
     """``(chain_id, DataFrame)`` of an existing shift Parquet, chain by chain in
     file order (a chain may span two row groups)."""
     _, pq = import_pyarrow()
@@ -618,8 +629,6 @@ def data_fingerprint_streamed(path) -> str:
     """SHA-256 of a Parquet's data alone: every row group's record batches as
     Arrow IPC messages, table and field metadata dropped. A metadata-only
     restamp (:func:`restamp_shift_parquet`) leaves it unchanged."""
-    import hashlib
-
     pa, pq = import_pyarrow()
     pf = pq.ParquetFile(path)
     bare = pa.schema([f.remove_metadata() for f in pf.schema_arrow])
@@ -635,8 +644,6 @@ def field_metadata_mismatches(path) -> list[str]:
     """Fields of the shift Parquet ``path`` whose name, type or field metadata
     is not :func:`shift_schema`'s: a file written under other column
     definitions, which the current table text would not describe."""
-    from trizod.shifts.outliers import load_mad_reference
-
     _, pq = import_pyarrow()
     have = pq.read_schema(path)
     want = shift_schema(load_mad_reference())

@@ -35,6 +35,7 @@ import re
 import sys
 from multiprocessing import get_context
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -44,6 +45,22 @@ from trizod import paths
 ATOMS = {"CA": ("CA", 1.0), "CB": ("CB", 1.0), "HA": ("HA", 6.0), "CO": ("C", 6.0)}
 _RC_COL = {"CA": 0, "CB": 1, "HA": 2, "C": 3}
 _ATOM_ORDER = [atom for atom, _ in ATOMS.values()]
+#: A point matches a printed one within half the printed 0.01 ppm (plus slack
+#: for the binary representation of the printed value).
+_PRINT_TOLERANCE = 0.0051
+
+
+class Comparison(NamedTuple):
+    """One report's offsets for one atom, in ppm with TriZOD's sign; None
+    where there is no value."""
+
+    entry: str
+    bmrb: float  # BMRB's report
+    fit: float | None  # the port's fit of the report's own points
+    e2e: float | None  # the port on the chain parsed from the snapshot
+    other: float | None  # --lacs-module on that chain
+    same_input: bool  # that chain's points are the report's
+    tie: bool  # a report point lies at exactly +-t
 
 
 def parse_bmrb_lacs_file(text: str) -> dict[str, dict]:
@@ -90,7 +107,7 @@ def chain_inputs(entry_id: str, bmrb_dir: Path):
     try:
         entry = bmrb.BmrbEntry(entry_id, entry_dir)
         peptide_shifts = entry.get_peptide_shifts()
-    except Exception:
+    except Exception:  # an entry the parser rejects has no chain to compare
         return None
     if len(peptide_shifts) != 1:
         return None
@@ -110,6 +127,7 @@ def chain_inputs(entry_id: str, bmrb_dir: Path):
 
 
 def _load_module(path: str | None):
+    """The lacs.py at ``path`` as a module (``--lacs-module``), or None."""
     if path is None:
         return None
     spec = importlib.util.spec_from_file_location("lacs_other", path)
@@ -128,7 +146,9 @@ def _same_points(ours, printed) -> bool:
     free = np.ones(len(ours), dtype=bool)
     for x, y in printed:
         hit = np.where(
-            free & (np.abs(ours[:, 0] - x) < 0.0051) & (np.abs(ours[:, 1] - y) < 0.0051)
+            free
+            & (np.abs(ours[:, 0] - x) < _PRINT_TOLERANCE)
+            & (np.abs(ours[:, 1] - y) < _PRINT_TOLERANCE)
         )[0]
         if not len(hit):
             return False
@@ -181,6 +201,8 @@ def compare_entry(job):
 
 
 def summarise(label: str, bmrb_vals, our_vals) -> None:
+    """Print how far ``our_vals`` lie from ``bmrb_vals`` (pairs without a value
+    of ours are counted, not compared)."""
     pairs = [(b, o) for b, o in zip(bmrb_vals, our_vals) if o is not None]
     missing = len(bmrb_vals) - len(pairs)
     if not pairs:
@@ -198,6 +220,7 @@ def summarise(label: str, bmrb_vals, our_vals) -> None:
 
 
 def main():
+    """Compare every report with the port, print the summary, save the values."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -228,7 +251,7 @@ def main():
     rows = {atom: [] for atom in _ATOM_ORDER}
     for entry_id in ids:
         for atom, values in results.get(entry_id, {}).items():
-            rows[atom].append((entry_id, *values))
+            rows[atom].append(Comparison(entry_id, *values))
 
     print(f"LACS reports: {len(ids)}")
     for atom in _ATOM_ORDER:
@@ -236,30 +259,30 @@ def main():
         print(f"\n{atom}: {len(data)} reports with an offset")
         if not data:
             continue
-        bmrb_vals = [d[1] for d in data]
-        summarise("fit", bmrb_vals, [d[2] for d in data])
-        no_tie = [d for d in data if not d[6]]
-        summarise("fit, no tie", [d[1] for d in no_tie], [d[2] for d in no_tie])
-        summarise("end-to-end", bmrb_vals, [d[3] for d in data])
-        same = [d for d in data if d[5]]
-        summarise("same input", [d[1] for d in same], [d[3] for d in same])
+        bmrb_vals = [d.bmrb for d in data]
+        summarise("fit", bmrb_vals, [d.fit for d in data])
+        no_tie = [d for d in data if not d.tie]
+        summarise("fit, no tie", [d.bmrb for d in no_tie], [d.fit for d in no_tie])
+        summarise("end-to-end", bmrb_vals, [d.e2e for d in data])
+        same = [d for d in data if d.same_input]
+        summarise("same input", [d.bmrb for d in same], [d.e2e for d in same])
         if args.lacs_module:
-            summarise("other e2e", bmrb_vals, [d[4] for d in data])
-            summarise("other same in", [d[1] for d in same], [d[4] for d in same])
+            summarise("other e2e", bmrb_vals, [d.other for d in data])
+            summarise("other same in", [d.bmrb for d in same], [d.other for d in same])
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    nan = np.nan
     save = {}
     for atom in _ATOM_ORDER:
         data = rows[atom]
-        save[f"{atom}_entry"] = np.array([d[0] for d in data])
-        for j, name in enumerate(["bmrb", "fit", "e2e", "other"], start=1):
+        save[f"{atom}_entry"] = np.array([d.entry for d in data])
+        for name in ("bmrb", "fit", "e2e", "other"):
+            values = [getattr(d, name) for d in data]
             save[f"{atom}_{name}"] = np.array(
-                [nan if d[j] is None else d[j] for d in data], dtype=float
+                [np.nan if v is None else v for v in values], dtype=float
             )
-        save[f"{atom}_same_input"] = np.array([d[5] for d in data], dtype=bool)
-        save[f"{atom}_tie"] = np.array([d[6] for d in data], dtype=bool)
+        save[f"{atom}_same_input"] = np.array([d.same_input for d in data], dtype=bool)
+        save[f"{atom}_tie"] = np.array([d.tie for d in data], dtype=bool)
     np.savez(out, **save)
     print(f"\nPer-entry values: {out}")
 

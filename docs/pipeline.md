@@ -92,7 +92,7 @@ and so which values the filters see:
 | Setting | What it does |
 |---|---|
 | `unit-assumptions` | Reads a temperature or ionic strength without a known unit as K or M. Off: such a value counts as missing |
-| `unit-corrections` | Corrects a unit that is most likely wrong: a temperature of 1 to 50 not marked °C or °F is read as °C, one of 50 to 100 as °F, and an ionic strength above 5 M as mM |
+| `unit-corrections` | Corrects a unit that is most likely wrong: a temperature from 1 to below 50 not marked °C or °F is read as °C, one from 50 to 100 as °F, and an ionic strength above 5 M as mM |
 | `default-conditions` | Uses pH 7, 0.1 M and 298 K where a value is missing. Off: the row is rejected |
 
 A deposited temperature of exactly 273 K is read as a placeholder, that is, as missing

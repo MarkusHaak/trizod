@@ -61,6 +61,8 @@ DESIGN_SEMANTICS = (
 
 @dataclass(frozen=True)
 class DesignedEntity:
+    """One row of the designed-protein list (``COLUMNS``)."""
+
     entry_id: str
     entity_id: str
     design_class: str
@@ -96,6 +98,8 @@ EXCEPTION_REASONS = ("class_undecided",)
 
 @dataclass(frozen=True)
 class DesignClassException:
+    """One row of the design-class exceptions (``EXCEPTION_COLUMNS``)."""
+
     chain_id: str
     reason: str
     note: str

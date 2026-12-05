@@ -62,10 +62,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_config as pc  # noqa: E402
-import style_paper as sp  # noqa: E402
+import paper_config as pc
+import style_paper as sp
 
-from trizod.offsets import lacs_off_ppm_col, off_sigma_col  # noqa: E402
+from trizod.offsets import lacs_off_ppm_col, off_sigma_col
 
 ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
 SIGMA = {  # trizod.constants.REFINED_WEIGHTS (ppm), copied to keep pyarrow-free imports
@@ -155,6 +155,9 @@ def unfiltered_records() -> dict:
 
 
 def offset_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Panel a statistics per nucleus of ``DIST`` and stage (LACS, residual POTENCI/AIC,
+    in ppm): chains, chains with a non-zero offset, median and 90th percentile of the
+    non-zero |offset|."""
     rows = []
     for a, _, _ in DIST:
         lacs = df[lacs_off_ppm_col(a)].astype(float).to_numpy()
@@ -182,6 +185,8 @@ def offset_table(df: pd.DataFrame) -> pd.DataFrame:
 # b: LACS reimplementation vs BMRB LACS reports
 # --------------------------------------------------------------------------------
 def bmrb_lacs_reports() -> pd.DataFrame:
+    """One row per BMRB LACS report: ``entry_id`` and ``bmrb_<atom>`` offsets in the
+    reports' (MATLAB) sign convention."""
     sys.path.insert(0, str(sp.REPO / "scripts"))
     from compare_lacs_bmrb import parse_bmrb_lacs_file
 
@@ -199,6 +204,9 @@ def bmrb_lacs_reports() -> pd.DataFrame:
 
 
 def lacs_comparison(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Panel b: TriZOD's LACS offsets against the negated BMRB reports, for entries with
+    exactly one released chain. Returns the statistics per nucleus of ``LACS_CMP``, the
+    merged entry rows and the report counts."""
     B = bmrb_lacs_reports()
     n_chains = df.entry_id.value_counts()
     one = df[df.entry_id.map(n_chains) == 1]
@@ -255,7 +263,7 @@ def recovery_sample() -> dict:
             "val_err_ppm",
             "ambiguity_code",
             "is_backbone",
-        ],  # fmt: skip
+        ],
         filters=[("id", "in", ids), ("is_backbone", "==", True)],
     ).to_pandas()
     out = {}
@@ -509,14 +517,12 @@ def plot_ablation(fig, abl: dict, top: float) -> None:
     sp.fig_label(fig, "d", 0.5, top - 7.0)
 
 
-def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
+def _plot_offset_distributions(fig, df, T_off: pd.DataFrame, fh: float) -> None:
+    """Panel a: LACS and residual offsets per nucleus (non-zero ones; counts keyed)."""
     from matplotlib.lines import Line2D
 
-    fh = FIG_H if abl is None else FIG_H_D
-    fig = sp.figure(FIG_W, fh)
     c_lacs, c_res = C_LACS, C_POTENCI
-
-    # ---- a: offset distributions (five 24 mm panels across the 160 mm width) -----
+    # five 24 mm panels across the 160 mm width
     w, gap, top, h = 24.0, 6.2, 11.0, 22.0
     for j, (a, L, lab) in enumerate(DIST):
         ax = sp.axes_mm(fig, 12.5 + j * (w + gap), top, w, h)
@@ -566,7 +572,9 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     )
     sp.fig_label(fig, "a", 0.5, 1.0)
 
-    # ---- b: LACS vs BMRB reports (three 30 mm squares) ---------------------------
+
+def _plot_lacs_vs_bmrb(fig, LC: pd.DataFrame, M_lacs: pd.DataFrame) -> None:
+    """Panel b: TriZOD LACS against the negated BMRB reports (three 30 mm squares)."""
     L_info = LC.set_index("nucleus")
     top_b = 48.0
     for j, (a, L, labc) in enumerate(LACS_CMP):
@@ -602,7 +610,11 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
             ax.set_ylabel("TriZOD LACS offset (ppm)")
     sp.fig_label(fig, "b", 0.5, top_b - 7.0)
 
-    # ---- c: offset recovery (three 32 mm panels, key on the right) ---------------
+
+def _plot_recovery(fig, S_rec: pd.DataFrame, fh: float) -> None:
+    """Panel c: offset recovery (three 32 mm panels, key on the right)."""
+    from matplotlib.lines import Line2D
+
     # A 13C offset is added to C', Ca and Cb together and read on Ca and C'; a 15N
     # offset is added to N. The caption says so; the titles name the nucleus read.
     panels = [("13C", "CA", "Cα"), ("13C", "C", "C′"), ("15N", "N", "N")]
@@ -637,26 +649,28 @@ def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
     fig.legend(handles=hd, loc="upper left", bbox_to_anchor=(130.0 / FIG_W, 1 - (top_c + 3.0) / fh),
                fontsize=sp.FS_TICK, handlelength=2.2, labelspacing=0.6, borderaxespad=0)  # fmt: skip
     sp.fig_label(fig, "c", 0.5, top_c - 7.0)
+
+
+def plot(df, T_off, LC, M_lacs, S_rec, abl: dict | None = None) -> None:
+    """Draw and save S6: panels a-c, and d when the ablation ``abl`` is given."""
+    fh = FIG_H if abl is None else FIG_H_D
+    fig = sp.figure(FIG_W, fh)
+    _plot_offset_distributions(fig, df, T_off, fh)
+    _plot_lacs_vs_bmrb(fig, LC, M_lacs)
+    _plot_recovery(fig, S_rec, fh)
     if abl is not None:
         plot_ablation(fig, abl, top=130.0)
     sp.save(fig, "S6")
 
 
 def main() -> None:
+    """Compute and print S6's statistics, write its source data and draw it."""
     ap = sp.cli(__doc__)
     ap.add_argument(
         "--recompute", action="store_true", help="rerun the recovery experiment"
     )
     args = sp.parse_args(ap)
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
-    # italic r in the text face (panel d), as fig3a_reliability.main
-    sp.plt.rcParams.update(
-        {
-            "mathtext.fontset": "custom",
-            "mathtext.it": "Arial:italic",
-            "mathtext.rm": "Arial",
-        }
-    )
 
     df = sp.load_main(
         ["id", "entry_id", "st_id"]

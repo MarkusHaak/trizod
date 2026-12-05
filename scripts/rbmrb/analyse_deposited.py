@@ -18,13 +18,14 @@ Inputs
   that has at least one non-exact or one-sided cell, to say *why*.
 * makeshift's ``bmrb_stats.csv`` (makeshift 0.2.0 @1bee3eb,
   ``makeshift/data/bmrb_stats.csv``; the ``_BMRB_STATS`` table behind the 5-SD mask of
-  Screening_5_noref ``_bmrb_outlier``). A copy is written next to the outputs. Read as
-  data only; no makeshift code is run.
+  Screening_5_noref ``_bmrb_outlier``), placed by hand at
+  ``$RBMRB_OUT/makeshift_src/bmrb_stats.csv``. A copy is written next to the outputs
+  and read when the source is gone. Read as data only; no makeshift code is run.
 
 Definitions
 -----------
 * Paths and release: ``rbmrb_common.py``.
-* Universe: the 7,682 rBMRB lists matched to a TriZOD chain (``match_status ==
+* Universe: the rBMRB lists matched to a TriZOD chain (``match_status ==
   'matched'``); atoms H, N, CA, CB, C from ``noref`` (rBMRB raw, 5-SD-masked), HA from
   ``panav`` (PANAV v1; rBMRB has HA nowhere else).
 * A *cell* = (rBMRB list, residue index, atom). rBMRB value ``rb``; TriZOD value ``tz``
@@ -66,6 +67,7 @@ LOG: list[str] = []
 
 
 def log(msg: str) -> None:
+    """Print ``msg`` and keep it for analyse_deposited.log."""
     print(msg, flush=True)
     LOG.append(msg)
 
@@ -74,6 +76,15 @@ def log(msg: str) -> None:
 # inputs
 # --------------------------------------------------------------------------------
 def load_stats() -> dict:
+    """makeshift's ``_BMRB_STATS`` as ``{(residue, atom): (mean, sd)}`` (ppm); the source
+    file, when present, is copied next to the outputs first."""
+    if not STATS_SRC.exists() and not STATS_COPY.exists():
+        raise SystemExit(
+            f"makeshift's bmrb_stats.csv not found: put makeshift/data/bmrb_stats.csv "
+            f"of makeshift 0.2.0 (github.com/WaymentSteeleLab/makeshift @1bee3eb) at "
+            f"{STATS_SRC}. It is rBMRB's _BMRB_STATS table (the 5-SD mask), read as "
+            f"data only; an earlier run's copy at {STATS_COPY} would do as well."
+        )
     OUT.mkdir(parents=True, exist_ok=True)
     if STATS_SRC.exists():
         shutil.copyfile(STATS_SRC, STATS_COPY)
@@ -93,6 +104,7 @@ def bmrb_outlier(comp: str, atom: str, val: float, stats: dict) -> bool:
 
 
 def panav_offset_keys() -> dict:
+    """The key sets of PANAV v1's offset dicts, and how many lists carry an HA offset."""
     with open(RB_DIR / "bmrb_cs_data_withoffset_panav_v1.json") as f:
         d = json.load(f)
     offs = d["offset"]
@@ -114,6 +126,9 @@ def panav_offset_keys() -> dict:
 # snapshot re-read (makeshift mimic, with provenance per row)
 # --------------------------------------------------------------------------------
 def snapshot_rows(entry_id: str, framecode: str) -> pd.DataFrame | None:
+    """Every ``_Atom_chem_shift`` row of the list ``framecode`` in the snapshot, with
+    ``seq``, ``val`` (numeric) and ``atom`` (HA2/HA3 as HA); None if the entry or the
+    list is missing."""
     f = SNAP / f"bmr{entry_id}" / f"bmr{entry_id}_3.str"
     if not f.exists():
         return None
@@ -194,21 +209,10 @@ CAUSE_ORDER = [
 ]
 
 
-def main() -> int:
-    OUT.mkdir(parents=True, exist_ok=True)
-    stats = load_stats()
-    RES["makeshift_bmrb_stats"] = {"path": str(STATS_COPY), "n_rows": len(stats)}
-
-    L = pd.read_parquet(MATCH / "lists.parquet")
-    keys = set(L.loc[L.match_status == "matched", "key"])
-    Lm = L[L.key.isin(keys)].set_index("key")
-    RES["universe"] = {
-        "matched_lists": len(keys),
-        "matched_lists_in_panav_v1": int(Lm.in_panav_v1.sum()),
-        "matched_lists_in_lacs_v2": int(Lm.in_lacs_v2.sum()),
-    }
-    log(f"matched lists {len(keys):,}; with PANAV (HA) {int(Lm.in_panav_v1.sum()):,}")
-
+def load_cells(keys: set, Lm: pd.DataFrame) -> pd.DataFrame:
+    """The residue table's cells of the matched lists with ``rb`` (noref for the 5 atoms,
+    PANAV for HA), ``tz`` (TriZOD list mean), ``tz_chain`` (representative chain) and
+    ``flag`` (PANAV flag); HA only on panav_v1 lists."""
     cols = [
         "key",
         "entry_id",
@@ -240,16 +244,12 @@ def main() -> int:
     R["tz"] = R.tz_val_ppm_listmean
     R["tz_chain"] = R.tz_val_ppm
     R["flag"] = R.rb_panav_flag.fillna(False).astype(bool)
+    return R
 
-    # PANAV offset dict: does PANAV ever fit HA?
-    pk = panav_offset_keys()
-    RES["panav_offset_dict"] = pk
-    log(
-        f"PANAV offset key sets: {pk['offset_key_sets']}; non-null HA offsets: "
-        f"{pk['n_lists_with_nonnull_HA_offset']}"
-    )
 
-    # ---------------- per-atom parity ----------------
+def per_atom_parity(R: pd.DataFrame) -> dict:
+    """Per atom: cell counts by side, exact (< EXACT) and loose (< LOOSE) agreement of
+    rb and tz, one-sided cells, and the representative-chain view."""
     per_atom = {}
     for a in ATOMS6:
         s = R[R.atom == a]
@@ -293,35 +293,36 @@ def main() -> int:
             f"({rec['frac_exact_of_both']:.5%}); differ {rec['differ_ge_5e-4']} "
             f"rb_only {rec['rb_only']} tz_only {rec['tz_only']}"
         )
-    RES["per_atom"] = per_atom
+    return per_atom
 
-    def totals(atoms):
-        t = Counter()
-        for a in atoms:
-            for k in (
-                "both",
-                "exact_1e-6",
-                "exact_5e-4",
-                "differ_ge_5e-4",
-                "rb_only",
-                "tz_only",
-                "rb_present",
-                "tz_present",
-                "between_1e-6_5e-4",
-            ):
-                t[k] += per_atom[a][k]
-        t = dict(t)
-        t["frac_exact_of_both"] = t["exact_1e-6"] / t["both"]
-        t["frac_exact_of_union"] = t["exact_1e-6"] / (
-            t["both"] + t["rb_only"] + t["tz_only"]
-        )
-        return t
 
-    RES["totals_5atoms"] = totals(ATOMS5)
-    RES["totals_6atoms"] = totals(ATOMS6)
-    log(f"5 atoms: {RES['totals_5atoms']}")
-    log(f"6 atoms: {RES['totals_6atoms']}")
-    # the representative-chain view (tz_chain) over H, N, CA, CB, C: the paper's number
+def totals(per_atom: dict, atoms: list[str]) -> dict:
+    """per_atom_parity's counts summed over ``atoms``, with the exact shares."""
+    t = Counter()
+    for a in atoms:
+        for k in (
+            "both",
+            "exact_1e-6",
+            "exact_5e-4",
+            "differ_ge_5e-4",
+            "rb_only",
+            "tz_only",
+            "rb_present",
+            "tz_present",
+            "between_1e-6_5e-4",
+        ):
+            t[k] += per_atom[a][k]
+    t = dict(t)
+    t["frac_exact_of_both"] = t["exact_1e-6"] / t["both"]
+    t["frac_exact_of_union"] = t["exact_1e-6"] / (
+        t["both"] + t["rb_only"] + t["tz_only"]
+    )
+    return t
+
+
+def chain_view_totals(per_atom: dict, R: pd.DataFrame) -> dict:
+    """The representative-chain view (tz_chain) over H, N, CA, CB, C: the paper's
+    number."""
     cv = Counter()
     for a in ATOMS5:
         cv.update(per_atom[a]["chain_view"])
@@ -331,10 +332,13 @@ def main() -> int:
     cv["lists_with_a_differing_cell"] = int(
         R5c[(R5c.rb - R5c.tz_chain).abs() >= EXACT].key.nunique()
     )
-    RES["totals_5atoms_chain_view"] = cv
-    log(f"5 atoms, representative chain: {cv}")
+    return cv
 
-    # per list: all cells exact?
+
+def per_list(R: pd.DataFrame, keys: set) -> pd.DataFrame:
+    """Adds ``exact`` and ``kind`` (exact, differ, rb_only, tz_only, neither) to ``R``,
+    stores the per-list counts in RES["per_list"] and returns the non-exact or one-sided
+    cells of all 6 atoms."""
     R["exact"] = (R.rb - R.tz).abs() < EXACT
     R["kind"] = np.select(
         [
@@ -360,9 +364,62 @@ def main() -> int:
         "lists_with_tz_only_5atoms": int(bad5[bad5.kind == "tz_only"].key.nunique()),
     }
     log(f"per list: {RES['per_list']}")
+    return bad6
 
-    # ---------------- classify every non-exact cell from the snapshot ----------------
-    bad = bad6.copy()
+
+def cell_cause(
+    row, sc: dict | None, cell: dict | None, cf: str, letter: str, Lm, stats: dict
+) -> tuple[str, str]:
+    """The cause of one non-exact or one-sided cell (CAUSE_ORDER) and a note.
+
+    ``sc`` are the snapshot list's cells (snap_cells, None if unread), ``cell`` the
+    cell's own, ``cf`` the list's content_flag and ``letter`` the rBMRB residue letter.
+    """
+    cause = "unexplained"
+    note = ""
+    if cf == "snapshot_differs":
+        cause = "version_drift"
+    elif row.kind == "tz_only":
+        if row.atom == "HA" and row.flag:
+            cause = "panav_flag"
+        elif row.atom == "HA" and not Lm.at[row.key, f"n_rb_panav_{row.atom}"]:
+            cause = "panav_atom_not_fitted"
+        elif cell is not None:
+            if row.atom != "HA" and bmrb_outlier(
+                cell["comp_first"], row.atom, cell["mean_all"], stats
+            ):
+                cause = "rbmrb_5sd_mask"
+            elif THREE.get(cell["comp_first"]) != letter:
+                cause = "rbmrb_comp_mismatch"
+                note = f"loop {cell['comp_first']} vs seq {letter}"
+    elif row.kind == "differ" and cell is not None:
+        if abs(cell["mean_all"] - row.rb) < EXACT and cell["n_rows"] > 1:
+            cause = "multi_value_atom"
+        elif (
+            abs(cell["mean_all"] - row.rb) >= EXACT
+            and abs(cell["mean_all"] - row.tz) < EXACT
+        ):
+            cause = "unexplained"
+            note = "tz == snapshot, rb != snapshot"
+    elif (
+        row.kind == "rb_only"
+        and cell is not None
+        and abs(cell["mean_all"] - row.rb) < EXACT
+    ):
+        cause = "trizod_rows_absent"
+    if cause == "unexplained" and sc is not None and row.kind != "rb_only":
+        # neighbour test: is the rBMRB/TriZOD value at the next/previous residue?
+        target = row.rb if row.kind == "differ" else row.tz
+        for dlt in (-1, 1):
+            nb = sc.get((int(row.rb_idx) + dlt, row.atom))
+            if nb is not None and abs(nb["mean_all"] - target) < EXACT:
+                cause = "seq_shift"
+    return cause, note
+
+
+def classify(bad: pd.DataFrame, Lm: pd.DataFrame, stats: dict) -> pd.DataFrame:
+    """Every non-exact or one-sided cell with its cause (cell_cause), from the
+    snapshot's own rows of its list; written to nonexact_cells.tsv."""
     log(
         f"non-exact/one-sided cells to classify: {len(bad):,} in {bad.key.nunique():,} lists"
     )
@@ -376,7 +433,6 @@ def main() -> int:
         if (i + 1) % 200 == 0:
             log(f"  snapshot lists read: {i + 1}")
 
-    causes = []
     details = []
     for row in bad.itertuples(index=False):
         sc = snap_cache.get(row.key)
@@ -386,43 +442,7 @@ def main() -> int:
         letter = (
             seq[int(row.rb_idx) - 1].upper() if int(row.rb_idx) <= len(seq) else "?"
         )
-        cause = "unexplained"
-        note = ""
-        if cf == "snapshot_differs":
-            cause = "version_drift"
-        elif row.kind == "tz_only":
-            if row.atom == "HA" and row.flag:
-                cause = "panav_flag"
-            elif row.atom == "HA" and not Lm.at[row.key, f"n_rb_panav_{row.atom}"]:
-                cause = "panav_atom_not_fitted"
-            elif cell is not None:
-                if row.atom != "HA" and bmrb_outlier(
-                    cell["comp_first"], row.atom, cell["mean_all"], stats
-                ):
-                    cause = "rbmrb_5sd_mask"
-                elif THREE.get(cell["comp_first"]) != letter:
-                    cause = "rbmrb_comp_mismatch"
-                    note = f"loop {cell['comp_first']} vs seq {letter}"
-        elif row.kind == "differ" and cell is not None:
-            if abs(cell["mean_all"] - row.rb) < EXACT and cell["n_rows"] > 1:
-                cause = "multi_value_atom"
-            elif (
-                abs(cell["mean_all"] - row.rb) >= EXACT
-                and abs(cell["mean_all"] - row.tz) < EXACT
-            ):
-                cause = "unexplained"
-                note = "tz == snapshot, rb != snapshot"
-        elif row.kind == "rb_only":
-            if cell is not None and abs(cell["mean_all"] - row.rb) < EXACT:
-                cause = "trizod_rows_absent"
-        if cause == "unexplained" and sc is not None and row.kind != "rb_only":
-            # neighbour test: is the rBMRB/TriZOD value at the next/previous residue?
-            target = row.rb if row.kind == "differ" else row.tz
-            for dlt in (-1, 1):
-                nb = sc.get((int(row.rb_idx) + dlt, row.atom))
-                if nb is not None and abs(nb["mean_all"] - target) < EXACT:
-                    cause = "seq_shift"
-        causes.append(cause)
+        cause, note = cell_cause(row, sc, cell, cf, letter, Lm, stats)
         details.append(
             {
                 "key": row.key,
@@ -456,6 +476,11 @@ def main() -> int:
         )
     det = pd.DataFrame(details)
     det.to_csv(OUT / "nonexact_cells.tsv", sep="\t", index=False)
+    return det
+
+
+def cause_counts(det: pd.DataFrame) -> None:
+    """RES["causes_by_atom_kind"] and RES["causes_total"] (5 atoms, HA), logged."""
     tab = det.groupby(["atom", "kind", "cause"]).size().rename("n").reset_index()
     RES["causes_by_atom_kind"] = {
         f"{r.atom}|{r.kind}|{r.cause}": int(r.n) for r in tab.itertuples()
@@ -469,7 +494,10 @@ def main() -> int:
     for (a, kd), g in det.groupby(["atom", "kind"]):
         log(f"  {a:>2} {kd:<8} " + json.dumps(dict(Counter(g.cause))))
 
-    # ---------------- sub-analyses ----------------
+
+def cause_details(det: pd.DataFrame, stats: dict) -> None:
+    """RES["multi_value_atom"] and RES["rbmrb_5sd_mask"]: what lies behind the two
+    by-design causes."""
     mv = det[det.cause == "multi_value_atom"]
     if len(mv):
         RES["multi_value_atom"] = {
@@ -511,6 +539,11 @@ def main() -> int:
         }
         log("rbmrb_5sd_mask: " + json.dumps(RES["rbmrb_5sd_mask"]))
 
+
+def five_sd_checks(R: pd.DataFrame, stats: dict) -> None:
+    """The 5-SD rule applied to rBMRB's noref values (RES
+    "sanity_rbmrb_noref_values_violating_5sd_rule", must be 0) and to TriZOD's values
+    (RES "5sd_rule_on_trizod_values")."""
     # sanity: does any rBMRB noref value violate the 5-SD rule? (should be 0)
     s5 = R[R.atom.isin(ATOMS5) & R.rb.notna()]
     comp3 = {v: k for k, v in THREE.items()}
@@ -518,8 +551,8 @@ def main() -> int:
     for a in ATOMS5:
         sa = s5[s5.atom == a]
         res3 = sa.rb_res.str.upper().map(comp3)
-        mean = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[0])
-        sdv = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[1])
+        mean = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[0])  # noqa: B023  map() runs in this iteration
+        sdv = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[1])  # noqa: B023  map() runs in this iteration
         v = ((sa.rb - mean).abs() > N_STD * sdv) | mean.isna()
         viol += int(v.sum())
     RES["sanity_rbmrb_noref_values_violating_5sd_rule"] = viol
@@ -533,8 +566,8 @@ def main() -> int:
     for a in ATOMS5:
         sa = tzv[tzv.atom == a]
         res3 = sa.rb_res.str.upper().map(comp3)
-        mean = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[0])
-        sdv = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[1])
+        mean = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[0])  # noqa: B023  map() runs in this iteration
+        sdv = res3.map(lambda c: stats.get((c, a), (np.nan, np.nan))[1])  # noqa: B023  map() runs in this iteration
         v = ((sa.tz - mean).abs() > N_STD * sdv) | mean.isna()
         hits[a] = int(v.sum())
         hits_rb_present[a] = int((v & sa.rb.notna()).sum())
@@ -548,9 +581,11 @@ def main() -> int:
         f"{dict(hits_rb_present)}"
     )
 
-    # Proline N/H: makeshift's bmrb_stats has no PRO N and no PRO H row, so the 5-SD rule
-    # removes every proline amide N (and H) from noref (and from LACS, which applies the
-    # same mask before fitting); PANAV applies no 5-SD mask.
+
+def proline(R: pd.DataFrame, stats: dict) -> None:
+    """RES["proline"]: Proline N/H. makeshift's bmrb_stats has no PRO N and no PRO H
+    row, so the 5-SD rule removes every proline amide N (and H) from noref (and from
+    LACS, which applies the same mask before fitting); PANAV applies no 5-SD mask."""
     pro = R[R.rb_res.str.upper().eq("P")]
     RES["proline"] = {
         "stats_has_PRO_N": ("PRO", "N") in stats,
@@ -565,10 +600,13 @@ def main() -> int:
     }
     log("proline: " + json.dumps(RES["proline"]))
 
-    # Independent check of the 5-SD attribution from rBMRB's own files: PANAV v1 applies
-    # no 5-SD mask, so PANAV raw = rb_panav - offset (offset None -> raw) must hold the
-    # values noref masked. Cells where noref is null but PANAV raw is present and equals
-    # TriZOD, vs the cells our rule flags.
+
+def panav_raw_crosscheck(R: pd.DataFrame, Lm: pd.DataFrame, det: pd.DataFrame) -> None:
+    """RES["panav_raw_crosscheck"]: an independent check of the 5-SD attribution from
+    rBMRB's own files. PANAV v1 applies no 5-SD mask, so PANAV raw = rb_panav - offset
+    (offset None -> raw; added to ``R`` as ``panav_raw``) must hold the values noref
+    masked: cells where noref is null but PANAV raw is present and equals TriZOD, vs the
+    cells our rule flags."""
     offs = {
         a: R.key.map(Lm[f"rbmrb_panav_add_{a}_ppm"]) for a in ["C", "CA", "CB", "N"]
     }
@@ -600,7 +638,10 @@ def main() -> int:
     }
     log("PANAV-raw cross-check: " + json.dumps(RES["panav_raw_crosscheck"]))
 
-    # Lists behind multi_value_atom: what the averaged rows are
+
+def multi_value_lists(det: pd.DataFrame, Lm: pd.DataFrame) -> None:
+    """RES["multi_value_lists"]: the lists behind multi_value_atom, and what the
+    averaged rows are."""
     mvl = {}
     for key, g in det[det.cause == "multi_value_atom"].groupby("key"):
         mvl[key] = {
@@ -614,6 +655,10 @@ def main() -> int:
     RES["multi_value_lists"] = mvl
     log("multi-value lists: " + json.dumps(mvl, default=str))
 
+
+def ha_and_listmean(R: pd.DataFrame) -> None:
+    """RES["HA"] (Gly HA2/HA3 pooling parity) and RES["listmean_vs_chain"] (differing
+    cells that the list-mean pooling fixes)."""
     # HA: Gly HA2/HA3 pooling parity
     ha = R[(R.atom == "HA") & R.rb.notna() & R.tz.notna()]
     gly = ha[ha.rb_res.str.upper() == "G"]
@@ -640,7 +685,13 @@ def main() -> int:
     }
     log("list mean fixes: " + json.dumps(RES["listmean_vs_chain"]))
 
-    # same-version view: drop the lists whose BMRB content changed since the rBMRB dump
+
+def same_version(
+    R: pd.DataFrame, det: pd.DataFrame, Lm: pd.DataFrame, keys: set
+) -> None:
+    """RES["same_version"]: the parity without the lists whose BMRB content changed
+    since the rBMRB dump, and the non-exact cells not explained by a design
+    difference."""
     drift_keys = set(Lm.index[Lm.content_flag == "snapshot_differs"])
     Rs = R[~R.key.isin(drift_keys)]
     sv = {}
@@ -675,7 +726,9 @@ def main() -> int:
     RES["same_version"] = sv
     log("same-version view: " + json.dumps(sv))
 
-    # examples per cause (first 5 by key)
+
+def examples(det: pd.DataFrame) -> dict:
+    """The first 5 cells (by key, residue) of every atom / kind / cause."""
     ex = {}
     for (a, kd, c), g in det.groupby(["atom", "kind", "cause"]):
         ex[f"{a}|{kd}|{c}"] = (
@@ -697,13 +750,16 @@ def main() -> int:
             ]
             .to_dict("records")
         )
-    RES["examples"] = ex
+    return ex
 
-    # ---------------- plots ----------------
+
+def plots(per_atom: dict, det: pd.DataFrame) -> list[str]:
+    """deposited_parity.png and differ_absdiff_hist.png; returns their paths (none
+    without matplotlib)."""
     try:
-        import matplotlib
+        import matplotlib as mpl
 
-        matplotlib.use("Agg")
+        mpl.use("Agg")
         import matplotlib.pyplot as plt
 
         fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -750,12 +806,68 @@ def main() -> int:
             fig.tight_layout()
             fig.savefig(OUT / "differ_absdiff_hist.png", dpi=150)
             plt.close(fig)
-        RES["plots"] = [
+        return [
             str(OUT / "deposited_parity.png"),
             str(OUT / "differ_absdiff_hist.png"),
         ]
     except ImportError:
-        RES["plots"] = []
+        return []
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    stats = load_stats()
+    RES["makeshift_bmrb_stats"] = {"path": str(STATS_COPY), "n_rows": len(stats)}
+
+    L = pd.read_parquet(MATCH / "lists.parquet")
+    keys = set(L.loc[L.match_status == "matched", "key"])
+    Lm = L[L.key.isin(keys)].set_index("key")
+    RES["universe"] = {
+        "matched_lists": len(keys),
+        "matched_lists_in_panav_v1": int(Lm.in_panav_v1.sum()),
+        "matched_lists_in_lacs_v2": int(Lm.in_lacs_v2.sum()),
+    }
+    log(f"matched lists {len(keys):,}; with PANAV (HA) {int(Lm.in_panav_v1.sum()):,}")
+    R = load_cells(keys, Lm)
+
+    # PANAV offset dict: does PANAV ever fit HA?
+    pk = panav_offset_keys()
+    RES["panav_offset_dict"] = pk
+    log(
+        f"PANAV offset key sets: {pk['offset_key_sets']}; non-null HA offsets: "
+        f"{pk['n_lists_with_nonnull_HA_offset']}"
+    )
+
+    # ---------------- per-atom parity ----------------
+    per_atom = per_atom_parity(R)
+    RES["per_atom"] = per_atom
+    RES["totals_5atoms"] = totals(per_atom, ATOMS5)
+    RES["totals_6atoms"] = totals(per_atom, ATOMS6)
+    log(f"5 atoms: {RES['totals_5atoms']}")
+    log(f"6 atoms: {RES['totals_6atoms']}")
+    cv = chain_view_totals(per_atom, R)
+    RES["totals_5atoms_chain_view"] = cv
+    log(f"5 atoms, representative chain: {cv}")
+
+    # per list: all cells exact?
+    bad6 = per_list(R, keys)
+
+    # ---------------- classify every non-exact cell from the snapshot ----------------
+    det = classify(bad6.copy(), Lm, stats)
+    cause_counts(det)
+
+    # ---------------- sub-analyses ----------------
+    cause_details(det, stats)
+    five_sd_checks(R, stats)
+    proline(R, stats)
+    panav_raw_crosscheck(R, Lm, det)
+    multi_value_lists(det, Lm)
+    ha_and_listmean(R)
+    same_version(R, det, Lm, keys)
+    RES["examples"] = examples(det)
+
+    # ---------------- plots ----------------
+    RES["plots"] = plots(per_atom, det)
 
     with open(OUT / "results.json", "w") as f:
         json.dump(
@@ -770,6 +882,7 @@ def main() -> int:
 
 
 def write_md() -> None:
+    """results.md: the parity table and the causes, from RES."""
     pa, t5, t6 = RES["per_atom"], RES["totals_5atoms"], RES["totals_6atoms"]
     sv, pr, pc_, ha = (
         RES["same_version"],

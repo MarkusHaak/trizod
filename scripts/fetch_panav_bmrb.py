@@ -35,9 +35,8 @@ import pynmrstar
 from trizod import paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "figures" / "paper"))
-import paper_config as pc  # noqa: E402
+import paper_config as pc
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s : %(message)s")
 logger = logging.getLogger("panav_local")
 
 # Flag for graceful shutdown on Ctrl+C
@@ -54,6 +53,11 @@ def _handle_sigint(signum, frame):
     logger.info("Shutting down gracefully (Ctrl+C again to force)...")
 
 
+def _entry_id(entry_dir: Path) -> str:
+    """The BMRB ID of an entry directory: bmr15000 → 15000."""
+    return entry_dir.name[3:]
+
+
 def parse_panav_json(text: str) -> dict:
     """PANAV's JSON; it prints shifts such as ``11.``, ``.87`` and ``000.000``, which JSON forbids."""
     number = r"([\[,:]\s*)(-?[\d.]+)(?=\s*[\],}])"
@@ -68,7 +72,7 @@ def run_panav_on_entry(
     Returns (entry_id, result_dict, failures); result_dict is None when PANAV gives
     no offsets for any shift list, failures names the lists it could not be run on.
     """
-    eid = entry_dir.name[3:]  # bmr15000 → 15000
+    eid = _entry_id(entry_dir)
     str_files = sorted(entry_dir.glob("*.str"))
     if not str_files:
         return eid, None, []
@@ -102,6 +106,7 @@ def run_panav_on_entry(
                 capture_output=True,
                 text=True,
                 timeout=30,
+                check=False,  # a failing list is recorded below, not raised
             )
             if proc.returncode != 0:
                 failures.append(
@@ -128,6 +133,7 @@ def run_panav_on_entry(
 
 
 def meta_path(output_path: Path) -> Path:
+    """The run record beside ``output_path``: snapshot and failed lists."""
     return output_path.with_suffix(".meta.json")
 
 
@@ -143,7 +149,7 @@ def load_existing(output_path: Path, snapshot: str) -> tuple[dict, dict]:
             f"{meta_file.name}): move it away, or pass another --output"
         )
     results = json.loads(output_path.read_text())
-    logger.info(f"Loaded {len(results)} existing results from {output_path}")
+    logger.info("Loaded %d existing results from %s", len(results), output_path)
     return results, meta["failed"]
 
 
@@ -159,7 +165,7 @@ def save_results(results: dict, failed: dict, snapshot: str, output_path: Path):
         tmp.rename(path)
 
 
-def main():
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Compute PANAV offsets locally using panav.jar"
     )
@@ -193,11 +199,14 @@ def main():
         default=500,
         help="Save checkpoint every N entries (default: 500)",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    if not Path(args.panav_jar).exists():
+
+def _require_panav(panav_jar: str) -> None:
+    """Stop unless ``panav_jar`` exists and java runs."""
+    if not Path(panav_jar).exists():
         sys.exit(
-            f"panav.jar not found at {args.panav_jar}. Download with:\n"
+            f"panav.jar not found at {panav_jar}. Download with:\n"
             "  curl -L -o tools/panav.jar https://raw.githubusercontent.com/"
             "bmrb-io/BMRB-API/master/server/wsgi/bmrbapi/submodules/panav/panav.jar"
         )
@@ -206,17 +215,24 @@ def main():
     except (OSError, subprocess.CalledProcessError) as e:
         sys.exit(f"java does not run: {e}")
 
+
+def main():
+    """Run PANAV on every entry not done yet, checkpointing as it goes."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s : %(message)s")
+    args = _parse_args()
+    _require_panav(args.panav_jar)
+
     entry_dirs = sorted(
         p for p in args.input_dir.iterdir() if p.is_dir() and p.name.startswith("bmr")
     )
-    logger.info(f"Found {len(entry_dirs)} entries")
+    logger.info("Found %d entries", len(entry_dirs))
 
     # Resume from existing results
     snapshot = pc.snapshot_digest(args.input_dir)
     results, failed = load_existing(args.output, snapshot)
     done_ids = set(results) - set(failed)
-    remaining = [d for d in entry_dirs if d.name[3:] not in done_ids]
-    logger.info(f"Remaining: {len(remaining)}")
+    remaining = [d for d in entry_dirs if _entry_id(d) not in done_ids]
+    logger.info("Remaining: %d", len(remaining))
 
     if not remaining:
         logger.info("All entries already processed")
@@ -237,7 +253,7 @@ def main():
         failed.pop(eid, None)
         if failures:
             failed[eid] = failures
-            logger.warning(f"bmr{eid}: {'; '.join(failures)}")
+            logger.warning("bmr%s: %s", eid, "; ".join(failures))
         completed += 1
         if data is not None:
             with_data += 1
@@ -248,9 +264,13 @@ def main():
             rate = completed / elapsed
             eta = (len(remaining) - completed) / rate
             logger.info(
-                f"[{completed}/{len(remaining)}] "
-                f"with_data={with_data} failed={len(failed)} | "
-                f"{rate:.1f} entries/s | ETA {eta / 60:.1f}min"
+                "[%d/%d] with_data=%d failed=%d | %.1f entries/s | ETA %.1fmin",
+                completed,
+                len(remaining),
+                with_data,
+                len(failed),
+                rate,
+                eta / 60,
             )
 
     if args.workers <= 1:
@@ -279,10 +299,14 @@ def main():
     elapsed = time.time() - start_time
     total_with_data = sum(1 for v in results.values() if v is not None)
     logger.info(
-        f"{'Interrupted' if _shutdown else 'Done'} after {elapsed / 60:.1f}min. "
-        f"{total_with_data} with PANAV data, "
-        f"{len(results) - total_with_data} without, "
-        f"of {len(results)} total; {len(failed)} entries failed (retried on a re-run)"
+        "%s after %.1fmin. %d with PANAV data, %d without, of %d total; "
+        "%d entries failed (retried on a re-run)",
+        "Interrupted" if _shutdown else "Done",
+        elapsed / 60,
+        total_with_data,
+        len(results) - total_with_data,
+        len(results),
+        len(failed),
     )
 
 

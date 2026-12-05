@@ -101,8 +101,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig3_replicates as fr  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig3_replicates as fr
+import style_paper as sp
 
 SEED = fr.SEED  # 0
 N_BOOT = 1000
@@ -136,6 +136,8 @@ COLUMNS = [
 
 # ------------------------------------------------------------------------------ data
 def load():
+    """``(df, tier_ids)``: the release columns of ``COLUMNS`` with each chain's strictest
+    tier (``tier``) and its rank (``trank``), and ``{tier: IDs}``."""
     df = sp.load_main(COLUMNS)
     tier_ids = sp.load_tier_ids()
     strictest = sp.strictest_tier(tier_ids)
@@ -191,11 +193,14 @@ def loo_table(df: pd.DataFrame, tier_labels: dict | None = None) -> pd.DataFrame
 
 
 def stratum(L: pd.DataFrame, t: str, mode: str) -> pd.DataFrame:
+    """Rows of the all-chains LOO table ``L`` in tier ``t``: chains whose strictest tier is
+    ``t`` (``mode`` "exclusive") or ``t`` or stricter (cumulative)."""
     j = sp.RANK[t]
     return L[L.trank == j] if mode == "exclusive" else L[L.trank >= j]
 
 
 def boot_median(sub: pd.DataFrame, col="dev"):
+    """Median of ``col`` with a sequence-bootstrap CI: ``(median, lo, hi)``."""
     return fr.boot_median_by_seq(sub, col, n_boot=N_BOOT, seed=SEED)
 
 
@@ -212,10 +217,13 @@ def stratum_fig3(Lf: pd.DataFrame, t: str, mode: str) -> pd.DataFrame:
 
 
 def definitions(L: pd.DataFrame, Lf: pd.DataFrame) -> dict:
+    """The two replicate scopes: ``{scope: (LOO table, stratum function)}``."""
     return {"fig3": (Lf, stratum_fig3), "all_chains": (L, stratum)}
 
 
 def summarise_loo(defs: dict) -> pd.DataFrame:
+    """Per scope, mode and tier: median LOO deviation, share of chains deviating by
+    > 0.1 and flip rate, each with a sequence-bootstrap CI."""
     rows = []
     for scope, (S, strat) in defs.items():
         for mode in ("exclusive", "cumulative"):
@@ -236,6 +244,7 @@ def summarise_loo(defs: dict) -> pd.DataFrame:
 
 
 def k_table(defs: dict) -> pd.DataFrame:
+    """Per scope, mode, tier and chain median k class: chains and median LOO deviation."""
     rows = []
     for scope, (S, strat) in defs.items():
         for mode in ("exclusive", "cumulative"):
@@ -352,6 +361,8 @@ def tier_r_table(pairs, ref_tier="strict") -> tuple[pd.DataFrame, dict]:
 
 
 def cap_sensitivity(df: pd.DataFrame) -> pd.DataFrame:
+    """Pooled residue-level r per cumulative tier (all-chains scope) for each cap of
+    ``CAPS`` on the pairs per sequence."""
     rows = []
     for cap in CAPS:
         pairs = replicate_pairs(df, cap)
@@ -437,12 +448,16 @@ def kpaired_lpo(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def state(c: pd.Series) -> np.ndarray:
+    """Residue state of a consensus G: ordered (< ``KP_ORD``), disordered (>= ``KP_DIS``)
+    or intermediate."""
     return np.where(
         c < KP_ORD, "ordered", np.where(c >= KP_DIS, "disordered", "intermediate")
     )
 
 
 def summarise_kp(R: pd.DataFrame) -> pd.DataFrame:
+    """Median dZ and dG per Delta-k bin and residue state, for the consensus with and
+    without the pair (:func:`kpaired_lpo`)."""
     rows = []
     has_lpo = R.cons_lpo.notna()
     variants = {
@@ -477,6 +492,7 @@ H3, H4 = 24.0, 22.0
 HM_LEFT, HM_W = (16.0, 52.0), 33.0  # d: the two maps
 G_LEFT, G_W = 104.0, 48.0  # g: condition classes (labels to the left of the axes)
 EDGE = "#262626"  # marker edge, as Fig. 4c
+GRID = "#E6E6E6"  # x grid of the dot plots
 MS = 4.2
 DY = 0.17  # vertical offset of the two markers of one tier
 DY3 = 0.25  # the markers of one tier in e
@@ -505,10 +521,12 @@ COND_BLOCKS = [  # (block, header, [(cond, style, label)])
 
 
 def _nice_hi(v: float, step: float) -> float:
+    """The smallest multiple of ``step`` that is at least ``v``."""
     return step * np.ceil(v / step - 1e-9)
 
 
 def _dot_axes(fig, left: float, top: float, show_labels: bool):
+    """Dot-plot axes with one row per tier (labels only with ``show_labels``)."""
     ax = sp.axes_mm(fig, left, top, DOT_W, DOT_H)
     n = len(sp.TIERS)
     ax.set_ylim(n - 0.45, -0.55)
@@ -516,32 +534,26 @@ def _dot_axes(fig, left: float, top: float, show_labels: bool):
     ax.set_yticklabels(sp.TIERS if show_labels else [], fontsize=sp.FS_BODY)
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)
-    ax.grid(axis="x", color="#E6E6E6", lw=0.4, zorder=0)
+    ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
     return ax
 
 
 def _dot(ax, x, lo, hi, y, tier, filled=True, marker="o"):
+    """One estimate ``x`` at row ``y`` with its CI ``[lo, hi]`` (none if ``lo`` is None),
+    in the tier colour (open when not ``filled``)."""
     if lo is not None:
         ax.plot(
-            [lo, hi], [y, y], color="#4D4D4D", lw=0.8, solid_capstyle="butt", zorder=2
+            [lo, hi], [y, y], color=sp.INK_SOFT, lw=0.8, solid_capstyle="butt", zorder=2
         )
     ax.plot(x, y, ls="", marker=marker, ms=MS, mfc=sp.TIER_COLORS[tier] if filled else "white",
             mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
 
 
-def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
-         KP: pd.DataFrame, CR: pd.DataFrame, NR: pd.DataFrame | None = None):  # fmt: skip
-    """Supplementary Fig. S7, Fig. 4 definition only (scope "fig3" of S and KT)."""
-    import matplotlib as mpl
+def _plot_loo_rows(fig, S: pd.DataFrame, mid: str, W: float, H: float) -> None:
+    """Row 1: a difference from replicates, b share > 0.1, c opposite label."""
     from matplotlib.lines import Line2D
-    from matplotlib.transforms import blended_transform_factory
 
-    W, H = sp.W_DOUBLE, FIG_H
-    fig = sp.figure(W, H)
-    mid = sp.TIER_COLORS["tolerant"]
-
-    # ---- row 1: a difference from replicates, b share > 0.1, c opposite label
     metrics = [
         ("median_dev", "median_dev_lo", "median_dev_hi", 1, 0.04, 2, f3a_xlabel()),
         ("share_dev_gt_0.1", "share_lo", "share_hi", 100, 20, 0, "Chains with |ΔG| > 0.1 (%)"),
@@ -573,7 +585,11 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     fig.legend(handles=hand, loc="upper left", bbox_to_anchor=(X_DOT[0] / W, 1 - 0.3 / H),
                ncol=2, handletextpad=0.2, columnspacing=2.0, borderaxespad=0.0)  # fmt: skip
 
-    # ---- row 2: d tier x k maps (grey ramp: darker = larger difference)
+
+def _plot_k_maps(fig, KT: pd.DataFrame) -> None:
+    """Row 2, d: tier x k maps (grey ramp: darker = larger difference)."""
+    import matplotlib as mpl
+
     cmap = mpl.colormaps["Greys"]
     norm = mpl.colors.LogNorm(vmin=0.02, vmax=0.25)
     KTf = KT[KT["scope"] == "fig3"]
@@ -614,8 +630,13 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
             )
     sp.fig_label(fig, "d", 0.0, TOP2 - 5.0)
 
-    # ---- row 2: e residue-level r per tier (Fig. 4c) and variance-matched (an optional
-    # third series NR, open squares, was r without re-depositions until 19 Nov 2026)
+
+def _plot_residue_r(fig, RF: pd.DataFrame, NR, mid: str, W: float, H: float) -> None:
+    """Row 2, e: residue-level r per tier, pooled and variance-matched."""
+    from matplotlib.lines import Line2D
+
+    # an optional third series NR, open squares, was r without re-depositions until
+    # 19 Nov 2026
     axe = _dot_axes(fig, X_DOT[2], TOP2 + 4.0, show_labels=True)
     Ri = RF.set_index("tier").loc[sp.TIERS]
     Ni = NR.set_index("tier").loc[sp.TIERS] if NR is not None else None
@@ -645,7 +666,9 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
                ncol=1, handletextpad=0.1, borderaxespad=0.0, labelspacing=0.2)  # fmt: skip
     sp.fig_label(fig, "e", X_DOT[2] - 16.0, TOP2 - 5.0)
 
-    # ---- row 3: f cap sensitivity
+
+def _plot_cap_sensitivity(fig, CS: pd.DataFrame) -> None:
+    """Row 3, f: pooled r for other caps on pairs per sequence."""
     axf = sp.axes_mm(fig, X_DOT[0], TOP3, 38.0, H3)
     caps = [str(c) for c in CS["cap"].unique()]
     for t in sp.TIERS:
@@ -662,7 +685,12 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
                columnspacing=0.8, handletextpad=0.3, labelspacing=0.2)  # fmt: skip
     sp.fig_label(fig, "f", 0.0, TOP3 - 5.0)
 
-    # ---- row 3: g residue-level r of the condition classes (as Fig. 4a, r instead of |dG|)
+
+def _plot_condition_r(fig, CR: pd.DataFrame, W: float) -> None:
+    """Row 3, g: residue-level r of the condition classes."""
+    from matplotlib.transforms import blended_transform_factory
+
+    # as Fig. 4a, r instead of |dG|
     axg = sp.axes_mm(fig, G_LEFT, TOP3, G_W, H3)
     Ci = CR.set_index(["block", "cond"])
     y, ys, labels, heads = 0.0, [], [], {}
@@ -670,7 +698,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
         heads[bk] = y - 0.7
         for cond, st, lab in rows:
             d = Ci.loc[(bk, cond)]
-            axg.plot([d.r_lo, d.r_hi], [y, y], color="#4D4D4D", lw=0.8,
+            axg.plot([d.r_lo, d.r_hi], [y, y], color=sp.INK_SOFT, lw=0.8,
                      solid_capstyle="butt", zorder=2)  # fmt: skip
             axg.plot(d.r, y, ms=MS, zorder=3, **sp.marker_kw(st, mew=0.8))
             ys.append(y)
@@ -684,7 +712,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     axg.spines["left"].set_visible(False)
     axg.set_xlim(0.4, 1.0)
     axg.set_xticks([0.4, 0.6, 0.8, 1.0])
-    axg.grid(axis="x", color="#E6E6E6", lw=0.4, zorder=0)
+    axg.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     axg.set_axisbelow(True)
     axg.set_xlabel(f3a_xlabel_r().replace("\n", " ") + ", unfiltered labels")
     trg = blended_transform_factory(fig.transFigure, axg.transData)
@@ -693,7 +721,12 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
                  va="center", fontsize=sp.FS_BODY, clip_on=False)  # fmt: skip
     sp.fig_label(fig, "g", G_LEFT - 34.0, TOP3 - 5.0)
 
-    # ---- row 4: h/i paired shift-count test, drawn as Fig. 3b
+
+def _plot_kpaired(fig, KP: pd.DataFrame) -> None:
+    """Row 4, h and i: the paired shift-count test with a leave-pair-out consensus."""
+    from matplotlib.lines import Line2D
+
+    # drawn as Fig. 3b
     xk = np.arange(len(KP_LABELS))
     boxes = {"Z": 30.0, "G": 98.0}
     hi_w = 52.0
@@ -703,15 +736,15 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
         axes[unit] = ax
         ax.axhline(0, color="0.75", lw=0.5, zorder=0)
         for var, (ls, _) in VARIANTS.items():
-            for state, st in STATE_STYLE.items():
+            for res_state, st in STATE_STYLE.items():
                 d = (
-                    KP[(KP.variant == var) & (KP.state == state)]
+                    KP[(KP.variant == var) & (KP.state == res_state)]
                     .set_index("dk_bin")
                     .loc[KP_LABELS]
                 )
                 ax.plot(xk, d[f"d{unit}_median"], color=st["color"], ls=ls, marker=st["marker"],
                         mfc=st["mfc"], mec=st["color"], mew=0.8, ms=3.6, lw=1.0,
-                        zorder=3 if state == "ordered" else 2)  # fmt: skip
+                        zorder=3 if res_state == "ordered" else 2)  # fmt: skip
         ax.set_xlim(-0.5, len(KP_LABELS) - 0.5)
         ax.set_xticks(xk, KP_LABELS)
         ax.set_title(f"{unit}-score", loc="left", fontsize=sp.FS_BODY, pad=3)
@@ -723,16 +756,31 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
     axes["G"].set_ylim(-0.12, 0.12)
     axes["G"].set_yticks([-0.1, 0, 0.1], ["−0.1", "0", "0.1"])
     hs = [Line2D([], [], color=st["color"], marker=st["marker"], mfc=st["mfc"], mec=st["color"],
-                 mew=0.8, ms=3.6, lw=1.0, label=f"{state.capitalize()} residues")
-          for state, st in STATE_STYLE.items()]  # fmt: skip
+                 mew=0.8, ms=3.6, lw=1.0, label=f"{res_state.capitalize()} residues")
+          for res_state, st in STATE_STYLE.items()]  # fmt: skip
     axes["Z"].legend(handles=hs, loc="upper left", handlelength=1.8, borderaxespad=0.2)
     hv = [
-        Line2D([], [], color="#4D4D4D", ls=ls, lw=1.0, label=lab)
+        Line2D([], [], color=sp.INK_SOFT, ls=ls, lw=1.0, label=lab)
         for ls, lab in VARIANTS.values()
     ]
     axes["G"].legend(handles=hv, loc="upper left", handlelength=2.2, borderaxespad=0.2)
     sp.fig_label(fig, "h", 0.0, TOP4 - 5.0)
     sp.fig_label(fig, "i", boxes["G"] - 8.0, TOP4 - 5.0)
+
+
+def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
+         KP: pd.DataFrame, CR: pd.DataFrame, NR: pd.DataFrame | None = None):  # fmt: skip
+    """Supplementary Fig. S7, Fig. 4 definition only (scope "fig3" of S and KT)."""
+    W, H = sp.W_DOUBLE, FIG_H
+    fig = sp.figure(W, H)
+    mid = sp.TIER_COLORS["tolerant"]
+
+    _plot_loo_rows(fig, S, mid, W, H)
+    _plot_k_maps(fig, KT)
+    _plot_residue_r(fig, RF, NR, mid, W, H)
+    _plot_cap_sensitivity(fig, CS)
+    _plot_condition_r(fig, CR, W)
+    _plot_kpaired(fig, KP)
     return fig
 
 
@@ -744,15 +792,17 @@ def f3a_xlabel() -> str:
 
 
 def f3a_xlabel_r() -> str:
+    """The x label of the residue-level r (``fig3a_reliability.XLABEL_R``)."""
     import fig3a_reliability as f3a
 
     return f3a.XLABEL_R
 
 
 def main():
+    """Compute every replicate statistic, write the S7 data files and draw S7."""
     sp.parse_args(sp.cli(__doc__))
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
-    df, tier_ids = load()
+    df, _tier_ids = load()
     tier_labels = {t: sp.load_tier_scores(t, fields=("gscores",)) for t in sp.TIERS}
     L = loo_table(df, tier_labels)
     D = fr.Data()

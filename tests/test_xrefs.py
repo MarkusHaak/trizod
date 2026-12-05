@@ -127,7 +127,7 @@ def _key(x):
 
 
 @pytest.mark.parametrize(
-    "code, db",
+    ("code", "db"),
     [
         ("UNP", xr.UNIPROT),
         ("UniProt", xr.UNIPROT),
@@ -157,7 +157,7 @@ def test_database_codes_map_to_uniprot_or_pdb_only(code, db):
 
 
 @pytest.mark.parametrize(
-    "raw, acc",
+    ("raw", "acc"),
     [
         ("P04156", "P04156"),
         ("p04156", "P04156"),
@@ -178,7 +178,7 @@ def test_uniprot_accessions_are_validated(raw, acc):
 
 
 @pytest.mark.parametrize(
-    "raw, acc",
+    ("raw", "acc"),
     [
         ("Q9U556_BOMMO", "Q9U556"),  # a TrEMBL entry name holds the accession
         ("P9WKD3[43 - 307]", "P9WKD3"),  # a residue range after it
@@ -198,7 +198,7 @@ def test_an_accession_inside_a_longer_string_is_found(raw, acc):
 
 
 @pytest.mark.parametrize(
-    "raw, acc",
+    ("raw", "acc"),
     [
         ("1abc", "1ABC"),
         ("2FIF_E", "2FIF"),  # chain suffix dropped

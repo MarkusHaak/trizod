@@ -21,7 +21,8 @@ entry-level matching):
 * This script re-parses each raw file in the same order and maps every loop
   index to the parent saveframe's ``_Assigned_chem_shift_list.ID``, which is
   TriZOD's ``st_id`` (``trizod/bmrb/bmrb.py`` ``ShiftTable.id``). The mapping
-  is cached under ``<code checkout>/tmp/paper_figs/`` (``style_paper.TMP``).
+  is cached under ``<cache>/paper_figs/`` (``style_paper.TMP``: ``$TRIZOD_CACHE_DIR``,
+  else ``tmp/`` of the code checkout), keyed by the snapshot and the mapping code.
 * Each PANAV shift list is then matched to the scored chains with the same
   ``(entry_id, st_id)``. PANAV fits one offset per shift list; when a list
   holds several scored chains (multi-chain assemblies), the chain with the most
@@ -70,15 +71,18 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_config as pc  # noqa: E402
-import style_paper as sp  # noqa: E402
+import paper_config as pc
+import style_paper as sp
 
-from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col  # noqa: E402
+from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col
 
 ATOMS = ["CA", "CB", "C", "N"]
 PANAV_KEY = {"CA": "CA", "CB": "CB", "C": "CO", "N": "N"}
 LIMS = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0}  # plotted window (ppm, +/-)
 LACS_HALF_PPM = 0.5
+# the atoms with a LACS offset column in the release (panel b: share of chains per atom)
+LACS_ATOMS = ("C", "CA", "CB", "H", "HA", "HB", "N")
+GROSS_PPM = 20  # a gross deposition error: one method's offset beyond this, the other 0
 CACHE = sp.TMP / "paper_figs" / "panav_loop_to_st_id.json"
 
 
@@ -95,7 +99,7 @@ def _loop_st_ids(entry_id: str) -> tuple[str, list | None]:
         return entry_id, None
     try:
         ent = pynmrstar.Entry.from_file(str(files[0]))
-    except Exception:  # noqa: BLE001 -- unreadable file: no mapping
+    except Exception:  # unreadable file: no mapping
         return entry_id, None
     out = []
     # Same traversal as Entry.get_loops_by_category: frames in order, loops in order.
@@ -265,6 +269,7 @@ def match_entry_level(pan: dict, df):
 
 
 def pearson(x, y) -> float:
+    """Pearson r of ``x`` and ``y`` over the positions where both are finite."""
     m = np.isfinite(x) & np.isfinite(y)
     return float(np.corrcoef(x[m], y[m])[0, 1])
 
@@ -286,6 +291,9 @@ INK, POINT = "#1A1A1A", "#4D4D4D"
 
 
 def plot(M, share: dict, n_chains: int) -> None:
+    """Supplementary Fig. S18: (a) TriZOD against -PANAV offsets per nucleus for the
+    matched lists ``M`` (:func:`match_st`), (b) the shares of :func:`lacs_share`.
+    ``n_chains`` is not drawn."""
     fig = sp.figure(FIG_W, FIG_H)
     for j, a in enumerate(ATOMS):
         ax = sp.axes_mm(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), SC_TOP, SC_SIZE, SC_SIZE)
@@ -379,6 +387,53 @@ def plot(M, share: dict, n_chains: int) -> None:
     sp.save(fig, OUT_NAME)
 
 
+def _print_correlations(M) -> None:
+    """Print r (all lists, LACS only, inside the window) and Spearman rho per nucleus,
+    then the lists outside the window and the gross deposition errors."""
+    from scipy.stats import spearmanr
+
+    print("Pearson r, st_id matching (all matched lists):")
+    for a in ATOMS:
+        x = M[f"neg_panav_{a}"].to_numpy(float)
+        y = M[f"trizod_total_{a}"].to_numpy(float)
+        yl = M[f"trizod_lacs_{a}"].to_numpy(float)
+        m = np.isfinite(x) & np.isfinite(y)
+        win = m & (np.abs(x) <= LIMS[a]) & (np.abs(y) <= LIMS[a])
+        rho = spearmanr(x[m], y[m]).statistic
+        print(
+            f"  {a:2s}: r {pearson(x, y):.3f} (n {m.sum():,}); LACS only "
+            f"{pearson(x, yl):.3f}; inside +/-{LIMS[a]:.0f} ppm r "
+            f"{pearson(x[win], y[win]):.3f} (n {win.sum():,}); Spearman {rho:.3f}"
+        )
+    for a in ATOMS:
+        x = M[f"neg_panav_{a}"].to_numpy(float)
+        y = M[f"trizod_total_{a}"].to_numpy(float)
+        m = np.isfinite(x) & np.isfinite(y)
+        out = m & ((np.abs(x) > LIMS[a]) | (np.abs(y) > LIMS[a]))
+        gross = m & (
+            ((np.abs(x) > GROSS_PPM) & (y == 0)) | ((np.abs(y) > GROSS_PPM) & (x == 0))
+        )
+        both_big = m & (np.abs(x) > GROSS_PPM) & (np.abs(y) > GROSS_PPM)
+        print(
+            f"  {a:2s}: outside window {out.sum()}; gross (one > 20 ppm, other 0) "
+            f"{gross.sum()}; both > 20 ppm {both_big.sum()}; TriZOD offset == 0 "
+            f"{int((m & (y == 0)).sum()):,}; PANAV == 0 {int((m & (x == 0)).sum()):,}"
+        )
+
+
+def lacs_share(df) -> dict:
+    """Share of the chains of ``df`` (the release) with |LACS offset| >= LACS_HALF_PPM,
+    per atom of ``LACS_ATOMS`` and for any of them (key "any")."""
+    n_chains = len(df)
+    lac = {a: df[lacs_off_ppm_col(a)].abs() for a in LACS_ATOMS}
+    share = {a: float((lac[a] >= LACS_HALF_PPM).sum()) / n_chains for a in lac}
+    anyv = np.zeros(n_chains, bool)
+    for a in lac:
+        anyv |= (lac[a] >= LACS_HALF_PPM).to_numpy()
+    share["any"] = float(anyv.sum()) / n_chains
+    return share
+
+
 def main() -> None:
     ap = sp.cli(__doc__)
     ap.add_argument("--workers", type=int, default=6)
@@ -389,7 +444,7 @@ def main() -> None:
     df = sp.load_main(
         ["id", "entry_id", "st_id", "total_bbshifts"]
         + [total_off_ppm_col(a) for a in ATOMS]
-        + [lacs_off_ppm_col(a) for a in ("C", "CA", "CB", "H", "HA", "HB", "N")]
+        + [lacs_off_ppm_col(a) for a in LACS_ATOMS]
     )
     df["entry_id"] = df.entry_id.astype(str)
     df["st_id"] = df.st_id.astype(str)
@@ -407,33 +462,7 @@ def main() -> None:
         + ", ".join(f"{a} {st[f'placeholder_{a}']:,}" for a in ATOMS)
     )
     print(f"matched entries: {M.entry_id.nunique():,}")
-    print("Pearson r, st_id matching (all matched lists):")
-    for a in ATOMS:
-        x = M[f"neg_panav_{a}"].to_numpy(float)
-        y = M[f"trizod_total_{a}"].to_numpy(float)
-        yl = M[f"trizod_lacs_{a}"].to_numpy(float)
-        m = np.isfinite(x) & np.isfinite(y)
-        win = m & (np.abs(x) <= LIMS[a]) & (np.abs(y) <= LIMS[a])
-        from scipy.stats import spearmanr
-
-        rho = spearmanr(x[m], y[m]).statistic
-        print(
-            f"  {a:2s}: r {pearson(x, y):.3f} (n {m.sum():,}); LACS only "
-            f"{pearson(x, yl):.3f}; inside +/-{LIMS[a]:.0f} ppm r "
-            f"{pearson(x[win], y[win]):.3f} (n {win.sum():,}); Spearman {rho:.3f}"
-        )
-    for a in ATOMS:
-        x = M[f"neg_panav_{a}"].to_numpy(float)
-        y = M[f"trizod_total_{a}"].to_numpy(float)
-        m = np.isfinite(x) & np.isfinite(y)
-        out = m & ((np.abs(x) > LIMS[a]) | (np.abs(y) > LIMS[a]))
-        gross = m & (((np.abs(x) > 20) & (y == 0)) | ((np.abs(y) > 20) & (x == 0)))
-        both_big = m & (np.abs(x) > 20) & (np.abs(y) > 20)
-        print(
-            f"  {a:2s}: outside window {out.sum()}; gross (one > 20 ppm, other 0) "
-            f"{gross.sum()}; both > 20 ppm {both_big.sum()}; TriZOD offset == 0 "
-            f"{int((m & (y == 0)).sum()):,}; PANAV == 0 {int((m & (x == 0)).sum()):,}"
-        )
+    _print_correlations(M)
     print(
         f"entry-level preview (plan): n {n_el:,}; "
         + ", ".join(f"{a} {r_el[a]:.3f}" for a in ATOMS)
@@ -441,15 +470,7 @@ def main() -> None:
 
     # share of all released chains with |LACS| >= 0.5 ppm
     n_chains = len(df)
-    lac = {
-        a: df[lacs_off_ppm_col(a)].abs()
-        for a in ("C", "CA", "CB", "H", "HA", "HB", "N")
-    }
-    share = {a: float((lac[a] >= LACS_HALF_PPM).sum()) / n_chains for a in lac}
-    anyv = np.zeros(n_chains, bool)
-    for a in lac:
-        anyv |= (lac[a] >= LACS_HALF_PPM).to_numpy()
-    share["any"] = float(anyv.sum()) / n_chains
+    share = lacs_share(df)
     print(
         "share of chains with |LACS| >= 0.5 ppm: "
         + ", ".join(
@@ -462,8 +483,9 @@ def main() -> None:
     M.to_csv(sd / f"{OUT_NAME}_panav_matched.csv", index=False)
     with open(sd / f"{OUT_NAME}_lacs_share.csv", "w") as fh:
         fh.write("nucleus,share,n_chains_at_least_0p5ppm,n_chains_total\n")
-        for k, v in share.items():
-            fh.write(f"{k},{v:.6f},{round(v * n_chains)},{n_chains}\n")
+        fh.writelines(
+            f"{k},{v:.6f},{round(v * n_chains)},{n_chains}\n" for k, v in share.items()
+        )
     plot(M, share, n_chains)
     print(f"wrote {sp.out_dir() / (OUT_NAME + '.pdf')}")
 

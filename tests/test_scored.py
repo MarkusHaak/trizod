@@ -77,17 +77,9 @@ def test_a_release_refuses_scores_of_uncommitted_code(tmp_path):
         _rewrite_stamp(sd, **{**clean, **dirty})
         assert scored.problems(sd) == []  # a dry run may reuse them
         assert any("uncommitted" in p for p in scored.problems(sd, require_clean=True))
+        argv = ["check", "--scored-dir", str(sd), "--bmrb-dir", str(tmp_path)]
         with pytest.raises(SystemExit, match="uncommitted"):
-            scored.main(
-                [
-                    "check",
-                    "--scored-dir",
-                    str(sd),
-                    "--bmrb-dir",
-                    str(tmp_path),
-                    "--require-clean",
-                ]  # fmt: skip
-            )
+            scored.main([*argv, "--require-clean"])
 
 
 def _scoring_path_modules() -> set[str]:

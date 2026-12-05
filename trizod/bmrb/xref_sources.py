@@ -133,6 +133,8 @@ def _alignment(query: str, subject: str) -> list[tuple[int, int]]:
 
 
 def _match_scores(query: str, pairs: list) -> tuple[float, float]:
+    """``(coverage, identity)`` in %, rounded to 2 decimals, of the matched
+    ``pairs`` of ``query`` (see :func:`sequence_match`)."""
     if not pairs:
         return 0.0, 0.0
     (q_first, s_first), (q_last, s_last) = pairs[0], pairs[-1]
@@ -183,8 +185,10 @@ def segment_accessions(segments: Iterable[SiftsSegment], aligned: set[int]) -> l
 
 
 def read_bmrb_pdb_match(path: Path) -> dict[str, set[str]]:
+    """``BMRB ID -> PDB IDs`` of the BMRB-PDB match list; rows without a
+    BMRB ID or a readable PDB ID are skipped."""
     out: dict[str, set[str]] = {}
-    with open(path, newline="") as fh:
+    with Path(path).open(newline="") as fh:
         for row in csv.reader(fh):
             if len(row) < 2:
                 continue
@@ -213,6 +217,7 @@ def read_seqres(path: Path, pdb_ids: Iterable[str]) -> dict[str, dict[str, str]]
 
 
 def _int(text: str) -> int | None:
+    """An integer field of the SIFTS table; None when empty or no integer."""
     try:
         return int(text)
     except ValueError:
@@ -258,6 +263,11 @@ def verify_manifest(directory: Path, names: Iterable[str]) -> dict:
 
 @dataclass
 class ExternalSources:
+    """The three dated files, read for the entries of one build: the
+    BMRB-PDB matches (``BMRB ID -> PDB IDs``), the SEQRES sequences
+    (``PDB ID -> chain -> sequence``) and the SIFTS segments (``PDB ID ->
+    chain -> segments``) of the structures needed, and the manifest."""
+
     bmrb_pdb: dict[str, set[str]] = field(default_factory=dict)
     seqres: dict[str, dict[str, str]] = field(default_factory=dict)
     sifts: dict[str, dict[str, list[SiftsSegment]]] = field(default_factory=dict)

@@ -87,6 +87,7 @@ import json
 import re
 import shutil
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -161,7 +162,7 @@ TEST_SET_RECORD = ("TriZOD_test_set_labels.tsv", "CheZOD117_original_sequences.f
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z0-9_]+)\s*\}\}")
 #: The maintainer note at the top of a template, dropped when rendering.
-_TEMPLATE_NOTE = re.compile(r"<!-- Template:.*?-->\n*", re.S)
+_TEMPLATE_NOTE = re.compile(r"<!-- Template:.*?-->\n*", re.DOTALL)
 
 
 # --------------------------------------------------------------------------- #
@@ -170,15 +171,18 @@ _TEMPLATE_NOTE = re.compile(r"<!-- Template:.*?-->\n*", re.S)
 
 
 def _copy(src: Path, dst: Path) -> None:
+    """Copy the bytes of ``src`` to ``dst``, creating the parent folder."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dst)
 
 
 def _json(path: Path, obj) -> None:
+    """Write ``obj`` as indented JSON with sorted keys."""
     path.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n")
 
 
 def _fmt(n) -> str:
+    """A count as the documents print it, with thousands separators."""
     return f"{n:,}"
 
 
@@ -213,8 +217,6 @@ def read_parquet(path: Path) -> tuple[list[dict], dict[str, str], list[str]]:
 
 def summarise_rows(rows: list[dict], names: list[str]) -> dict:
     """Counts the docs and the MANIFEST state, all from the Parquet."""
-    from collections import Counter
-
     splits = Counter(r["split"] for r in rows)
     return {
         "rows": len(rows),
@@ -268,6 +270,7 @@ def snapshot_files_table(files, out: Path) -> tuple[dict, dict[str, str]]:
 
 
 def _count_lines(path: Path) -> int:
+    """Number of non-blank lines of a file."""
     with path.open("rb") as fh:
         return sum(1 for line in fh if line.strip())
 
@@ -354,6 +357,8 @@ _ABS_VALUE = re.compile(r"^(?P<scheme>[a-z]+:)?(?P<path>/(?!/)[^\s]+)$")
 _MACHINE_PATH = re.compile(
     r"(?<![\w.~/-])/(?:Users|home|private/var|private/tmp|var/folders|tmp)/"
 )
+#: Suffixes of the deposit files :func:`machine_paths` reads as text ("": none).
+_TEXT_SUFFIXES = (".json", ".md", ".tsv", ".cff", ".txt", "")
 
 
 def _anchor_prefixes(anchors) -> list[tuple[str, str]]:
@@ -381,6 +386,7 @@ def _portable(value: str, anchors) -> str:
 
 
 def _scrub(obj, anchors):
+    """``obj`` (parsed JSON) with every string made :func:`_portable`."""
     if isinstance(obj, dict):
         return {k: _scrub(v, anchors) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -423,9 +429,7 @@ def machine_paths(out: Path, anchors) -> list[str]:
 
             meta = pq.read_schema(p).metadata or {}
             text = "\n".join(v.decode(errors="replace") for v in meta.values())
-        elif p.suffix in (".json", ".md", ".tsv", ".cff", ".txt", "") or p.name in (
-            "SHA256SUMS",
-        ):
+        elif p.suffix in _TEXT_SUFFIXES or p.name == "SHA256SUMS":
             text = p.read_text(errors="replace")
         else:
             continue
@@ -525,8 +529,6 @@ def known_issues(
     else:
         not_assessed.append("ionic strengths against the sample components")
     issues += ki.few_scored_training(rows)
-    from collections import Counter
-
     by_issue = dict(sorted(Counter(i for _, i, _ in set(issues)).items()))
     values = {
         "n_known_issues": _fmt(len(set(issues))),
@@ -780,6 +782,7 @@ def license_text(doi: str | None = None) -> str:
 
 
 def _check(cond: bool, msg: str) -> None:
+    """Stop finalize with ``msg`` unless ``cond`` holds."""
     if not cond:
         raise SystemExit(f"finalize: {msg}")
 
@@ -973,12 +976,6 @@ def check_columns(columns_md: str, parquet: Path) -> None:
     )
 
 
-#: Release columns that may postdate the Parquet the threshold framework
-#: calibrated on, none of which the framework reads: the same-sequence link (a
-#: function of ``sequence`` alone) and the designed-protein annotation (from the
-#: hand-curated list ``trizod/dataset/data/designed_entities.tsv``). A release
-#: that adds them still carries the calibrated data, which is checked on every
-#: column the input has.
 #: Columns the release may drop after the calibration (v0.4.1 schema revision):
 #: constant, derivable or build-internal, so no calibrated value depends on
 #: them; the data of every other input column must stay identical.
@@ -992,6 +989,12 @@ CALIBRATION_DROPPED_COLUMNS = frozenset(
         "is_designed",
     }
 )
+#: Release columns that may postdate the Parquet the threshold framework
+#: calibrated on, none of which the framework reads: the same-sequence link (a
+#: function of ``sequence`` alone), the designed-protein annotation (from the
+#: hand-curated list ``trizod/dataset/data/designed_entities.tsv``) and the
+#: test set's resampling unit. A release that adds them still carries the
+#: calibrated data, which is checked on every column the input has.
 CALIBRATION_NEUTRAL_COLUMNS = frozenset(
     {
         "sequence_group",
@@ -1152,6 +1155,150 @@ def check_repo_metadata(version: str, root: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _check_parquet_metadata(
+    parquet: Path, meta: dict[str, str], allow_uncalibrated: bool, allow_unmapped: bool
+) -> tuple[str, dict | None]:
+    """The Parquet's ``dataset_version`` and ``calibration``. A Parquet
+    without a version is refused, as is one without a calibration or a UniProt
+    mapping unless the dry-run flag allows it."""
+    version = meta.get("dataset_version")
+    _check(
+        version is not None,
+        f"{parquet} has no dataset_version metadata: rebuild it with "
+        "scripts/build_parquet_dataset.py from this checkout",
+    )
+    calibration = meta_json(meta, "calibration")
+    _check(
+        calibration is not None or allow_uncalibrated,
+        f"{parquet} carries no calibration (build it with --calibration "
+        "<framework dir>), or pass --allow-uncalibrated for a dry run",
+    )
+    _check(
+        meta_json(meta, "uniprot_sequences") is not None or allow_unmapped,
+        f"{parquet} carries no UniProt mapping (build it with --uniprot-source "
+        "<dated UniProt folder>), or pass --allow-unmapped for a dry run",
+    )
+    return version, calibration
+
+
+def _deposit_doi(version: str, root: Path) -> str | None:
+    """The version DOI ``CITATION.cff`` of ``root`` lists (:func:`version_doi`);
+    None, with a warning, while the Zenodo draft has not reserved it."""
+    doi = version_doi((root / "CITATION.cff").read_text(), version)
+    if doi is None:
+        print(
+            f"  WARNING: CITATION.cff lists no version DOI for v{version} (still "
+            f"{DOI_PLACEHOLDER}): reserve it on the Zenodo draft "
+            "(scripts/release/zenodo_draft.py new-version), write it into "
+            "CITATION.cff, and re-run finalize; LICENSE.md, croissant.json and "
+            "MANIFEST.json then name it"
+        )
+    return doi
+
+
+def _check_training_reps(tiers: dict, summary: dict) -> None:
+    """Every tier has as many training representatives in the Parquet
+    (:func:`summarise_rows`) as the bundle MANIFEST's ``tiers`` records."""
+    for t in TIER_ORDER:
+        n = tiers.get(t, {}).get("training_reps")
+        _check(
+            n is None or n == summary["train_reps"][t],
+            f"{t}: {n} training representatives in the bundle MANIFEST, "
+            f"{summary['train_reps'][t]} in the Parquet",
+        )
+
+
+def _copy_test_set_record(bundle: Path, prov_out: Path) -> None:
+    """Copy the bundle's :data:`TEST_SET_RECORD` files it holds into
+    ``provenance/test_set/``."""
+    for name in TEST_SET_RECORD:
+        if (bundle / "test" / name).exists():
+            _copy(bundle / "test" / name, prov_out / "test_set" / name)
+
+
+def _ship_validation(validation: Path | None, prov_out: Path, anchors) -> dict | None:
+    """Copy the final audit's ``VALIDATION.json`` into the provenance folder,
+    its machine paths made relative (:func:`scrub_json_paths`); returns its
+    MANIFEST entry, None without ``validation``."""
+    validation_entry = None
+    if validation is not None:
+        _copy(Path(validation), prov_out / "VALIDATION.json")
+        validation_entry = {
+            "file": f"{ri.PROVENANCE_DIR}/VALIDATION.json",
+            "source_sha256": ri.sha256_file(validation),
+            "paths_rewritten": scrub_json_paths(prov_out / "VALIDATION.json", anchors),
+            "decisions": f"{ri.PROVENANCE_DIR}/VALIDATION.md",
+        }
+    return validation_entry
+
+
+def _write_documents(
+    docs: Path,
+    out: Path,
+    prov_out: Path,
+    values: dict[str, str],
+    columns: str,
+    doi: str | None,
+    *,
+    decisions: bool,
+) -> None:
+    """Write the rendered :data:`TEMPLATES`, the column dictionary and
+    ``LICENSE.md`` into ``out``; with ``decisions`` (a validation was given)
+    also ``VALIDATION.md`` into the provenance folder."""
+    for template, name in TEMPLATES.items():
+        text = (docs / template).read_text()
+        (out / name).write_text(render_template(text, values, template))
+    if decisions:
+        text = (docs / VALIDATION_DECISIONS).read_text()
+        (prov_out / "VALIDATION.md").write_text(
+            render_template(text, values, VALIDATION_DECISIONS)
+        )
+    (out / COLUMNS_DOC).write_text(columns)
+    (out / "LICENSE.md").write_text(license_text(doi))
+
+
+def _threshold_protocol(
+    calibration: dict | None, calibration_input: dict | None
+) -> dict | None:
+    """The MANIFEST's ``threshold_protocol``: the framework run behind the
+    cuts and whether its input holds the release's data
+    (:func:`check_calibration_input`); None without a calibration."""
+    return (
+        {
+            "framework": calibration.get("framework"),
+            "framework_commit": calibration.get("framework_commit"),
+            "results_json_sha256": calibration.get("results_json_sha256"),
+            "input_parquet_sha256": calibration.get("input_parquet_sha256"),
+            "input_data_identical_to_release": (calibration_input or {}).get(
+                "data_identical"
+            ),
+            "columns_added_after_calibration": (calibration_input or {}).get(
+                "columns_added_after_calibration"
+            ),
+            "columns_removed_after_calibration": (calibration_input or {}).get(
+                "columns_removed_after_calibration"
+            ),
+            "cuts": list(ri.CUTS),
+            "rule": calibration.get("rule"),
+        }
+        if calibration
+        else None
+    )
+
+
+def _seal(out: Path, final: Path, *, version: str, doi: str | None, root: Path) -> None:
+    """Pack the archives, write and check ``croissant.json``, write
+    ``SHA256SUMS``, then move the complete deposit ``out`` to ``final``."""
+    pack(out)
+    croissant_path = croissant.write(out, version=version, doi=doi, root=root)
+    problems = croissant.check(croissant_path)
+    _check(not problems, f"croissant.json does not match the deposit: {problems[:5]}")
+    write_checksums(out)
+    if final.exists():
+        shutil.rmtree(final)
+    out.rename(final)
+
+
 def assemble(
     parquet: Path,
     bundle: Path,
@@ -1200,33 +1347,11 @@ def assemble(
     docs = root / "docs" / "dataset"
 
     rows, meta, names = read_parquet(parquet)
-    version = meta.get("dataset_version")
-    _check(
-        version is not None,
-        f"{parquet} has no dataset_version metadata: rebuild it with "
-        "scripts/build_parquet_dataset.py from this checkout",
-    )
-    calibration = meta_json(meta, "calibration")
-    _check(
-        calibration is not None or allow_uncalibrated,
-        f"{parquet} carries no calibration (build it with --calibration "
-        "<framework dir>), or pass --allow-uncalibrated for a dry run",
-    )
-    _check(
-        meta_json(meta, "uniprot_sequences") is not None or allow_unmapped,
-        f"{parquet} carries no UniProt mapping (build it with --uniprot-source "
-        "<dated UniProt folder>), or pass --allow-unmapped for a dry run",
+    version, calibration = _check_parquet_metadata(
+        parquet, meta, allow_uncalibrated, allow_unmapped
     )
     check_repo_metadata(version, root)
-    doi = version_doi((root / "CITATION.cff").read_text(), version)
-    if doi is None:
-        print(
-            f"  WARNING: CITATION.cff lists no version DOI for v{version} (still "
-            f"{DOI_PLACEHOLDER}): reserve it on the Zenodo draft "
-            "(scripts/release/zenodo_draft.py new-version), write it into "
-            "CITATION.cff, and re-run finalize; LICENSE.md, croissant.json and "
-            "MANIFEST.json then name it"
-        )
+    doi = _deposit_doi(version, root)
     calibration_input = check_calibration_input(
         parquet, calibration, allow_calibration_mismatch, calibration_input
     )
@@ -1245,13 +1370,7 @@ def assemble(
     check_test_fastas(bundle / "test", rows)
     summary = summarise_rows(rows, names)
     tiers = bundle_manifest.get("tiers", {})
-    for t in TIER_ORDER:
-        n = tiers.get(t, {}).get("training_reps")
-        _check(
-            n is None or n == summary["train_reps"][t],
-            f"{t}: {n} training representatives in the bundle MANIFEST, "
-            f"{summary['train_reps'][t]} in the Parquet",
-        )
+    _check_training_reps(tiers, summary)
 
     check_shifts(shifts, meta, {r["id"] for r in rows})
     check_shift_offsets(shifts, parquet)
@@ -1293,9 +1412,7 @@ def assemble(
     # CheZOD sequences as SETH published them (two have no BMRB chain), the
     # leakage targets, add anything
     prov_out = out / ri.PROVENANCE_DIR
-    for name in TEST_SET_RECORD:
-        if (bundle / "test" / name).exists():
-            _copy(bundle / "test" / name, prov_out / "test_set" / name)
+    _copy_test_set_record(bundle, prov_out)
     # the pin's provenance (trizod/dataset/pinned/) records how the pin was
     # drawn and trimmed across development builds: it stays in the code
     # repository, the deposit describes the test set as released
@@ -1318,24 +1435,16 @@ def assemble(
         repo_paths.data_root(),
         root,
     ]
-    for rel in (f"{ri.PROVENANCE_DIR}/crosswalk/test_set_crosswalk.json",):
-        if (out / rel).is_file():
-            scrub_json_paths(out / rel, anchors)
+    crosswalk_json = out / ri.PROVENANCE_DIR / "crosswalk" / "test_set_crosswalk.json"
+    if crosswalk_json.is_file():
+        scrub_json_paths(crosswalk_json, anchors)
 
     # 4. provenance tables
     files_table, entry_sha256 = snapshot_files_table(
         entry_files, prov_out / "bmrb_files.sha256"
     )
     cb.write_tsv(cb.compute(rows, calibration), prov_out / "class_balance.tsv")
-    validation_entry = None
-    if validation is not None:
-        _copy(Path(validation), prov_out / "VALIDATION.json")
-        validation_entry = {
-            "file": f"{ri.PROVENANCE_DIR}/VALIDATION.json",
-            "source_sha256": ri.sha256_file(validation),
-            "paths_rewritten": scrub_json_paths(prov_out / "VALIDATION.json", anchors),
-            "decisions": f"{ri.PROVENANCE_DIR}/VALIDATION.md",
-        }
+    validation_entry = _ship_validation(validation, prov_out, anchors)
     issue_values, issue_rows, issues_summary = known_issues(
         rows,
         root,
@@ -1370,16 +1479,9 @@ def assemble(
         chain=chain,
         extra=issue_values,
     )
-    for template, name in TEMPLATES.items():
-        text = (docs / template).read_text()
-        (out / name).write_text(render_template(text, values, template))
-    if validation is not None:
-        text = (docs / VALIDATION_DECISIONS).read_text()
-        (prov_out / "VALIDATION.md").write_text(
-            render_template(text, values, VALIDATION_DECISIONS)
-        )
-    (out / COLUMNS_DOC).write_text(columns)
-    (out / "LICENSE.md").write_text(license_text(doi))
+    _write_documents(
+        docs, out, prov_out, values, columns, doi, decisions=validation is not None
+    )
 
     # 6. MANIFEST (in the provenance archive): every file of the deposit with
     # its archive path, before packing
@@ -1422,27 +1524,7 @@ def assemble(
                 "regenerated its documents"
             ),
         },
-        "threshold_protocol": (
-            {
-                "framework": calibration.get("framework"),
-                "framework_commit": calibration.get("framework_commit"),
-                "results_json_sha256": calibration.get("results_json_sha256"),
-                "input_parquet_sha256": calibration.get("input_parquet_sha256"),
-                "input_data_identical_to_release": (calibration_input or {}).get(
-                    "data_identical"
-                ),
-                "columns_added_after_calibration": (calibration_input or {}).get(
-                    "columns_added_after_calibration"
-                ),
-                "columns_removed_after_calibration": (calibration_input or {}).get(
-                    "columns_removed_after_calibration"
-                ),
-                "cuts": list(ri.CUTS),
-                "rule": calibration.get("rule"),
-            }
-            if calibration
-            else None
-        ),
+        "threshold_protocol": _threshold_protocol(calibration, calibration_input),
         "calibration": calibration,
         "bmrb_snapshot": {
             **(snapshot or {}),
@@ -1505,25 +1587,13 @@ def assemble(
     # 7. the archives, then Croissant (G41: the uploaded files, the Parquet's
     # columns, the splits, the datasheet's RAI answers) and the checksums of
     # every uploaded file
-    pack(out)
-    croissant_path = croissant.write(out, version=version, doi=doi, root=root)
-    problems = croissant.check(croissant_path)
-    _check(not problems, f"croissant.json does not match the deposit: {problems[:5]}")
-    write_checksums(out)
-    if final.exists():
-        shutil.rmtree(final)
-    out.rename(final)
+    _seal(out, final, version=version, doi=doi, root=root)
     return manifest
 
 
-def _parse_set(item: str) -> tuple[str, str, str]:
-    name, sep, spec = item.partition("=")
-    if not sep:
-        raise SystemExit(f"--set expects NAME=SPEC: {item!r}")
-    return name, spec, spec
-
-
 def main(argv=None) -> None:
+    """``trizod dataset finalize``: assemble the deposit (:func:`assemble`)
+    and print what it holds."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -1628,7 +1698,9 @@ def main(argv=None) -> None:
     )
     ap.add_argument("--force", action="store_true", help="replace a non-empty --out")
     args = ap.parse_args(argv)
-    specs = [_parse_set(s) for s in args.sets] if args.sets else None
+    specs = (
+        [testset_crosswalk.parse_set_spec(s) for s in args.sets] if args.sets else None
+    )
     manifest = assemble(
         args.parquet,
         args.bundle,

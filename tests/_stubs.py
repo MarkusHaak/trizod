@@ -18,8 +18,8 @@ import numpy as np
 import pandas as pd
 import pynmrstar
 
-import trizod.bmrb.bmrb as bmrb
 from trizod import paths
+from trizod.bmrb import bmrb
 from trizod.offsets import OFFSET_COLUMNS, off_sigma_col, total_off_ppm_col
 from trizod.provenance import bmrb_parser_version
 from trizod.trizod import fill_row_data, output_dataset

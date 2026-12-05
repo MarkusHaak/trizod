@@ -75,7 +75,7 @@ class FakeEntry:
 
 
 def test_condition_issues_read_the_build_pickles(tmp_path):
-    with open(tmp_path / "9001.pkl", "wb") as fh:
+    with (tmp_path / "9001.pkl").open("wb") as fh:
         pickle.dump(FakeEntry(sample_conditions(("pD", "7.0", ""), T298)), fh)
     rows = [
         {"id": "9001_1_1_1", "entry_id": "9001", "st_id": "1",
@@ -96,7 +96,7 @@ def test_condition_issues_check_the_pickles_against_given_digests(tmp_path):
     is; a digest the caller has computed is used, not computed again."""
     entry = FakeEntry(sample_conditions(("pD", "7.0", ""), T298))
     entry.source_sha256 = "a" * 64
-    with open(tmp_path / "9001.pkl", "wb") as fh:
+    with (tmp_path / "9001.pkl").open("wb") as fh:
         pickle.dump(entry, fh)
     rows = [{"id": "9001_1_1_1", "entry_id": "9001", "st_id": "1",
              "entity_assem_id": "1", "entity_id": "1"}]  # fmt: skip

@@ -135,7 +135,7 @@ _ORDN_NCORR_RAW = {
     "K": (2.4, 0.08), "L": (1.8, 0.02), "M": (1.9, 0.06), "N": (1.5, 0.04),
     "P": (1.2, 0.16), "Q": (2.1, 0.10), "R": (2.2, 0.10), "S": (2.7, 0.08),
     "T": (3.2, 0.09), "V": (4.7, 0.14), "W": (3.6, -0.08), "Y": (3.6, 0.01),
-}  # fmt: skip
+}
 # fmt: on
 # _NCORR columns are (H_corr, N_corr) to match _NCORR_H / _NCORR_N below.
 _NCORR = {
@@ -203,7 +203,7 @@ def _robustfit(
     y: np.ndarray,
     max_iter: int = _ROBUSTFIT_ITERLIM,
     tol: float = _ROBUSTFIT_TOL,
-):
+) -> tuple[float, float, np.ndarray]:
     """MATLAB ``robustfit(x, y)`` with the default bisquare weight function.
 
     Returns (intercept, slope, weights). Follows MATLAB's statrobustfit:
@@ -343,7 +343,14 @@ class LacsFit:
     offset: float | None
 
 
-def _apply_pre_pro(seq, seq_nums, ca, cb, target, target_rc_col):
+def _apply_pre_pro(
+    seq: str,
+    seq_nums: np.ndarray,
+    ca: np.ndarray,
+    cb: np.ndarray,
+    target: np.ndarray,
+    target_rc_col: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Copies of CA, CB and the target shifts with the pre-proline correction
     added to each residue directly followed by Pro (ord.m, ordN.m)."""
     ca, cb, target = ca.copy(), cb.copy(), target.copy()
@@ -363,9 +370,12 @@ def _apply_pre_pro(seq, seq_nums, ca, cb, target, target_rc_col):
 # ---------------------------------------------------------------------------
 
 
-def _two_line_fit(x: np.ndarray, y: np.ndarray, threshold: float):
+def _two_line_fit(
+    x: np.ndarray, y: np.ndarray, threshold: float
+) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
     """ord.m `twolines`: one robust line through X < t, one through X > -t,
-    each only with more than 10 points."""
+    each only with more than 10 points. Returns (intercept, slope) of each,
+    None for a line with too few points."""
     lines = []
     for sel in (x < threshold, x > -threshold):
         if sel.sum() >= _MIN_POINTS_PER_LINE:
@@ -480,7 +490,9 @@ def _bounded_line_fit(
     return min(feasible, key=lambda ab: float(np.sum((y - ab[0] - ab[1] * x) ** 2)))
 
 
-def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
+def _fit_ordn_line(
+    x: np.ndarray, y: np.ndarray, target_type: str
+) -> tuple[float, float, np.ndarray, bool] | None:
     """ordN.m `findoffset` on its points: Mahalanobis passes, then the lowest
     robust weight removed while it is below 0.2 (refit each time), then the
     slope rule. Returns (intercept, slope, keep, constrained), or None if the

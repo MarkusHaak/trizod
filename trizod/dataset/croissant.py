@@ -225,6 +225,7 @@ def struct_fields(arrow_type: str) -> list[tuple[str, str]]:
 
 
 def _plain(text: str) -> str:
+    """``text`` without bold markup, its whitespace collapsed."""
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     return " ".join(text.split())
 
@@ -271,6 +272,7 @@ def blocks(body: str) -> list[str]:
 
 
 def _starting(items: list[str], prefix: str) -> list[str]:
+    """The ``items`` that start with ``prefix``."""
     return [i for i in items if i.startswith(prefix)]
 
 
@@ -310,6 +312,7 @@ def rai_fields(datasheet_md: str) -> dict:
 
 
 def _person(creator: dict) -> dict:
+    """A ``.zenodo.json`` creator (``"Family, Given"``) as an ``sc:Person``."""
     family, _, given = creator["name"].partition(", ")
     out = {
         "@type": "sc:Person",
@@ -322,6 +325,7 @@ def _person(creator: dict) -> dict:
 
 
 def cite_as(zenodo: dict, version: str, doi: str) -> str:
+    """The BibTeX ``@dataset`` entry of this version, for ``citeAs``."""
     authors = " and ".join(c["name"] for c in zenodo.get("creators", ()))
     key = "trizod_" + version.replace(".", "_")
     return (
@@ -356,6 +360,8 @@ def describe_file(rel: str) -> str:
 
 
 def distribution(out: Path) -> list[dict]:
+    """One ``cr:FileObject`` per file of the deposit ``out`` (by name), with
+    its size and SHA-256, except :data:`SELF_DESCRIBING`."""
     files = []
     for p in sorted(Path(out).iterdir()):
         rel = p.name
@@ -377,10 +383,13 @@ def distribution(out: Path) -> list[dict]:
 
 
 def _words(names) -> str:
+    """``names`` as a list in prose: ``a, b and c``."""
     return " and ".join(", ".join(names).rsplit(", ", 1))
 
 
 def splits_record_set() -> dict:
+    """The ``splits`` record set: every value of the ``split`` column
+    (:data:`SPLITS`) with its meaning and Croissant split."""
     data = []
     for name, url, desc in SPLITS:
         rec = {"splits/name": name, "splits/description": desc}
@@ -425,6 +434,8 @@ def splits_record_set() -> dict:
 
 
 def chains_record_set(columns: list[dict]) -> dict:
+    """The ``chains`` record set: one field per Parquet column of the column
+    dictionary (:func:`read_columns`), sub-fields for a struct."""
     fields = []
     for col in columns:
         dtype, repeated = data_type(col["arrow_type"])
@@ -535,6 +546,7 @@ def date_released(cff_text: str) -> str | None:
 def write(
     out: Path, *, version: str, doi: str | None = None, root: Path | None = None
 ) -> Path:
+    """Write :func:`build` to ``croissant.json`` in ``out``; returns its path."""
     path = Path(out) / CROISSANT
     doc = build(out, version=version, doi=doi, root=root)
     path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")

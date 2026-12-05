@@ -52,10 +52,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 sys.path.insert(0, str(sp.REPO))
-from trizod.scoring.scoring import (  # noqa: E402
+from trizod.scoring.scoring import (
     chi2_cdf_approx,
     compute_gscores,
     compute_zscores,
@@ -154,7 +154,15 @@ def scores_from_diffs(absdiffs: np.ndarray, k: int):
     return z, g
 
 
+def g_from_rss(rss, k):
+    """G of a capped residual sum of squares ``rss`` over ``k`` shifts:
+    (exp(-RSS / (8 k)) - e^-2) / (1 - e^-2), the closed form of ``compute_gscores``."""
+    return (np.exp(-rss / (8.0 * k)) - np.exp(-2.0)) / (1.0 - np.exp(-2.0))
+
+
 def simulate(n_ord: int, k: int, s_o: float, n: int = N_SIM):
+    """Z and G of ``n`` simulated windows of three residues, ``n_ord`` of them ordered
+    (|Delta| ~ |N(0, s_o^2)|, else |N(0, 1)|), with ``k`` shifts in all; draws from RNG."""
     owner = np.arange(k) % 3  # shift j belongs to residue j mod 3
     scale = np.where(owner < n_ord, s_o, 1.0)
     d = np.abs(RNG.normal(size=(n, k)) * scale[None, :])
@@ -162,6 +170,8 @@ def simulate(n_ord: int, k: int, s_o: float, n: int = N_SIM):
 
 
 def calibrate_sigma(target_z: float, k: int = 21) -> float:
+    """s_o (bisection on [1, 30], 40 steps) at which fully ordered windows of ``k`` shifts
+    reach the median Z ``target_z``."""
     lo, hi = 1.0, 30.0
     for _ in range(40):
         mid = 0.5 * (lo + hi)
@@ -174,9 +184,11 @@ def calibrate_sigma(target_z: float, k: int = 21) -> float:
 
 
 def analytic_curve(k: int, n: int = 400):
+    """The exact G-Z curve of ``k`` shifts: ``(z, g)`` at ``n`` capped RSS values from 0 to
+    the cap 16 k."""
     rss = np.linspace(0.0, 16.0 * k, n)
     z = chi2_cdf_approx(rss, float(k))
-    g = (np.exp(-rss / (8.0 * k)) - np.exp(-2.0)) / (1.0 - np.exp(-2.0))
+    g = g_from_rss(rss, k)
     return z, g
 
 
@@ -191,11 +203,13 @@ def curve_deviation(G, Z, K) -> float:
         up = chi2_cdf_approx(mid, K) < Z
         lo, hi = np.where(up, mid, lo), np.where(up, hi, mid)
     rss = 0.5 * (lo + hi)
-    g = (np.exp(-rss / (8.0 * K)) - np.exp(-2.0)) / (1.0 - np.exp(-2.0))
+    g = g_from_rss(rss, K)
     return float(np.max(np.abs(g - G)))
 
 
 def empirical_pool():
+    """``(G, Z, K, n_pool_chains, (G_all, Z_all))``: the scored residues of the training
+    pool (chains with a ``pool_tier``) and, for the record, of every released chain."""
     df = sp.load_main(["id", "pool_tier", "gscores", "zscores", "k", "mask"])
     pool = df[df.pool_tier.notna()]
     G = np.concatenate([sp.arr(g) for g in pool.gscores])
@@ -211,29 +225,9 @@ def empirical_pool():
     return G[ok], Z[ok], K[ok], len(pool), (Ga[oka], Za[oka])
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    G, Z, K, n_pool_chains, (Ga, Za) = empirical_pool()
-    ordered_hi = (G < sp.G_ORD) & (K >= 19)
-    z_target = float(np.median(Z[ordered_hi]))
-    s_o = calibrate_sigma(z_target)
-    r_pool = float(np.corrcoef(G, Z)[0, 1])
-    r_all = float(np.corrcoef(Ga, Za)[0, 1])
-    SUMMARY.update(
-        {
-            "pool_chains": n_pool_chains,
-            "pool_residues": int(len(G)),
-            "pearson_G_Z_pool": round(r_pool, 4),
-            "released_residues": int(len(Ga)),
-            "pearson_G_Z_released": round(r_all, 4),
-            "median_Z_ordered_k19_21_pool": round(z_target, 3),
-            "sigma_ordered_calibrated": round(s_o, 3),
-            # panel d draws no curves: each residue's Z equals the curve of its k at its G
-            "max_abs_dG_from_curve_pool": float(f"{curve_deviation(G, Z, K):.1g}"),
-        }
-    )
-
-    # ---- simulation
+def simulate_windows(s_o: float) -> dict:
+    """``{n_ord: array}``, one row per k of KS: k, mean Z, its 5th and 95th percentile,
+    mean G, its 5th and 95th percentile (``N_SIM`` simulated windows each)."""
     sim = {}
     for n_ord in N_ORD:
         rows = []
@@ -249,41 +243,24 @@ def main():
                 )
             )
         sim[n_ord] = np.array(rows)
-    for n_ord in N_ORD:
-        a = sim[n_ord]
-        SUMMARY[f"sim_{n_ord}of3"] = {
-            "meanZ_k3": round(a[0, 1], 2),
-            "meanZ_k21": round(a[-1, 1], 2),
-            "meanG_k3": round(a[0, 4], 3),
-            "meanG_k21": round(a[-1, 4], 3),
-            "meanG_range_k3_21": round(float(a[:, 4].max() - a[:, 4].min()), 3),
-            "G_band_width_k3": round(a[0, 6] - a[0, 5], 3),
-            "G_band_width_k21": round(a[-1, 6] - a[-1, 5], 3),
-        }
-    zc, gc = analytic_curve(21)
-    SUMMARY["Z_ceiling_k21"] = round(float(zc[-1]), 3)
-    SUMMARY["Z_at_RSS0_k21"] = round(float(zc[0]), 3)
-    SUMMARY["G_disordered_expected_limit"] = round(
-        (np.exp(-1 / 8) - np.exp(-2)) / (1 - np.exp(-2)), 3
-    )
+    return sim
 
-    # ---- figure: a | b (simulation over k) above c | d (the G-Z relation)
-    W, H = sp.W_DOUBLE, 100.0  # mm
 
-    fig = sp.figure(W, H)
-    # a and b 41 mm wide (45 until 23 Nov 2026): their line labels carry a window icon
-    axa = sp.axes_mm(fig, 12.0, 5.0, 41.0, 37.0)
-    axb = sp.axes_mm(fig, 91.0, 5.0, 41.0, 37.0)
-    axc = sp.axes_mm(fig, 12.0, 55.0, 62.0, 36.0)
-    # d keeps c's footprint (91, 55, 62 x 36 mm): the joint histogram shares c's bottom and
-    # left edge, the Z marginal sits on top of it, the G marginal at its right
-    dm, dg = D_MARGIN, D_MARGIN_GAP
-    axd = sp.axes_mm(fig, 91.0, 55.0 + dm + dg, 62.0 - dm - dg, 36.0 - dm - dg)
-    axd_top = sp.axes_mm(fig, 91.0, 55.0, 62.0 - dm - dg, dm, sharex=axd)
-    axd_right = sp.axes_mm(
-        fig, 153.0 - dm, 55.0 + dm + dg, dm, 36.0 - dm - dg, sharey=axd
-    )
+def sim_summary(a: np.ndarray) -> dict:
+    """The summary keys of one scenario's rows ``a`` (:func:`simulate_windows`)."""
+    return {
+        "meanZ_k3": round(a[0, 1], 2),
+        "meanZ_k21": round(a[-1, 1], 2),
+        "meanG_k3": round(a[0, 4], 3),
+        "meanG_k21": round(a[-1, 4], 3),
+        "meanG_range_k3_21": round(float(a[:, 4].max() - a[:, 4].min()), 3),
+        "G_band_width_k3": round(a[0, 6] - a[0, 5], 3),
+        "G_band_width_k21": round(a[-1, 6] - a[-1, 5], 3),
+    }
 
+
+def _draw_simulation(axa, axb, sim: dict) -> None:
+    """Panels a (Z) and b (G): mean and 5-95 % band over k for each scenario."""
     # a and b: each line is labelled at its right end with a picture of its three-residue
     # window (filled square = ordered residue, open = disordered) and the number of ordered
     # residues written out ("2 of 3 ordered"), so neither a legend nor the caption is needed
@@ -315,7 +292,9 @@ def main():
         axb, 2.2, sp.G_DIS, f"G = {sp.G_DIS:.2f}", dx_mm=0, dy_mm=0.4, va="bottom"
     )
 
-    # c: analytic map
+
+def _draw_analytic_map(fig, axc) -> None:
+    """Panel c: the analytic G-Z curve of every k on the paper's k scale."""
     import matplotlib as mpl
 
     # the paper's k scale (sp.K_CMAP), without its palest top so the lines stay visible
@@ -332,6 +311,81 @@ def main():
     cb.set_label(r"$\mathit{k}$", fontsize=sp.FS_TICK, labelpad=2)
     cb.ax.tick_params(labelsize=sp.FS_TICK, length=1.5, pad=1)
     cb.outline.set_linewidth(0.4)
+
+
+def _label_outer_curves(axes, zr, gr) -> None:
+    """Axis labels and limits of c and d, and the k = 1 / k = 21 curve labels."""
+    # c and d share their axes, and the outermost curves (k = 1, k = 21) are labelled at
+    # the same place in both, so a band of d is matched to its curve of c by position
+    # (k = 21 sits just above G = g_lab: d's bins reach past the curve below it)
+    g_lab = 0.2
+    for ax in axes:
+        for k, dx, ha, va in ((1, -1.0, "right", "center"),
+                              (int(KS_MAP[-1]), 1.5, "left", "bottom")):  # fmt: skip
+            z, g = analytic_curve(k)
+            z0 = float(np.interp(g_lab, g[::-1], z[::-1]))  # g falls as z rises
+            sp.direct_label(
+                ax, z0, g_lab, rf"$\mathit{{k}}$ = {k}", dx_mm=dx, ha=ha, va=va
+            )
+        ax.set_xlabel("Z-score")
+        ax.set_ylabel("G-score")
+        ax.set_xlim(*zr)
+        ax.set_ylim(*gr)
+
+
+def main():
+    """Calibrate the simulation on the pool, draw S2 and write ``S2_summary.json``."""
+    sp.parse_args(sp.cli(__doc__))
+    G, Z, K, n_pool_chains, (Ga, Za) = empirical_pool()
+    ordered_hi = (G < sp.G_ORD) & (K >= 19)
+    z_target = float(np.median(Z[ordered_hi]))
+    s_o = calibrate_sigma(z_target)
+    r_pool = float(np.corrcoef(G, Z)[0, 1])
+    r_all = float(np.corrcoef(Ga, Za)[0, 1])
+    SUMMARY.update(
+        {
+            "pool_chains": n_pool_chains,
+            "pool_residues": int(len(G)),
+            "pearson_G_Z_pool": round(r_pool, 4),
+            "released_residues": int(len(Ga)),
+            "pearson_G_Z_released": round(r_all, 4),
+            "median_Z_ordered_k19_21_pool": round(z_target, 3),
+            "sigma_ordered_calibrated": round(s_o, 3),
+            # panel d draws no curves: each residue's Z equals the curve of its k at its G
+            "max_abs_dG_from_curve_pool": float(f"{curve_deviation(G, Z, K):.1g}"),
+        }
+    )
+
+    # ---- simulation
+    sim = simulate_windows(s_o)
+    for n_ord in N_ORD:
+        SUMMARY[f"sim_{n_ord}of3"] = sim_summary(sim[n_ord])
+    zc, _gc = analytic_curve(21)
+    SUMMARY["Z_ceiling_k21"] = round(float(zc[-1]), 3)
+    SUMMARY["Z_at_RSS0_k21"] = round(float(zc[0]), 3)
+    SUMMARY["G_disordered_expected_limit"] = round(
+        (np.exp(-1 / 8) - np.exp(-2)) / (1 - np.exp(-2)), 3
+    )
+
+    # ---- figure: a | b (simulation over k) above c | d (the G-Z relation)
+    W, H = sp.W_DOUBLE, 100.0  # mm
+
+    fig = sp.figure(W, H)
+    # a and b 41 mm wide (45 until 23 Nov 2026): their line labels carry a window icon
+    axa = sp.axes_mm(fig, 12.0, 5.0, 41.0, 37.0)
+    axb = sp.axes_mm(fig, 91.0, 5.0, 41.0, 37.0)
+    axc = sp.axes_mm(fig, 12.0, 55.0, 62.0, 36.0)
+    # d keeps c's footprint (91, 55, 62 x 36 mm): the joint histogram shares c's bottom and
+    # left edge, the Z marginal sits on top of it, the G marginal at its right
+    dm, dg = D_MARGIN, D_MARGIN_GAP
+    axd = sp.axes_mm(fig, 91.0, 55.0 + dm + dg, 62.0 - dm - dg, 36.0 - dm - dg)
+    axd_top = sp.axes_mm(fig, 91.0, 55.0, 62.0 - dm - dg, dm, sharex=axd)
+    axd_right = sp.axes_mm(
+        fig, 153.0 - dm, 55.0 + dm + dg, dm, 36.0 - dm - dg, sharey=axd
+    )
+
+    _draw_simulation(axa, axb, sim)
+    _draw_analytic_map(fig, axc)
 
     # d: where the residues lie (figure review 18 Nov 2026: the fine 440 x 300 histogram
     # drew each k as a hairline, so the dense region could not be seen). A 2-D histogram in
@@ -351,22 +405,7 @@ def main():
         fontsize=sp.FS_TICK,
     )
 
-    # c and d share their axes, and the outermost curves (k = 1, k = 21) are labelled at
-    # the same place in both, so a band of d is matched to its curve of c by position
-    # (k = 21 sits just above G = g_lab: d's bins reach past the curve below it)
-    g_lab = 0.2
-    for ax in (axc, axd):
-        for k, dx, ha, va in ((1, -1.0, "right", "center"),
-                              (int(KS_MAP[-1]), 1.5, "left", "bottom")):  # fmt: skip
-            z, g = analytic_curve(k)
-            z0 = float(np.interp(g_lab, g[::-1], z[::-1]))  # g falls as z rises
-            sp.direct_label(
-                ax, z0, g_lab, rf"$\mathit{{k}}$ = {k}", dx_mm=dx, ha=ha, va=va
-            )
-        ax.set_xlabel("Z-score")
-        ax.set_ylabel("G-score")
-        ax.set_xlim(*zr)
-        ax.set_ylim(*gr)
+    _label_outer_curves((axc, axd), zr, gr)
 
     # panel letters 11 mm left of the axes, just above them; d's sits on its Z marginal, at
     # the height of c's letter

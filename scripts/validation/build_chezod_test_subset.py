@@ -34,18 +34,22 @@ TARGET = 30
 
 
 def load_baseline():
+    """TriZOD potenci-only records per BMRB entry ID: sequence and Z-scores (None =
+    unscored)."""
     by = {}
-    for line in BASELINE.open():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        by.setdefault(str(r["entryID"]), []).append(
-            {"seq": r["seq"] or "", "z": r["zscores"] or []}
-        )
+    with BASELINE.open() as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            by.setdefault(str(r["entryID"]), []).append(
+                {"seq": r["seq"] or "", "z": r["zscores"] or []}
+            )
     return by
 
 
 def main():
+    """Select up to TARGET entries in BMRB ID order and write the fixture."""
     chez, base = load_chezod(CHEZOD), load_baseline()
     selected = {}
     for eid in sorted(chez, key=int):

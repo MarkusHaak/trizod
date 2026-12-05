@@ -470,7 +470,9 @@ def warn_unseen_physical_states(values, threshold=5):
             for value, n in sorted(unseen.items(), key=lambda kv: -kv[1])
         )
         logging.getLogger("trizod").warning(
-            f"unrecognised _Entity_assembly.Physical_state values (>= {threshold} rows): {listing}"
+            "unrecognised _Entity_assembly.Physical_state values (>= %s rows): %s",
+            threshold,
+            listing,
         )
     return unseen
 
@@ -555,6 +557,8 @@ _SOLUTION_EXPERIMENTS = re.compile(
 
 
 def _sample_type_evidence(value):
+    """``SOLUTION``, ``SOLID`` or None for a ``_Sample.Type`` value: the
+    solution vocabulary is matched first (substrings, case-insensitive)."""
     if not value:
         return None
     value = value.lower()
@@ -566,6 +570,9 @@ def _sample_type_evidence(value):
 
 
 def _sample_state_evidence(value):
+    """``SOLUTION``, ``SOLID`` or None for an ``_Experiment.Sample_state`` or
+    ``_Chem_shift_experiment.Sample_state`` value (deposited typos
+    included); an anisotropic sample is neither."""
     if not value:
         return None
     value = value.lower()

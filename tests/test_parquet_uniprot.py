@@ -338,15 +338,26 @@ def test_the_cli_maps_with_the_dated_uniprot_folder(cli_inputs, monkeypatch):
     assert missing.read_text() == "P01308\n"
 
 
-def test_the_cli_refuses_a_uniprot_folder_it_cannot_use(cli_inputs):
+@pytest.mark.parametrize(
+    ("folder", "flags", "message"),
+    [
+        ("not_a_source", [], "no UniProt source in"),
+        ("source", ["--skip-xrefs"], "drop --skip-xrefs"),
+    ],
+    ids=["folder-without-manifest", "with-skip-xrefs"],
+)
+def test_the_cli_refuses_a_uniprot_folder_it_cannot_use(
+    cli_inputs, capsys, folder, flags, message
+):
     base, source, tmp_path = cli_inputs
+    folders = {"not_a_source": tmp_path, "source": source}
     out = tmp_path / "x.parquet"
-    with pytest.raises(SystemExit):
-        builder.main([*base, "--out", str(out), "--uniprot-source", str(tmp_path)])
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exited:
         builder.main(
-            [*base, "--out", str(out), "--uniprot-source", str(source), "--skip-xrefs"]
+            [*base, "--out", str(out), "--uniprot-source", str(folders[folder]), *flags]
         )
+    assert exited.value.code == 2  # a usage error, before anything is built
+    assert message in capsys.readouterr().err
     assert not out.exists()
 
 
