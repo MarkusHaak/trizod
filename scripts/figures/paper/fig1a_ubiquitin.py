@@ -23,7 +23,8 @@ perturbed chains (denaturant, alcohol, high pressure, non-native state, solid st
 membrane mimetic) are not drawn in the main figure (now Fig. 3a, ``OUT_NAME``; the first
 line above, also the command-line description, keeps an older number); they move to
 Supplementary Fig. S8 (``supp_s8_replicate_gallery.py`` imports ``load_ubiquitin`` and
-``UBQ`` from here), and ``plot(..., draw_perturbed=True)`` still draws them thin and light
+``UBQ`` from here; ``scripts/manuscript/make_numbers.py`` reads ``select_chains``, ``UBQ``,
+``NATIVE_RULE``, ``core_summary`` and ``spearman_core``), and ``plot(..., draw_perturbed=True)`` still draws them thin and light
 grey behind. The sample components are read from the raw NMR-STAR file of each entry,
 following the chain's own shift list (``st_id``) to its samples; the pressure is the
 release's ``pressure_bar`` (read the same way by the pipeline).

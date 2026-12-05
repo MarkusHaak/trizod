@@ -48,15 +48,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig3_replicates as fr
 import style_paper as sp
 
-# italic symbols (G, k) in the text face, as in fig1a_ubiquitin.py
-sp.plt.rcParams.update(
-    {
-        "mathtext.fontset": "custom",
-        "mathtext.it": "Arial:italic",
-        "mathtext.rm": "Arial",
-    }
-)
-
 # 24 Nov 2026 (author review): the panel moved from a 78 mm cell (Fig. 4b) to the full-width
 # second row (Fig. 4c); the extra width goes to the profile, the right-hand parts keep their size.
 W, H = sp.W_DOUBLE, 55.0  # mm

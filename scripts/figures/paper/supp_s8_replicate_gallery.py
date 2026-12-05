@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S8 -- ubiquitin with its non-native chains, two case clusters and a seeded gallery.
 
-a    The ubiquitin chains of Fig. 3c (``fig1a_ubiquitin.load_ubiquitin``: every non-bound
-     chain with the exact 76-residue sequence), now WITH the chains that Fig. 3c leaves
+a    The ubiquitin chains of Fig. 3a (``fig1a_ubiquitin.load_ubiquitin``: every non-bound
+     chain with the exact 76-residue sequence), now WITH the chains that Fig. 3a leaves
      out (since 12 Nov 2026, story blueprint 6.4 and 6.7): native chains coloured by
-     their median k as in Fig. 3c, the perturbed ones (denaturant or alcohol, >= 400 bar,
+     their median k as in Fig. 3a, the perturbed ones (denaturant or alcohol, >= 400 bar,
      non-native deposited state, solid state, membrane mimetic;
      ``fig1a_ubiquitin.NATIVE_RULE``, cosolvent and pressure read from the raw
      NMR-STAR files) light grey, with their condition written beside them. Until 12 Nov
@@ -18,7 +18,7 @@ b, c The case-study clusters of the prion protein (16616_1_1_1) and alpha-synucl
      script reruns the same search with alignment strings and maps every member residue
      onto the seed's residue numbering; residues in insertions relative to the seed are
      not drawn. Per-residue Z-scores (top) and G-scores (bottom) are drawn as in
-     Fig. 3c: bound chains are left out; chains measured as native proteins in aqueous
+     Fig. 3a: bound chains are left out; chains measured as native proteins in aqueous
      solution are coloured by their median shift count k (classes <= 6, 7-15, 16-21);
      chains measured in another sample type are light grey (``perturbed``: cosolvent
      evidence, a membrane mimetic, a solid-state sample, a non-native deposited physical
@@ -31,7 +31,7 @@ d    A gallery of ``N_GALLERY`` replicate groups drawn with ``GALLERY_SEED`` fro
      where the deposited entity name is a lab code or generic).
 
 Labels are the release Parquet's (``gscores``, ``zscores``, ``k``, ``mask``). Unlike
-panel a (and Fig. 3c), the grey class of b-d reads the Parquet's sample annotations (``cosolvent_evidence``,
+panel a (and Fig. 3a), the grey class of b-d reads the Parquet's sample annotations (``cosolvent_evidence``,
 ``membrane_mimetic_sample`` / ``membrane_mimetic`` via ``style_paper.membrane_sample``,
 ``sample_state_evidence``, ``physical_state``, ``pressure_bar``)
 and not the raw files. A few alpha-synuclein fibril and micelle samples (31068, 18243,
@@ -58,19 +58,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig1a_ubiquitin as f1a  # panel a: Fig. 3c's chain set and rule
+import fig1a_ubiquitin as f1a  # panel a: Fig. 3a's chain set and rule
 import style_paper as sp
 
-# italic k in the same sans-serif face as the text (as Fig. 3c; mathtext defaults to DejaVu)
-sp.plt.rcParams.update(
-    {
-        "mathtext.fontset": "custom",
-        "mathtext.it": "Arial:italic",
-        "mathtext.rm": "Arial",
-    }
-)
-
-CASES = {  # panel -> (name, seed chain); panel a is the exact ubiquitin sequence of Fig. 3c
+CASES = {  # panel -> (name, seed chain); panel a is the exact ubiquitin sequence of Fig. 3a
     "b": ("Prion protein", "16616_1_1_1"),
     "c": ("α-Synuclein", "6968_1_1_1"),
 }
@@ -278,7 +269,7 @@ def gallery(df: pd.DataFrame, shown: set[str] = frozenset()) -> tuple[list, int]
 
 
 # --------------------------------------------------------------------------------
-# plot (drawn as Fig. 3c: native solution chains coloured by median k, the rest grey)
+# plot (drawn as Fig. 3a: native solution chains coloured by median k, the rest grey)
 # --------------------------------------------------------------------------------
 FIG_W, FIG_H = sp.W_DOUBLE, 162.0  # with its legend, the figure fits one A4 page
 LEFT = 14.0  # left edge of the first column of axes (room for the y labels)
@@ -289,7 +280,7 @@ CASE_W, CASE_GAP, CASE_TOP, CASE_H = 39.0, 5.5, 12.5, 18.0
 A_GUTTER = sp.W_DOUBLE - LEFT - 3 * CASE_W - CASE_GAP
 GAL_COLS, GAL_GAP, GAL_TOP, GAL_H, GAL_ROW = 4, 5.0, 69.0, 10.5, 31.0
 GAL_W = (FIG_W - LEFT - 1.0 - (GAL_COLS - 1) * GAL_GAP) / GAL_COLS
-# chains measured in another sample type (as Fig. 3c): 2.2:1 on white (was #D2D2D2, 1.5:1),
+# chains measured in another sample type (as Fig. 3a): 2.2:1 on white (was #D2D2D2, 1.5:1),
 # still lighter than the palest median-k class (#c89c26, 2.6:1), which is drawn on top
 GREY = "#ADADAD"
 
@@ -329,7 +320,7 @@ def _style(az, ag, n, show_xlabel, ylab=True, small=False):
 
 
 def _case_rows(P: pd.DataFrame) -> list:
-    """Non-bound case members, as Fig. 3c (a partner changes the measured state)."""
+    """Non-bound case members, as Fig. 3a (a partner changes the measured state)."""
     P = P[~P.is_bound.astype(bool)]
     return [{"z": r.z, "g": r.g, "k_class": r.k_class, "other": bool(r.perturbed)}
             for r in P.itertuples()]  # fmt: skip
@@ -366,7 +357,7 @@ def gallery_name(grp: pd.DataFrame) -> str:
 
 
 def ubiquitin_rows(U: pd.DataFrame) -> list:
-    """Panel a: the non-bound chains of the exact ubiquitin sequence (Fig. 3c's set), native
+    """Panel a: the non-bound chains of the exact ubiquitin sequence (Fig. 3a's set), native
     ones by median-k class, the perturbed ones (``fig1a_ubiquitin.NATIVE_RULE``) grey."""
     return [{"z": sp.arr(r.zscores), "g": sp.arr(r.gscores),
              "k_class": r.k_class, "other": not bool(r.native)}
@@ -400,7 +391,7 @@ def condition_groups(U: pd.DataFrame) -> list:
 
 
 def _plot_ubiquitin(fig, U: pd.DataFrame) -> None:
-    """Panel a: the ubiquitin chains of Fig. 3c with the perturbed ones, labelled."""
+    """Panel a: the ubiquitin chains of Fig. 3a with the perturbed ones, labelled."""
     n = len(f1a.UBQ)
     az = sp.axes_mm(fig, LEFT, CASE_TOP, CASE_W, CASE_H)
     ag = sp.axes_mm(fig, LEFT, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
@@ -446,7 +437,7 @@ def _plot_case_clusters(fig, cases: dict, df_idx: pd.DataFrame) -> None:
 
 
 def _plot_key(fig) -> None:
-    """One-row key above everything, as Fig. 3c."""
+    """One-row key above everything, as Fig. 3a."""
     from matplotlib.lines import Line2D
 
     handles = [Line2D([], [], color=sp.K_CLASS_COLORS[c], lw=1.4, label=c)

@@ -671,14 +671,6 @@ def main() -> None:
     )
     args = sp.parse_args(ap)
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
-    # italic r in the text face (panel d), as fig3a_reliability.main
-    sp.plt.rcParams.update(
-        {
-            "mathtext.fontset": "custom",
-            "mathtext.it": "Arial:italic",
-            "mathtext.rm": "Arial",
-        }
-    )
 
     df = sp.load_main(
         ["id", "entry_id", "st_id"]

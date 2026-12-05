@@ -51,15 +51,6 @@ import style_paper as sp
 
 from trizod.offsets import lacs_off_ppm_col
 
-# italic k in the same sans-serif face as the text (as Fig. 2a; mathtext defaults to DejaVu)
-sp.plt.rcParams.update(
-    {
-        "mathtext.fontset": "custom",
-        "mathtext.it": "Arial:italic",
-        "mathtext.rm": "Arial",
-    }
-)
-
 DATA_SUBDIR = "suppfigs_b_data"  # under --out-dir
 NUCLEI = ["C", "CA", "CB", "N"]
 EXTREME_PPM = 5.0

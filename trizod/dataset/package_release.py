@@ -86,7 +86,7 @@ from trizod.dataset.mmseqs import (
     read_leakage_record,
     warn_mmseqs_version,
 )
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.release_info import DATASET_VERSION
 from trizod.dataset.tiers import TIER_ORDER as TIERS
 from trizod.io.fasta import count_fasta, read_fasta, write_fasta
@@ -480,18 +480,7 @@ def _parse_args(argv=None) -> argparse.Namespace:
         ),
     )
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     ap.add_argument(
         "--leakage-rule",
         choices=LEAKAGE_RULES,

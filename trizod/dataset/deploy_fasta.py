@@ -81,7 +81,7 @@ from trizod.dataset.export_jsonl import (
     training_leakage_pairs,
 )
 from trizod.dataset.ids import natural_key
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.release_info import DATASET_VERSION, TEST_SET_NAME, cut_block
 from trizod.dataset.tiers import LABEL_SOURCE_RULE, TIER_ORDER, label_source_tier
 from trizod.io.fasta import fasta_ids, read_fasta
@@ -135,18 +135,7 @@ def _parse_args(argv=None) -> argparse.Namespace:
         help="release tier whose training representatives are emitted as "
         "SET=train (labels follow LABEL_SOURCE_RULE, per chain)",
     )
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     ap.add_argument(
         "--train-fasta",
         type=Path,

@@ -9,6 +9,10 @@ the assigned chemical shift lists (:class:`ShiftTable`).
 :meth:`BmrbEntry.get_peptide_shifts` links the shifts of each L-polypeptide
 chain to its conditions, assembly and samples.
 
+A loop is read by zipping the tag columns read from it, so a loop that lacks
+one of those tags reads as no rows (``Assembly.entity_assembly_rows`` pads
+instead).
+
 Deposited values are kept as deposited strings; the getters of
 :class:`SampleConditions` convert them to pH, K, M and bar, with the repairs
 and defaults their docstrings state. :func:`get_valid_bbshifts` builds the
@@ -178,9 +182,9 @@ def entity_sequence(one_letter: str | None, comp_seq: str | None) -> str | None:
 class Entity:
     """An ``entity`` saveframe: one distinct molecule of the entry.
 
-    ``seq`` is the one-letter sequence of a polymer (:func:`normalize_sequence`;
-    for a polypeptide, checked against the comp index by
-    :func:`entity_sequence`), None when none is deposited. The other
+    ``seq`` is the one-letter sequence of a polymer (:func:`normalize_sequence`).
+    For a polypeptide, the comp index replaces a code that is absent or
+    disagrees with it (:func:`entity_sequence`); None when there is neither. The other
     attributes are the deposited tag values (``""`` for the NMR-STAR null,
     None when the tag is absent).
     """

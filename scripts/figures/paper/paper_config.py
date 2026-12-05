@@ -411,7 +411,11 @@ def release_digest(b: Build) -> str:
 
 def code_digest(*objs) -> str:
     """Digest of the source of functions/classes/modules (``repr`` for other objects), so a
-    change in the code that computes a cache invalidates it (no hand-bumped versions)."""
+    change in the code that computes a cache invalidates it (no hand-bumped versions).
+
+    Only the source text of the objects passed is hashed: the module constants
+    and helper functions they read are outside the key unless passed as well.
+    Any edit inside a digested function, a comment included, misses the cache."""
     h = hashlib.sha256()
     for o in objs:
         try:
