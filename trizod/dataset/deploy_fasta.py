@@ -74,6 +74,8 @@ import json
 from pathlib import Path
 
 from trizod.dataset.export_jsonl import (
+    G_HI,
+    G_LO,
     draw_valid_components,
     representative_components,
     training_leakage_pairs,
@@ -124,7 +126,8 @@ def format_target(gscores: list) -> tuple[str, str]:
     return ";".join(target_vals), "".join(mask_chars)
 
 
-def main(argv=None) -> None:
+def _parse_args(argv=None) -> argparse.Namespace:
+    """The command line of :func:`main` (``trizod dataset deploy``)."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--tier",
@@ -187,7 +190,63 @@ def main(argv=None) -> None:
         default=3,
         help="warn about records with fewer than this many scored residues",
     )
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def _draw_val_ids(
+    train_fasta: Path, train_ids: list[str], fraction: float, seed: int
+) -> set[str]:
+    """The training chains relabelled ``SET=val``: whole homology components
+    drawn as :mod:`trizod.dataset.export_jsonl` draws its valid split; none at
+    ``fraction`` 0."""
+    val_ids: set[str] = set()
+    if fraction > 0:
+        train = [
+            {"id": i, "sequence": seq} for i, seq in read_fasta(train_fasta).items()
+        ]
+        comp = representative_components(train, training_leakage_pairs(train))
+        valid = draw_valid_components(comp, fraction, seed)
+        val_ids = {i for i in train_ids if comp[i] in valid}
+    return val_ids
+
+
+def _print_report(
+    summary: dict,
+    out: Path,
+    args: argparse.Namespace,
+    val_ids: set[str],
+    source_counts: dict[str, int],
+    few_valid: list[tuple[str, int]],
+) -> None:
+    """What :func:`main` wrote, printed: the records per set, the selecting
+    tiers, the masked residues and the records with few scored residues."""
+    print(f"Wrote {summary['n_total']} records -> {out}")
+    print(f"  train (SET=train): {summary['n_train']}")
+    if val_ids:
+        print(
+            f"  val   (SET=val)  : {summary['n_val']} ({args.val_fraction:.0%} "
+            f"of the train chains as whole homology components, seed={args.seed})"
+        )
+    print(f"  test  (SET=test) : {summary['n_test']}")
+    print(f"  labels by selecting tier: {source_counts}")
+    print(
+        f"  residues: {summary['total_residues']} total, "
+        f"{summary['sentinel_residues']} masked "
+        f"({summary['sentinel_fraction'] * 100:.1f}% sentinel 999.0)"
+    )
+    if few_valid:
+        print(
+            f"  NOTE: {len(few_valid)} records have < {args.min_valid} scored "
+            f"residues, e.g. {few_valid[:5]}"
+        )
+    print(f"  summary -> {out.with_suffix('.summary.json')}")
+
+
+def main(argv=None) -> None:
+    """``trizod dataset deploy``: write the deployment FASTA and its
+    ``.summary.json``, after checking every record (see the module
+    docstring)."""
+    args = _parse_args(argv)
 
     if args.tier not in TIER_ORDER:
         raise SystemExit(f"--tier must be one of {TIER_ORDER}: {args.tier!r}")
@@ -219,14 +278,7 @@ def main(argv=None) -> None:
             f"train/test ID overlap ({len(overlap)}): {sorted(overlap)[:10]}"
         )
 
-    val_ids: set[str] = set()
-    if args.val_fraction > 0:
-        train = [
-            {"id": i, "sequence": seq} for i, seq in read_fasta(train_fasta).items()
-        ]
-        comp = representative_components(train, training_leakage_pairs(train))
-        valid = draw_valid_components(comp, args.val_fraction, args.seed)
-        val_ids = {i for i in train_ids if comp[i] in valid}
+    val_ids = _draw_val_ids(train_fasta, train_ids, args.val_fraction, args.seed)
 
     scores = {t: load_scores(p) for t, p in score_paths.items()}
     reps = {t: set(fasta_ids(p)) for t, p in rep_paths.items()}
@@ -259,7 +311,7 @@ def main(argv=None) -> None:
                 f"{rec_id}: seq len {len(seq)} != gscores len {len(gscores)}"
             )
         for g in gscores:
-            if g is not None and not (-1e-6 <= float(g) <= 1.0 + 1e-6):
+            if g is not None and not (G_LO <= float(g) <= G_HI):
                 out_of_range.append((rec_id, float(g)))
         target, mask = format_target(gscores)
         n_valid = mask.count("1")
@@ -319,26 +371,7 @@ def main(argv=None) -> None:
         "min_valid_threshold": args.min_valid,
     }
     out.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2))
-
-    print(f"Wrote {summary['n_total']} records -> {out}")
-    print(f"  train (SET=train): {summary['n_train']}")
-    if val_ids:
-        print(
-            f"  val   (SET=val)  : {summary['n_val']} ({args.val_fraction:.0%} "
-            f"of the train chains as whole homology components, seed={args.seed})"
-        )
-    print(f"  test  (SET=test) : {summary['n_test']}")
-    print(f"  labels by selecting tier: {source_counts}")
-    print(
-        f"  residues: {total_res} total, {total_sentinel} masked "
-        f"({summary['sentinel_fraction'] * 100:.1f}% sentinel 999.0)"
-    )
-    if few_valid:
-        print(
-            f"  NOTE: {len(few_valid)} records have < {args.min_valid} scored "
-            f"residues, e.g. {few_valid[:5]}"
-        )
-    print(f"  summary -> {out.with_suffix('.summary.json')}")
+    _print_report(summary, out, args, val_ids, source_counts, few_valid)
 
 
 if __name__ == "__main__":

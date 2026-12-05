@@ -44,6 +44,12 @@ G_DECIMALS = 4
 READ_COLUMNS = ("split", "train_tier", "gscores", "mask", "k", "length")
 TEST_SPLITS = ("test_trizod", "test_chezod117")
 
+#: Start value, convergence tolerance and iteration cap of the prior-shift EM
+#: (:func:`em_prevalence`), as the threshold framework's ``thrlib.em_prior``.
+EM_START = 0.2
+EM_TOL = 1e-12
+EM_MAX_ITER = 20000
+
 
 def scored_g(g) -> np.ndarray:
     """G as scored: float64 at :data:`G_DECIMALS` decimals, None read as NaN.
@@ -68,6 +74,7 @@ def split_names() -> list[str]:
 
 
 def _members(rows, name: str) -> list[dict]:
+    """The rows of split ``name`` of :func:`split_names`."""
     if name.startswith("train_"):
         return training_representatives(rows, name.removeprefix("train_"))
     return [r for r in rows if r["split"] == name]
@@ -103,20 +110,30 @@ def _transported(calibration: dict | None, name: str) -> dict | None:
 def em_prevalence(g: np.ndarray, log_lr, bin_width: float = 0.01) -> float:
     """Prevalence of disorder among residues with G values ``g``, by the
     threshold framework's prior-shift EM on its per-bin likelihood ratios:
-    iterate pi <- mean over residues of P(disordered | G, pi)."""
+    iterate pi <- mean over residues of P(disordered | G, pi).
+
+    ``log_lr`` is the natural-log likelihood ratio per ``bin_width`` G bin
+    (the calibration's ``lr_curve``). Returns the last iterate if it has not
+    converged after :data:`EM_MAX_ITER` steps.
+
+    References: Saerens, Latinne & Decaestecker (2002), Neural Computation 14,
+    21-41.
+    """
     lr = np.exp(np.asarray(log_lr, dtype=float))
     bins = g_bins(scored_g(g), bin_width, len(lr))
     h = np.bincount(bins, minlength=len(lr)) / len(bins)
-    p = 0.2
-    for _ in range(20000):
+    p = EM_START
+    for _ in range(EM_MAX_ITER):
         pn = float(np.sum(h * lr * p / (lr * p + 1.0 - p)))
-        if abs(pn - p) < 1e-12:
+        if abs(pn - p) < EM_TOL:
             return pn
         p = pn
     return p
 
 
 def _lr_at_cuts(calibration: dict | None) -> dict[str, float] | None:
+    """The calibration's consensus likelihood ratio at each cut, None unless
+    it states one for every cut."""
     lr = (calibration or {}).get("likelihood_ratio_at_cuts") or {}
     if not all(cut_label(c) in lr for c in CUTS):
         return None
@@ -154,36 +171,48 @@ def compute(rows, calibration: dict | None = None) -> list[dict]:
             )
         else:
             rec.update(length_median=None, length_q1=None, length_q3=None)
-        tr = _transported(calibration, name)
-        curve = (calibration or {}).get("lr_curve")
-        lr_cuts = _lr_at_cuts(calibration)
-        if tr is not None:
-            pi = tr.get("pi") or {}
-            rec["pi"] = pi.get("value")
-            rec["pi_ci95"] = pi.get("ci95")
-            post = tr.get("posterior_at_cuts") or {}
-            for c in CUTS:
-                p = post.get(cut_label(c)) or {}
-                rec[f"posterior_at_{cut_label(c)}"] = p.get("value")
-                rec[f"posterior_at_{cut_label(c)}_ci95"] = p.get("ci95")
-            rec["pi_source"] = "threshold framework (transport, bootstrap CI)"
-        elif curve and lr_cuts and n:
-            pi = em_prevalence(g, curve["log_lr"], curve.get("bin_width", 0.01))
-            rec["pi"] = round(pi, 4)
-            rec["pi_ci95"] = None
-            for c in CUTS:
-                key = cut_label(c)
-                rec[f"posterior_at_{key}"] = round(posterior(pi, lr_cuts[key]), 4)
-                rec[f"posterior_at_{key}_ci95"] = None
-            rec["pi_source"] = "EM on the calibration LR curve (point estimate)"
-        else:
-            rec["pi"] = rec["pi_ci95"] = None
-            for c in CUTS:
-                rec[f"posterior_at_{cut_label(c)}"] = None
-                rec[f"posterior_at_{cut_label(c)}_ci95"] = None
-            rec["pi_source"] = "not calibrated"
+        _add_prevalence(rec, calibration, name, g)
         out.append(rec)
     return out
+
+
+def _add_prevalence(
+    rec: dict, calibration: dict | None, name: str, g: np.ndarray
+) -> None:
+    """Add to the record ``rec`` of split ``name`` the prevalence ``pi`` of
+    disorder, the posterior at each cut (each with its 95 % interval) and
+    ``pi_source``: the framework's transport row of the split where it has
+    one, else a point estimate by EM on the calibration's LR curve over the
+    split's scored G ``g``, else None ("not calibrated")."""
+    n = len(g)
+    tr = _transported(calibration, name)
+    curve = (calibration or {}).get("lr_curve")
+    lr_cuts = _lr_at_cuts(calibration)
+    if tr is not None:
+        pi = tr.get("pi") or {}
+        rec["pi"] = pi.get("value")
+        rec["pi_ci95"] = pi.get("ci95")
+        post = tr.get("posterior_at_cuts") or {}
+        for c in CUTS:
+            p = post.get(cut_label(c)) or {}
+            rec[f"posterior_at_{cut_label(c)}"] = p.get("value")
+            rec[f"posterior_at_{cut_label(c)}_ci95"] = p.get("ci95")
+        rec["pi_source"] = "threshold framework (transport, bootstrap CI)"
+    elif curve and lr_cuts and n:
+        pi = em_prevalence(g, curve["log_lr"], curve.get("bin_width", 0.01))
+        rec["pi"] = round(pi, 4)
+        rec["pi_ci95"] = None
+        for c in CUTS:
+            key = cut_label(c)
+            rec[f"posterior_at_{key}"] = round(posterior(pi, lr_cuts[key]), 4)
+            rec[f"posterior_at_{key}_ci95"] = None
+        rec["pi_source"] = "EM on the calibration LR curve (point estimate)"
+    else:
+        rec["pi"] = rec["pi_ci95"] = None
+        for c in CUTS:
+            rec[f"posterior_at_{cut_label(c)}"] = None
+            rec[f"posterior_at_{cut_label(c)}_ci95"] = None
+        rec["pi_source"] = "not calibrated"
 
 
 # --------------------------------------------------------------------------- #
@@ -198,14 +227,18 @@ SPLIT_LABELS = {
 
 
 def _pct(x) -> str:
+    """A share as a percentage with one decimal; "–" for None."""
     return "–" if x is None else f"{100 * x:.1f} %"
 
 
 def _num(x, digits=3) -> str:
+    """A number with ``digits`` decimals; "–" for None."""
     return "–" if x is None else f"{x:.{digits}f}"
 
 
 def _int(x) -> str:
+    """A length with thousands separators, one decimal unless whole; "–" for
+    None."""
     return "–" if x is None else f"{x:,.0f}" if float(x).is_integer() else f"{x:,.1f}"
 
 
@@ -261,17 +294,19 @@ def notes() -> str:
 
 
 def _flat(rec: dict) -> dict:
+    """``rec`` with every ``<key>_ci95`` pair split into ``_lo`` and ``_hi``."""
     out = {}
     for k, v in rec.items():
         if k.endswith("_ci95"):
-            out[f"{k}_lo"], out[f"{k}_hi"] = v if v else (None, None)
+            out[f"{k}_lo"], out[f"{k}_hi"] = v or (None, None)
         else:
             out[k] = v
     return out
 
 
 def write_tsv(table: list[dict], path) -> Path:
-    """``class_balance.tsv``: one row per split, every value unrounded."""
+    """``class_balance.tsv``: one row per split, every float to 6 decimals
+    (:func:`_cell`), not rounded for display as in :func:`markdown`."""
     path = Path(path)
     flat = [_flat(r) for r in table]
     fields: list[str] = []
@@ -286,6 +321,7 @@ def write_tsv(table: list[dict], path) -> Path:
 
 
 def _cell(v):
+    """A TSV cell: "" for None and NaN, a float rounded to 6 decimals."""
     if v is None:
         return ""
     if isinstance(v, float):

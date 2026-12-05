@@ -68,6 +68,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 from trizod import paths as repo_paths
 from trizod.dataset import scored
@@ -98,10 +99,13 @@ CHEZOD117_ORIGINAL_FASTA = "CheZOD117_original_sequences.fasta"
 
 
 def count_jsonl(path: Path) -> int:
-    return sum(1 for ln in path.open() if ln.strip())
+    """Number of non-blank lines of a JSON-lines file (its records)."""
+    with path.open() as fh:
+        return sum(1 for ln in fh if ln.strip())
 
 
 def copy_in(src: Path, dst: Path) -> None:
+    """Copy ``src`` to ``dst`` with its metadata, creating the parent folder."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 
@@ -403,7 +407,7 @@ def resolve_leakage_rule(mmseqs_dir: Path, requested: str | None) -> tuple[str, 
     return record["rule"], {**record, "recorded_by_build": True}
 
 
-def count_parquet_rows(path: Path):
+def count_parquet_rows(path: Path) -> int | None:
     """Row count of a Parquet file, or None when pyarrow is unavailable.
 
     pyarrow is not a project dependency (nothing in the pipeline needs it), so
@@ -418,6 +422,9 @@ def count_parquet_rows(path: Path):
 
 
 def record_entry(rel: str, abs_path: Path) -> dict:
+    """``{rel: {"bytes", "sha256", count}}`` of one staged file for the
+    MANIFEST: the count is ``n_sequences`` of a FASTA, ``n_records`` of a
+    ``scores.json`` and of a Parquet (when pyarrow is available)."""
     entry = {"bytes": abs_path.stat().st_size, "sha256": file_sha256(abs_path)}
     if abs_path.suffix == ".fasta":
         entry["n_sequences"] = count_fasta(abs_path)
@@ -454,7 +461,8 @@ def scoring_stamp(scored_dir: Path, bmrb_dir: Path | None = None) -> dict | None
     return stamp
 
 
-def main(argv=None) -> None:
+def _parse_args(argv=None) -> argparse.Namespace:
+    """The command line of :func:`main` (``trizod dataset package``)."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version", default=DEFAULT_VERSION)
     ap.add_argument(
@@ -496,26 +504,14 @@ def main(argv=None) -> None:
             + "; a different value is an error)"
         ),
     )
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
 
-    paths = resolve_paths(args.work_dir, args.root)
-    out = args.out or paths.release_bundle
-    # Fail before staging anything if the rule is unknown or contradicts the build.
-    rule, leakage = resolve_leakage_rule(paths.mmseqs, args.leakage_rule)
-    warn_mmseqs_version(leakage.get("mmseqs_version"))
-    scoring = scoring_stamp(paths.scored, repo_paths.layout(paths.root).raw_bmrb)
 
-    bundle = out / f"trizod-dataset-{args.version}"
-    if bundle.exists():
-        shutil.rmtree(bundle)
-    bundle.mkdir(parents=True)
-
-    planned: list[tuple[Path, str]] = []  # (source, relative path in bundle)
-
-    # No README here: docs/dataset/bundle-README.md is a template that
-    # `trizod dataset finalize` renders with this build's counts.
-
-    trizod_test = paths.testset / "TriZOD_test_set.fasta"
+def _plan_training(paths: SimpleNamespace, include_str: bool) -> list[tuple[Path, str]]:
+    """``(source, path in the bundle)`` of every tier's training FASTAs,
+    cluster tables and ``scores.json`` (with ``include_str`` also its
+    re-referenced NMR-STAR files); a missing input stops the step."""
+    planned: list[tuple[Path, str]] = []
     for tier in TIERS:
         best = paths.mmseqs / f"train_{tier}_best.fasta"
         reps = paths.mmseqs / f"train_{tier}.fasta"
@@ -532,11 +528,19 @@ def main(argv=None) -> None:
             if not src.exists():
                 raise SystemExit(f"missing required input: {src}")
             planned.append((src, rel))
-        if args.include_str:
+        if include_str:
             str_dir = paths.scored / tier / "str"
             for sf in sorted(str_dir.glob("*.str")):
                 planned.append((sf, f"str/{tier}/{sf.name}"))
+    return planned
 
+
+def _plan_test_sets(paths: SimpleNamespace) -> list[tuple[Path, str]]:
+    """``(source, path in the bundle)`` of the test FASTAs, the original
+    CheZOD117 sequences and the test-set label table; a missing one stops the
+    step."""
+    planned: list[tuple[Path, str]] = []
+    trizod_test = paths.testset / "TriZOD_test_set.fasta"
     for src in [paths.chezod117, trizod_test]:
         if not src.exists():
             raise SystemExit(f"missing test set: {src}")
@@ -555,24 +559,26 @@ def main(argv=None) -> None:
     if not test_labels.exists():
         raise SystemExit(f"missing test-set labels: {test_labels}")
     planned.append((test_labels, f"test/{test_labels.name}"))
+    return planned
 
-    # Chemical-shift table: explicit path is required to exist, the default
-    # location is best-effort so a release can be staged before it has been
-    # built (scripts/build_parquet_dataset.py --shifts-out).
-    shifts = args.shifts_parquet
+
+def _resolve_shifts(shifts_parquet: Path | None, root: Path | None) -> Path | None:
+    """The chemical-shift table to stage: an explicit path is required to
+    exist, the default location is best-effort so a release can be staged
+    before it has been built (scripts/build_parquet_dataset.py --shifts-out);
+    None when there is none."""
+    shifts = shifts_parquet
     if shifts is None:
-        default_shifts = repo_paths.layout(args.root).processed / SHIFTS_PARQUET_NAME
+        default_shifts = repo_paths.layout(root).processed / SHIFTS_PARQUET_NAME
         shifts = default_shifts if default_shifts.exists() else None
     elif not shifts.exists():
         raise SystemExit(f"missing chemical-shift table: {shifts}")
-    if shifts is not None:
-        planned.append((shifts, f"shifts/{SHIFTS_PARQUET_NAME}"))
-    else:
-        print(
-            "  note: no chemical-shift table staged (build it with "
-            "scripts/build_parquet_dataset.py --shifts-out)"
-        )
+    return shifts
 
+
+def _stage(planned: list[tuple[Path, str]], bundle: Path) -> tuple[dict, int]:
+    """Copy every planned file into ``bundle``; returns the MANIFEST entries
+    (:func:`record_entry`) and the total size in bytes."""
     manifest: dict[str, dict] = {}
     total = 0
     print(f"Staging {len(planned)} files into {bundle} ...")
@@ -581,6 +587,71 @@ def main(argv=None) -> None:
         copy_in(src, dst)
         manifest.update(record_entry(rel, dst))
         total += dst.stat().st_size
+    return manifest, total
+
+
+def _print_summary(
+    bundle: Path,
+    planned: list[tuple[Path, str]],
+    total: int,
+    summary: dict,
+    shifts: Path | None,
+) -> None:
+    """The staged bundle, printed: files, size, records per tier, test sets
+    and the chemical-shift table."""
+    print(f"\nBundle: {bundle}")
+    print(f"  files: {len(planned)} (+ MANIFEST.json)")
+    print(f"  size:  {total / 1e6:.1f} MB")
+    for t in TIERS:
+        print(
+            f"  {t:>10}: {summary['tiers'][t]['scored_records']:>6} scored, "
+            f"{summary['tiers'][t]['training_reps']:>5} training reps"
+        )
+    print(
+        f"  test: CheZOD117={summary['test_sets']['CheZOD117']}, "
+        f"TriZOD={summary['test_sets']['TriZOD_test']}"
+    )
+    if shifts is not None:
+        n_shifts = summary["chemical_shifts"]["n_records"]
+        print(
+            f"  shifts: shifts/{SHIFTS_PARQUET_NAME} "
+            f"({n_shifts if n_shifts is not None else 'unknown'} values, "
+            "backbone + side chain)"
+        )
+    print("\nNothing uploaded. Review the bundle, then deposit to Zenodo manually.")
+
+
+def main(argv=None) -> None:
+    """``trizod dataset package``: stage the bundle, run the leakage gate and
+    write its ``MANIFEST.json`` (see the module docstring)."""
+    args = _parse_args(argv)
+
+    paths = resolve_paths(args.work_dir, args.root)
+    out = args.out or paths.release_bundle
+    # Fail before staging anything if the rule is unknown or contradicts the build.
+    rule, leakage = resolve_leakage_rule(paths.mmseqs, args.leakage_rule)
+    warn_mmseqs_version(leakage.get("mmseqs_version"))
+    scoring = scoring_stamp(paths.scored, repo_paths.layout(paths.root).raw_bmrb)
+
+    bundle = out / f"trizod-dataset-{args.version}"
+    if bundle.exists():
+        shutil.rmtree(bundle)
+    bundle.mkdir(parents=True)
+
+    # No README here: docs/dataset/bundle-README.md is a template that
+    # `trizod dataset finalize` renders with this build's counts.
+    planned = _plan_training(paths, args.include_str)
+    planned += _plan_test_sets(paths)
+    shifts = _resolve_shifts(args.shifts_parquet, args.root)
+    if shifts is not None:
+        planned.append((shifts, f"shifts/{SHIFTS_PARQUET_NAME}"))
+    else:
+        print(
+            "  note: no chemical-shift table staged (build it with "
+            "scripts/build_parquet_dataset.py --shifts-out)"
+        )
+
+    manifest, total = _stage(planned, bundle)
 
     # Release gate: check the staged bundle against the test sets under the
     # rule the build used before it can be deposited.
@@ -629,27 +700,7 @@ def main(argv=None) -> None:
             "raw_only_nuclei": "side-chain 1H, side-chain 15N",
         }
     (bundle / "MANIFEST.json").write_text(json.dumps(summary, indent=2))
-
-    print(f"\nBundle: {bundle}")
-    print(f"  files: {len(planned)} (+ MANIFEST.json)")
-    print(f"  size:  {total / 1e6:.1f} MB")
-    for t in TIERS:
-        print(
-            f"  {t:>10}: {summary['tiers'][t]['scored_records']:>6} scored, "
-            f"{summary['tiers'][t]['training_reps']:>5} training reps"
-        )
-    print(
-        f"  test: CheZOD117={summary['test_sets']['CheZOD117']}, "
-        f"TriZOD={summary['test_sets']['TriZOD_test']}"
-    )
-    if shifts is not None:
-        n_shifts = summary["chemical_shifts"]["n_records"]
-        print(
-            f"  shifts: shifts/{SHIFTS_PARQUET_NAME} "
-            f"({n_shifts if n_shifts is not None else 'unknown'} values, "
-            "backbone + side chain)"
-        )
-    print("\nNothing uploaded. Review the bundle, then deposit to Zenodo manually.")
+    _print_summary(bundle, planned, total, summary, shifts)
 
 
 if __name__ == "__main__":

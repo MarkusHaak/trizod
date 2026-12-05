@@ -97,6 +97,7 @@ class HeldOutSet:
 
 
 def _norm(seq: str) -> str:
+    """``seq`` without whitespace, upper-case: the form sequences match in."""
     return "".join(seq.split()).upper()
 
 
@@ -114,6 +115,7 @@ def parse_fasta_text(text: str) -> dict[str, str]:
 
 
 def _git(repo: Path, *args: str) -> str:
+    """Standard output of ``git -C repo args``; a failing command raises."""
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
     ).stdout
@@ -184,6 +186,15 @@ def default_set_specs(root) -> list[tuple[str, str, str]]:
     ]
 
 
+def parse_set_spec(item: str) -> tuple[str, str, str]:
+    """``(name, source spec, description)`` of a ``--set NAME=SPEC`` value;
+    the spec is its own description."""
+    name, sep, spec = item.partition("=")
+    if not sep:
+        raise SystemExit(f"--set expects NAME=SPEC: {item!r}")
+    return name, spec, spec
+
+
 def local_files(specs) -> list[Path]:
     """The files the ``fasta:`` and ``parquet:`` sources of ``specs`` (``(name,
     spec, description)``) name; a ``git:`` source is read from the repository."""
@@ -208,6 +219,7 @@ def release_status(splits) -> str:
 
 
 def _strictest(tiers) -> str:
+    """The strictest of ``tiers`` (:data:`TIER_ORDER`), "" when none is a tier."""
     known = [t for t in tiers if t in TIER_ORDER]
     return max(known, key=TIER_ORDER.index) if known else ""
 
@@ -263,6 +275,7 @@ def build_crosswalk(sets, release_rows) -> list[dict]:
 
 
 def _set_names(sets) -> list[str]:
+    """The names of ``sets``, then :data:`FINAL_SET`: the crosswalk's columns."""
     return [s.name for s in sets] + [FINAL_SET]
 
 
@@ -305,6 +318,8 @@ def pairwise_shared(rows, names) -> dict[str, dict[str, int]]:
 
 
 def write_tsv(rows, path) -> None:
+    """Write dict ``rows`` as a tab-separated table, headed by the first row's
+    keys; creates the parent folder."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as fh:
@@ -378,6 +393,8 @@ def run_on_parquet(sets, parquet, out, release_path: str | None = None) -> dict:
 
 
 def main(argv=None) -> None:
+    """``trizod dataset test-crosswalk``: write the crosswalk and print the
+    overlap table."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--parquet", type=Path, required=True, help="final release Parquet")
     ap.add_argument(
@@ -404,12 +421,7 @@ def main(argv=None) -> None:
 
     repo = paths.repo_root()
     if args.sets:
-        specs = []
-        for item in args.sets:
-            name, sep, spec = item.partition("=")
-            if not sep:
-                raise SystemExit(f"--set expects NAME=SPEC: {item!r}")
-            specs.append((name, spec, spec))
+        specs = [parse_set_spec(item) for item in args.sets]
     else:
         specs = default_set_specs(args.root or repo)
 
