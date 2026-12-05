@@ -475,19 +475,25 @@ def score(
 
 
 def _validate_and_prepare_paths(args):
-    """Port of the argparse post-parse validation: resolve/create I/O paths."""
+    """Port of the argparse post-parse validation, on ``args`` in place.
+
+    Resolves the input, output and cache paths; exits with code 1 if the
+    input is not an existing directory or the output's parent directory is
+    missing; creates the cache directories and the ``--emit-str`` directory;
+    and makes a one-value ``--peptide-length-range`` open-ended.
+    """
     input_dir = Path(args.input_dir)
     if not input_dir.exists():
-        _LOG.error(f"Input directory {input_dir} does not exist.")
+        _LOG.error("Input directory %s does not exist.", input_dir)
         raise typer.Exit(1)
     if not input_dir.is_dir():
-        _LOG.error(f"Path {input_dir} is not a directory.")
+        _LOG.error("Path %s is not a directory.", input_dir)
         raise typer.Exit(1)
     args.input_dir = input_dir.resolve()
 
     args.output_prefix = Path(args.output_prefix).resolve()
     if not args.output_prefix.parent.exists():
-        _LOG.error(f"Output directory {args.output_prefix.parent} does not exist.")
+        _LOG.error("Output directory %s does not exist.", args.output_prefix.parent)
         raise typer.Exit(1)
 
     if len(args.peptide_length_range) == 1:
@@ -495,7 +501,7 @@ def _validate_and_prepare_paths(args):
 
     args.cache_dir = Path(args.cache_dir).resolve()
     if not args.cache_dir.exists():
-        _LOG.debug(f"Directory {args.cache_dir} does not exist and is created.")
+        _LOG.debug("Directory %s does not exist and is created.", args.cache_dir)
     for d in (
         args.cache_dir,
         args.cache_dir / "wSCS",
@@ -579,6 +585,9 @@ _FORWARD_OPTIONS = {
 
 
 def _add_dataset_command(name: str, module: str, summary: str) -> None:
+    """Register ``trizod dataset <name>``: it runs ``main()`` of
+    ``trizod.dataset.<module>`` on every argument after the name."""
+
     def command(ctx: typer.Context) -> None:
         main = importlib.import_module(f"trizod.dataset.{module}").main
         # argparse names the program after sys.argv[0] in its usage and errors

@@ -17,7 +17,7 @@ import shutil
 import numpy as np
 import pytest
 
-import trizod.provenance as provenance
+from trizod import cache, provenance
 from trizod.lacs import compute_lacs_offsets
 from trizod.provenance import git_revision, scoring_cache_version
 
@@ -106,8 +106,6 @@ def test_documentation_is_not_hashed(package_copy):
 
 
 def test_potenci_cache_key_carries_the_potenci_version(monkeypatch):
-    import trizod.cache as cache
-
     key = cache._potenci_cache_key("ACDEFG", 298.0, 7.0, 0.1)
     monkeypatch.setattr(cache, "potenci_cache_version", lambda: "otherpotenci")
     assert cache._potenci_cache_key("ACDEFG", 298.0, 7.0, 0.1) != key

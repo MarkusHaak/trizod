@@ -1,4 +1,4 @@
-"""Tests for ``output_dataset()`` shift emission (``--include-shifts``)."""
+"""Tests for ``output_dataset()``: shift emission (``--include-shifts``) and the JSON."""
 
 import numpy as np
 import pandas as pd
@@ -30,45 +30,40 @@ def _make_df(n_cols):
     )
 
 
-def _read_csv(tmp_path, prefix):
-    return pd.read_csv(tmp_path / f"{prefix}.csv")
-
-
-def test_include_shifts_without_no_averaging(tmp_path):
-    """--include-shifts alone must emit the averaged backbone shift columns."""
-    df = _make_df(len(BACKBONE_ATOMS))
-    bbshifts = df.at[0, "bbshifts"]
+def _csv_output(df, tmp_path, include_shifts, no_shift_averaging):
+    """The CSV ``output_dataset`` writes for ``df`` (Z-scores, 4 decimals)."""
     output_dataset(
         df,
         tmp_path / "scores",
         "csv",
         ["zscores"],
         4,
-        include_shifts=True,
-        no_shift_averaging=False,
+        include_shifts=include_shifts,
+        no_shift_averaging=no_shift_averaging,
     )
-    dout = _read_csv(tmp_path, "scores")
-    for i, atom_type in enumerate(BACKBONE_ATOMS):
-        assert atom_type in dout.columns, f"missing shift column {atom_type}"
-        assert dout[atom_type].to_numpy() == pytest.approx(bbshifts[:, i])
+    return pd.read_csv(tmp_path / "scores.csv")
 
 
-def test_include_shifts_with_no_averaging_emits_split_atoms(tmp_path):
-    """--no-shift-averaging keeps the 12-column layout, in bbshifts order."""
-    expected = list(BACKBONE_ATOMS) + SIDECHAIN_SPLIT_ATOMS
-    df = _make_df(len(expected))
+@pytest.mark.parametrize(
+    ("no_shift_averaging", "atoms"),
+    [
+        pytest.param(False, list(BACKBONE_ATOMS), id="averaged"),
+        pytest.param(
+            True, list(BACKBONE_ATOMS) + SIDECHAIN_SPLIT_ATOMS, id="split-protons"
+        ),
+    ],
+)
+def test_include_shifts_emits_the_bbshifts_columns_in_order(
+    tmp_path, no_shift_averaging, atoms
+):
+    """--include-shifts writes column i of ``bbshifts`` as atom i: the averaged
+    backbone atoms, or with --no-shift-averaging the 12-column layout."""
+    df = _make_df(len(atoms))
     bbshifts = df.at[0, "bbshifts"]
-    output_dataset(
-        df,
-        tmp_path / "scores",
-        "csv",
-        ["zscores"],
-        4,
-        include_shifts=True,
-        no_shift_averaging=True,
+    dout = _csv_output(
+        df, tmp_path, include_shifts=True, no_shift_averaging=no_shift_averaging
     )
-    dout = _read_csv(tmp_path, "scores")
-    for i, atom_type in enumerate(expected):
+    for i, atom_type in enumerate(atoms):
         assert atom_type in dout.columns, f"missing shift column {atom_type}"
         assert dout[atom_type].to_numpy() == pytest.approx(bbshifts[:, i])
 
@@ -76,16 +71,7 @@ def test_include_shifts_with_no_averaging_emits_split_atoms(tmp_path):
 def test_no_include_shifts_emits_no_shift_columns(tmp_path):
     """Without --include-shifts no shift column is written."""
     df = _make_df(len(BACKBONE_ATOMS))
-    output_dataset(
-        df,
-        tmp_path / "scores",
-        "csv",
-        ["zscores"],
-        4,
-        include_shifts=False,
-        no_shift_averaging=False,
-    )
-    dout = _read_csv(tmp_path, "scores")
+    dout = _csv_output(df, tmp_path, include_shifts=False, no_shift_averaging=False)
     for atom_type in list(BACKBONE_ATOMS) + SIDECHAIN_SPLIT_ATOMS:
         assert atom_type not in dout.columns
 
@@ -94,15 +80,7 @@ def test_include_shifts_does_not_mutate_backbone_atoms(tmp_path):
     """The shift-name list must be a copy: BACKBONE_ATOMS is module-global."""
     before = list(BACKBONE_ATOMS)
     df = _make_df(len(BACKBONE_ATOMS) + len(SIDECHAIN_SPLIT_ATOMS))
-    output_dataset(
-        df,
-        tmp_path / "scores",
-        "csv",
-        ["zscores"],
-        4,
-        include_shifts=True,
-        no_shift_averaging=True,
-    )
+    _csv_output(df, tmp_path, include_shifts=True, no_shift_averaging=True)
     assert list(BACKBONE_ATOMS) == before
 
 
