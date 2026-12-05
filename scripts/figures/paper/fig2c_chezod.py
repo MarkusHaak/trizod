@@ -17,8 +17,8 @@ published CheZOD1325 Z-scores, for two re-referencing modes:
   The artwork carries no provenance mark (11 Nov 2026 redesign): the draft's
   coordinator states the run's vintage outside the figure.
 * ``both`` -- LACS then POTENCI/AIC, the mode of the released labels. Input:
-  the 2026-10 released unfiltered labels
-  (``release_bundle/.../scores/unfiltered/scores.json``), i.e. current code.
+  the unfiltered labels of the build's release bundle
+  (``<bundle>/scores/unfiltered/scores.json``, ``style_paper.BUNDLE``).
   The pre-build ``both`` statistic in ``reproduce_summary.json`` (median 0.389)
   came from the then-current scored tier and is superseded by this curve.
 
@@ -44,6 +44,8 @@ Run (code worktree root):
         --out-dir <draft>/Figures/paper [--potenci-only PATH]
 Outputs: <out-dir>/fig3c_chezod.pdf (52 x 52 mm, placed at 1:1 beside Fig. 3b, below Fig. 3a; the row
 layout is imported from ``fig2a_kpaired.py``) and <out-dir>/source_data/fig3c_chezod.csv.
+The panel is Fig. 3c (``OUT_NAME``); the first line above, also the command-line
+description, keeps an older number.
 """
 
 from __future__ import annotations
@@ -55,8 +57,8 @@ import matplotlib.ticker as mticker
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
-from fig2a_kpaired import (  # noqa: E402  (row layout)
+import style_paper as sp
+from fig2a_kpaired import (  # the row layout of Fig. 3b and 3c
     A_W,
     AX_H,
     AX_TOP,
@@ -64,11 +66,11 @@ from fig2a_kpaired import (  # noqa: E402  (row layout)
     XLABEL_Y_MM,
 )
 
-from trizod.figures.chezod import load_chezod, load_trizod, stats  # noqa: E402
+from trizod.figures.chezod import load_chezod, load_trizod, stats
 
 # the CheZOD reproduction run (LACS off; paper_config.Build.chezod_ver)
 PO = sp.CHEZOD_VER / "trizod_potenci_only.json"
-BOTH = sp.BUNDLE / "scores" / "unfiltered" / "scores.json"  # 2026-10 release
+BOTH = sp.BUNDLE / "scores" / "unfiltered" / "scores.json"  # the released labels
 WITHIN = 0.1  # "within 0.1 Z at every residue"
 FLOOR = 1e-3  # errors below this are drawn at the floor (log axis)
 X_MAX = 6.0  # right end of the x axis (largest per-entry error: 4.7)
@@ -89,13 +91,14 @@ def per_entry(chezod: dict, trizod: dict) -> dict:
 
 
 def ecdf(v):
+    """Empirical CDF of ``v``: the sorted values and their cumulative fractions."""
     x = np.sort(np.asarray(v, float))
     return x, np.arange(1, len(x) + 1) / len(x)
 
 
 FIG_W = A_W  # 52 mm; with Fig. 3b and the row gap, the 160 mm text width
-LEFT, RIGHT = 12.0, 2.0  # axes left edge (as Fig. 3c) and right margin, mm
-YLABEL_X_MM = 4.6  # right edge of the y title, mm from the left edge (as Fig. 3c)
+LEFT, RIGHT = 12.0, 2.0  # axes left edge (as Fig. 3a) and right margin, mm
+YLABEL_X_MM = 4.6  # right edge of the y title, mm from the left edge (as Fig. 3a)
 # axes (left, top, width, height) in mm; top, height and x-label height as in Fig. 3b
 BOX = (LEFT, AX_TOP, FIG_W - LEFT - RIGHT, AX_H)
 MODES = {

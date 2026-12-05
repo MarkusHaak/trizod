@@ -1,4 +1,4 @@
-"""Replicate analyses shared by Fig. 3a (reliability vs size) and Fig. 3b (conditions).
+"""Replicate analyses shared by Fig. 3b and Fig. 4a-c (and Supplementary Figs. S7, S10).
 
 The BMRB holds many independent measurements of the same protein. A *replicate* of a
 chain is another NON-BOUND chain with the identical sequence deposited in a DIFFERENT
@@ -52,7 +52,7 @@ when it is scored at t, so it also belongs to every more permissive tier.
   sequence-bootstrap CIs: is the condition effect a study effect? (science review,
   ``reports/story/review/science.md``; macros \\condRatioWithinStudy etc.).
 * :func:`one_factor_pairs` -- single-study pairs that differ in exactly one factor (pH or
-  temperature), the example of Fig. 4b and the rows of Supplementary Table 14 (rule in
+  temperature), the example of Fig. 4c and the rows of Supplementary Table 14 (rule in
   the function's docstring; deposited values only).
 
 Bootstrap confidence intervals resample SEQUENCES with replacement (``n_boot``
@@ -73,11 +73,11 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_raw_scan as rs  # noqa: E402
-import style_paper as sp  # noqa: E402
+import paper_raw_scan as rs
+import style_paper as sp
 
-from trizod.dataset.release_info import K_MIN_RELIABLE  # noqa: E402
-from trizod.offsets import off_sigma_col  # noqa: E402
+from trizod.dataset.release_info import K_MIN_RELIABLE
+from trizod.offsets import off_sigma_col
 
 SEED = 0
 N_BOOT = 1000
@@ -89,7 +89,7 @@ K_LABELS = ["k ≤ 12", "k 13–17", "k 18–21"]
 SAME = {"dph": 0.2, "dT": 2.0}
 DIFF = {"dph": 1.0, "dT": 10.0}
 
-# Single-study one-factor pairs (blueprint 6.5; Fig. 4b, Supplementary Table 14)
+# Single-study one-factor pairs (blueprint 6.5; Fig. 4c, Supplementary Table 14)
 ONE_FACTOR = {
     "temperature": {"dT_min": 10.0, "dph_max": 0.2},  # |dT| >= 10 K, |dpH| <= 0.2
     "pH": {"dph_min": 1.0, "dT_max": 2.0},  # |dpH| >= 1, |dT| <= 2 K
@@ -152,6 +152,7 @@ class Data:
         self.K_unf = {i: unf[i]["k"] for i in nb["id"]}
 
     def g(self, tier: str, cid: str) -> np.ndarray:
+        """The G-scores of chain ``cid`` at ``tier`` (that tier's ``scores.json``)."""
         return self.labels[tier][cid]["gscores"]
 
     @property
@@ -248,6 +249,10 @@ def label_differences(D: Data) -> dict:
 
 # ---------------------------------------------------------------------------- LOO table
 def loo_table(D: Data) -> pd.DataFrame:
+    """Leave-one-entry-out deviation, one row per chain and cumulative tier (module
+    docstring): ``dev`` (mean |G - consensus|), ``flip`` (binary-call flip rate at
+    G_DIS), ``n_res`` (comparable residues), ``medk`` (median k, unfiltered labels) and
+    its ``kbin`` (``K_LABELS``)."""
     nb = D.nb
     redep = D.redep
     rows = []
@@ -321,6 +326,8 @@ def boot_median_by_seq(
 def boot_mean_by_seq(
     sub: pd.DataFrame, col: str, n_boot: int = N_BOOT, seed: int = SEED
 ):
+    """Mean of ``col`` with a 95 % CI from resampling sequences (the pooled mean of the
+    resampled sequences' rows)."""
     if sub.empty:
         return np.nan, np.nan, np.nan
     agg = sub.groupby("sequence", sort=False)[col].agg(["sum", "count"]).to_numpy()
@@ -335,6 +342,9 @@ def boot_mean_by_seq(
 
 
 def summarise_loo(L: pd.DataFrame) -> pd.DataFrame:
+    """Per tier and k bin ("all" first) of the :func:`loo_table` ``L``: the median
+    deviation, the share of chains deviating by > 0.1 and the flip rate, each with its
+    sequence-bootstrap 95 % CI."""
     out = []
     for t in sp.TIERS:
         for kb in [None, *K_LABELS]:
@@ -435,6 +445,8 @@ def iter_kpairs(
 
 
 def _pair_stats(x: np.ndarray, y: np.ndarray) -> dict:
+    """Sufficient statistics of one pair's co-scored G values ``x``, ``y`` (``STAT_COLS``),
+    pooled over pairs by :func:`pooled`."""
     return {
         "n": x.size,
         "sx": x.sum(),
@@ -618,7 +630,17 @@ def dk_weights(C: pd.DataFrame) -> np.ndarray:
     return w
 
 
+def sequence_members(seqs: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
+    """The unique sequences of ``seqs`` (sorted) and, per sequence, the row positions that
+    carry it: the resampling units of a sequence bootstrap."""
+    uniq, inv = np.unique(seqs, return_inverse=True)
+    members = [np.flatnonzero(inv == i) for i in range(len(uniq))]
+    return uniq, members
+
+
 def weighted_median(x: np.ndarray, w: np.ndarray) -> float:
+    """The value of ``x`` at which the cumulative weight ``w`` (in ``x`` order) reaches
+    half the total."""
     o = np.argsort(x)
     x, w = x[o], w[o]
     c = np.cumsum(w)
@@ -630,9 +652,7 @@ def boot_conditions(
 ) -> dict:
     """Per condition: median per-pair mean |dG|, pooled MAE and r, with sequence-bootstrap CIs.
     With ``matched`` the |dk| weights are recomputed inside every bootstrap replicate."""
-    seqs = C["sequence"].to_numpy()
-    uniq, inv = np.unique(seqs, return_inverse=True)
-    members = [np.flatnonzero(inv == i) for i in range(len(uniq))]
+    uniq, members = sequence_members(C["sequence"].to_numpy())
 
     def stats(idx):
         sub = C.iloc[idx].reset_index(drop=True)
@@ -783,9 +803,7 @@ def boot_study_conditions(
     their pair counts)."""
     n_all = len(C)
     C = C[C["study"].notna()].reset_index(drop=True)
-    seqs = C["sequence"].to_numpy()
-    uniq, inv = np.unique(seqs, return_inverse=True)
-    members = [np.flatnonzero(inv == i) for i in range(len(uniq))]
+    uniq, members = sequence_members(C["sequence"].to_numpy())
 
     def stats(idx):
         sub = C.iloc[idx].reset_index(drop=True)
@@ -973,7 +991,7 @@ def one_factor_pairs(
     per-pair mean |dG| over co-scored residues, the measure of the Fig. 4a condition
     comparison. Residue positions (``cross_start``/``cross_end``) are 1-based sequence
     positions. With ``out_csv`` the table is also written there (Supplementary Table 14
-    data; the Fig. 4b selection is the row with rank 1). ``deposited_only=False`` drops the
+    data; the Fig. 4c selection is the row with rank 1). ``deposited_only=False`` drops the
     deposited-value requirement of rule 1 (a diagnostic, not the paper's definition)."""
     nb = D.nb.copy()
     if deposited_only:
@@ -1014,35 +1032,52 @@ def one_factor_pairs(
                 m = np.isfinite(ga) & np.isfinite(gb)
                 if m.sum() < ONE_FACTOR_MIN_RES:
                     continue
-                ad = np.abs(ga - gb)
-                ka, kb = D.K_unf[ra["id"]], D.K_unf[rb["id"]]
-                L, s, e, side = crossing_run(ga, gb, ka, kb)
-                cross = np.logical_or(*crossing_masks(ga, gb))  # every crossing residue
-                n_cross = int(cross.sum())
-                rest = m & ~cross
-                medk_a, medk_b = float(np.nanmedian(ka[m])), float(np.nanmedian(kb[m]))
-                rest_med = float(np.median(ad[rest])) if rest.any() else np.nan
-                rows.append({
-                    "factor": factor, "a": ra["id"], "b": rb["id"],
-                    "entry_a": ra["entry_id"], "entry_b": rb["entry_id"],
-                    "entity_name": _blank(ra["entity_name"]), "length": len(ra["sequence"]),
-                    "temperature_a": float(sp.widen(ra["temperature"])), "temperature_b": float(sp.widen(rb["temperature"])),
-                    "ph_a": float(sp.widen(ra["ph"])), "ph_b": float(sp.widen(rb["ph"])),
-                    "ionic_strength_a": float(sp.widen(ra["ionic_strength"])), "ionic_strength_b": float(sp.widen(rb["ionic_strength"])),
-                    "physical_state": _blank(ra["physical_state"]),
-                    "n_coscored": int(m.sum()),
-                    "mean_absdg": float(ad[m].mean()), "median_absdg": float(np.median(ad[m])),
-                    "cross_run_len": L,
-                    "cross_start": s + 1 if L else np.nan, "cross_end": e + 1 if L else np.nan,
-                    "disordered_in": (ra["id"] if side == "a" else rb["id"]) if L else "",
-                    "n_cross_residues": n_cross, "rest_median_absdg": rest_med,
-                    "medk_a": medk_a, "medk_b": medk_b,
-                    "rankable": ranks(L, medk_a, medk_b),
-                    "citation_title": _blank(ra["citation_title"]),
-                    "citation_doi": _blank(ra["citation_doi"]),
-                    "sequence": ra["sequence"],
-                })  # fmt: skip
-    P = pd.DataFrame(rows)
+                rows.append(_one_factor_row(D, factor, ra, rb, ga, gb, m))
+    P = _rank_one_factor_pairs(pd.DataFrame(rows))
+    if out_csv is not None:
+        _write_one_factor_csv(P, out_csv)
+    return P
+
+
+def _one_factor_row(
+    D: Data, factor: str, ra: dict, rb: dict, ga: np.ndarray, gb: np.ndarray, m
+) -> dict:
+    """The table row of one qualifying pair (:func:`one_factor_pairs`): chain records
+    ``ra`` (the lower value of ``factor``) and ``rb``, their unfiltered G-scores ``ga``,
+    ``gb`` and the co-scored residues ``m``."""
+    ad = np.abs(ga - gb)
+    ka, kb = D.K_unf[ra["id"]], D.K_unf[rb["id"]]
+    L, s, e, side = crossing_run(ga, gb, ka, kb)
+    cross = np.logical_or(*crossing_masks(ga, gb))  # every crossing residue
+    n_cross = int(cross.sum())
+    rest = m & ~cross
+    medk_a, medk_b = float(np.nanmedian(ka[m])), float(np.nanmedian(kb[m]))
+    rest_med = float(np.median(ad[rest])) if rest.any() else np.nan
+    return {
+        "factor": factor, "a": ra["id"], "b": rb["id"],
+        "entry_a": ra["entry_id"], "entry_b": rb["entry_id"],
+        "entity_name": _blank(ra["entity_name"]), "length": len(ra["sequence"]),
+        "temperature_a": float(sp.widen(ra["temperature"])), "temperature_b": float(sp.widen(rb["temperature"])),
+        "ph_a": float(sp.widen(ra["ph"])), "ph_b": float(sp.widen(rb["ph"])),
+        "ionic_strength_a": float(sp.widen(ra["ionic_strength"])), "ionic_strength_b": float(sp.widen(rb["ionic_strength"])),
+        "physical_state": _blank(ra["physical_state"]),
+        "n_coscored": int(m.sum()),
+        "mean_absdg": float(ad[m].mean()), "median_absdg": float(np.median(ad[m])),
+        "cross_run_len": L,
+        "cross_start": s + 1 if L else np.nan, "cross_end": e + 1 if L else np.nan,
+        "disordered_in": (ra["id"] if side == "a" else rb["id"]) if L else "",
+        "n_cross_residues": n_cross, "rest_median_absdg": rest_med,
+        "medk_a": medk_a, "medk_b": medk_b,
+        "rankable": ranks(L, medk_a, medk_b),
+        "citation_title": _blank(ra["citation_title"]),
+        "citation_doi": _blank(ra["citation_doi"]),
+        "sequence": ra["sequence"],
+    }  # fmt: skip
+
+
+def _rank_one_factor_pairs(P: pd.DataFrame) -> pd.DataFrame:
+    """``P`` with ``rank`` first (rule 3 of :func:`one_factor_pairs`), sorted by rank,
+    then by run length and mean |dG|; an empty table keeps the key columns."""
     if P.empty:
         P = pd.DataFrame(columns=["rank", "factor", "a", "b", "rankable"])
     else:
@@ -1057,18 +1092,22 @@ def one_factor_pairs(
             na_position="last",
         ).reset_index(drop=True)
         P = P[["rank", *[c for c in P.columns if c != "rank"]]]
-    if out_csv is not None:
-        out_csv = Path(out_csv)
-        out_csv.parent.mkdir(parents=True, exist_ok=True)
-        rnd = {"temperature_a": 2, "temperature_b": 2, "ph_a": 2, "ph_b": 2,
-               "ionic_strength_a": 4, "ionic_strength_b": 4, "mean_absdg": 4,
-               "median_absdg": 4, "rest_median_absdg": 4, "medk_a": 1, "medk_b": 1}  # fmt: skip
-        Q = P.round({c: n for c, n in rnd.items() if c in P.columns})
-        for c in ("rank", "cross_start", "cross_end"):
-            if c in Q.columns:
-                Q[c] = Q[c].astype("Int64")
-        Q.to_csv(out_csv, index=False)
     return P
+
+
+def _write_one_factor_csv(P: pd.DataFrame, out_csv: Path | str) -> None:
+    """Supplementary Table 14 data: ``P`` rounded per column, with integer ranks and
+    run positions."""
+    out_csv = Path(out_csv)
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    rnd = {"temperature_a": 2, "temperature_b": 2, "ph_a": 2, "ph_b": 2,
+           "ionic_strength_a": 4, "ionic_strength_b": 4, "mean_absdg": 4,
+           "median_absdg": 4, "rest_median_absdg": 4, "medk_a": 1, "medk_b": 1}  # fmt: skip
+    Q = P.round({c: n for c, n in rnd.items() if c in P.columns})
+    for c in ("rank", "cross_start", "cross_end"):
+        if c in Q.columns:
+            Q[c] = Q[c].astype("Int64")
+    Q.to_csv(out_csv, index=False)
 
 
 def top_one_factor_pair(P: pd.DataFrame):

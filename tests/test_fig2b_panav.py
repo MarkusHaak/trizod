@@ -74,6 +74,19 @@ def test_match_st_masks_placeholder_for_missing_nucleus():
     assert st["placeholder_CA"] == 0 and st["placeholder_N"] == 0
 
 
+def test_lacs_share_counts_chains_at_or_above_half_a_ppm():
+    """Panel b: the share of chains with |LACS offset| >= 0.5 ppm per atom, and with any;
+    a missing offset counts as no offset."""
+    df = pd.DataFrame(
+        {f"lacs_off_{a}_ppm": [0.0, 0.0, 0.0, 0.0] for a in f2b.LACS_ATOMS}
+        | {"lacs_off_CA_ppm": [0.5, -0.6, 0.49, np.nan], "lacs_off_N_ppm": [0.0, 0.7, 0.0, 0.0]}
+    )  # fmt: skip
+    share = f2b.lacs_share(df)
+    assert list(share) == [*f2b.LACS_ATOMS, "any"]
+    assert share["CA"] == 0.5 and share["N"] == 0.25 and share["C"] == 0.0
+    assert share["any"] == 0.5  # chains 0 and 1
+
+
 def test_atoms_present_reads_shifts_parquet(tmp_path):
     pytest.importorskip("pyarrow")
     shifts = pd.DataFrame(

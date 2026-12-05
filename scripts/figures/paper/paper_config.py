@@ -126,15 +126,13 @@ TEST_SPLITS = ("test_trizod", "test_chezod117")  # the two test sets: never trai
 # build of record: dataset v0.4.3 (published 3 Dec 2026), as env_2026-12-03b.sh selects it
 # ----------------------------------------------------------------------------------
 BUILD_OF_RECORD = "trizod-af777c4"  # pipeline_version of the bundle behind v0.4.3
-RECORD_VERSION = (
-    "0.4.3"  # its dataset_version (release_info.DATASET_VERSION when built)
-)
+# its dataset_version (release_info.DATASET_VERSION when built)
+RECORD_VERSION = "0.4.3"
 # the date tag of the build and of the analysis runs made on it (paper_inputs.sh): one edit
 # moves every RECORD_* folder below to the next build
 RECORD_TAG = "2026-12-03b"
-RECORD_NAME = (
-    f"rebuild-{RECORD_TAG}"  # <checkout>/data/interim/<RECORD_NAME>: root/, log
-)
+# <checkout>/data/interim/<RECORD_NAME>: root/, log
+RECORD_NAME = f"rebuild-{RECORD_TAG}"
 RECORD_BUNDLE = f"trizod-dataset-{RECORD_VERSION}"  # build_dataset.sh names it so
 RECORD_LOG = "build.log"
 # below <checkout>/data: the published Parquet pair, the CheZOD1325 reproduction run (LACS
@@ -197,14 +195,17 @@ class Build:
 
     @property
     def pq_main(self) -> Path:
+        """The release Parquet, one row per chain."""
         return self.release / "trizod_dataset.parquet"
 
     @property
     def pq_shifts(self) -> Path:
+        """The release shift Parquet, one row per deposited shift."""
         return self.release / "trizod_shifts.parquet"
 
     @property
     def manifest(self) -> Path:
+        """The bundle's ``MANIFEST.json``."""
         return self.bundle / "MANIFEST.json"
 
     @property
@@ -345,7 +346,11 @@ def filter_defaults(columns: list[str]) -> dict[str, dict[str, Any]]:
         "print(json.dumps(f[sys.argv[1:]].to_dict('index')))"
     )
     out = subprocess.run(
-        [sys.executable, "-c", code, *columns], capture_output=True, text=True, cwd=REPO
+        [sys.executable, "-c", code, *columns],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        check=False,  # the return code is checked below, with the child's stderr
     )
     if out.returncode != 0:
         raise SystemExit(f"could not read filter_defaults: {out.stderr[-500:]}")
@@ -356,10 +361,11 @@ def filter_defaults(columns: list[str]) -> dict[str, dict[str, Any]]:
 # input digests and keyed caches
 # ----------------------------------------------------------------------------------
 def _sha(data: bytes) -> str:
+    """Hex SHA-256 of ``data``."""
     return hashlib.sha256(data).hexdigest()
 
 
-_DIGESTS: dict = {}
+_DIGESTS: dict = {}  # per-process memo of the digests below, keyed by kind and path
 
 
 def snapshot_digest(raw_dir: Path) -> str:

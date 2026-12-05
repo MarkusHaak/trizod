@@ -51,6 +51,17 @@ sys.path.insert(0, str(HERE))
 import paper_config as pc  # noqa: E402
 import style_paper as sp  # noqa: E402
 
+# Functions and patterns whose source keys a cache (pc.code_digest: scan_file,
+# _rows_or_error, _loop_rows, _num, the regular expressions, _deposited_lists, _Saveframe,
+# _entry_author_rows): any edit to them, a comment included, discards that cache and
+# rescans the snapshot.
+
+
+def _max_workers(workers: int | None) -> int:
+    """Worker processes of a scan: ``workers``, else the CPU count, at most 8 (2 when
+    the count is unknown)."""
+    return workers or min(8, os.cpu_count() or 2)
+
 
 def cache_file(name: str, raw_dir: Path | None = None) -> Path:
     """``<cache>/paper_figures/<name>_<snapshot digest>.json``: the cache of ``name`` for
@@ -161,7 +172,7 @@ def scan_raw(
             fs = sorted((raw_dir / d).glob("*.str"))
             if fs:
                 files.append(str(fs[0]))
-        with ProcessPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 2)) as ex:  # fmt: skip
+        with ProcessPoolExecutor(max_workers=_max_workers(workers)) as ex:
             return dict(ex.map(scan_file, files, chunksize=64))
 
     raw = pc.keyed_json(
@@ -187,6 +198,7 @@ def _scan_inputs(raw_dir: Path) -> dict:
 
 
 def _pynmrstar_version() -> str:
+    """The installed pynmrstar version (part of every scan's cache key)."""
     import pynmrstar
 
     return pynmrstar.__version__
@@ -270,6 +282,7 @@ def _deposited_lists(task) -> tuple[str, dict]:
 
 
 def _parser_version() -> str:
+    """The pipeline's ``bmrb_parser_version()`` ("unknown" if it cannot be read)."""
     try:
         from trizod.provenance import bmrb_parser_version
 
@@ -306,7 +319,7 @@ def deposited_lists(
             fs = sorted((raw_dir / f"bmr{eid}").glob("*.str"))
             if fs and any(v is not None for v in rec["st"].values()):
                 tasks.append((eid, str(fs[0])))
-        with ProcessPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 2)) as ex:  # fmt: skip
+        with ProcessPoolExecutor(max_workers=_max_workers(workers)) as ex:
             return dict(ex.map(_deposited_lists, tasks, chunksize=64))
 
     return pc.keyed_json(
@@ -370,7 +383,7 @@ def entry_authors(entry_ids, workers: int | None = None) -> dict:
         else:
             cache[e] = []
     if todo:
-        with ProcessPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 2)) as ex:  # fmt: skip
+        with ProcessPoolExecutor(max_workers=_max_workers(workers)) as ex:
             cache.update(dict(ex.map(_entry_author_rows, todo, chunksize=32)))
         pc.write_keyed(AUTHORS_CACHE, inputs, cache)
     return {e: frozenset(cache.get(e, [])) for e in want}

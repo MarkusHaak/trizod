@@ -1,5 +1,10 @@
-"""Build selection, input-keyed caches and the shared "perturbed" rule of the paper scripts
-(``scripts/figures/paper/paper_config.py``, ``style_paper.is_perturbed``)."""
+"""Unit tests of the paper-figure helpers in ``scripts/figures/paper/``.
+
+Build selection and input-keyed caches (``paper_config``), the shared "perturbed" rule and
+the float32 readers (``style_paper``), the raw NMR-STAR scan (``paper_raw_scan``), the
+replicate analyses (``fig3_replicates``) and small pure helpers of single generators
+(S3, S5, S6, S10, S15, Fig. 4d). The generators themselves need the release data and are
+not run here."""
 
 import json
 import sys
@@ -408,30 +413,38 @@ save_
     assert [r["Family_name"] for r in rows] == ["O'Donoghue", "D'Onofrio"]
     assert rs._loop_rows("no loop here", "Entry_author") == []
     broken = authors.replace("2 Maria D'Onofrio", "2 Maria")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="cannot parse the _Entry_author loop"):
         rs._loop_rows(broken, "Entry_author")
 
 
-def test_filter_log_rows_with_open_threshold():
-    """Fig. S3b: '[0, 400) bar' is a threshold, not part of the label, and the pressure and
-    membrane-mimetic criteria are rows of the panel."""
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("pressure                    [0, 400) bar :         13          9",
+                     ("pressure", "[0, 400) bar", 13, 9), id="open-threshold"),
+        pytest.param("membrane mimetic                         :       1280        746",
+                     ("membrane mimetic", None, 1280, 746), id="no-threshold"),
+        pytest.param("physical state               [16 denied] :        227          7",
+                     ("physical state", "[16 denied]", 227, 7), id="token-count"),
+        pytest.param("temperature               [273.0, 323.0] :        249         72",
+                     ("temperature", "[273.0, 323.0]", 249, 72), id="closed-range"),
+    ],
+)  # fmt: skip
+def test_filter_log_rows_with_open_threshold(line, expected):
+    """Fig. S3b: '[0, 400) bar' is a threshold, not part of the label; every row of the
+    filter-loss report splits into label, threshold and the two counts."""
     pytest.importorskip("matplotlib")
     import supp_s3_filter_losses as s3
 
-    rows = {
-        "pressure                    [0, 400) bar :         13          9": ("pressure", "[0, 400) bar", 13, 9),
-        "membrane mimetic                         :       1280        746": ("membrane mimetic", None, 1280, 746),
-        "physical state               [16 denied] :        227          7": ("physical state", "[16 denied]", 227, 7),
-        "temperature               [273.0, 323.0] :        249         72": ("temperature", "[273.0, 323.0]", 249, 72),
-    }  # fmt: skip
-    for line, (label, thr, a, b) in rows.items():
-        m = s3._ROW.match(line)
-        assert (m["label"].strip(), m["thr"], int(m["a"]), int(m["b"])) == (
-            label,
-            thr,
-            a,
-            b,
-        )
+    m = s3._ROW.match(line)
+    assert (m["label"].strip(), m["thr"], int(m["a"]), int(m["b"])) == expected
+
+
+def test_pressure_and_membrane_criteria_are_rows_of_s3b():
+    """Fig. S3b: the pressure and membrane-mimetic criteria are rows of the panel."""
+    pytest.importorskip("matplotlib")
+    import supp_s3_filter_losses as s3
+
     listed = {k for _sec, items in s3.PRE_ROWS for k, _lab in items}
     assert {"pressure", "membrane mimetic"} <= listed
 
@@ -466,6 +479,18 @@ def test_condition_classes_at_their_edges():
     assert cls(3, 4) == "different"  # |dpH| 2.2
     assert cls(0, 2) is None  # |dpH| 0.6: neither class
     assert fr.condition_class(float("nan"), 0.0) is None
+
+
+def test_sequence_members_are_the_bootstrap_units():
+    """The sequence bootstrap resamples sequences: sorted unique sequences, each with the
+    positions of all its rows."""
+    pytest.importorskip("matplotlib")
+    np = pytest.importorskip("numpy")
+    import fig3_replicates as fr
+
+    uniq, members = fr.sequence_members(np.array(["b", "a", "b", "c", "a"]))
+    assert uniq.tolist() == ["a", "b", "c"]
+    assert [m.tolist() for m in members] == [[1, 4], [0, 2], [3]]
 
 
 def test_class_matched_ratio_keeps_its_own_reference():

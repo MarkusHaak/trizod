@@ -12,7 +12,7 @@ R7 (\\nChainsASynExact, \\nEntriesASynExact), all computed by
 * :func:`repeat_histogram` -- the Fig. 2d data: a tidy histogram (entries per sequence ->
   number of sequences and their chains) and the most-measured sequences with names.
 * :func:`repeat_stats` -- the scalar numbers the text quotes.
-* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example of Fig. 3c:
+* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example of Fig. 3a:
   among sequences whose non-bound chains are mostly ordered (median chain-mean G below
   ``style_paper.G_ORD``; 0.2 until 17 Nov 2026), ubiquitin has the most non-bound entries.
 
@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 # Human ubiquitin (76 aa) and human alpha-synuclein (UniProt P37840, 140 aa; the CheZOD117
 # chain 6968_1_1_1 and the Supplementary case-study seed carry exactly this sequence).
@@ -45,9 +45,10 @@ ASYN = (
 LABELS = {UBQ: "ubiquitin", ASYN: "α-synuclein"}
 COLUMNS = ["id", "entry_id", "sequence", "entity_name", "is_bound", "gscores"]
 ORDERED_MAX_MEDIAN_G = sp.G_ORD  # "mostly ordered": median chain-mean G below this
+# a generic entity name, no protein name: 'entity_1', 'chain A', 'Protein', 'mol 2', 'B'
 _GENERIC = re.compile(
     r"^(entity|chain|polymer|protein|molecule|mol|peptide|monomer|subunit)?[\s_\-]*([a-z]|\d+)?$",
-    re.I,
+    re.IGNORECASE,
 )
 
 

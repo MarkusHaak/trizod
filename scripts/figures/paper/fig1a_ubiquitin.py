@@ -20,13 +20,13 @@ comes from the raw file, the rest, pressure included, from the release columns).
 median per-residue shift count k (classes <= 6, 7-15, 16-21; sp.K_CMAP, as
 everywhere in the paper). Since the story-blueprint redesign (12 Nov 2026) the
 perturbed chains (denaturant, alcohol, high pressure, non-native state, solid state,
-membrane mimetic) are not
-drawn in Fig. 3c; they move to Supplementary Fig. S8, and ``plot(...,
-draw_perturbed=True)`` still draws them thin and light grey behind (the
-Supplementary agent may import ``load_ubiquitin``, ``select_chains``,
-``condition_label`` and ``_profiles`` from here). The sample components are read from the
-raw NMR-STAR file of each entry, following the chain's own shift list (``st_id``) to its
-samples; the pressure is the release's ``pressure_bar`` (read the same way by the pipeline).
+membrane mimetic) are not drawn in the main figure (now Fig. 3a, ``OUT_NAME``; the first
+line above, also the command-line description, keeps an older number); they move to
+Supplementary Fig. S8 (``supp_s8_replicate_gallery.py`` imports ``load_ubiquitin`` and
+``UBQ`` from here), and ``plot(..., draw_perturbed=True)`` still draws them thin and light
+grey behind. The sample components are read from the raw NMR-STAR file of each entry,
+following the chain's own shift list (``st_id``) to its samples; the pressure is the
+release's ``pressure_bar`` (read the same way by the pipeline).
 
 The right-hand strip summarises the folded core (residues 2-71) of the native
 chains: the median (bar) and interquartile range (box) of all core residues in
@@ -60,16 +60,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
-
-# italic k in the same sans-serif face as the text (mathtext defaults to DejaVu)
-sp.plt.rcParams.update(
-    {
-        "mathtext.fontset": "custom",
-        "mathtext.it": "Arial:italic",
-        "mathtext.rm": "Arial",
-    }
-)
+import style_paper as sp
 
 UBQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
 CORE = slice(1, 71)  # residues 2-71 (0-based slice), the folded core
@@ -97,10 +88,8 @@ PERTURBANTS = {  # lower-case component-name token -> display name; longest toke
 # component names that hold a token but are no cosolvent: the reductant 2-mercaptoethanol
 # and the buffers ethanolamine / triethanolamine
 NOT_PERTURBANTS = ("mercapto", "ethanolamine")
-T_NOTE_RANGE = (
-    273.0,
-    323.0,
-)  # a label names the temperature only outside this range (K)
+# a label names the temperature only outside this range (K)
+T_NOTE_RANGE = (273.0, 323.0)
 
 # plan preview values (writing plan, Fig. 1 table and Appendix A10) for the self-check
 PLAN = {
@@ -197,7 +186,7 @@ COLUMNS = [  # release columns select_chains() and the Source Data need
 
 
 def select_chains(df: pd.DataFrame) -> pd.DataFrame:
-    """The chains of Fig. 3c: every non-bound chain of ``df`` with the exact sequence ``UBQ``.
+    """The chains of Fig. 3a: every non-bound chain of ``df`` with the exact sequence ``UBQ``.
 
     ``df`` is the release table (one row per chain, e.g. ``style_paper.load_main()`` or
     make_numbers' ``C.df``) with at least the ``COLUMNS`` above. Returns those chains with
@@ -228,6 +217,9 @@ def select_chains(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_ubiquitin() -> tuple[pd.DataFrame, dict]:
+    """The chains of :func:`select_chains` with their strictest ``tier`` and condition
+    ``label`` (perturbed chains only), and the chain / entry counts of the exact sequence
+    (all, bound, non-bound) for the printed check."""
     df = sp.load_main(columns=COLUMNS)
     all_ubq = df[df.sequence == UBQ]
     counts = {
@@ -244,6 +236,10 @@ def load_ubiquitin() -> tuple[pd.DataFrame, dict]:
 
 
 def condition_label(r) -> str:
+    """What perturbs the sample of chain row ``r`` (a row of :func:`select_chains`), as a
+    short label: cosolvents with their concentration, a high pressure, a temperature
+    outside ``T_NOTE_RANGE``, a solid-state or membrane-mimetic sample and, when no
+    cosolvent is named, the deposited physical state."""
     parts = []
     for name, conc, unit in r.perturbants:
         unit = unit.strip()
@@ -322,17 +318,18 @@ def spearman_core(u: pd.DataFrame) -> tuple[float, float, int]:
 # ----------------------------------------------------------------------------------
 # plot
 # ----------------------------------------------------------------------------------
-# Native chains are coloured by k class and enter the side summary. Fig. 3c draws only
+# Native chains are coloured by k class and enter the side summary. Fig. 3a draws only
 # them; plot(..., draw_perturbed=True) adds the perturbed chains thin and light grey behind
 # (select_chains, NATIVE_RULE), for Supplementary Fig. S8.
 OUT_NAME = "fig3a_ubiquitin"  # Fig. 3a (fig3c_ubiquitin.pdf on 16 Nov, fig2a_ubiquitin.pdf on 11 Nov, fig1a.pdf before)
 
 # Layout in mm, derived from the 160 mm text width (W_DOUBLE; placed at 1:1). The left
-# axes edge and the y titles match Fig. 3a (LEFT 12 mm, titles ending 4.6 mm from the
-# edge); the strip's right edge matches the G-score axes of Fig. 3b (158.5 mm).
+# axes edge and the y titles match Fig. 3c (fig2c_chezod.py: LEFT 12 mm, titles ending
+# 4.6 mm from the edge); the strip ends 1.5 mm from the right edge, as the G-score axes of
+# Fig. 3b (fig2a_kpaired.py).
 FIG_W, FIG_H = sp.W_DOUBLE, 55.0
 LEFT = 12.0  # profile axes start (room for the y title and ticks)
-YLABEL_X_MM = 4.6  # right edge of the y titles, as in Fig. 3a
+YLABEL_X_MM = 4.6  # right edge of the y titles, as in Fig. 3c
 RIGHT_MARGIN = 1.5
 STRIP_W = 27.0  # side summary width
 STRIP_GAP = 9.0  # between the profiles and the strip (room for the strip's y ticks)
@@ -356,6 +353,7 @@ BOX_HALF = 0.32  # half width of the side-summary boxes (x units = k classes)
 
 
 def _mm_to_fig(x_mm, y_mm_from_top):
+    """Figure fraction ``(x, y)`` of a point given in mm from the top-left corner."""
     return x_mm / FIG_W, 1 - y_mm_from_top / FIG_H
 
 
@@ -386,6 +384,8 @@ def _profiles(ax, u, field, lim, native, draw_perturbed=True):
 
 
 def _summary(ax, S, field, lim, show_x):
+    """Side strip: the core median (bar) and IQR (box) of ``field`` ("z" or "g") per k
+    class, one column per row of the :func:`core_summary` table ``S``."""
     xs = np.arange(len(S))
     for xi, r in zip(xs, S.itertuples()):
         c = sp.K_CLASS_COLORS[r.k_class]
@@ -421,7 +421,7 @@ def plot(
     out_name: str,
     draw_perturbed: bool = False,
 ) -> None:
-    """Fig. 3c: Z (top) and G (bottom) profiles, core strip at the right, key on top."""
+    """Fig. 3a: Z (top) and G (bottom) profiles, core strip at the right, key on top."""
     from matplotlib.lines import Line2D
 
     fig = sp.figure(FIG_W, FIG_H)
@@ -433,10 +433,8 @@ def plot(
     ag.set_yticks([0, 0.5, 1.0], ["0", "0.5", "1"])
     az.set_ylabel("Z-score")
     ag.set_ylabel("G-score")
-    for a in (
-        az,
-        ag,
-    ):  # same label offset, so the two y labels line up (and with Fig. 3a)
+    # same label offset, so the two y labels line up (and with Fig. 3c)
+    for a in (az, ag):
         a.yaxis.set_label_coords((YLABEL_X_MM - LEFT) / PROFILE_W, 0.5)
     ag.set_xlabel("Ubiquitin residue")
 
@@ -516,9 +514,66 @@ def plot(
 
 # ----------------------------------------------------------------------------------
 def _check(name, got, plan, tol):
+    """Print whether ``got`` lies within ``tol`` of the writing plan's value ``plan``."""
     ok = abs(got - plan) <= tol
     print(f"  {'OK  ' if ok else 'DIFF'} {name}: data {got:g}  plan {plan:g}")
     return ok
+
+
+def _check_against_plan(counts: dict, S_plan: pd.DataFrame, u: pd.DataFrame) -> None:
+    """Print the counts, the core medians of the plan's selection (``S_plan``) and the
+    chain means of ``u`` against the writing plan's preview values (``PLAN``)."""
+    print("check against the writing plan (2026-10 build, mean G < 0.5 selection):")
+    for k_ in ("chains", "entries", "bound", "nonbound_chains", "nonbound_entries"):
+        _check(k_, counts[k_], PLAN[k_], 0)
+    for r in S_plan.itertuples():
+        _check(f"n {r.k_class}", r.n_chains, PLAN["class_n"][r.k_class], 0)
+        _check(
+            f"core Z {r.k_class}",
+            round(r.core_z_median, 2),
+            PLAN["core_z"][r.k_class],
+            0.005,
+        )
+        _check(
+            f"core G {r.k_class}",
+            round(r.core_g_median, 3),
+            PLAN["core_g"][r.k_class],
+            0.0005,
+        )
+    for cid, pv in PLAN["mean_g"].items():
+        _check(
+            f"mean G {cid}",
+            round(float(u.loc[u.id == cid, "mean_g"].iloc[0]), 2),
+            pv,
+            0.005,
+        )
+
+
+def _source_rows(u: pd.DataFrame) -> list[dict]:
+    """Source Data rows: one per chain of ``u`` and residue; unscored residues get NaN."""
+    rows = []
+    for r in u.itertuples():
+        for i, (z, g, k, m) in enumerate(zip(r.zscores, r.gscores, r.k, r.mask)):
+            rows.append(
+                {
+                    "chain_id": r.id,
+                    "entry_id": r.entry_id,
+                    "residue": i + 1,
+                    "aa": UBQ[i],
+                    "scored": bool(m),
+                    "z_score": z if m else np.nan,
+                    "g_score": g if m else np.nan,
+                    "k": int(k) if m else np.nan,
+                    "chain_median_k": r.median_k,
+                    "k_class": r.k_class,
+                    "chain_mean_g": r.mean_g,
+                    "native": bool(r.native),
+                    "condition": r.label,
+                    "pressure_bar": r.pressure_bar,
+                    "strictest_tier": r.tier,
+                }
+            )
+    return rows
 
 
 def main() -> None:
@@ -549,57 +604,11 @@ def main() -> None:
     print(S_plan.round(3).to_string(index=False))
     print(f"  Spearman (n={n_rho_plan}): Z {rz_plan:.3f}  G {rg_plan:.3f}")
 
-    print("check against the writing plan (2026-10 build, mean G < 0.5 selection):")
-    for k_ in ("chains", "entries", "bound", "nonbound_chains", "nonbound_entries"):
-        _check(k_, counts[k_], PLAN[k_], 0)
-    for r in S_plan.itertuples():
-        _check(f"n {r.k_class}", r.n_chains, PLAN["class_n"][r.k_class], 0)
-        _check(
-            f"core Z {r.k_class}",
-            round(r.core_z_median, 2),
-            PLAN["core_z"][r.k_class],
-            0.005,
-        )
-        _check(
-            f"core G {r.k_class}",
-            round(r.core_g_median, 3),
-            PLAN["core_g"][r.k_class],
-            0.0005,
-        )
-    for cid, pv in PLAN["mean_g"].items():
-        _check(
-            f"mean G {cid}",
-            round(float(u.loc[u.id == cid, "mean_g"].iloc[0]), 2),
-            pv,
-            0.005,
-        )
+    _check_against_plan(counts, S_plan, u)
 
-    # source data: one row per chain and residue
-    rows = []
-    for r in u.itertuples():
-        for i, (z, g, k, m) in enumerate(zip(r.zscores, r.gscores, r.k, r.mask)):
-            rows.append(
-                {
-                    "chain_id": r.id,
-                    "entry_id": r.entry_id,
-                    "residue": i + 1,
-                    "aa": UBQ[i],
-                    "scored": bool(m),
-                    "z_score": z if m else np.nan,
-                    "g_score": g if m else np.nan,
-                    "k": int(k) if m else np.nan,
-                    "chain_median_k": r.median_k,
-                    "k_class": r.k_class,
-                    "chain_mean_g": r.mean_g,
-                    "native": bool(r.native),
-                    "condition": r.label,
-                    "pressure_bar": r.pressure_bar,
-                    "strictest_tier": r.tier,
-                }
-            )
     sd = args.out_dir / "source_data"
     sd.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows).to_csv(sd / f"{OUT_NAME}.csv", index=False)
+    pd.DataFrame(_source_rows(u)).to_csv(sd / f"{OUT_NAME}.csv", index=False)
     S.to_csv(sd / f"{OUT_NAME}_core_summary.csv", index=False)
     plot(u, S, native, OUT_NAME)
     print(f"wrote {args.out_dir / (OUT_NAME + '.pdf')}")
