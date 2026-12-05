@@ -1,11 +1,22 @@
 """POTENCI — random coil chemical shift prediction for proteins.
 
-Adapted from https://github.com/protein-nmr/POTENCI (commit 17dd2e6).
+Adapted from https://github.com/protein-nmr/POTENCI (commit 17dd2e6, file
+``potenci1_3.py``); docs/potenci.md lists what differs from upstream.
 Original author: fmulder@chem.au.dk
 Adapted by: markus.haak@tum.de & tobias.senoner@tum.de
 
+Reference:
+    Nielsen JT, Mulder FAA (2018) J Biomol NMR 70:141-165
+    (doi:10.1007/s10858-018-0166-5)
+
+The coefficient tables in ``data/`` are read once, at import. A prediction is
+the centre shift of the residue, plus neighbour, temperature and pH
+corrections.
+
 Public API:
     get_pred_shifts(seq, temperature, pH, ion, ...) -> dict
+    uses_ph_corr(pH) -> bool
+    getpredshifts(...)  (deprecated name, kept for PeptoneBench)
 """
 
 import csv
@@ -18,9 +29,12 @@ from scipy.optimize import OptimizeWarning, curve_fit
 from scipy.special import erfc
 
 from trizod.potenci.constants import (
+    COULOMB_KCAL_ANGSTROM,
+    DEBYE_LENGTH_1M,
     DIELECTRIC_WATER,
     DISTANCE_SCALE,
     GAS_CONSTANT,
+    JOULE_PER_KCAL,
     MIN_CHARGE_DISTANCE,
     PKA_FIT_CYCLES,
     PKA_WINDOW_HALF,
@@ -31,6 +45,9 @@ logger = logging.getLogger("trizod.potenci")
 
 # ── Constants ────────────────────────────────────────────────────────────
 
+# The predicted atom types, in the order of trizod.constants.BACKBONE_ATOMS.
+# Not imported from there: potenci_cache_version() hashes trizod/potenci/ only,
+# so everything a prediction depends on lives in this package.
 BB_ATOMS = ["C", "CA", "CB", "HA", "H", "N", "HB"]
 
 AA_STANDARD = "ACDEFGHIKLMNPQRSTVWY"
@@ -51,6 +68,8 @@ def _load_csv(filename):
 
 
 def _load_center_shifts():
+    """``centshifts.csv`` as {aa: {atom: ppm}}; None where the residue has no
+    such atom."""
     result = {}
     for row in _load_csv("centshifts.csv"):
         aa = row["aa"]
@@ -62,6 +81,10 @@ def _load_center_shifts():
 
 
 def _load_neighbor_corrs():
+    """``neicorrs.csv`` and ``termcorrs.csv`` as {aa: {atom: [c0, c1, c2, c3]}}
+    in ppm: the correction a neighbour at offset +2, +1, -1, -2 from the centre
+    (``_NEI_OFFSETS``) adds. The virtual termini "n" and "c" can only stand at
+    -2 and +2, so their other three entries are None."""
     result = {}
     for row in _load_csv("neicorrs.csv"):
         atom = row["atn"]
@@ -83,6 +106,7 @@ def _load_neighbor_corrs():
 
 
 def _load_temp_coeffs():
+    """``tempcoeffs.csv`` as {atom: {aa: coefficient}}, in ppb/K."""
     rows = _load_csv("tempcoeffs.csv")
     headers = [k for k in rows[0] if k != "aa"]
     result = {}
@@ -96,6 +120,9 @@ def _load_temp_coeffs():
 
 
 def _load_comb_devs():
+    """``combdevs.csv`` as {atom: {segment: ((neighbour offset, centre group,
+    neighbour group), ppm)}}: the non-additive corrections of
+    :func:`pred_pent_shift`."""
     result = {}
     for row in _load_csv("combdevs.csv"):
         atom = row["atn"]
@@ -108,6 +135,10 @@ def _load_comb_devs():
 
 
 def _load_ph_shifts():
+    """``phshifts.csv`` as {residue: {atom: ppm}}, the shift difference
+    between the two protonation states of a titratable residue. Where the table
+    gives them, the differences of the preceding and the succeeding residue are
+    stored under residue + "p" and residue + "s" (e.g. "Hp", "Hs")."""
     rows = _load_csv("phshifts.csv")
     result = {}
     for row in rows:
@@ -135,7 +166,9 @@ NEIGHBOR_CORRS = _load_neighbor_corrs()
 COMB_CORRS = _load_comb_devs()
 PH_SHIFTS = _load_ph_shifts()
 
-# Amino acid → group lookup for combination corrections in pred_pent_shift()
+# Amino acid → group lookup for combination corrections in pred_pent_shift():
+# G, P, aromatic "r", aliphatic "a", positive "+", negative "-"; every other
+# residue, the virtual termini included, falls into group "p".
 _AA_GROUP = {}
 for _group_aas, _group_label in zip(["G", "P", "FYW", "LIVMCA", "KR", "DE"], "GPra+-"):
     for _aa in _group_aas:
@@ -146,9 +179,11 @@ _NEI_OFFSETS = [2, 1, -1, -2]
 
 # Pre-compute binary tuples and outer-product matrices for pKa calculation.
 # Window size ranges from 0..5; used as sliding window in calc_pkas_from_seq.
+# _ALL_TUPLES[w] lists the 2**w protonation states of a window of w sites
+# (one row of 0/1 per state), _OUTER_MATRICES[w] the outer product of each.
 _OUTER_MATRICES = []
 _ALL_TUPLES = []
-for _window_size in range(0, 6):
+for _window_size in range(6):
     _tuples = np.array(
         [
             [int(c) for c in np.binary_repr(i, _window_size)]
@@ -163,12 +198,16 @@ for _window_size in range(0, 6):
 
 
 def _get_temp_corr(aa, atom, temperature):
-    """Get temperature correction for a residue/atom at given temperature."""
+    """Temperature correction in ppm of ``atom`` of residue ``aa`` at
+    ``temperature`` K, linear in the difference to 298 K."""
     return TEMP_CORRS[atom][aa] / 1000 * (temperature - 298)
 
 
 def pred_pent_shift(pentamer, atom):
-    """Predict chemical shift for a 5-residue window and atom type."""
+    """Random-coil shift in ppm of ``atom`` of the centre residue of
+    ``pentamer`` (five one-letter codes; "n" and "c" stand for the virtual
+    termini), before the temperature and pH corrections: the centre shift plus
+    the neighbour and combination corrections."""
     center_aa = pentamer[2]
     shift = CENTER_SHIFTS[center_aa][atom]
     for offset_idx in range(4):
@@ -191,32 +230,37 @@ def pred_pent_shift(pentamer, atom):
 
 
 def _build_pentamer(seq, pos):
-    """Build the 5-residue context window for position pos (1-based interior)."""
+    """The triplet and the five-residue window around the interior residue
+    ``seq[pos]`` (0-based, 1 <= pos <= len(seq) - 2). Where the window reaches
+    past the chain, a virtual terminus "n" or "c" fills the position."""
     triplet = seq[pos - 1] + seq[pos] + seq[pos + 1]
     if pos == 1 and pos == len(seq) - 2:
         return triplet, "n" + triplet + "c"
-    elif pos == 1:
+    if pos == 1:
         return triplet, "n" + triplet + seq[pos + 2]
-    elif pos == len(seq) - 2:
+    if pos == len(seq) - 2:
         return triplet, seq[pos - 2] + triplet + "c"
-    else:
-        return triplet, seq[pos - 2] + triplet + seq[pos + 2]
+    return triplet, seq[pos - 2] + triplet + seq[pos + 2]
 
 
 # ── pKa prediction (Debye-Hückel + iterative fitting) ───────────────────
 
 
 def _titration_fraction(pH, pK, nH):
-    """Henderson-Hasselbalch titration fraction (used by curve_fit)."""
+    """Protonated fraction of a site with ``pK`` and Hill coefficient ``nH``
+    at ``pH`` (Henderson-Hasselbalch with Hill coefficient); also the model
+    function of the curve_fit in :func:`calc_pkas_from_seq`."""
     with np.errstate(over="ignore"):
         return 1.0 - 1.0 / ((10 ** (nH * (pK - pH))) + 1.0)
 
 
 def _debye_huckel_W(distances, Ion=0.1):
-    """Electrostatic interaction energy (Debye-Hückel model)."""
-    kappa = np.sqrt(Ion) / 3.08
+    """Screened electrostatic interaction energy in kcal/mol of two unit
+    charges ``distances`` Å apart (any shape) in water at ionic strength
+    ``Ion`` M (Debye-Hückel model, as upstream POTENCI)."""
+    kappa = np.sqrt(Ion) / DEBYE_LENGTH_1M
     scaled_dist = kappa.astype(np.float64) * distances.astype(np.float64) / np.sqrt(6)
-    prefactor = 332.286 * np.sqrt(6 / np.pi)
+    prefactor = COULOMB_KCAL_ANGSTROM * np.sqrt(6 / np.pi)
     erfc_val = erfc(scaled_dist)
     sqrt_pi_x = np.sqrt(np.pi) * scaled_dist
 
@@ -230,12 +274,15 @@ def _debye_huckel_W(distances, Ion=0.1):
 
 
 def _w_to_logp(energy, T=293.15):
-    """Convert interaction energy to log-probability shift."""
-    return energy * 4181.2 / (GAS_CONSTANT * T * np.log(10))
+    """Convert an interaction energy in kcal/mol at ``T`` K to a shift in
+    log10 units (pKa units)."""
+    return energy * JOULE_PER_KCAL / (GAS_CONSTANT * T * np.log(10))
 
 
 def _small_matrix_limits(res_idx, half_window, n_sites):
-    """Get left/right bounds for a sliding window around a residue."""
+    """1-based, inclusive first and last site of the sliding window around
+    site ``res_idx`` (1-based) of ``n_sites``, shifted inwards at the ends so
+    that it keeps its full width where it can."""
     left = max(1, res_idx - half_window)
     right = min(left + 2 * half_window, n_sites)
     if right == n_sites:
@@ -244,7 +291,8 @@ def _small_matrix_limits(res_idx, half_window, n_sites):
 
 
 def _small_matrix_pos(res_idx, half_window, n_sites):
-    """Get position of a residue within its sliding window."""
+    """1-based position of site ``res_idx`` within its sliding window
+    (:func:`_small_matrix_limits`)."""
     pos = half_window + 1
     if res_idx < half_window + 1:
         pos = res_idx
@@ -254,8 +302,30 @@ def _small_matrix_pos(res_idx, half_window, n_sites):
 
 
 def calc_pkas_from_seq(seq=None, T=293.15, Ion=0.1):
-    """Iteratively predict pKa values for titratable residues in a sequence."""
-    ph_values = np.arange(1.99, 10.01, 0.15)
+    """Iteratively predict pKa values for titratable residues in a sequence.
+
+    The titratable sites (the keys of REFERENCE_PKA) interact through
+    :func:`_debye_huckel_W`, at a distance estimated from their sequence
+    separation as MIN_CHARGE_DISTANCE + sqrt(|i - j|) * DISTANCE_SCALE Å. In
+    each of PKA_FIT_CYCLES cycles, the titration curve of every site is
+    computed over the protonation states of its window of up to
+    2 * PKA_WINDOW_HALF + 1 sites, with the sites outside the window at their
+    current titration: in the first cycle the curves of the reference pKa
+    values, later the previous cycle's curves, or this cycle's for the sites
+    already computed in it. A Hill curve is then fitted to each curve.
+
+    Parameters:
+        seq: one-letter sequence with the virtual termini, "n" + chain + "c"
+        T: temperature in K
+        Ion: ionic strength in M
+
+    Returns:
+        dict[index -> (pKa, nH, residue letter)] of the last cycle's fits. The
+        index is the site's position in ``seq`` minus 1, i.e. 0-based in the
+        chain without "n": -1 for the N-terminus, len(chain) for the
+        C-terminus.
+    """
+    ph_values = np.arange(1.99, 10.01, 0.15)  # 54 values, 1.99 to 9.94
 
     titratable_pos = np.array([i for i in range(len(seq)) if seq[i] in REFERENCE_PKA])
     n_sites = titratable_pos.shape[0]
@@ -277,6 +347,7 @@ def calc_pkas_from_seq(seq=None, T=293.15, Ion=0.1):
         base_charges[neg_indices] = -1
 
     pka_initial = np.array([REFERENCE_PKA[residue] for residue in sites])
+    # Hill coefficient of the first cycle's curves, and start of every fit
     hill_initial = np.array([0.9 for _ in sites])
 
     titration = np.zeros((n_sites, len(ph_values)))
@@ -358,7 +429,10 @@ def calc_pkas_from_seq(seq=None, T=293.15, Ion=0.1):
 def _get_ph_corrs(seq, temperature, pH, ion):
     """Compute pH-dependent chemical shift corrections.
 
-    Returns dict[atom_type -> dict[residue_index -> (residue_name, delta_shift)]].
+    Returns dict[atom_type -> dict[residue_index -> [residue_name, delta_shift]]]
+    with the 0-based index into ``seq`` and the correction in ppm, to be
+    subtracted from the predicted shift. ``residue_name`` is None for a residue
+    that is corrected only as the neighbour of a titratable one.
     """
     Ion = max(0.0001, ion)
     pka_dict = calc_pkas_from_seq("n" + seq + "c", temperature, Ion)
@@ -426,6 +500,11 @@ def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True):
 
     Returns:
         dict[(residue_num, aa_letter)] -> dict[atom_type -> shift_value]
+
+        ``residue_num`` is 1-based, the shifts are in ppm. The first and the
+        last residue and every residue outside the 20 standard amino acids get
+        no entry. Gly has no CB and HB, Pro no H; HB gets no temperature
+        correction.
     """
     ph_corrs = _get_ph_corrs(seq, temperature, pH, ion) if use_ph_corr else {}
 
@@ -448,7 +527,12 @@ def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True):
                 corr_res = ph_data[0]
                 if seq[pos] in "CDEHRKY" and corr_res != seq[pos]:
                     logger.warning(
-                        f"residue mismatch: {corr_res},{seq[pos]},{pos},{ph_data},{atom}"
+                        "residue mismatch: %s,%s,%s,%s,%s",
+                        corr_res,
+                        seq[pos],
+                        pos,
+                        ph_data,
+                        atom,
                     )
                 ph_corr = ph_data[1]
                 if abs(ph_corr) < 9.9:
@@ -458,7 +542,13 @@ def get_pred_shifts(seq, temperature, pH, ion, use_ph_corr=True):
 
 
 def getpredshifts(
-    seq, temperature, pH, ion, usephcor=True, pkacsvfile=None, identifier=""
+    seq,
+    temperature,
+    pH,
+    ion,
+    usephcor=True,
+    pkacsvfile=None,  # noqa: ARG001  upstream POTENCI signature, ignored
+    identifier="",  # noqa: ARG001  upstream POTENCI signature, ignored
 ):
     """Deprecated pre-2026-04 name of :func:`get_pred_shifts`, with the upstream
     POTENCI signature. Kept for PeptoneBench (trizod_gscores.py and nmrcs.py

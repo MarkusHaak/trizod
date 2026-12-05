@@ -1,7 +1,12 @@
 """Tests for the LACS (Linear Analysis of Chemical Shifts) module.
 
-Validates offset recovery using POTENCI-generated ground truth shifts
-corrupted with known referencing offsets (Reid Alderson's benchmark idea).
+* Offset recovery from synthetic shifts, the LACS random-coil values with
+  Gaussian noise, corrupted with known referencing offsets (Reid Alderson's
+  benchmark idea).
+* The ``_NCORR`` table against its source, ordN.m (issue #17).
+* The port against what BMRB's MATLAB program wrote for 2m07_1_A, and its
+  ``robustfit`` against MATLAB's.
+* The input rules, outlier passes and slope rule of ord.m and ordN.m.
 """
 
 from pathlib import Path
@@ -16,7 +21,9 @@ from trizod.lacs.lacs import _robustfit
 _SEQ = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
 _SEQ_NUMS = np.arange(1, len(_SEQ) + 1)
 
-# Random coil shifts from LACS reference table (subset for building test data)
+# Random coil shifts of the LACS reference table: CA, CB, HA, C', H, N. A copy
+# of lacs._RC_SHIFTS on purpose: the synthetic data must not move with an edit
+# to the table under test.
 _RC = {
     "A": (52.5, 19.1, 4.32, 177.8, 8.24, 123.8),
     "C": (58.2, 28.0, 4.55, 174.6, 8.32, 118.8),
@@ -44,10 +51,17 @@ _RC = {
 def _generate_shifts(seq, secondary_noise_std=0.0, rng=None):
     """Generate synthetic shifts from random coil + optional Gaussian noise.
 
+    The noise has standard deviation ``secondary_noise_std`` (ppm), a tenth of
+    it for HA and a twentieth for H. Gly gets no CB and Pro no H or N.
     Returns dict of arrays keyed by atom type.
     """
     if rng is None:
         rng = np.random.default_rng(42)
+
+    def noisy(value, scale=1.0):
+        if not secondary_noise_std:
+            return value
+        return value + rng.normal(0, secondary_noise_std * scale)
 
     n = len(seq)
     ca = np.full(n, np.nan)
@@ -57,38 +71,19 @@ def _generate_shifts(seq, secondary_noise_std=0.0, rng=None):
     h = np.full(n, np.nan)
     n_arr = np.full(n, np.nan)
 
+    # one draw per shift, in this order: the data depend on it
     for i, aa in enumerate(seq):
         if aa not in _RC:
             continue
         rc = _RC[aa]
-        ca[i] = (
-            rc[0] + rng.normal(0, secondary_noise_std) if secondary_noise_std else rc[0]
-        )
+        ca[i] = noisy(rc[0])
         if aa != "G":  # Gly has no CB
-            cb[i] = (
-                rc[1] + rng.normal(0, secondary_noise_std)
-                if secondary_noise_std
-                else rc[1]
-            )
-        ha[i] = (
-            rc[2] + rng.normal(0, secondary_noise_std * 0.1)
-            if secondary_noise_std
-            else rc[2]
-        )
-        co[i] = (
-            rc[3] + rng.normal(0, secondary_noise_std) if secondary_noise_std else rc[3]
-        )
+            cb[i] = noisy(rc[1])
+        ha[i] = noisy(rc[2], 0.1)
+        co[i] = noisy(rc[3])
         if aa != "P":  # Pro has no HN
-            h[i] = (
-                rc[4] + rng.normal(0, secondary_noise_std * 0.05)
-                if secondary_noise_std
-                else rc[4]
-            )
-            n_arr[i] = (
-                rc[5] + rng.normal(0, secondary_noise_std)
-                if secondary_noise_std
-                else rc[5]
-            )
+            h[i] = noisy(rc[4], 0.05)
+            n_arr[i] = noisy(rc[5])
 
     return {"CA": ca, "CB": cb, "HA": ha, "C": co, "H": h, "N": n_arr}
 
@@ -267,10 +262,8 @@ class TestNCorrProvenance:
     source, BMRB ordN.m (raw Ncorr minus the documented 1.486 / 0.005)."""
 
     def test_ncorr_matches_ordn_source(self):
-        from trizod.lacs import lacs as lacs_mod
-
         for aa in _ORDN_RAW:
-            got_hn, got_n = lacs_mod._NCORR[aa]
+            got_hn, got_n = lacs._NCORR[aa]
             assert got_n == pytest.approx(_ORDN_NCORR_N[aa], abs=1e-6), (
                 f"{aa} N: {got_n} != ordN.m {_ORDN_NCORR_N[aa]}"
             )
@@ -470,7 +463,7 @@ class TestMatlabReference:
             assert ours[atom] == pytest.approx(-matlab[atom], abs=1e-9), atom
         assert matlab["HA"] is None and ours["HA"] is None  # no HA in the input
 
-    @pytest.mark.parametrize("atom,col,thr", _13C_FITS)
+    @pytest.mark.parametrize(("atom", "col", "thr"), _13C_FITS)
     def test_13c_points_and_outliers(self, ref, atom, col, thr):
         seq, nums, obs, points, _, _ = ref
         fit = lacs._fit_13c(
@@ -483,7 +476,7 @@ class TestMatlabReference:
             assert ours[k][1] == pytest.approx(y, abs=0.0051), k
             assert ours[k][2] == code, k
 
-    @pytest.mark.parametrize("atom,col,thr", _13C_FITS)
+    @pytest.mark.parametrize(("atom", "col", "thr"), _13C_FITS)
     def test_13c_lines(self, ref, atom, col, thr):
         """Both lines pass through MATLAB's printed end points (code 2: the
         line through X < t, code 3: the line through X > -t)."""
@@ -623,7 +616,7 @@ class TestInputRules13C:
         assert fit_folded.offset == fit.offset
 
     @pytest.mark.parametrize(
-        "n_ala,n_cys,fitted",
+        ("n_ala", "n_cys", "fitted"),
         [(21, 0, True), (20, 0, False), (20, 1, True), (19, 2, False)],
     )
     def test_minimum_counts(self, n_ala, n_cys, fitted):
@@ -711,13 +704,12 @@ class TestNFit:
         assert fit.x == pytest.approx(np.linspace(-4, 4, 25), abs=1e-9)
         assert lacs._RC_CACB["A"] == 33.6  # ordN.m; CA - CB of the table is 33.4
 
-    @pytest.mark.parametrize("n_pairs,fitted", [(21, True), (20, False)])
+    @pytest.mark.parametrize(("n_pairs", "fitted"), [(21, True), (20, False)])
     def test_minimum_pairs(self, n_pairs, fitted):
         x, y = _line_points(n_pairs, intercept=0.2, slope=-0.4)
         seq, nums, ca, cb, target = _chain_n(x, y)
-        assert (lacs._compute_n_offset(seq, nums, ca, cb, target, "N") is not None) == (
-            fitted
-        )
+        offset = lacs._compute_n_offset(seq, nums, ca, cb, target, "N")
+        assert (offset is not None) == fitted
 
     def test_mahalanobis_passes_repeat_past_two_percent(self):
         """One pass at a time (squared distance > 0.99 of the largest) until
@@ -770,7 +762,7 @@ class TestNFit:
         assert (intercept, slope) == pytest.approx((a, b), abs=1e-12)
 
     @pytest.mark.parametrize(
-        "slope,n,helix_share,constrained",
+        ("slope", "n", "helix_share", "constrained"),
         [
             (-0.40, 40, 0.5, False),  # inside the band
             (-0.80, 40, 0.5, True),  # outside, fewer than 66 points
