@@ -943,14 +943,18 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     scoring = [c for c in calls if c.startswith("run trizod --input-dir")]
     assert len(scoring) == 4 and all("--rereference-mode both" in c for c in scoring)
     assert any("trizod.dataset.scored write" in c for c in calls)
-    chain = [c.split(" --root")[0] for c in calls if " trizod dataset " in c]
+    chain = [
+        c.split(" --root")[0]
+        for c in calls
+        if " trizod dataset " in c or "trizod.dataset.finalize" in c
+    ]
     assert chain == [
         "run trizod dataset build",
         "run trizod dataset test-set",
         "run trizod dataset redundancy",
         "run trizod dataset representatives",
         "run trizod dataset package --version 9.9",
-        "run --with pyarrow trizod dataset finalize --parquet "
+        "run --with pyarrow python -m trizod.dataset.finalize --parquet "
         f"{out}/parquet/trizod_dataset.parquet --shifts "
         f"{out}/parquet-uncalibrated/trizod_shifts.parquet --bundle "
         f"{out}/build/release_bundle/trizod-dataset-9.9 --bmrb-dir "
@@ -974,7 +978,7 @@ def test_build_script_runs_the_release_from_one_checkout(tmp_path):
     cal = next(c for c in calls if "framework/compute.py" in c)
     assert f"--build-dir {out}/build " in cal
     assert f"--bmrb-dir {tmp_path}/bmrb_entries_2030-01-01 " in cal
-    fin = next(c for c in calls if "dataset finalize" in c)
+    fin = next(c for c in calls if "trizod.dataset.finalize" in c)
     assert (
         f"--calibration-input {out}/parquet-uncalibrated/trizod_dataset.parquet" in fin
     )

@@ -285,6 +285,8 @@ FINALIZE_ARGS=(--parquet "$P/trizod_dataset.parquet" --shifts "$U/trizod_shifts.
   --calibration-input "$U/trizod_dataset.parquet" --xref-sources "$XREF")
 [ -z "$CAVEATS" ] || FINALIZE_ARGS+=(--construct-caveats "$CAVEATS")
 [ -z "$IONIC" ] || FINALIZE_ARGS+=(--ionic-drivers "$IONIC")
-uv run --with pyarrow trizod dataset finalize "${FINALIZE_ARGS[@]}"
+# python -m, not the `trizod` console script: the console script runs the
+# project's own interpreter, which does not see the --with overlay.
+uv run --with pyarrow python -m trizod.dataset.finalize "${FINALIZE_ARGS[@]}"
 
 echo "== done after $(elapsed): deposit in $OUT/release (nothing uploaded)"

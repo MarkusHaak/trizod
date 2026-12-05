@@ -206,3 +206,33 @@ def test_a_failing_table_of_step_2_stops_the_build(tmp_path, pattern, table):
     # both tables ran to their end; nothing after step 2 did
     assert sum("build_parquet_dataset.py" in c for c in calls) == 2
     assert not any("framework/compute.py" in c for c in calls)
+
+
+def _uv_run_commands(script: Path) -> list[tuple[list[str], str]]:
+    """(uv options, command word) of every ``uv run`` call in ``script``."""
+    calls = []
+    for line in script.read_text().splitlines():
+        words = line.split()
+        if words[:1] == ["#"] or "uv" not in words:
+            continue
+        i = words.index("uv")
+        if words[i + 1 : i + 2] != ["run"]:
+            continue
+        j, options = i + 2, []
+        while j < len(words) and words[j].startswith("-"):
+            takes_value = words[j] in ("--with", "--extra", "--group")
+            options += words[j : j + 1 + takes_value]
+            j += 1 + takes_value
+        calls.append((options, words[j] if j < len(words) else ""))
+    return calls
+
+
+def test_an_overlaid_package_reaches_the_command():
+    """``uv run --with pyarrow`` puts pyarrow in an overlay environment, but a
+    console script of the project (``trizod``) runs the project's own
+    interpreter, which does not see the overlay. So every command that needs
+    an overlay starts Python itself (``python -m …`` or ``python script.py``)."""
+    calls = _uv_run_commands(REPO / "scripts" / "build_dataset.sh")
+    overlaid = [(o, cmd) for o, cmd in calls if "--with" in o]
+    assert overlaid, "no uv run --with call found: the parser is out of date"
+    assert [cmd for _, cmd in overlaid if cmd != "python"] == []
