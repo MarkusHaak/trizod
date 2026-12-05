@@ -149,18 +149,21 @@ SECTIONS = OrderedDict(
 # formatting
 # ----------------------------------------------------------------------------------
 def _neg(s: str) -> str:
+    """A leading minus as ``\\ensuremath{-}`` (text-safe)."""
     return s.replace("-", r"\ensuremath{-}", 1) if s.startswith("-") else s
 
 
 def F(x, nd: int = 2, sign: bool = False) -> str:
-    """Decimal with fixed digits; text-safe minus; optional explicit plus."""
+    """Decimal with ``nd`` digits; text-safe minus; optional explicit plus; no "-0.00".
+    With ``nd > 0``, an integer part of more than three digits gets LaTeX thousands
+    separators (``{,}``); with ``nd = 0`` it gets none."""
     x = float(x)
     s = f"{x:+.{nd}f}" if sign else f"{x:.{nd}f}"
     if s.startswith("-0") and float(s) == 0:
         s = s[1:]
     if "." in s:
         head, tail = s.split(".")
-        neg = head.startswith("-") or head.startswith("+")
+        neg = head.startswith(("-", "+"))
         sg, digits = (head[0], head[1:]) if neg else ("", head)
         if len(digits) > 3:
             digits = f"{int(digits):,}".replace(",", "{,}")
@@ -184,14 +187,14 @@ def S(s: str) -> str:
 
 
 def plainify(v: str) -> str:
+    """A macro value as plain text (numbers_index.md, values read back by sections)."""
     v = (
         v.replace("{,}", ",")
         .replace(r"\%", "%")
         .replace(r"\ensuremath{-}", "-")
         .replace(r"\_", "_")
     )
-    v = v.replace(r"\textendash{}", "–").replace("--", "–")
-    return v
+    return v.replace(r"\textendash{}", "–").replace("--", "–")
 
 
 # ----------------------------------------------------------------------------------
@@ -199,6 +202,8 @@ def plainify(v: str) -> str:
 # ----------------------------------------------------------------------------------
 @dataclass
 class Num:
+    """One macro of the registry and its index entry."""
+
     name: str
     value: str
     definition: str
@@ -209,6 +214,8 @@ class Num:
 
 @dataclass
 class Registry:
+    """The macros of this run in the order added; :meth:`add` checks each name and value."""
+
     items: list = field(default_factory=list)
     names: set = field(default_factory=set)
 
@@ -224,7 +231,7 @@ class Registry:
         value = str(value)
         if re.search(r"(?<!\\)%|\\\\%", value) or value.count("{") != value.count("}"):
             raise ValueError(f"unsafe LaTeX value for {name}: {value!r}")
-        if re.search(r"\b(nan|inf)\b", value, re.I):
+        if re.search(r"\b(nan|inf)\b", value, re.IGNORECASE):
             raise ValueError(f"{name} is not a number: {value!r}")
         self.names.add(name)
         self.items.append(Num(name, value, definition, source, status, section))
@@ -232,7 +239,12 @@ class Registry:
 
     def value(self, name: str) -> str:
         """The plain-text value of a macro added earlier in this run."""
-        return next(plainify(it.value) for it in self.items if it.name == name)
+        for it in self.items:
+            if it.name == name:
+                return plainify(it.value)
+        raise KeyError(
+            f"macro {name} has not been added yet: fix the order of the sections"
+        )
 
 
 R = Registry()
@@ -277,6 +289,9 @@ class Paths:
         self.work = work
 
 
+PATHS: Paths  # the build's input locations, set by main()
+
+
 def rel(p: Path) -> str:
     """Short, checkout-relative source label (code files relative to the code checkout,
     data files relative to ``--root``; a worktree nested in the data checkout is not named)."""
@@ -305,6 +320,8 @@ def arr(v) -> np.ndarray:
 
 
 def load_scores(path: Path) -> dict:
+    """A tier's scores.json (JSON lines) as ``{ID: {"g", "z", "seq", "off"}}``: G and Z as
+    float arrays (None -> NaN) and the residual offsets (sigma units) per atom."""
     recs = {}
     with open(path) as fh:
         for line in fh:
@@ -334,7 +351,7 @@ def parse_filter_blocks(log_text: str) -> list[dict]:
         pre, rest = chunk.split("Rejected offsets stats", 1)
         rej, post = rest.split("Post-computation filtering results", 1)
         b = {"pre": OrderedDict(), "rej": OrderedDict(), "post": OrderedDict()}
-        row = re.compile(r"^(.+?)\s*:\s+(\d+)\s+(\d+)\s*$", re.M)
+        row = re.compile(r"^(.+?)\s*:\s+(\d+)\s+(\d+)\s*$", re.MULTILINE)
         for name, part in (("pre", pre), ("rej", rej), ("post", post)):
             for m in row.finditer(part):
                 label = m.group(1).strip()
@@ -379,9 +396,9 @@ def records_digest(recs) -> str:
 
 
 def write_fasta(path: Path, recs) -> None:
+    """Write ``[(id, sequence), ...]`` as FASTA, one line per sequence."""
     with open(path, "w") as fh:
-        for k, s in recs:
-            fh.write(f">{k}\n{s}\n")
+        fh.writelines(f">{k}\n{s}\n" for k, s in recs)
 
 
 def mmseqs_version() -> str:
@@ -396,6 +413,8 @@ def mmseqs_cluster_count(name: str, recs, refresh: bool) -> dict:
 
     args = ["--min-seq-id", "0.5", "-c", "0.8", *COMMON, "--threads", "1"]
 
+    # run()'s source is part of the cache key (cfg.code_digest): any edit to it, even a
+    # cosmetic one, discards the cached counts and reruns MMseqs2
     def run():
         wd = PATHS.work / f"clu_{name}"
         wd.mkdir(parents=True, exist_ok=True)
@@ -404,9 +423,8 @@ def mmseqs_cluster_count(name: str, recs, refresh: bool) -> dict:
         cmd = [PATHS.mmseqs, "easy-cluster", str(fa), str(wd / "res"), str(wd / "tmp"), *args]  # fmt: skip
         with open(wd / "mmseqs.log", "w") as h:
             subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
-        reps = {
-            line.split("\t")[0] for line in open(wd / "res_cluster.tsv") if line.strip()
-        }
+        with open(wd / "res_cluster.tsv") as fh:
+            reps = {line.split("\t")[0] for line in fh if line.strip()}
         return {
             "n_seqs": len(recs),
             "n_clusters": len(reps),
@@ -420,6 +438,12 @@ def mmseqs_cluster_count(name: str, recs, refresh: bool) -> dict:
 
 
 def mmseqs_search(name: str, queries, targets, extra: list, refresh: bool) -> list:
+    """Hit rows ``[query, target, fident, qcov, tcov, evalue, alnlen, qlen, tlen]`` of an
+    easy-search of ``queries`` against ``targets`` with the options ``extra``; cached per
+    inputs, code and MMseqs2 version, and kept for :func:`search_rows`."""
+
+    # run()'s source is part of the cache key (cfg.code_digest): any edit to it, even a
+    # cosmetic one, discards the cached hits and reruns MMseqs2
     def run():
         wd = PATHS.work / f"search_{name}"
         wd.mkdir(parents=True, exist_ok=True)
@@ -432,21 +456,22 @@ def mmseqs_search(name: str, queries, targets, extra: list, refresh: bool) -> li
         with open(wd / "mmseqs.log", "w") as h:
             subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
         rows = []
-        for line in open(wd / "hits.m8"):
-            f = line.rstrip("\n").split("\t")
-            rows.append(
-                [
-                    f[0],
-                    f[1],
-                    float(f[2]),
-                    float(f[3]),
-                    float(f[4]),
-                    float(f[5]),
-                    int(f[6]),
-                    int(f[7]),
-                    int(f[8]),
-                ]
-            )
+        with open(wd / "hits.m8") as fh:
+            for line in fh:
+                f = line.rstrip("\n").split("\t")
+                rows.append(
+                    [
+                        f[0],
+                        f[1],
+                        float(f[2]),
+                        float(f[3]),
+                        float(f[4]),
+                        float(f[5]),
+                        int(f[6]),
+                        int(f[7]),
+                        int(f[8]),
+                    ]
+                )
         return rows
 
     inputs = {"queries": records_digest(queries), "targets": records_digest(targets),
@@ -472,19 +497,26 @@ def search_rows(name: str):
 # context
 # ----------------------------------------------------------------------------------
 class Ctx:
-    pass
+    """The run's shared state: the release frame, bundle, log and raw-scan data that
+    :func:`load_context` reads, plus what main() and the sections add."""
+
+
+def parquet_metadata(path: Path) -> dict[str, str]:
+    """The key-value metadata of the Parquet schema at ``path``, decoded."""
+    return {
+        k.decode(): v.decode() for k, v in (pq.read_schema(path).metadata or {}).items()
+    }
 
 
 def load_context(refresh: bool) -> Ctx:
+    """Read the release, the bundle, the build log and the raw snapshot scan into a new
+    context; check that the tiers nest and that the Parquet rows are the unfiltered tier."""
     C = Ctx()
     t = time.time()
     # the figures' loader (object strings, not arrow-backed); it keeps the Arrow table, so
     # the figure modules' later load_main() calls reuse this read
     C.df = paper("style_paper").load_main()
-    C.pq_meta = {
-        k.decode(): v.decode()
-        for k, v in (pq.read_schema(PATHS.pq).metadata or {}).items()
-    }
+    C.pq_meta = parquet_metadata(PATHS.pq)
     C.n_cols = len(pq.read_schema(PATHS.pq).names)
     C.manifest = json.loads(PATHS.manifest.read_text())
     C.fds = json.loads(PATHS.fds.read_text())
@@ -536,6 +568,7 @@ def load_context(refresh: bool) -> Ctx:
 
 
 def sel(C, ids) -> pd.Series:
+    """Row mask of the release frame: chains whose id is in ``ids``."""
     return C.df["id"].isin(ids)
 
 
@@ -657,6 +690,8 @@ def panav_matched(C):
 # sections
 # ----------------------------------------------------------------------------------
 def sec_snapshot(C):
+    """BMRB snapshot, parsing and scale: files, entries, candidate records, scored chains,
+    sequences and residues, and the newest submission date."""
     df, b = C.df, C.blocks
     src_log = rel(PATHS.log)
     m = re.search(r"Failed loading (\d+) of (\d+) BMRB files", C.log)
@@ -803,28 +838,38 @@ def first_exclusion_reason(ex, tests_seq, pool_seq, placeholder, curated) -> np.
     )
 
 
-def sec_tiers(C):
-    df, b, fds = C.df, C.blocks, C.fds["tiers"]
-    src_log = rel(PATHS.log)
+def redundancy_log_counts(log: str) -> tuple[int, dict, dict]:
+    """``(n_targets, leak, ovr)`` from the build log: the leakage targets of stage 1, and per
+    tier the Step A counts ``(stage-1 removed, unique to stage 1, stage-2 hits, unique to
+    stage 2, total removed, kept)`` and the Step 4 ``(clusters, overrides, override %)``."""
     # targets of leakage control: both test sets plus the 117 original CheZOD117 sequences
-    m = re.search(r"stage-1: (\d+) test seqs", C.log)
+    m = re.search(r"stage-1: (\d+) test seqs", log)
     n_targets = int(m.group(1))
     # stage-1/2 lines from the log
     leak = {}
     for t_ in TIERS:
         m = re.search(
             rf"=== Step A \({t_}\): stage-2.*?stage-1 removed:\s+(\d+) \(unique to stage-1: (\d+)\)\s+stage-2 hits:\s+(\d+) \(unique to stage-2: (\d+)\)\s+total removed:\s+(\d+); kept after removal: (\d+)",
-            C.log,
-            re.S,
+            log,
+            re.DOTALL,
         )
         leak[t_] = tuple(int(x) for x in m.groups())
     ovr = {}
     for t_ in TIERS:
         m = re.search(
             rf"=== {t_} ===\s+clusters: (\d+), overrides \(best != mmseqs pick\): (\d+) \(([\d.]+)%\)",
-            C.log,
+            log,
         )
         ovr[t_] = (int(m.group(1)), int(m.group(2)), float(m.group(3)))
+    return n_targets, leak, ovr
+
+
+def sec_tiers(C):
+    """Per tier: chains, entries, the build's screens, leakage control, pool, representatives
+    and overrides; then the first exclusion reason of the excluded chains."""
+    df, b, fds = C.df, C.blocks, C.fds["tiers"]
+    src_log = rel(PATHS.log)
+    n_targets, leak, ovr = redundancy_log_counts(C.log)
     for j, t_ in enumerate(TIERS):
         T = TCAP[t_]
         ids = C.tier_ids[t_]
@@ -887,7 +932,7 @@ def sec_tiers(C):
             "derived from FDS",
             "r5",
         )
-        s1, s1u, s2, s2u, tot, kept = leak[t_]
+        _s1, s1u, s2, _s2u, tot, kept = leak[t_]
         R.add(
             f"nLeakageRemoved{T}",
             I(tot),
@@ -1024,6 +1069,12 @@ def sec_tiers(C):
         raise SystemExit(
             f"{src_log}: no 'leakage gate: OK' line in the expected format"
         )
+    exclusion_reason_macros(C)
+
+
+def exclusion_reason_macros(C):
+    """First exclusion reason of each excluded chain (unfiltered view, audit definition)."""
+    df = C.df
     # exclusion decomposition (chain level, audit definition)
     ex = df[df.split == "excluded"]
     # leakage targets: both test sets (cfg.TEST_SPLITS)
@@ -1083,6 +1134,11 @@ def sec_filter_losses(C):
             src,
             "t3",
         )
+    filter_threshold_macros()
+
+
+def filter_threshold_macros():
+    """Per tier, the filter thresholds of trizod/trizod.py filter_defaults."""
     # thresholds (Table T1 / threshold strip) from filter_defaults
     fd = cfg.filter_defaults(
         ["temperature-range", "ionic-strength-range", "pH-range", "peptide-length-range",
@@ -1189,6 +1245,7 @@ def sec_filter_losses(C):
 
 
 def sec_test_sets(C):
+    """The two test sets and the 2026-08-11 draw of the TriZOD test set."""
     df = C.df
     summ = json.loads((PATHS.testset / "build_test_set_summary.json").read_text())
     # The pin is resolved against one tier's pool (trizod/dataset/testset.py): the tolerant pool
@@ -1374,6 +1431,8 @@ def release_recs(C, ids) -> list[dict]:
 
 
 def sec_residues(C):
+    """Residue- and chain-level statistics per set (Supplementary Table T7) and the range of
+    the released k."""
     df = C.df
     sets = OrderedDict()
     for t_ in TIERS:
@@ -1603,6 +1662,7 @@ def sec_ubiquitin_samples(C):
 
 
 def sec_annotations(C):
+    """Annotation counts the text quotes (bound, cosolvent, physical state, method subtype)."""
     df = C.df
     # the annotation counts the text quotes
     allc = sel(C, C.tier_ids["unfiltered"])
@@ -1650,6 +1710,7 @@ def residual_offsets(C) -> pd.DataFrame:
 
 
 def sec_offsets(C):
+    """How often the residual POTENCI/AIC offset is non-zero and the LACS offsets are large."""
     df = C.df
     src = "Parquet lacs_off_*_ppm; residual offsets of scores/unfiltered/scores.json (max-offset = inf, nothing rejected)"
     res = residual_offsets(C)
@@ -1709,7 +1770,7 @@ def sec_panav(C):
     Replaces the earlier entry-level preview (entries with one PANAV list, first scored chain),
     which differed by at most 0.012 in r. Uses the figure's own matching code."""
     f2b = paper("fig2b_panav")
-    pan, M, st = panav_matched(C)
+    _pan, M, _st = panav_matched(C)
     src = (
         rel(PATHS.panav)
         + " x Parquet total_off_*_ppm, matched by (entry_id, st_id) with fig2b_panav.match_st "
@@ -1754,15 +1815,14 @@ def sec_panav(C):
 
 
 def sec_shifts(C):
+    """The shift companion table: counts, re-referenced values, MAD far-outlier flags and
+    the side-chain transfer policy from its metadata."""
     cols = ["id", "is_backbone", "val_corrected_ppm", "is_far_outlier"]
     t = time.time()
     sh = pq.read_table(PATHS.shifts, columns=cols).to_pandas(
         strings_to_categorical=True
     )
-    meta = {
-        k.decode(): v.decode()
-        for k, v in (pq.read_schema(PATHS.shifts).metadata or {}).items()
-    }
+    meta = parquet_metadata(PATHS.shifts)
     print(f"  loaded shifts in {time.time() - t:.0f} s", file=sys.stderr)
     src = "trizod_shifts.parquet"
     N = len(sh)
@@ -1933,6 +1993,8 @@ def kpairs(C) -> pd.DataFrame:
 
 
 def sec_replicates(C):
+    """Within-residue shift-count test (Fig. 2a pairs) and the Z of ordered pool residues
+    at high k."""
     df = C.df
     # ---- within-residue dk test (Fig. 3b): the figure's own pairs
     KP = kpairs(C)
@@ -2022,6 +2084,8 @@ def case_cut_text() -> str:
 
 
 def sec_ubiquitin(C):
+    """Ubiquitin chains of Fig. 2a (native, non-bound; core strip per median-k class) and
+    the case-study clusters of Supplementary Fig. S8."""
     df = C.df
     f2a = paper("fig1a_ubiquitin")
     u = df[df.sequence == f2a.UBQ].copy()
@@ -2060,7 +2124,7 @@ def sec_ubiquitin(C):
         + f2a.NATIVE_RULE
         + "), core_summary, spearman_core (Fig. 2a)"
     )
-    rz, rg, _ = f2a.spearman_core(nat)
+    _rz, _rg, _ = f2a.spearman_core(nat)  # not quoted; the source label names it
     R.add(
         "nUbqTeaserChains",
         I(len(nat)),
@@ -2139,6 +2203,7 @@ def sec_ubiquitin(C):
 
 
 def sec_failures(C):
+    """Chains with G = 0 at every scored residue."""
     df = C.df
     # all-zero-G chains
     z = df[df.meanG == 0]
@@ -2224,14 +2289,33 @@ def chezod_run() -> tuple[str, str, str]:
         bits.append(f"run {info['date']}" + (f" at {commit[:7]}" if commit else ""))
     if snap:
         bits.append(f"BMRB {snap}")
-    folder = rel(d)
-    checkout = str(cfg.CHECKOUT) + "/"
-    if folder.startswith(checkout):
-        folder = folder[len(checkout) :]
+    folder = rel(d).removeprefix(str(cfg.CHECKOUT) + "/")
     return (STABLE if release else PREVIEW), folder, "; ".join(bits)
 
 
+def call_agreement(cz_all: dict, tz_all: dict) -> tuple[int, int]:
+    """``(same, total)``: of the ``total`` residues that CheZOD1325 and TriZOD both score
+    (best-aligned record per entry, ``trizod.figures.chezod.best``), the ``same`` ones with
+    the same order/disorder call at Z = Z_DIS."""
+    from trizod.figures import chezod as tzc
+
+    same = total = 0
+    for eid, cz in cz_all.items():
+        if eid not in tz_all:
+            continue
+        rec, off = tzc.best(cz, tz_all[eid])
+        for i, cv in enumerate(cz["z"]):
+            j = i + off
+            if cv is None or not 0 <= j < len(rec["z"]) or rec["z"][j] is None:
+                continue
+            total += 1
+            same += (cv < Z_DIS) == (rec["z"][j] < Z_DIS)
+    return same, total
+
+
 def sec_chezod(C):
+    """CheZOD1325 reproduction: the LACS-off run (STABLE only when the release code scored
+    it) and the released labels, against the published CheZOD Z-scores."""
     rs = json.loads((PATHS.chezod_ver / "reproduce_summary.json").read_text())
     sm = json.loads((PATHS.chezod_ver / "summary.json").read_text())
     # The LACS-off run (PATHS.chezod_ver): STABLE when the release scoring code wrote it
@@ -2313,17 +2397,7 @@ def sec_chezod(C):
     from trizod.figures import chezod as tzc
 
     cz_all, tz_all = tzc.load_chezod(PATHS.cz1325), tzc.load_trizod(run)
-    same = total = 0
-    for eid, cz in cz_all.items():
-        if eid not in tz_all:
-            continue
-        rec, off = tzc.best(cz, tz_all[eid])
-        for i, cv in enumerate(cz["z"]):
-            j = i + off
-            if cv is None or not 0 <= j < len(rec["z"]) or rec["z"][j] is None:
-                continue
-            total += 1
-            same += (cv < Z_DIS) == (rec["z"][j] < Z_DIS)
+    same, total = call_agreement(cz_all, tz_all)
     R.add(
         "pctCheZODCallAgree",
         P(100 * same / total),
@@ -2478,20 +2552,32 @@ def sec_chezod(C):
     assert {"15506", "15274", "15719"} <= gen
 
 
+def read_chezod1325(d: Path) -> tuple[list[tuple[str, str]], int]:
+    """``(records, n_residues)`` of the CheZOD1325 folder ``d``: ``(id, sequence)`` per line
+    of allseqs1325.txt (ids made unique by the line index) and the residues with a published
+    Z in allscores1325newest.txt (999 marks a missing one)."""
+    cz = []
+    with open(d / "allseqs1325.txt") as fh:
+        for line in fh:
+            f = line.split()
+            if len(f) >= 2:
+                cz.append((f"cz{f[0]}_{len(cz)}", f[1]))
+    n_cz_res = 0
+    with open(d / "allscores1325newest.txt") as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith("["):
+                vals = [float(x) for x in line.strip("[]").split(",") if x.strip()]
+                n_cz_res += sum(1 for v in vals if v != 999)
+    return cz, n_cz_res
+
+
 def sec_clusters_and_leakage(C):
+    """CheZOD1325 scale, sequence clusters of TriZOD and CheZOD1325, and the test chains
+    near a training representative (Fig. 3c1)."""
     df = C.df
     # CheZOD1325 from allseqs1325.txt and residue count from allscores
-    cz = []
-    for line in open(PATHS.cz1325 / "allseqs1325.txt"):
-        f = line.split()
-        if len(f) >= 2:
-            cz.append((f"cz{f[0]}_{len(cz)}", f[1]))
-    n_cz_res = 0
-    for line in open(PATHS.cz1325 / "allscores1325newest.txt"):
-        line = line.strip()
-        if line.startswith("["):
-            vals = [float(x) for x in line.strip("[]").split(",") if x.strip()]
-            n_cz_res += sum(1 for v in vals if v != 999)
+    cz, n_cz_res = read_chezod1325(PATHS.cz1325)
     R.add(
         "nCheZODFullProteins",
         I(len(cz)),
@@ -2518,7 +2604,7 @@ def sec_clusters_and_leakage(C):
         C.refresh,
     )
     srcc = (
-        f"mmseqs {cc['mmseqs']} "
+        f"mmseqs {cc['mmseqs']} "  # noqa: ISC003 -- the rest is a str.format template
         + "{cmd}; cached in --work-dir (single-threaded: multi-threaded clustering varies by a few clusters between runs)"
     )
     R.add(
@@ -2617,6 +2703,8 @@ def s10_preds(C) -> dict:
 
 
 def sec_baselines(C):
+    """The per-amino-acid mean and one-hot ridge baselines on both test sets, per training
+    tier (Supplementary Fig. S10 predictions)."""
     from scipy.stats import rankdata, spearmanr
 
     s10 = paper("supp_s10_baselines")
@@ -2738,6 +2826,8 @@ def sec_baselines(C):
 
 
 def sec_params(C):
+    """Methods parameters read from the code: cuts, scoring and leakage settings, versions
+    and the substituted sample-condition defaults."""
     from trizod.constants import REFINED_WEIGHTS as W
     from trizod.dataset.mmseqs import LEAKAGE_MIN_COV, LEAKAGE_MIN_SEQ_ID
     from trizod.lacs.lacs import _MIN_RESIDUES
@@ -2802,7 +2892,7 @@ def sec_params(C):
         A = atom_tag(a)
         R.add(
             f"weightPotenci{A}",
-            F(W[a], 4 if W[a] < 0.1 else 4),
+            F(W[a], 4),
             f"POTENCI RMSD weight (sigma unit) for {a} (ppm; inherited CheZOD constants)",
             "trizod/constants.py REFINED_WEIGHTS",
             "par",
@@ -2901,14 +2991,14 @@ def sec_params(C):
     # substituted sample conditions (tiers with default-conditions = True)
     from trizod.bmrb.bmrb import SampleConditions
 
+    # the defaults live in the getters or their _missing_* helpers, so the
+    # whole class is searched (the helpers moved in the I-02/I-03 parser fix)
+    src_fn = inspect.getsource(SampleConditions)
     for name, fn, d_ in (
         ("defaultPH", "get_pH", "pH substituted when none is deposited (unfiltered, tolerant, moderate)"),
         ("defaultTemperatureK", "get_temperature", "temperature (K) substituted when none is deposited"),
         ("defaultIonicStrengthM", "get_ionic_strength", "ionic strength (M) substituted when none is deposited"),
     ):  # fmt: skip
-        # the defaults live in the getters or their _missing_* helpers, so the
-        # whole class is searched (the helpers moved in the I-02/I-03 parser fix)
-        src_fn = inspect.getsource(SampleConditions)
         val = {
             "get_pH": "7.0",
             "get_temperature": "298.0",
@@ -3042,7 +3132,7 @@ def sec_conditions_chain(C):
     """Chain-level sample-condition facts behind Supplementary Figs S4 and S5 (raw NMR-STAR,
     resolved per shift table), computed with the figures' own loaders."""
     s4 = paper("supp_s4_conditions")
-    d4, n_unres = s4.load()
+    d4, _n_unresolved = s4.load()
     src4 = "raw NMR-STAR condition list of each chain's shift table (scripts/figures/paper/supp_s4_conditions.py load; paper_raw_scan.py cache)"
     for t_ in TIERS:
         T = TCAP[t_]
@@ -3055,7 +3145,18 @@ def sec_conditions_chain(C):
     R.add("nPressureNoRowChains", I(d4.pressure_raw.isna().sum()), "scored chains whose condition list has no pressure row", src4, "r4")  # fmt: skip
 
 
+def by_section() -> OrderedDict:
+    """The registry's macros grouped by section key, in SECTIONS order (each group in the
+    order the macros were added)."""
+    by_sec = OrderedDict((k, []) for k in SECTIONS)
+    for it in R.items:
+        by_sec[it.section].append(it)
+    return by_sec
+
+
 def write_tex(path: Path, C) -> None:
+    """Write numbers.tex: header, draft-marker definitions and one macro per line,
+    grouped by section."""
     lines = [
         "% numbers.tex -- GENERATED by scripts/manuscript/make_numbers.py; DO NOT EDIT BY HAND.",
         f"% Build: {C.manifest['pipeline_version']} ({C.manifest['version']}), generated {time.strftime('%Y-%m-%d %H:%M')}.",
@@ -3068,9 +3169,7 @@ def write_tex(path: Path, C) -> None:
         "",
         MARKERS,
     ]
-    by_sec = OrderedDict((k, []) for k in SECTIONS)
-    for it in R.items:
-        by_sec[it.section].append(it)
+    by_sec = by_section()
     for key, title in SECTIONS.items():
         if not by_sec[key]:
             continue
@@ -3085,10 +3184,13 @@ def write_tex(path: Path, C) -> None:
 
 
 def md_escape(s: str) -> str:
+    """``s`` safe inside a Markdown table cell."""
     return str(s).replace("|", "\\|").replace("\n", " ")
 
 
 def write_index(path: Path, C) -> None:
+    """Write numbers_index.md: one Markdown table per section (macro, plain value,
+    definition, source, status)."""
     n = len(R.items)
     cnt = Counter(it.status for it in R.items)
     out = [
@@ -3113,9 +3215,7 @@ def write_index(path: Path, C) -> None:
         "paragraph for anything longer than a few words: in running text it is an unbreakable inline box.",
         "",
     ]  # fmt: skip
-    by_sec = OrderedDict((k, []) for k in SECTIONS)
-    for it in R.items:
-        by_sec[it.section].append(it)
+    by_sec = by_section()
     for key, title in SECTIONS.items():
         if not by_sec[key]:
             continue
@@ -3160,8 +3260,8 @@ def figure_dir(out_dir: Path, fig_dir: Path | None) -> Path:
     )
 
 
-def main(argv=None):
-    global PATHS, REL
+def parse_args(argv=None) -> argparse.Namespace:
+    """The command line of :func:`main`."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
         "--root",
@@ -3198,26 +3298,37 @@ def main(argv=None):
         action="store_true",
         help="rewrite numbers.tex / numbers_index.md from the last registry dump in --work-dir",
     )
-    a = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def rewrite_from_dump(dump: Path, out_dir: Path) -> None:
+    """``--write-only``: rewrite numbers.tex and numbers_index.md from the registry dump of
+    the last full run, without recomputing."""
+    d = json.loads(dump.read_text())
+    keep = {f.name for f in fields(Num)}
+    R.items[:] = [Num(**{k: v for k, v in x.items() if k in keep}) for x in d["items"]]
+    C = Ctx()
+    C.manifest = d["manifest"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_tex(out_dir / "numbers.tex", C)
+    write_index(out_dir / "numbers_index.md", C)
+    print(
+        f"rewrote {out_dir / 'numbers.tex'} and numbers_index.md from {dump} ({len(R.items)} macros)"
+    )
+
+
+def main(argv=None):
+    """Compute every section on the selected build, dump the registry and write
+    numbers.tex and numbers_index.md (or only rewrite them, ``--write-only``)."""
+    global PATHS, REL
+    a = parse_args(argv)
     work = a.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     out_dir = a.out_dir.resolve()
     t0 = time.time()
     dump = work / "registry.json"
     if a.write_only:
-        d = json.loads(dump.read_text())
-        keep = {f.name for f in fields(Num)}
-        R.items[:] = [
-            Num(**{k: v for k, v in x.items() if k in keep}) for x in d["items"]
-        ]
-        C = Ctx()
-        C.manifest = d["manifest"]
-        out_dir.mkdir(parents=True, exist_ok=True)
-        write_tex(out_dir / "numbers.tex", C)
-        write_index(out_dir / "numbers_index.md", C)
-        print(
-            f"rewrote {out_dir / 'numbers.tex'} and numbers_index.md from {dump} ({len(R.items)} macros)"
-        )
+        rewrite_from_dump(dump, out_dir)
         return
     fig_dir = figure_dir(out_dir, a.fig_dir)  # before the long run
     # no default build: the paper's numbers come from the build and data root the
@@ -3607,6 +3718,18 @@ def sec_results_b_revision(C):
     R.add("nPressureHighChainsNoSlipUnfiltered", I(n_hp), f"unfiltered-tier chains whose pressure_bar is >= {high_p:g} bar", "Parquet pressure_bar (the pipeline's unit conversion of the chain's own condition list) x scores/unfiltered IDs", "r4")  # fmt: skip
 
 
+def own_shift_counts(k: np.ndarray) -> np.ndarray:
+    """The own shift count m(i) of every residue from the released window count k (int,
+    one per residue): k(i) = m(i-1) + m(i) + m(i+1) with m(0) = 0, solved forward."""
+    n = len(k)
+    own = np.zeros(n, int)
+    if n > 1:
+        own[1] = k[0]
+    for i in range(1, n - 1):
+        own[i + 1] = k[i] - own[i - 1] - own[i]
+    return own
+
+
 def sec_methods_a_revision(C):
     """Window interpolation (methods_a.tex): compute_gscores runs on the triplet data, so a
     residue inside the measured span without comparable shifts of its own is scored from i-1
@@ -3619,11 +3742,7 @@ def sec_methods_a_revision(C):
         k = np.asarray(k, int)
         m = np.asarray(m, bool)
         n = len(k)
-        own = np.zeros(n, int)
-        if n > 1:
-            own[1] = k[0]
-        for i in range(1, n - 1):
-            own[i + 1] = k[i] - own[i - 1] - own[i]
+        own = own_shift_counts(k)
         if (
             (own < 0).any()
             or (own > len(ATOMS)).any()
@@ -3822,8 +3941,6 @@ def sec_review_science(C):
         R.add(f"baseRidgeRhoOnRepMax{T}", F(rep.rho.max(), 3), f"{name}: highest such rho across the four training tiers", src4, "r5")  # fmt: skip
         R.add(f"ceilGapOnRepLo{T}", F(gap.lo.min(), 3), f"{name}: lowest (over tiers) lower 95 % bound of ceiling minus ridge rho on the same residue pairs and bootstrap draws, homology components resampled (> 0: the ceiling lies above the baseline)", src4, "r5")  # fmt: skip
 
-
-PATHS: Paths
 
 if __name__ == "__main__":
     main()

@@ -25,7 +25,9 @@ def F(x, nd: int = 2) -> str:
     return s.replace("-", r"\ensuremath{-}", 1) if s.startswith("-") else s
 
 
-def write_macros(path: Path, header: list[str], macros: dict, src: str) -> None:
+def write_macros(
+    path: Path, header: list[str], macros: dict[str, tuple[str, str]], src: str
+) -> None:
     """Write ``header`` (comment lines) and one ``\\newcommand`` per entry of ``macros``
     (``name -> (value, comment)``), each line ending in ``% <comment> | <src>``."""
     lines = list(header)
