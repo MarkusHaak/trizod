@@ -16,7 +16,6 @@ import math
 
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
 from tests._stubs import (
     Entry,
     Sample,
@@ -27,6 +26,7 @@ from tests._stubs import (
     sample_conditions,
     scored_frame,
 )
+from trizod.bmrb import bmrb
 from trizod.bmrb.bmrb import states_zero_celsius
 
 # --------------------------------------------------------------------------- #

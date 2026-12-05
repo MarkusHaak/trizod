@@ -27,8 +27,8 @@ import string
 import pynmrstar
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
 from tests.conftest import BMRB_DIR, requires_bmrb_data
+from trizod.bmrb import bmrb
 
 _ENTITY_SF = """\
 save_entity_1

@@ -18,10 +18,10 @@ Two anchoring traps are pinned here:
 
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
 from tests._stubs import condition_frame, prefilter_tier
 from tests.conftest import requires_bmrb_data
 from trizod import paths
+from trizod.bmrb import bmrb
 from trizod.bmrb.sample_state import (
     SOLID,
     SOLUTION,
