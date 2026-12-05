@@ -388,7 +388,7 @@ def test_gate_passes_clean_bundle_and_leaves_it_untouched(tmp_path, capsys):
 
 
 def test_gate_still_fails_on_exact_sequence_match(tmp_path):
-    train, test = _fixture_seqs()
+    _, test = _fixture_seqs()
     leaked = {"905_1_1_1": test[FRAG_TEST]}
     bundle = _make_bundle(tmp_path, leaked, test)
     with pytest.raises(SystemExit, match="exact-sequence"):
@@ -433,7 +433,7 @@ def test_leakage_search_aligns_every_pair_without_the_kmer_prefilter(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "test_cov, train_cov, as_test, as_either",
+    ("test_cov", "train_cov", "as_test", "as_either"),
     [
         (1.0, 0.3, True, True),  # training construct contains the test chain
         (0.5, 1.0, False, True),  # test chain contains the training chain
@@ -927,7 +927,7 @@ def _run_build_script(
             "--version",
             "9.9",
             *args,
-        ],  # fmt: skip
+        ],
         check=check,
         env=env,
         capture_output=True,
@@ -1025,6 +1025,7 @@ def test_build_script_needs_the_dated_snapshot(tmp_path):
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert run.returncode != 0 and "--bmrb-dir" in run.stderr
 

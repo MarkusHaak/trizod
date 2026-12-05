@@ -25,8 +25,6 @@ from tests._stubs import scored_record
 from trizod.dataset import build
 from trizod.io.fasta import read_fasta
 
-TIERS = ("unfiltered", "tolerant", "moderate", "strict")
-
 # --------------------------------------------------------------------------- #
 # synthetic build harness (tests/_stubs.py, shared with the withdrawn gate)
 # --------------------------------------------------------------------------- #

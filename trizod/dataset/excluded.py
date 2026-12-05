@@ -22,6 +22,8 @@ EXCLUSION_REASONS = ("wrong_shifts",)
 
 @dataclass(frozen=True)
 class ExcludedChain:
+    """One row of the exclusion table (``EXCLUDED_COLUMNS``)."""
+
     chain_id: str
     reason: str
     evidence: str

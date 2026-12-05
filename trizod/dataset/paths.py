@@ -7,6 +7,7 @@ canonical ``data/interim/build`` work area and the ``data/{raw,external,interim,
 processed}`` tiers.
 """
 
+import argparse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,23 @@ PINNED_TESTSET = Path(__file__).resolve().parent / "pinned" / "TriZOD_test_set.f
 def repo_root() -> Path:
     """Repository root (delegates to :func:`trizod.paths.repo_root`)."""
     return paths.repo_root()
+
+
+def add_path_arguments(ap: argparse.ArgumentParser) -> None:
+    """Add ``--work-dir`` and ``--root``, the two arguments of
+    :func:`resolve_paths`, to the option parser ``ap`` of a chain step."""
+    ap.add_argument(
+        "--work-dir",
+        type=Path,
+        default=None,
+        help="dataset build dir (default: <root>/data/interim/build)",
+    )
+    ap.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="repository root (default: auto-detected)",
+    )
 
 
 def resolve_paths(work_dir=None, root=None) -> SimpleNamespace:

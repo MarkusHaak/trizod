@@ -234,6 +234,9 @@ def comp_id_from_label(label):
 
 
 def entity_comp_id(entity):
+    """The chemical-component ID of an entity: its ``Nonpolymer_comp_ID``,
+    else the one named by its ``Nonpolymer_comp_label``
+    (:func:`comp_id_from_label`); "" when neither is set."""
     return _clean(getattr(entity, "nonpolymer_comp_id", "")) or comp_id_from_label(
         getattr(entity, "nonpolymer_comp_label", "")
     )
@@ -305,7 +308,7 @@ def _copies_per_conformer(rows):
 def derive_copy_count(rows):
     """Conservative number of copies of one entity inside one assembly.
 
-    Priority, per plan §3.3:
+    Priority:
 
     (a) ``Magnetic_equivalence_group_code`` populated on every row and grouping
         at least two rows -> the copies in the largest group (bmr19377 IL-10 3
@@ -471,7 +474,8 @@ def detect_bound(entry) -> dict:
     # assembly).  Unchanged meaning -- nothing published shifts under it.
     n_entities = len(entities)
     entity_ids = [e.id for e in entities]
-    assert len(set(entity_ids)) == n_entities, "non-unique entity IDs"
+    if len(set(entity_ids)) != n_entities:
+        raise ValueError(f"non-unique entity IDs: {entity_ids}")
 
     bound = has_non_polymer or has_nucleic or multi_protein_assembly
     return {

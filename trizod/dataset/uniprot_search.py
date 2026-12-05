@@ -78,7 +78,7 @@ def search(
     run(cmd, workdir / "mmseqs.log")
 
     scored: dict[str, list[tuple[float, str]]] = {}
-    with open(hits_tsv, newline="") as fh:
+    with hits_tsv.open(newline="") as fh:
         for query, target, bits in csv.reader(fh, delimiter="\t"):
             scored.setdefault(query, []).append((float(bits), target))
     out = {}

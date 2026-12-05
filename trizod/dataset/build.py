@@ -74,7 +74,7 @@ import pandas as pd
 
 from trizod.dataset.composition import declared_partners, detect_bound
 from trizod.dataset.excluded import EXCLUDED_TSV, load_excluded
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.tiers import TIER_ORDER
 from trizod.dataset.withdrawn import WITHDRAWN_TSV, load_withdrawn
 from trizod.io.fasta import read_fasta
@@ -121,7 +121,7 @@ def is_placeholder(seq: str, max_fraction: float = MAX_UNKNOWN_FRACTION) -> bool
     return unknown_fraction(seq) > max_fraction
 
 
-def resolve_withdrawn_list(path) -> Path:
+def resolve_withdrawn_list(path: Path | str | None) -> Path:
     """The withdrawn/unlisted-entry list to apply (``None`` = the committed one)."""
     return WITHDRAWN_TSV if path is None else Path(path)
 
@@ -134,7 +134,7 @@ def drop_withdrawn(
     return df.loc[~hit].copy(), df.loc[hit].copy()
 
 
-def resolve_excluded_list(path) -> Path:
+def resolve_excluded_list(path: Path | str | None) -> Path:
     """The exclusion table to apply (``None`` = the committed one)."""
     return EXCLUDED_TSV if path is None else Path(path)
 
@@ -167,6 +167,24 @@ def check_excluded_against_chezod117(excluded, chezod117) -> None:
             "the fixed external benchmark, its chains are never excluded"
         )
 
+
+#: Columns of ``<tier>_all_ranked.tsv``, in order.
+ALL_RANKED_COLUMNS = (
+    "ID", "entryID", "stID", "entity_assemID", "entityID",
+    "tier", "tier_rank", "len", "n_bb_pos", "n_bb_types",
+    "total_bbshifts", "shift_volume", "max_potenci_off",
+    "max_total_off_ppm", "quality_score",
+    "seq_rank_tier", "is_seq_repr_tier",
+    "global_repr_ID", "global_repr_tier",
+    "is_bound", "has_non_polymer", "has_nucleic",
+    "has_metal", "has_metal_ion", "has_metal_cofactor",
+    "has_water", "has_other_ligand",
+    "metal_comp_ids", "ligand_comp_ids", "ligand_names",
+    "multi_protein_assembly", "n_entities",
+    "n_entity_assembly_rows", "n_copies", "has_conformational_isomer",
+    "entity_name",
+    "ionic_strength", "pH", "temperature", "seq",
+)  # fmt: skip
 
 #: Columns of ``declared_partners.tsv``.
 DECLARED_PARTNER_COLUMNS = (
@@ -233,8 +251,13 @@ def build_composition_cache(pkl_dir: Path, partners: dict | None = None) -> dict
 
 
 def load_tier_scores(tier: str, release: Path) -> pd.DataFrame:
+    """Read ``<release>/<tier>/scores.json`` (one JSON record per line) into
+    one row per chain: its IDs, sequence and length, the backbone-shift counts
+    the quality score uses, the largest POTENCI residual offset (sigma) and
+    largest total offset (ppm) over all atoms, and the sample conditions; plus
+    the columns ``tier`` and ``tier_rank``."""
     rows = []
-    with open(release / tier / "scores.json") as f:
+    with (release / tier / "scores.json").open() as f:
         for line in f:
             if not line.strip():
                 continue
@@ -297,19 +320,9 @@ def compute_quality(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def make_parser() -> argparse.ArgumentParser:
+    """The option parser of ``trizod dataset build``."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     ap.add_argument(
         "--exclude-homo-oligomers",
         action="store_true",
@@ -350,7 +363,157 @@ def make_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def main(argv=None):
+def write_composition_tables(
+    comp: dict, partners: dict, out: Path
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Write ``_composition_cache.csv`` (one row per entry: ``entryID`` and the
+    fields of :func:`~trizod.dataset.composition.detect_bound`) and
+    ``declared_partners.tsv`` (:func:`declared_partner_review`) into ``out``;
+    return both tables."""
+    comp_df = pd.DataFrame([{"entryID": eid, **c} for eid, c in comp.items()])
+    comp_df.to_csv(out / "_composition_cache.csv", index=False)
+    print(f"Wrote {out / '_composition_cache.csv'} (n={len(comp_df)})")
+    review = declared_partner_review(comp, partners)
+    review.to_csv(out / "declared_partners.tsv", sep="\t", index=False)
+    print(
+        f"  {len(review)} unbound entries declare a partner outside their entity "
+        "records (declared_partners.tsv); review them for the known issue "
+        "is_bound_partner_not_listed"
+    )
+    return comp_df, review
+
+
+def load_all_tiers(scored: Path) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Every tier's ``scores.json`` (:func:`load_tier_scores`) concatenated in
+    ``TIER_ORDER``, each row marked with its tier, and the row count per tier.
+
+    The tiers are nested (strict ⊂ moderate ⊂ tolerant ⊂ unfiltered), so a
+    single (entryID, stID, entityAssemID, entityID) row appears in several
+    per-tier scores.json files; that multiplicity is what lets the build pick
+    the strictest tier each row belongs to."""
+    all_rows = []
+    raw_counts = {}
+    for tier in TIER_ORDER:
+        df_t = load_tier_scores(tier, scored)
+        raw_counts[tier] = len(df_t)
+        all_rows.append(df_t)
+    return pd.concat(all_rows, ignore_index=True), raw_counts
+
+
+def assign_global_representatives(
+    kept_all: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Reduce the kept rows to one per chain, at its strictest tier, and name
+    each sequence after its highest-quality chain across all tiers.
+
+    Returns the rows with ``seq_rank_global``, ``is_global_seq_repr``,
+    ``global_repr_ID`` and ``global_repr_tier`` added, and the table of the
+    representatives (``seq``, ``global_repr_ID``, ``global_repr_tier``)."""
+    # Reduce each (ID) appearance to its strictest tier — quality_score
+    # already has tier_rank * 1e6 baked in, so the highest-quality row
+    # per ID is necessarily in the strictest tier where it was scored.
+    kept_all = kept_all.sort_values("quality_score", ascending=False)
+    kept_all = kept_all.drop_duplicates(subset=["ID"], keep="first")
+
+    # Per-sequence representative: the highest-quality ID across all
+    # tiers carries the canonical name used in every per-tier FASTA so
+    # that mmseqs clusterupdate sees a consistent identifier set.
+    # ID is a deterministic final tiebreak so ties on quality_score resolve
+    # reproducibly (pandas' sort is not stable) rather than by chance.
+    kept_all = kept_all.sort_values(
+        ["seq", "quality_score", "ID"], ascending=[True, False, True]
+    )
+    kept_all["seq_rank_global"] = kept_all.groupby("seq").cumcount() + 1
+    kept_all["is_global_seq_repr"] = kept_all["seq_rank_global"] == 1
+    global_repr = kept_all.loc[
+        kept_all["is_global_seq_repr"], ["seq", "ID", "tier"]
+    ].rename(columns={"ID": "global_repr_ID", "tier": "global_repr_tier"})
+    kept_all = kept_all.merge(global_repr, on="seq", how="left")
+    return kept_all, global_repr
+
+
+def write_tier(
+    tier: str,
+    kept_all: pd.DataFrame,
+    out: Path,
+    n_initial: int,
+    drops: dict[str, int],
+    max_unknown: float,
+) -> dict:
+    """Write the outputs of ``tier`` into ``<out>/<tier>/`` and print its report.
+
+    The tier holds every chain of ``kept_all`` (one row per chain, at its
+    strictest tier) that passes at least ``tier``. Its chains are ranked per
+    sequence (``seq_rank_tier``: highest ``quality_score`` first, then by ID
+    as a string) into ``<tier>_all_ranked.tsv``; ``<tier>.fasta`` holds one
+    record per sequence; ``<tier>_summary.json`` gets the tier's scored rows
+    (``n_initial``), the rows each screen dropped (``drops``, in screen order)
+    and what was kept. Returns that summary."""
+    # Tier is the cumulative (nested) set: every entry that passes
+    # at least this tier.  We achieve that by selecting rows whose
+    # strictest-tier rank is ≥ TIER_RANK[tier].
+    tier_threshold = TIER_RANK[tier]
+    df_t = kept_all[kept_all["tier_rank"] >= tier_threshold].copy()
+    df_t = df_t.sort_values(
+        ["seq", "quality_score", "ID"], ascending=[True, False, True]
+    )
+    df_t["seq_rank_tier"] = df_t.groupby("seq").cumcount() + 1
+    df_t["is_seq_repr_tier"] = df_t["seq_rank_tier"] == 1
+
+    tier_dir = out / tier
+    tier_dir.mkdir(parents=True, exist_ok=True)
+    df_t[list(ALL_RANKED_COLUMNS)].to_csv(
+        tier_dir / f"{tier}_all_ranked.tsv", sep="\t", index=False
+    )
+
+    # FASTA: one record per sequence.  Header = global_repr_ID
+    # (stable across tiers) but the row carrying it is the
+    # highest-quality entry inside THIS tier.  Subsequent
+    # clusterupdate steps therefore see the same identifier
+    # for the same sequence in old (strict) and new (next-tier) DBs.
+    repr_rows = df_t[df_t["is_seq_repr_tier"]].copy()
+    repr_rows = repr_rows.drop_duplicates(subset=["seq"], keep="first")
+    fasta_path = tier_dir / f"{tier}.fasta"
+    with fasta_path.open("w") as fh:
+        for _, row in repr_rows.iterrows():
+            fh.write(
+                f">{row['global_repr_ID']} "
+                f"tier={row['tier']} "
+                f"best_in_tier={row['ID']} "
+                f"quality={row['quality_score']:.1f} "
+                f"n_bb_pos={int(row['n_bb_pos'])} "
+                f"n_bb_types={int(row['n_bb_types'])}\n{row['seq']}\n"
+            )
+
+    n_unique_seq = repr_rows["seq"].nunique()
+    tier_summary = {
+        "tier": tier,
+        "initial_rows": int(n_initial),
+        **drops,
+        "kept_rows_after_filters": int(len(df_t)),
+        "unique_sequences_kept": int(n_unique_seq),
+        "fraction_dedup": (1 - n_unique_seq / len(df_t)) if len(df_t) else 0.0,
+        "min_seq_len": MIN_SEQ_LEN,
+        "max_unknown_fraction": max_unknown,
+    }
+    with (tier_dir / f"{tier}_summary.json").open("w") as fh:
+        json.dump(tier_summary, fh, indent=2)
+    print(
+        f"  initial rows               : {n_initial}\n"
+        f"  dropped (withdrawn entry)  : {drops['dropped_withdrawn']}\n"
+        f"  dropped (seq < {MIN_SEQ_LEN} aa)      : {drops['dropped_short']}\n"
+        f"  dropped (bound/multi-mol)  : {drops['dropped_bound']}\n"
+        f"  dropped (X frac > {max_unknown})  : {drops['dropped_placeholder']}\n"
+        f"  dropped (exclusion table)  : {drops['dropped_excluded']}\n"
+        f"  kept rows                  : {len(df_t)}\n"
+        f"  unique sequences (FASTA)   : {n_unique_seq} "
+        f"({(n_unique_seq / len(df_t)) if len(df_t) else 0:.1%} of kept rows)\n"
+        f"  wrote {fasta_path.name} and {tier}_all_ranked.tsv"
+    )
+    return tier_summary
+
+
+def main(argv=None) -> None:
     args = make_parser().parse_args(argv)
     paths = resolve_paths(args.work_dir, args.root)
     out = paths.final_dataset
@@ -362,17 +525,7 @@ def main(argv=None):
     print(f"Composition cache built: {len(comp)} entries")
     if not comp:
         raise SystemExit(f"no BMRB pkl files found in {paths.pkl_dir}")
-
-    comp_df = pd.DataFrame([{"entryID": eid, **c} for eid, c in comp.items()])
-    comp_df.to_csv(out / "_composition_cache.csv", index=False)
-    print(f"Wrote {out / '_composition_cache.csv'} (n={len(comp_df)})")
-    review = declared_partner_review(comp, partners)
-    review.to_csv(out / "declared_partners.tsv", sep="\t", index=False)
-    print(
-        f"  {len(review)} unbound entries declare a partner outside their entity "
-        "records (declared_partners.tsv); review them for the known issue "
-        "is_bound_partner_not_listed"
-    )
+    comp_df, review = write_composition_tables(comp, partners, out)
 
     n_bound_global = int(comp_df["is_bound"].sum())
     n_total_global = len(comp_df)
@@ -381,19 +534,7 @@ def main(argv=None):
         f"({n_bound_global / n_total_global:.1%}) flagged bound/multi-molecule"
     )
 
-    # Load every tier and concatenate, marking each row with its tier.
-    # Note: the tiers are nested (strict ⊂ moderate ⊂ tolerant ⊂
-    # unfiltered) so a single (entryID, stID, entityAssemID, entityID)
-    # row appears in multiple per-tier scores.json files — that
-    # multiplicity is what lets us pick the strictest tier each row
-    # belongs to.
-    all_rows = []
-    raw_counts = {}
-    for tier in TIER_ORDER:
-        df_t = load_tier_scores(tier, paths.scored)
-        raw_counts[tier] = len(df_t)
-        all_rows.append(df_t)
-    all_df = pd.concat(all_rows, ignore_index=True)
+    all_df, raw_counts = load_all_tiers(paths.scored)
 
     # Withdrawn / unlisted BMRB entries (audit I-06) go before anything else,
     # in particular before dedup: a live entry with the identical sequence then
@@ -489,28 +630,9 @@ def main(argv=None):
             f"  --exclude-homo-oligomers: dropping {n_dropped_oligomer_global} "
             "rows with n_copies >= 2"
         )
-    kept_all = all_df.loc[universal_keep].copy()
-
-    # Reduce each (ID) appearance to its strictest tier — quality_score
-    # already has tier_rank * 1e6 baked in, so the highest-quality row
-    # per ID is necessarily in the strictest tier where it was scored.
-    kept_all = kept_all.sort_values("quality_score", ascending=False)
-    kept_all = kept_all.drop_duplicates(subset=["ID"], keep="first")
-
-    # Per-sequence representative: the highest-quality ID across all
-    # tiers carries the canonical name used in every per-tier FASTA so
-    # that mmseqs clusterupdate sees a consistent identifier set.
-    # ID is a deterministic final tiebreak so ties on quality_score resolve
-    # reproducibly (pandas' sort is not stable) rather than by chance.
-    kept_all = kept_all.sort_values(
-        ["seq", "quality_score", "ID"], ascending=[True, False, True]
+    kept_all, global_repr = assign_global_representatives(
+        all_df.loc[universal_keep].copy()
     )
-    kept_all["seq_rank_global"] = kept_all.groupby("seq").cumcount() + 1
-    kept_all["is_global_seq_repr"] = kept_all["seq_rank_global"] == 1
-    global_repr = kept_all.loc[
-        kept_all["is_global_seq_repr"], ["seq", "ID", "tier"]
-    ].rename(columns={"ID": "global_repr_ID", "tier": "global_repr_tier"})
-    kept_all = kept_all.merge(global_repr, on="seq", how="left")
 
     overall_summary = {
         "composition_cache_size": int(len(comp_df)),
@@ -538,99 +660,20 @@ def main(argv=None):
 
     for tier in TIER_ORDER:
         print(f"\n=== Processing tier: {tier} ===")
-        # Tier is the cumulative (nested) set: every entry that passes
-        # at least this tier.  We achieve that by selecting rows whose
-        # strictest-tier rank is ≥ TIER_RANK[tier].
-        tier_threshold = TIER_RANK[tier]
-        df_t = kept_all[kept_all["tier_rank"] >= tier_threshold].copy()
-        n_initial = raw_counts[tier]
         in_tier = all_df["tier"] == tier
-        n_withdrawn = int(n_withdrawn_by_tier.get(tier, 0))
-        n_short = int((in_tier & is_short).sum())
-        n_bound = int((in_tier & ~is_short & all_df["is_bound"]).sum())
-        n_placeholder = int((in_tier & dropped_placeholder).sum())
-        n_excluded = int((in_tier & dropped_excluded).sum())
-
-        df_t = df_t.sort_values(
-            ["seq", "quality_score", "ID"], ascending=[True, False, True]
-        )
-        df_t["seq_rank_tier"] = df_t.groupby("seq").cumcount() + 1
-        df_t["is_seq_repr_tier"] = df_t["seq_rank_tier"] == 1
-
-        tier_dir = out / tier
-        tier_dir.mkdir(parents=True, exist_ok=True)
-
-        keep_cols = [
-            "ID", "entryID", "stID", "entity_assemID", "entityID",
-            "tier", "tier_rank", "len", "n_bb_pos", "n_bb_types",
-            "total_bbshifts", "shift_volume", "max_potenci_off",
-            "max_total_off_ppm", "quality_score",
-            "seq_rank_tier", "is_seq_repr_tier",
-            "global_repr_ID", "global_repr_tier",
-            "is_bound", "has_non_polymer", "has_nucleic",
-            "has_metal", "has_metal_ion", "has_metal_cofactor",
-            "has_water", "has_other_ligand",
-            "metal_comp_ids", "ligand_comp_ids", "ligand_names",
-            "multi_protein_assembly", "n_entities",
-            "n_entity_assembly_rows", "n_copies", "has_conformational_isomer",
-            "entity_name",
-            "ionic_strength", "pH", "temperature", "seq",
-        ]  # fmt: skip
-        df_t[keep_cols].to_csv(
-            tier_dir / f"{tier}_all_ranked.tsv", sep="\t", index=False
-        )
-
-        # FASTA: one record per sequence.  Header = global_repr_ID
-        # (stable across tiers) but the row carrying it is the
-        # highest-quality entry inside THIS tier.  Subsequent
-        # clusterupdate steps therefore see the same identifier
-        # for the same sequence in old (strict) and new (next-tier) DBs.
-        repr_rows = df_t[df_t["is_seq_repr_tier"]].copy()
-        repr_rows = repr_rows.drop_duplicates(subset=["seq"], keep="first")
-        fasta_path = tier_dir / f"{tier}.fasta"
-        with fasta_path.open("w") as fh:
-            for _, row in repr_rows.iterrows():
-                fh.write(
-                    f">{row['global_repr_ID']} "
-                    f"tier={row['tier']} "
-                    f"best_in_tier={row['ID']} "
-                    f"quality={row['quality_score']:.1f} "
-                    f"n_bb_pos={int(row['n_bb_pos'])} "
-                    f"n_bb_types={int(row['n_bb_types'])}\n{row['seq']}\n"
-                )
-
-        n_unique_seq = repr_rows["seq"].nunique()
-        tier_summary = {
-            "tier": tier,
-            "initial_rows": int(n_initial),
-            "dropped_withdrawn": n_withdrawn,
-            "dropped_short": n_short,
-            "dropped_bound": n_bound,
-            "dropped_placeholder": n_placeholder,
-            "dropped_excluded": n_excluded,
-            "kept_rows_after_filters": int(len(df_t)),
-            "unique_sequences_kept": int(n_unique_seq),
-            "fraction_dedup": (1 - n_unique_seq / len(df_t)) if len(df_t) else 0.0,
-            "min_seq_len": MIN_SEQ_LEN,
-            "max_unknown_fraction": max_unknown,
+        # the rows of this tier's scores.json each screen dropped, in order
+        drops = {
+            "dropped_withdrawn": int(n_withdrawn_by_tier.get(tier, 0)),
+            "dropped_short": int((in_tier & is_short).sum()),
+            "dropped_bound": int((in_tier & ~is_short & all_df["is_bound"]).sum()),
+            "dropped_placeholder": int((in_tier & dropped_placeholder).sum()),
+            "dropped_excluded": int((in_tier & dropped_excluded).sum()),
         }
-        with open(tier_dir / f"{tier}_summary.json", "w") as fh:
-            json.dump(tier_summary, fh, indent=2)
-        overall_summary["tiers"][tier] = tier_summary
-        print(
-            f"  initial rows               : {n_initial}\n"
-            f"  dropped (withdrawn entry)  : {n_withdrawn}\n"
-            f"  dropped (seq < {MIN_SEQ_LEN} aa)      : {n_short}\n"
-            f"  dropped (bound/multi-mol)  : {n_bound}\n"
-            f"  dropped (X frac > {max_unknown})  : {n_placeholder}\n"
-            f"  dropped (exclusion table)  : {n_excluded}\n"
-            f"  kept rows                  : {len(df_t)}\n"
-            f"  unique sequences (FASTA)   : {n_unique_seq} "
-            f"({(n_unique_seq / len(df_t)) if len(df_t) else 0:.1%} of kept rows)\n"
-            f"  wrote {fasta_path.name} and {tier}_all_ranked.tsv"
+        overall_summary["tiers"][tier] = write_tier(
+            tier, kept_all, out, raw_counts[tier], drops, max_unknown
         )
 
-    with open(out / "final_dataset_summary.json", "w") as fh:
+    with (out / "final_dataset_summary.json").open("w") as fh:
         json.dump(overall_summary, fh, indent=2)
     print(f"\nWrote {out / 'final_dataset_summary.json'}")
 

@@ -21,14 +21,12 @@ from pathlib import Path
 import pytest
 
 from tests._mmseqs_helpers import write_chezod117
+from tests._stubs import TIERS, scored_record
 from tests._stubs import run_build as _run_build
-from tests._stubs import scored_record
 from trizod.dataset import build, withdrawn
 from trizod.dataset import excluded as excl
 from trizod.dataset.testset import load_tier_pools, resolve_pinned_testset
 from trizod.io.fasta import read_fasta
-
-TIERS = ("unfiltered", "tolerant", "moderate", "strict")
 
 # --------------------------------------------------------------------------- #
 # synthetic build harness (tests/_stubs.py, shared with the placeholder gate)

@@ -35,10 +35,11 @@ def overlap_column(name: str) -> str:
 def chezod1325_records(path: Path) -> dict[str, str]:
     """``allseqs1325.txt``: ``<BMRB ID> <sequence>`` per line."""
     recs: dict[str, str] = {}
-    for line in Path(path).open():
-        parts = line.split()
-        if len(parts) >= 2:
-            recs[parts[0]] = parts[1]
+    with Path(path).open() as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) >= 2:
+                recs[parts[0]] = parts[1]
     return recs
 
 

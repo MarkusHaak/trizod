@@ -182,6 +182,7 @@ def identical_runs(a: str, b: str) -> list[tuple[int, int, int]]:
 
 
 def _longest(runs) -> tuple[int, int, int]:
+    """The longest of ``runs`` (the first on a tie), ``(0, 0, 0)`` for none."""
     return max(runs, key=lambda r: r[0], default=(0, 0, 0))
 
 
@@ -208,6 +209,7 @@ class PairReview:
     outcome: str
 
     def row(self) -> dict[str, str]:
+        """The pair as a row of the review TSV (``REVIEW_COLUMNS``)."""
         return {
             "test_id": self.test_id,
             "training_id": self.training_id,
@@ -270,6 +272,7 @@ def review_pair(
 
 
 def _kmers(seq: str, k: int) -> set[str]:
+    """Every substring of length ``k`` of ``seq``."""
     return {seq[i : i + k] for i in range(len(seq) - k + 1)}
 
 
@@ -395,6 +398,7 @@ def summary(rows: list[dict[str, str]]) -> dict:
 
 
 def write_review(reviews: list[PairReview], path: Path) -> Path:
+    """Write ``reviews`` as the review TSV ``path`` (header ``REVIEW_COLUMNS``)."""
     path = Path(path)
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=REVIEW_COLUMNS, delimiter="\t")
@@ -405,6 +409,9 @@ def write_review(reviews: list[PairReview], path: Path) -> Path:
 
 
 def _read_pairs(path: Path) -> list[tuple[str, str]]:
+    """The (test ID, training ID) pairs of a TSV with a ``test`` or ``test_id``
+    column and a ``train``, ``training`` or ``training_id`` column; rows
+    without both are skipped."""
     with Path(path).open(newline="") as fh:
         rows = list(csv.DictReader(fh, delimiter="\t"))
     out = []
@@ -445,9 +452,7 @@ def main(argv=None) -> None:
     test = {
         r["id"]: (r["sequence"], r["mask"]) for r in rows if r["split"] in test_splits
     }
-    training = {
-        r["id"]: r["sequence"] for r in rows if r["split"] in ("train", "redundant")
-    }
+    training = {r["id"]: r["sequence"] for r in rows if r["split"] in TRAINING_SPLITS}
     extra = [p for f in args.pairs for p in _read_pairs(f)]
     reviews = review(test, training, extra)
     write_review(reviews, args.out)

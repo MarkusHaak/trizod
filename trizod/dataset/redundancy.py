@@ -107,7 +107,7 @@ from trizod.dataset.mmseqs import (
     warn_mmseqs_version,
     write_leakage_rule,
 )
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.tiers import STRICT_TO_LOOSE as TIERS
 from trizod.io.fasta import count_fasta, fasta_ids, read_fasta
 
@@ -132,7 +132,7 @@ def filter_fasta_by_ids(fa_in: Path, remove_ids: set[str], fa_out: Path) -> int:
     """Copy fa_in to fa_out, dropping records whose first header token is in
     remove_ids. Returns the number of records kept."""
     kept = 0
-    with open(fa_in) as f, open(fa_out, "w") as o:
+    with fa_in.open() as f, fa_out.open("w") as o:
         write_record = False
         for line in f:
             if line.startswith(">"):
@@ -151,7 +151,7 @@ def filter_tsv_by_query(
 ) -> None:
     """Copy the rows of an mmseqs hit TSV whose ``column`` (default the query)
     is in ``keep_ids``, in their original order."""
-    with open(tsv_in) as f, open(tsv_out, "w") as o:
+    with tsv_in.open() as f, tsv_out.open("w") as o:
         for line in f:
             if line.strip() and line.split("\t")[column] in keep_ids:
                 o.write(line)
@@ -180,19 +180,22 @@ def build_combined_testset(sources: list[Path], out: Path) -> dict[str, str]:
     records: dict[str, list[str]] = {}
     for src in sources:
         lines = None
-        for line in open(src):
-            if line.startswith(">"):
-                tok = line[1:].split()[0]
-                if tok in seen:
-                    raise SystemExit(
-                        f"test-set ID collision: {tok} in both "
-                        f"{seen[tok]} and {src.name}"
-                    )
-                seen[tok] = src.name
-                lines = records[tok] = [line if line.endswith("\n") else line + "\n"]
-            elif lines is not None:
-                lines.append(line if line.endswith("\n") else line + "\n")
-    with open(out, "w") as o:
+        with src.open() as fh:
+            for line in fh:
+                if not line.endswith("\n"):  # the last line of a file
+                    line += "\n"
+                if line.startswith(">"):
+                    tok = line[1:].split()[0]
+                    if tok in seen:
+                        raise SystemExit(
+                            f"test-set ID collision: {tok} in both "
+                            f"{seen[tok]} and {src.name}"
+                        )
+                    seen[tok] = src.name
+                    lines = records[tok] = [line]
+                elif lines is not None:
+                    lines.append(line)
+    with out.open("w") as o:
         for tok in sorted(records, key=natural_key):
             o.writelines(records[tok])
     return seen
@@ -206,7 +209,7 @@ def write_stage1_input(super_fa: Path, combined_test: Path, out: Path) -> Path:
     not on the order or grouping of the files they came from."""
     train = read_fasta(super_fa)
     test = read_fasta(combined_test)
-    with open(out, "w") as o:
+    with out.open("w") as o:
         for rid in sorted(train, key=natural_key):
             o.write(f">{rid}\n{train[rid]}\n")
         for rid in sorted(test, key=natural_key):
@@ -315,20 +318,10 @@ def export_clusters(
     print(f"  reps:     {count_fasta(fasta)}\n")
 
 
-def main(argv=None):
+def make_parser() -> argparse.ArgumentParser:
+    """The option parser of ``trizod dataset redundancy``."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     ap.add_argument(
         "--leakage-rule",
         choices=LEAKAGE_RULES,
@@ -339,7 +332,149 @@ def main(argv=None):
             + "; default: %(default)s)"
         ),
     )
-    args = ap.parse_args(argv)
+    return ap
+
+
+def remove_test_leaks(
+    final: Path,
+    out: Path,
+    superset: dict[str, str],
+    leaked: set[str],
+    all_hit_ids: set[str],
+    unfiltered_hits: Path,
+) -> None:
+    """Step A per tier: write ``<tier>_no_testset.fasta``, the tier's FASTA
+    without its stage-1 (``leaked``) and stage-2 (``all_hit_ids``) removals,
+    and the tier's own hit tables (``unfiltered_hits`` and its reverse sibling
+    restricted to the tier's IDs). A tier FASTA that is not a subset of the
+    unfiltered ``superset`` stops the step."""
+    for tier in TIERS:
+        fa = final / tier / f"{tier}.fasta"
+        out_fa = out / f"{tier}_no_testset.fasta"
+        print(f"=== Step A ({tier}): stage-2 hits within the tier ===")
+        tier_seqs = read_fasta(fa)
+        not_nested = [i for i, q in tier_seqs.items() if superset.get(i) != q]
+        if not_nested:
+            raise SystemExit(
+                f"{tier}.fasta is not a subset of unfiltered.fasta: "
+                f"{len(not_nested)} IDs absent or with another sequence, e.g. "
+                f"{not_nested[:5]}"
+            )
+        tier_ids = set(tier_seqs)
+        if tier != "unfiltered":
+            filter_tsv_by_query(
+                unfiltered_hits, tier_ids, out / f"{tier}_testset_hits.tsv"
+            )
+            # the reverse search's training chain is its target (column 2)
+            filter_tsv_by_query(
+                reverse_hits_path(unfiltered_hits),
+                tier_ids,
+                reverse_hits_path(out / f"{tier}_testset_hits.tsv"),
+                column=1,
+            )
+        hit_ids = all_hit_ids & tier_ids
+        leaked_tier = leaked & tier_ids
+        removed = leaked_tier | hit_ids
+        kept = filter_fasta_by_ids(fa, removed, out_fa)
+        print(
+            f"  stage-1 removed: {len(leaked_tier)} "
+            f"(unique to stage-1: {len(leaked_tier - hit_ids)})\n"
+            f"  stage-2 hits:    {len(hit_ids)} "
+            f"(unique to stage-2: {len(hit_ids - leaked_tier)})\n"
+            f"  total removed:   {len(removed)}; kept after removal: {kept}\n"
+        )
+
+
+def cluster_strict(out: Path, tmp: Path) -> tuple[Path, Path]:
+    """Step B: cluster the strict residual (``strict_no_testset.fasta``) at
+    50 % identity / 80 % coverage and export its clusters. Returns the mmseqs
+    sequence and cluster databases that step C extends."""
+    print("=== Step B: cluster strict residual @ 50% / 80% ===")
+    strict_fa = out / "strict_no_testset.fasta"
+    strict_db = tmp / "strict_db"
+    strict_clu = tmp / "strict_clu"
+    log = out / "strict_cluster.log"
+    run(["mmseqs", "createdb", str(strict_fa), str(strict_db)], log)
+    run(
+        [
+            "mmseqs",
+            "cluster",
+            str(strict_db),
+            str(strict_clu),
+            str(tmp / "strict_clu_workdir"),
+            "--min-seq-id",
+            "0.5",
+            "-c",
+            "0.8",
+            *COMMON,
+        ],
+        log,
+        append=True,
+    )
+    export_clusters("strict", strict_db, strict_clu, tmp, out, log)
+    return strict_db, strict_clu
+
+
+def update_clusters(out: Path, tmp: Path, prev_db: Path, prev_clu: Path) -> None:
+    """Step C: add the residuals of moderate, tolerant and unfiltered, in this
+    order, to the clusters of the next stricter tier (``prev_db`` and
+    ``prev_clu``: strict's, from step B) with ``mmseqs clusterupdate``, and
+    export each tier's clusters."""
+    for tier in TIERS[1:]:
+        print(f"=== Step C ({tier}): mmseqs clusterupdate @ 50% / 80% ===")
+        fa = out / f"{tier}_no_testset.fasta"
+        new_db = tmp / f"{tier}_db"
+        new_clu = tmp / f"{tier}_clu"
+        merged_db = tmp / f"{tier}_newdb"
+        workdir = tmp / f"{tier}_workdir"
+        log = out / f"{tier}_clusterupdate.log"
+
+        run(["mmseqs", "createdb", str(fa), str(new_db)], log)
+        run(
+            [
+                "mmseqs",
+                "clusterupdate",
+                str(prev_db),
+                str(new_db),
+                str(prev_clu),
+                str(merged_db),
+                str(new_clu),
+                str(workdir),
+                "--min-seq-id",
+                "0.5",
+                "-c",
+                "0.8",
+                *COMMON,
+            ],
+            log,
+            append=True,
+        )
+        export_clusters(tier, merged_db, new_clu, tmp, out, log)
+        prev_db = merged_db
+        prev_clu = new_clu
+
+
+def print_summary(final: Path, out: Path) -> None:
+    """The closing table: per tier the input sequences, those left after the
+    leakage removal, the clusters and the representatives."""
+    print("=== Pipeline complete ===")
+    print(f"{'tier':<12}{'input':>8}{'after_test':>12}{'clusters':>10}{'reps':>8}")
+    for tier in TIERS:
+        in_fa = final / tier / f"{tier}.fasta"
+        nt = out / f"{tier}_no_testset.fasta"
+        ct = out / f"train_{tier}_clu.tsv"
+        rt = out / f"train_{tier}.fasta"
+        print(
+            f"{tier:<12}"
+            f"{count_fasta(in_fa):>8}"
+            f"{count_fasta(nt):>12}"
+            f"{len(cluster_tsv_groups(ct)):>10}"
+            f"{count_fasta(rt):>8}"
+        )
+
+
+def main(argv=None) -> None:
+    args = make_parser().parse_args(argv)
     rule = check_rule(args.leakage_rule)
     paths = resolve_paths(args.work_dir, args.root)
     final = paths.final_dataset
@@ -418,118 +553,11 @@ def main(argv=None):
     )
     superset = read_fasta(unfiltered_fa)
     print()
-    for tier in TIERS:
-        fa = final / tier / f"{tier}.fasta"
-        out_fa = out / f"{tier}_no_testset.fasta"
-        print(f"=== Step A ({tier}): stage-2 hits within the tier ===")
-        tier_seqs = read_fasta(fa)
-        not_nested = [i for i, q in tier_seqs.items() if superset.get(i) != q]
-        if not_nested:
-            raise SystemExit(
-                f"{tier}.fasta is not a subset of unfiltered.fasta: "
-                f"{len(not_nested)} IDs absent or with another sequence, e.g. "
-                f"{not_nested[:5]}"
-            )
-        tier_ids = set(tier_seqs)
-        if tier != "unfiltered":
-            filter_tsv_by_query(
-                unfiltered_hits, tier_ids, out / f"{tier}_testset_hits.tsv"
-            )
-            # the reverse search's training chain is its target (column 2)
-            filter_tsv_by_query(
-                reverse_hits_path(unfiltered_hits),
-                tier_ids,
-                reverse_hits_path(out / f"{tier}_testset_hits.tsv"),
-                column=1,
-            )
-        hit_ids = all_hit_ids & tier_ids
-        leaked_tier = leaked & tier_ids
-        removed = leaked_tier | hit_ids
-        kept = filter_fasta_by_ids(fa, removed, out_fa)
-        print(
-            f"  stage-1 removed: {len(leaked_tier)} "
-            f"(unique to stage-1: {len(leaked_tier - hit_ids)})\n"
-            f"  stage-2 hits:    {len(hit_ids)} "
-            f"(unique to stage-2: {len(hit_ids - leaked_tier)})\n"
-            f"  total removed:   {len(removed)}; kept after removal: {kept}\n"
-        )
+    remove_test_leaks(final, out, superset, leaked, all_hit_ids, unfiltered_hits)
 
-    # ---------------- Step B: cluster strict @ 50/80 ----------------
-    print("=== Step B: cluster strict residual @ 50% / 80% ===")
-    strict_fa = out / "strict_no_testset.fasta"
-    strict_db = tmp / "strict_db"
-    strict_clu = tmp / "strict_clu"
-    log = out / "strict_cluster.log"
-    run(["mmseqs", "createdb", str(strict_fa), str(strict_db)], log)
-    run(
-        [
-            "mmseqs",
-            "cluster",
-            str(strict_db),
-            str(strict_clu),
-            str(tmp / "strict_clu_workdir"),
-            "--min-seq-id",
-            "0.5",
-            "-c",
-            "0.8",
-            *COMMON,
-        ],
-        log,
-        append=True,
-    )
-    export_clusters("strict", strict_db, strict_clu, tmp, out, log)
-
-    # ---------------- Step C: clusterupdate ----------------
-    prev_db = strict_db
-    prev_clu = strict_clu
-    for tier in TIERS[1:]:
-        print(f"=== Step C ({tier}): mmseqs clusterupdate @ 50% / 80% ===")
-        fa = out / f"{tier}_no_testset.fasta"
-        new_db = tmp / f"{tier}_db"
-        new_clu = tmp / f"{tier}_clu"
-        merged_db = tmp / f"{tier}_newdb"
-        workdir = tmp / f"{tier}_workdir"
-        log = out / f"{tier}_clusterupdate.log"
-
-        run(["mmseqs", "createdb", str(fa), str(new_db)], log)
-        run(
-            [
-                "mmseqs",
-                "clusterupdate",
-                str(prev_db),
-                str(new_db),
-                str(prev_clu),
-                str(merged_db),
-                str(new_clu),
-                str(workdir),
-                "--min-seq-id",
-                "0.5",
-                "-c",
-                "0.8",
-                *COMMON,
-            ],
-            log,
-            append=True,
-        )
-        export_clusters(tier, merged_db, new_clu, tmp, out, log)
-        prev_db = merged_db
-        prev_clu = new_clu
-
-    # ---------------- Summary ----------------
-    print("=== Pipeline complete ===")
-    print(f"{'tier':<12}{'input':>8}{'after_test':>12}{'clusters':>10}{'reps':>8}")
-    for tier in TIERS:
-        in_fa = final / tier / f"{tier}.fasta"
-        nt = out / f"{tier}_no_testset.fasta"
-        ct = out / f"train_{tier}_clu.tsv"
-        rt = out / f"train_{tier}.fasta"
-        print(
-            f"{tier:<12}"
-            f"{count_fasta(in_fa):>8}"
-            f"{count_fasta(nt):>12}"
-            f"{len(cluster_tsv_groups(ct)):>10}"
-            f"{count_fasta(rt):>8}"
-        )
+    strict_db, strict_clu = cluster_strict(out, tmp)
+    update_clusters(out, tmp, strict_db, strict_clu)
+    print_summary(final, out)
     record = write_leakage_rule(out, rule)
     print(f"\nLeakage rule '{rule}' recorded in {record}")
     print(f"All artefacts under {out}")
