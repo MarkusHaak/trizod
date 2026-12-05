@@ -17,8 +17,11 @@ import numpy as np
 from trizod import paths
 from trizod.figures.chezod import best, load_chezod, load_trizod
 
+MIN_COMPARED = 5  # fewer co-scored residues: the entry is not compared
+
 
 def main():
+    """Compare every CheZOD1325 entry with its best TriZOD record and print the counts."""
     path = sys.argv[1]
     label = sys.argv[2] if len(sys.argv) > 2 else path
     # offsets=False: older runs lack the offset columns, and none are needed here
@@ -35,7 +38,7 @@ def main():
             if 0 <= m < len(rec["z"]) and cv is not None and rec["z"][m] is not None:
                 a.append(cv)
                 b.append(rec["z"][m])
-        if len(a) < 5:
+        if len(a) < MIN_COMPARED:
             continue
         d = np.abs(np.array(b) - np.array(a))
         maxdiffs.append(float(d.max()))

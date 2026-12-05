@@ -40,12 +40,12 @@ sys.path.insert(
     0,
     str(paths.ROOT / "scripts" / "validation" / "threshold_calibration" / "framework"),
 )
-import compute as cp  # noqa: E402
-import inputs as inp  # noqa: E402
+import compute as cp
+import inputs as inp
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "validation" / "threshold_calibration"))
-import _common  # noqa: E402
-import disprot_tiers as dt  # noqa: E402
+import _common
+import disprot_tiers as dt
 
 CHAINS = [
     # id, split, sequence, cluster_repr, ph, T
@@ -88,9 +88,11 @@ def _make_build(tmp_path, chains=CHAINS):
     sc = tmp_path / "scored"
     for t in inp.TIERS:
         (sc / t).mkdir(parents=True)
-        with open(sc / t / "scores.json", "w") as fh:
-            for r in rows:
-                fh.write(json.dumps({"ID": r["id"], "gscores": r["gscores"]}) + "\n")
+        with (sc / t / "scores.json").open("w") as fh:
+            fh.writelines(
+                json.dumps({"ID": r["id"], "gscores": r["gscores"]}) + "\n"
+                for r in rows
+            )
     bd = tmp_path / "build"
     (bd / "final_dataset" / "unfiltered").mkdir(parents=True)
     (bd / "mmseqs").mkdir(parents=True)
@@ -188,7 +190,7 @@ def test_replicate_pairs_at_the_edge_of_same_conditions_count(build):
 def test_hand_excluded_chains_leave_every_analysis_set(tmp_path):
     chains = [*CHAINS, ("5179_1_1_1", "excluded", "ACDEFGHIKL", None, 7.0, 298.0)]
     b, _ = _make_build(tmp_path, chains)
-    ids, steps = inp.base_filter(b, exclude_membrane=False)
+    ids, _steps = inp.base_filter(b, exclude_membrane=False)
     assert "5179_1_1_1" not in ids and "1_1_1_1" in ids
     S, acc = inp.define_set(b, inp.TIERS, False)
     assert "5179_1_1_1" not in S

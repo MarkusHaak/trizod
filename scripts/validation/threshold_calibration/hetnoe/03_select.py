@@ -22,6 +22,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+PREFERRED_FIELD_MHZ = 600  # among lists of equal size, the field closest to this wins
+NO_FIELD = 1e9  # distance of a list without a field: it sorts last
+
 
 def pick_one_list(r: pd.DataFrame) -> pd.DataFrame:
     """One hetNOE list per chain: most residues, then the field closest to 600 MHz."""
@@ -30,7 +33,7 @@ def pick_one_list(r: pd.DataFrame) -> pd.DataFrame:
         .agg(n=("val", "size"), field=("field", "first"))
         .reset_index()
     )
-    s["df"] = (s.field - 600).abs().fillna(1e9)
+    s["df"] = (s.field - PREFERRED_FIELD_MHZ).abs().fillna(NO_FIELD)
     s = s.sort_values(
         ["chain", "n", "df"], ascending=[True, False, True]
     ).drop_duplicates("chain")
@@ -48,6 +51,7 @@ def prep(path: Path) -> pd.DataFrame:
 
 
 def main(argv=None) -> None:
+    """Write noe_residues_primary.parquet and counts_select.json in <base>/out."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument(
         "--base", type=Path, required=True, help="the label folder of 01 and 02"

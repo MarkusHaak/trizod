@@ -81,6 +81,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -91,17 +92,14 @@ from scipy.stats import spearmanr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import inputs as inp  # noqa: E402
-import thrlib as tl  # noqa: E402
-from _common import data_root, optional_sha256  # noqa: E402
+import inputs as inp
+import thrlib as tl
+from _common import data_root, optional_sha256
 
-from trizod.dataset import release_info as ri  # noqa: E402
+from trizod.dataset import release_info as ri
 
-PAPER = (
-    0.15,
-    0.35,
-    0.70,
-)  # published values (ordered edge, binary cut, disordered edge)
+# published values (ordered edge, binary cut, disordered edge)
+PAPER = (0.15, 0.35, 0.70)
 LEVELS = (0.10, 0.50, 0.90)
 SENS_LEVELS = (0.05, 0.15, 0.85, 0.95)
 LEVEL_NAME = {0.10: "ordered_edge", 0.50: "binary_cut", 0.90: "disordered_edge"}
@@ -117,24 +115,28 @@ POOLS = {
     "hetnoe_field_aware": {"A": 0.25, "B": 0.25, "C_field": 0.5},
 }
 ESTIMATORS = ("interp", "step")  # primary first
-EVIDENCE = {
-    "supporting": 2.08,
-    "moderate": 4.33,
-    "strong": 18.7,
-    "very_strong": 350.0,
-}  # Tavtigian 2018 odds
+# Tavtigian 2018 odds
+EVIDENCE = {"supporting": 2.08, "moderate": 4.33, "strong": 18.7, "very_strong": 350.0}
 RG_CUT = 0.36  # Rogan-Gladen cut of the 2026-11-16 framework (any cut works; it is a moment check)
 K_STRATA = {"k1-4": (1, 4), "k1-9": (1, 9), "k10-21": (10, 21), "all": None}
-LOG: list = []
+# replicate pairs per sequence (as in the 2026-11-16 framework)
+MAX_PAIRS_PER_SEQUENCE = 20
+MIN_HELDOUT_CLUSTERS = 5  # fewer clusters of a reference: held-out check skipped
+MIN_SPEARMAN_RESIDUES = 10  # fewer residues: no hetNOE-vs-G Spearman rho
+# transport table: the posterior at these fixed prevalences
+FIXED_PREVALENCES = (0.05, 0.10, 0.20, 0.30, 0.50)
+LOG: list[str] = []
 
 
 def log(*a) -> None:
+    """Print the arguments as one line and keep it for log.txt."""
     s = " ".join(str(x) for x in a)
     print(s, flush=True)
     LOG.append(s)
 
 
 def _path(flag, env: str, default: Path) -> Path:
+    """The CLI flag if given, else the environment variable ``env``, else ``default``."""
     if flag:
         return Path(flag).expanduser()
     v = os.environ.get(env)
@@ -265,6 +267,14 @@ def calibrate(name, b, chains, xray, noe, nboot, seed, full=True):
 
 
 def consensus_details(boot, est, Lb, Lg, glo, Lc, pi, th, pi_rg, pi_mix) -> dict:
+    """Details of the consensus pool of one estimator: LR and posterior at the published
+    values, the LR levels of the posterior levels at pi, the prevalence-free evidence edges,
+    the thresholds at the alternative priors and the t_dis bootstrap shares.
+
+    ``Lg``/``glo``: log LR on the threshold grid and the grid's lower edges; ``Lc``: log LR at
+    the published values; ``pi``: (nboot + 1,) prevalence, row 0 the full data; ``th``: the
+    thresholds per posterior level (:func:`calibrate`); ``pi_rg``/``pi_mix``: the
+    Rogan-Gladen and logit-mixture priors (``pi_mix`` None when not computed)."""
     d = {}
     # LR and posterior (at the stated prevalence = the set's own pi) at the published values
     post_c = tl.posterior(Lc, pi)
@@ -322,6 +332,13 @@ def consensus_details(boot, est, Lb, Lg, glo, Lc, pi, th, pi_rg, pi_mix) -> dict
     return d
 
 
+def _haldane_zone_lr(Hp, Hn, P, N, sl):
+    """Zone LR per bootstrap row with the Haldane correction (0.5 added to the zone counts):
+    (positives in zone ``sl`` / P) / (negatives in zone ``sl`` / N). ``Hp``, ``Hn``: (rows, NB)
+    class counts; ``P``, ``N``: their row sums."""
+    return (Hp[:, sl].sum(1) + 0.5) / P / ((Hn[:, sl].sum(1) + 0.5) / N)
+
+
 def zone_lr(boot, pi0, pi) -> dict:
     """Haldane zone LR per reference and pooled (consensus weights) for the published zones, with the
     posterior of each zone at the stated prevalence."""
@@ -332,7 +349,7 @@ def zone_lr(boot, pi0, pi) -> dict:
         P, N = Hp.sum(1), Hn.sum(1)
         out[r] = {}
         for zn, sl in zip(tl.ZONE_NAMES, tl.zone_slices(PAPER)):
-            lr = (Hp[:, sl].sum(1) + 0.5) / P / ((Hn[:, sl].sum(1) + 0.5) / N)
+            lr = _haldane_zone_lr(Hp, Hn, P, N, sl)
             logs[(r, zn)] = np.log(lr)
             out[r][zn] = tl.pt_ci(lr, 4)
     out["consensus"] = {}
@@ -347,6 +364,8 @@ def zone_lr(boot, pi0, pi) -> dict:
 
 
 def paper_check(est_out) -> dict:
+    """Per estimator and published value: the estimated cut, its CI, whether the published
+    value lies inside it, and the reporting rule's value (``thrlib.rule_value``)."""
     out = {}
     for est in ESTIMATORS:
         out[est] = {}
@@ -391,7 +410,12 @@ def replicate_groups(b, chains, deposited, with_k=False, redep=frozenset()):
     |dpH| <= 0.2, |dT| <= 2 K (``fig3_replicates.condition_class`` on the rounded differences,
     ``style_paper.abs_diff``: the paper's rule, so 6.8 vs 6.6 is 0.2 apart), not an
     identical-data re-deposition (``redep``: unordered id pairs, :func:`redeposits`; dropped
-    before the cap), at most 20 pairs per sequence (as in the 2026-11-16 framework)."""
+    before the cap), at most :data:`MAX_PAIRS_PER_SEQUENCE` pairs per sequence (a seeded
+    draw, ``default_rng(0)``).
+
+    Returns ``(groups, n_pairs)``: per sequence the G arrays of its co-scored residue pairs
+    ``(A, B)`` (with ``with_k``, also their shift counts ``(A, B, KA, KB)``), and the number of
+    chain pairs."""
     fr = _fig3_replicates()
 
     def same(r, s) -> bool:
@@ -425,8 +449,11 @@ def replicate_groups(b, chains, deposited, with_k=False, redep=frozenset()):
         ]
         if not pairs:
             continue
-        if len(pairs) > 20:
-            pairs = [pairs[x] for x in sub.choice(len(pairs), 20, replace=False)]
+        if len(pairs) > MAX_PAIRS_PER_SEQUENCE:
+            pairs = [
+                pairs[x]
+                for x in sub.choice(len(pairs), MAX_PAIRS_PER_SEQUENCE, replace=False)
+            ]
         A, B, KA, KB = [], [], [], []
         for i, j in pairs:
             gi, gj = b.G[rows[i]["id"]], b.G[rows[j]["id"]]
@@ -450,7 +477,7 @@ def _fig3_replicates():
     paper = Path(__file__).resolve().parents[3] / "figures" / "paper"
     if str(paper) not in sys.path:
         sys.path.insert(0, str(paper))
-    import fig3_replicates as fr  # noqa: E402
+    import fig3_replicates as fr
 
     return fr
 
@@ -507,7 +534,7 @@ def heldout(b, chains, xray, noe, cuts, pi, nboot, rng) -> dict:
         out[which] = {}
         for nm in ("A", "B", "C"):
             uk, pos, neg = comps[nm]
-            if len(uk) < 5:
+            if len(uk) < MIN_HELDOUT_CLUSTERS:
                 out[which][nm] = {"skipped_clusters": len(uk)}
                 continue
             W = tl.boot_weights(len(uk), nboot, rng)
@@ -519,17 +546,11 @@ def heldout(b, chains, xray, noe, cuts, pi, nboot, rng) -> dict:
                 "positives": int(pos.sum()),
             }
             for zn, sl in zip(tl.ZONE_NAMES, tl.zone_slices(cuts)):
-                lr = ((Hp[:, sl].sum(1) + 0.5) / P) / ((Hn[:, sl].sum(1) + 0.5) / N)
+                lr = _haldane_zone_lr(Hp, Hn, P, N, sl)
                 d[f"LR_{zn}"] = tl.pt_ci(lr, 4)
                 d[f"post_{zn}"] = tl.pt_ci(lr * pi / (lr * pi + 1 - pi), 4)
-            j = int(round(cuts[1] * tl.NB))
-            tp, fp = Hp[:, j:].sum(1), Hn[:, j:].sum(1)
-            fn, tn = P - tp, N - fp
-            with np.errstate(invalid="ignore", divide="ignore"):
-                mcc = (tp * tn - fp * fn) / np.sqrt(
-                    (tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)
-                )
-            d["MCC_binary"] = tl.pt_ci(mcc, 4)
+            tp, fp, fn, tn = tl.binary_counts(Hp, Hn, P, N, cuts[1])
+            d["MCC_binary"] = tl.pt_ci(tl.mcc(tp, fp, fn, tn), 4)
             d["AUC"] = tl.pt_ci(tl.auc_hist(Hp, Hn), 4)
             out[which][nm] = d
     return out
@@ -557,9 +578,7 @@ def kcheck(
             P, N = Hp.sum(1), Hn.sum(1)
             for zn, sl in zip(tl.ZONE_NAMES, tl.zone_slices(PAPER)):
                 with np.errstate(divide="ignore", invalid="ignore"):
-                    logs[(r, zn)] = np.log(
-                        (Hp[:, sl].sum(1) + 0.5) / P / ((Hn[:, sl].sum(1) + 0.5) / N)
-                    )
+                    logs[(r, zn)] = np.log(_haldane_zone_lr(Hp, Hn, P, N, sl))
         for zn in tl.ZONE_NAMES:
             lz = sum(w * logs[(r, zn)] for r, w in W_CONSENSUS.items())
             row[f"LR_{zn}"] = tl.pt_ci(np.exp(lz), 4)
@@ -581,7 +600,10 @@ def kcheck(
 
 
 def spearman_boot(df, nboot, rng) -> dict:
-    if len(df) < 10:
+    """Spearman rho between G and the hetNOE value (``df``: columns G, val, ckey, id) with a
+    95 % interval from a cluster bootstrap of the ``ckey`` clusters; below
+    :data:`MIN_SPEARMAN_RESIDUES` residues only the residue count."""
+    if len(df) < MIN_SPEARMAN_RESIDUES:
         return {"n": len(df)}
     G, V = df.G.to_numpy(), df.val.to_numpy()
     cl, inv = np.unique(df.ckey.astype(str).to_numpy(), return_inverse=True)
@@ -601,9 +623,14 @@ def spearman_boot(df, nboot, rng) -> dict:
 
 # ----------------------------------------------------------------------------- outputs
 def curves_tables(arrays, out: Path) -> None:
+    """Write curves_bins.csv (per 0.01 bin: class counts, step log LR and posterior per
+    reference and pooled), curves_fine.csv (per 0.001 cell: the interpolated estimator) and
+    boot_thresholds.csv (pi and the cuts of every bootstrap replicate) of the main calibration
+    (``arrays`` of :func:`calibrate`)."""
     boot = arrays["boot"]
 
     def band(x, prefix):
+        """Row 0 of ``x`` and the 95 % percentile band of the bootstrap rows."""
         with np.errstate(invalid="ignore"):
             return {
                 prefix: x[0],
@@ -639,47 +666,42 @@ def curves_tables(arrays, out: Path) -> None:
     )
 
 
+def _threshold_row(set_name, est, pool, prior, pi, lev, e) -> dict:
+    """One row of thresholds.csv: the threshold entry ``e`` (:func:`thr_entry`) at posterior
+    level ``lev`` under the prior ``pi`` ([pt, lo, hi])."""
+    return {
+        "set": set_name,
+        "estimator": est,
+        "pool": pool,
+        "prior": prior,
+        "pi": pi[0],
+        "pi_lo": pi[1],
+        "pi_hi": pi[2],
+        "level": lev,
+        "t": e["t"],
+        "t_lo": e["CI"][0],
+        "t_hi": e["CI"][1],
+        "NA_share": e["NA_share"],
+        "boot_sd": e["boot_sd"],
+    }
+
+
 def thresholds_table(res, set_name) -> list:
+    """Rows of thresholds.csv for one calibration (:func:`calibrate`): every estimator, pool and
+    posterior level at the set's own prevalence (prior "pi_em"), then the consensus thresholds
+    at the alternative priors."""
     rows = []
     for est, pools in res["estimators"].items():
         for pool, d in pools.items():
             for lev, e in d["cuts"].items():
                 rows.append(
-                    {
-                        "set": set_name,
-                        "estimator": est,
-                        "pool": pool,
-                        "prior": "pi_em",
-                        "pi": d["pi"][0],
-                        "pi_lo": d["pi"][1],
-                        "pi_hi": d["pi"][2],
-                        "level": lev,
-                        "t": e["t"],
-                        "t_lo": e["CI"][0],
-                        "t_hi": e["CI"][1],
-                        "NA_share": e["NA_share"],
-                        "boot_sd": e["boot_sd"],
-                    }
+                    _threshold_row(set_name, est, pool, "pi_em", d["pi"], lev, e)
                 )
             for prior, alt in d.get("thresholds_at_alternative_priors", {}).items():
                 for lev in (f"{x:.2f}" for x in LEVELS):
                     e = alt[lev]
                     rows.append(
-                        {
-                            "set": set_name,
-                            "estimator": est,
-                            "pool": pool,
-                            "prior": prior,
-                            "pi": alt["pi"][0],
-                            "pi_lo": alt["pi"][1],
-                            "pi_hi": alt["pi"][2],
-                            "level": lev,
-                            "t": e["t"],
-                            "t_lo": e["CI"][0],
-                            "t_hi": e["CI"][1],
-                            "NA_share": e["NA_share"],
-                            "boot_sd": e["boot_sd"],
-                        }
+                        _threshold_row(set_name, est, pool, prior, alt["pi"], lev, e)
                     )
     return rows
 
@@ -689,6 +711,11 @@ def flat(prefix, v) -> dict:
     if isinstance(v, list) and len(v) == 3:
         return {prefix: v[0], f"{prefix}_lo": v[1], f"{prefix}_hi": v[2]}
     return {prefix: v}
+
+
+def _point(v):
+    """The point estimate of a [pt, lo, hi] list; any other value unchanged."""
+    return v if not isinstance(v, list) else v[0]
 
 
 def replicate_validation(
@@ -725,11 +752,7 @@ def replicate_validation(
                 {
                     "set": setname,
                     "cuts_from": lab,
-                    **{
-                        k: (v if not isinstance(v, list) else v[0])
-                        for k, v in rs.items()
-                        if k != "cuts"
-                    },
+                    **{k: _point(v) for k, v in rs.items() if k != "cuts"},
                     "cuts": "/".join(f"{c:.3f}" for c in cuts),
                     "kappa_binary_lo": rs["kappa_binary"][1],
                     "kappa_binary_hi": rs["kappa_binary"][2],
@@ -753,7 +776,7 @@ def replicate_validation(
     )
     # k >= 10 usage check on a tier with enough low-k residues
     kt = inp.TIERS[inp.TIERS.index(a.kcheck_tier) :]
-    K, kacc = inp.define_set(
+    K, _kacc = inp.define_set(
         b, kt, a.exclude_membrane_mimetic, ids, apply_base=not a.no_base_filter
     )
     gk, _ = replicate_groups(b, K, deposited, with_k=True, redep=redep)
@@ -766,27 +789,152 @@ def replicate_validation(
     }
     ks["tier"] = a.kcheck_tier
     ks["chains"] = len(K)
+    pd.DataFrame([{kk: _point(v) for kk, v in r.items()} for r in kz]).to_csv(
+        a.out / "kcheck_zone.csv", index=False
+    )
     pd.DataFrame(
-        [
-            {kk: (v if not isinstance(v, list) else v[0]) for kk, v in r.items()}
-            for r in kz
-        ]
-    ).to_csv(a.out / "kcheck_zone.csv", index=False)
-    pd.DataFrame(
-        [
-            {
-                kk: (v if not isinstance(v, list) else v[0])
-                for kk, v in r.items()
-                if kk != "cuts"
-            }
-            for r in kr
-        ]
+        [{kk: _point(v) for kk, v in r.items() if kk != "cuts"} for r in kr]
     ).to_csv(a.out / "kcheck_replicates.csv", index=False)
     log(
         "k check:",
         json.dumps({r["k"]: [r["kappa_binary"], r.get("disordered_flip")] for r in kr}),
     )
     return reps, ks
+
+
+# ----------------------------------------------------------------------------- tables of main
+def lr_at_cuts_rows(cal) -> list:
+    """Rows of lr_at_cuts.csv: per estimator and published value, the consensus LR, the
+    posterior at the stated prevalence and the LR of each reference ([pt, lo, hi] -> columns)."""
+    lr_rows = []
+    for est in ESTIMATORS:
+        for c, v in cal["estimators"][est]["consensus"]["at_paper_values"].items():
+            row = {
+                "estimator": est,
+                "G": c,
+                "stated_pi": cal["estimators"][est]["consensus"]["pi"][0],
+            }
+            row.update(flat("LR", v["LR"]))
+            row.update(flat("posterior", v["posterior"]))
+            for r, x in v["LR_per_reference"].items():
+                row.update(flat(f"LR_{r}", x))
+            lr_rows.append(row)
+    return lr_rows
+
+
+def precision_check(a, b, xray, noe, ids) -> tuple[dict, list]:
+    """The calibration repeated on --precision-tier and stricter (its own LR and prevalence;
+    consensus pool only). Returns (results["precision_check"], its thresholds.csv rows)."""
+    ptiers = inp.TIERS[inp.TIERS.index(a.precision_tier) :]
+    P, pacc = inp.define_set(
+        b,
+        ptiers,
+        a.exclude_membrane_mimetic,
+        ids,
+        apply_base=not a.no_base_filter,
+    )
+    pres, _ = calibrate(
+        f"{a.precision_tier}+ (precision check)",
+        b,
+        P,
+        xray,
+        noe,
+        a.nboot,
+        a.seed,
+        full=False,
+    )
+    summary = {
+        "tier": a.precision_tier,
+        "accounting": pacc,
+        **calib_summary(pres),
+    }
+    return summary, thresholds_table(pres, f"precision_{a.precision_tier}")
+
+
+def validation_sets(b, S, base_all) -> dict:
+    """The chain sets of the transport and zone-share tables: the analysis set (all, fit,
+    test), every nested and tier-exclusive tier, all unbound chains and the release splits."""
+    split_ids = {
+        s: {c for c, x in b.split.items() if x == s}
+        for s in ("train", "test_trizod", "test_chezod117")
+    }
+    return {
+        "analysis_set": S,
+        "analysis_set_fit": {c for c in S if not b.is_test(c)},
+        "analysis_set_test": {c for c in S if b.is_test(c)},
+        **{f"tier_{t}+": b.nested(t) for t in inp.TIERS},
+        **{f"tier_{t}_only": b.in_tiers((t,)) for t in inp.TIERS[:-1]},
+        "all_unbound_chains": base_all,
+        **split_ids,
+    }
+
+
+def transport_rows(b, sets, it) -> list:
+    """Rows of transport.csv: the prevalence (EM with the calibration's LR, ``it`` = the
+    primary estimator's arrays) and the posterior at the published values of every non-empty
+    set, then the posterior at each of :data:`FIXED_PREVALENCES`."""
+    trans = []
+    for nm, ids_ in sets.items():
+        if not ids_:
+            continue
+        H = np.sum([b.hist_g(c) for c in ids_], 0)
+        h = np.broadcast_to(H / H.sum(), it["Lb"].shape)
+        p = tl.em_prior(it["Lb"], h)
+        pc = tl.posterior(it["Lc"], p)
+        row = {
+            "set": nm,
+            "chains": len(ids_),
+            "residues": int(H.sum()),
+            **flat("pi_em", tl.pt_ci(p, 4)),
+        }
+        for i, c in enumerate(PAPER):
+            row.update(flat(f"posterior_at_{c:.2f}", tl.pt_ci(pc[:, i], 4)))
+        trans.append(row)
+    for pv in FIXED_PREVALENCES:
+        pc = tl.posterior(it["Lc"], np.full(len(it["Lc"]), pv))
+        row = {"set": f"fixed prevalence {pv:.2f}", "pi_em": pv}
+        for i, c in enumerate(PAPER):
+            row.update(flat(f"posterior_at_{c:.2f}", tl.pt_ci(pc[:, i], 4)))
+        trans.append(row)
+    return trans
+
+
+def zone_share_rows(b, sets, cuts_est) -> list:
+    """Rows of zone_shares.csv: per set with scored residues, the share of residues in each
+    zone and above the binary cut, at the published values and at the estimated cuts."""
+    zs = []
+    for nm, ids_ in sets.items():
+        g = b.residues(ids_)
+        if not len(g):
+            continue
+        for lab, cuts in (("paper_values", PAPER), ("estimated_cuts", cuts_est)):
+            if any(c is None for c in cuts):
+                continue
+            zs.append(
+                {
+                    "set": nm,
+                    "cuts_from": lab,
+                    "cuts": "/".join(f"{c:.3f}" for c in cuts),
+                    "chains": len(ids_),
+                    "residues": len(g),
+                    "ordered": round(float(np.mean(g < cuts[0])), 5),
+                    "indeterminate": round(
+                        float(np.mean((g >= cuts[0]) & (g < cuts[2]))), 5
+                    ),
+                    "disordered": round(float(np.mean(g >= cuts[2])), 5),
+                    "binary_disordered": round(float(np.mean(g >= cuts[1])), 5),
+                }
+            )
+    return zs
+
+
+def g_histogram(b, sets) -> dict:
+    """Columns of g_histogram.csv: the scored residues per 0.01 G bin of the analysis set and
+    of the unfiltered tier and stricter."""
+    gh = {"G_lo": tl.EDGES}
+    for nm in ("analysis_set", "tier_unfiltered+"):
+        gh[nm] = np.sum([b.hist_g(c) for c in sets[nm]], 0).astype(int)
+    return gh
 
 
 # ----------------------------------------------------------------------------- main
@@ -831,6 +979,8 @@ def resolve_inputs(a) -> None:
 
 
 def parse_args(argv=None):
+    """The command line (the module docstring is its help), with every input path resolved
+    (flag > environment variable > default) and --out required."""
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -946,8 +1096,6 @@ def replicates_only(a) -> None:
     replicate groups) of an earlier run against that run's calibration, which replicates never
     enter. Inputs and settings are the earlier run's (stops when an input file changed since);
     its other outputs are copied to --out unchanged."""
-    import shutil
-
     t0 = time.time()
     src = Path(a.replicates_from).expanduser().resolve()
     R = json.loads((src / "results.json").read_text())
@@ -1050,6 +1198,8 @@ def replicates_only(a) -> None:
 
 
 def main(argv=None) -> None:
+    """Calibrate the cuts on the analysis set and, unless --core-only, run the precision,
+    held-out, replicate, transport and zone-share checks; write every output to --out."""
     a = parse_args(argv)
     if a.replicates_from:
         replicates_only(a)
@@ -1137,48 +1287,13 @@ def main(argv=None) -> None:
         cal["estimators"][est0]["consensus"]["cuts"][f"{lv:.2f}"]["t"] for lv in LEVELS
     )
     # LR / posterior at the published values, per estimator (prevalence-free LR; posterior at stated pi)
-    lr_rows = []
-    for est in ESTIMATORS:
-        for c, v in cal["estimators"][est]["consensus"]["at_paper_values"].items():
-            row = {
-                "estimator": est,
-                "G": c,
-                "stated_pi": cal["estimators"][est]["consensus"]["pi"][0],
-            }
-            row.update(flat("LR", v["LR"]))
-            row.update(flat("posterior", v["posterior"]))
-            for r, x in v["LR_per_reference"].items():
-                row.update(flat(f"LR_{r}", x))
-            lr_rows.append(row)
-    pd.DataFrame(lr_rows).to_csv(a.out / "lr_at_cuts.csv", index=False)
+    pd.DataFrame(lr_at_cuts_rows(cal)).to_csv(a.out / "lr_at_cuts.csv", index=False)
 
     if not a.core_only:
         # precision check on a looser tier (its own LR and prevalence)
         if a.precision_tier != "none":
-            ptiers = inp.TIERS[inp.TIERS.index(a.precision_tier) :]
-            P, pacc = inp.define_set(
-                b,
-                ptiers,
-                a.exclude_membrane_mimetic,
-                ids,
-                apply_base=not a.no_base_filter,
-            )
-            pres, _ = calibrate(
-                f"{a.precision_tier}+ (precision check)",
-                b,
-                P,
-                xray,
-                noe,
-                a.nboot,
-                a.seed,
-                full=False,
-            )
-            R["precision_check"] = {
-                "tier": a.precision_tier,
-                "accounting": pacc,
-                **calib_summary(pres),
-            }
-            trows += thresholds_table(pres, f"precision_{a.precision_tier}")
+            R["precision_check"], precision_rows = precision_check(a, b, xray, noe, ids)
+            trows += precision_rows
         base_all, _ = inp.base_filter(b, a.exclude_membrane_mimetic)
         # held-out test chains (published zones and binary cut)
         R["heldout"] = heldout(
@@ -1199,74 +1314,14 @@ def main(argv=None) -> None:
             deposited,
         )
         # sets for transport and zone shares
-        split_ids = {
-            s: {c for c, x in b.split.items() if x == s}
-            for s in ("train", "test_trizod", "test_chezod117")
-        }
-        sets = {
-            "analysis_set": S,
-            "analysis_set_fit": {c for c in S if not b.is_test(c)},
-            "analysis_set_test": {c for c in S if b.is_test(c)},
-            **{f"tier_{t}+": b.nested(t) for t in inp.TIERS},
-            **{f"tier_{t}_only": b.in_tiers((t,)) for t in inp.TIERS[:-1]},
-            "all_unbound_chains": base_all,
-            **split_ids,
-        }
-        it = arrays[est0]
-        trans = []
-        for nm, ids_ in sets.items():
-            if not ids_:
-                continue
-            H = np.sum([b.hist_g(c) for c in ids_], 0)
-            h = np.broadcast_to(H / H.sum(), it["Lb"].shape)
-            p = tl.em_prior(it["Lb"], h)
-            pc = tl.posterior(it["Lc"], p)
-            row = {
-                "set": nm,
-                "chains": len(ids_),
-                "residues": int(H.sum()),
-                **flat("pi_em", tl.pt_ci(p, 4)),
-            }
-            for i, c in enumerate(PAPER):
-                row.update(flat(f"posterior_at_{c:.2f}", tl.pt_ci(pc[:, i], 4)))
-            trans.append(row)
-        for pv in (0.05, 0.10, 0.20, 0.30, 0.50):
-            pc = tl.posterior(it["Lc"], np.full(len(it["Lc"]), pv))
-            row = {"set": f"fixed prevalence {pv:.2f}", "pi_em": pv}
-            for i, c in enumerate(PAPER):
-                row.update(flat(f"posterior_at_{c:.2f}", tl.pt_ci(pc[:, i], 4)))
-            trans.append(row)
-        R["transport"] = trans
+        sets = validation_sets(b, S, base_all)
+        R["transport"] = trans = transport_rows(b, sets, arrays[est0])
         pd.DataFrame(trans).to_csv(a.out / "transport.csv", index=False)
-        zs = []
-        for nm, ids_ in sets.items():
-            g = b.residues(ids_)
-            if not len(g):
-                continue
-            for lab, cuts in (("paper_values", PAPER), ("estimated_cuts", cuts_est)):
-                if any(c is None for c in cuts):
-                    continue
-                zs.append(
-                    {
-                        "set": nm,
-                        "cuts_from": lab,
-                        "cuts": "/".join(f"{c:.3f}" for c in cuts),
-                        "chains": len(ids_),
-                        "residues": len(g),
-                        "ordered": round(float(np.mean(g < cuts[0])), 5),
-                        "indeterminate": round(
-                            float(np.mean((g >= cuts[0]) & (g < cuts[2]))), 5
-                        ),
-                        "disordered": round(float(np.mean(g >= cuts[2])), 5),
-                        "binary_disordered": round(float(np.mean(g >= cuts[1])), 5),
-                    }
-                )
-        R["zone_shares"] = zs
+        R["zone_shares"] = zs = zone_share_rows(b, sets, cuts_est)
         pd.DataFrame(zs).to_csv(a.out / "zone_shares.csv", index=False)
-        gh = {"G_lo": tl.EDGES}
-        for nm in ("analysis_set", "tier_unfiltered+"):
-            gh[nm] = np.sum([b.hist_g(c) for c in sets[nm]], 0).astype(int)
-        pd.DataFrame(gh).to_csv(a.out / "g_histogram.csv", index=False)
+        pd.DataFrame(g_histogram(b, sets)).to_csv(
+            a.out / "g_histogram.csv", index=False
+        )
         # hetNOE vs G (all joined residues; analysis-set fit residues)
         rng = np.random.default_rng(a.seed + 4)
         fit_ids = sets["analysis_set_fit"]

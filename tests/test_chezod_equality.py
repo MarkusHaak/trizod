@@ -55,8 +55,8 @@ def _bmrb_id_params():
 
 def _potenci_only_triplet_zscores(entry, shifts, condID, seq):
     """Per-residue triplet Z-scores for one peptide-shift table, LACS excluded."""
-    import trizod.potenci.potenci as potenci
-    import trizod.scoring.scoring as scoring
+    from trizod.potenci import potenci
+    from trizod.scoring import scoring
 
     conds = entry.conditions[condID]
     temperature = conds.get_temperature()
@@ -80,7 +80,7 @@ def _potenci_only_triplet_zscores(entry, shifts, condID, seq):
 @pytest.mark.skipif(not _REF, reason="CheZOD reference subset not available")
 @pytest.mark.parametrize("bmrb_id", _bmrb_id_params())
 def test_reproduces_chezod_zscores(bmrb_id):
-    import trizod.bmrb.bmrb as bmrb
+    from trizod.bmrb import bmrb
 
     ref = _REF[bmrb_id]
     ref_seq, ref_z = ref["seq"], ref["zscores"]
