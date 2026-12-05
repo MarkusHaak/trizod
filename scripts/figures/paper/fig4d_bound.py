@@ -80,10 +80,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_raw_scan as rs  # noqa: E402
-import style_paper as sp  # noqa: E402
+import paper_raw_scan as rs
+import style_paper as sp
 
-from trizod.offsets import off_sigma_col  # noqa: E402
+from trizod.offsets import off_sigma_col
 
 # ----------------------------------------------------------------------------------
 # constants
@@ -91,11 +91,8 @@ from trizod.offsets import off_sigma_col  # noqa: E402
 # ordered below, binary cut, confidently disordered (paper_config, the one place)
 G_ORD, G_BIN, G_CONF = sp.G_ORD, sp.G_DIS, sp.G_CONF
 BLOCK, NBOOT, CASE_SEED = 9, 10_000, 0  # circular block bootstrap of the case drops
-FUS_BLOCK, FUS_NBOOT, FUS_SEED = (
-    BLOCK,
-    NBOOT,
-    CASE_SEED,
-)  # same bootstrap as the cases (was 5, 5,000 in verify_C06_stats/v2_fus.py)
+# FUS: the same bootstrap as the cases (was 5, 5,000 in verify_C06_stats/v2_fus.py)
+FUS_BLOCK, FUS_NBOOT, FUS_SEED = BLOCK, NBOOT, CASE_SEED
 DIR_SEED, DIR_NBOOT = 20261127, 4_000  # harden_C03
 MIN_COSCORED = 10
 REDEP_MIN_SHARED, REDEP_FRAC, REDEP_TOL = 20, 0.90, 0.005
@@ -111,7 +108,7 @@ RAW_BMRB = Path(
 )
 MMSEQS = sp.pc.mmseqs_exe(sp.ROOT)
 
-INK, INK_SOFT = "#000000", "#4D4D4D"
+INK, INK_SOFT = sp.INK, sp.INK_SOFT
 REGION = "#DADADA"  # the area between the free and the bound profile
 # switch counts in ink (dataviz review 2026-12: #7F7F7F read as the CheZOD1325 grey);
 # line style, not colour, tells free from bound
@@ -129,9 +126,8 @@ class Case:
     free: str
     bound: str
     uniprot: str
-    numbering: (
-        tuple  # ((first chain index, offset), ...): UniProt number = i + offset + 1
-    )
+    # ((first chain index, offset), ...): UniProt number = i + offset + 1
+    numbering: tuple
     span: tuple  # (first, last) UniProt numbers matching UniProt in both chains
     regions: tuple  # ((first, last), ...) UniProt numbers ordered in the complex
     region_src: str
@@ -187,6 +183,7 @@ FUS = {"free": "27931_1_1_1", "zn": "27932_1_1_1", "uniprot": "P35637",
 # small helpers
 # ----------------------------------------------------------------------------------
 def load_chains(columns) -> pd.DataFrame:
+    """``columns`` of the release Parquet, with ``entry_id`` and ``entity_id`` as strings."""
     df = sp.load_main(list(columns))
     if "entry_id" in df:
         df["entry_id"] = df["entry_id"].astype(str)
@@ -209,6 +206,7 @@ def load_shifts(ids, columns=("id", "seq_id", "atom_id", "val_ppm")) -> pd.DataF
 
 
 def shift_dict(sh: pd.DataFrame) -> dict:
+    """``{chain id: Series of val_ppm indexed by (seq_id, atom_id)}``, first of duplicates."""
     sh = sh.drop_duplicates(["id", "seq_id", "atom_id"])
     return {
         k: g.set_index(["seq_id", "atom_id"])["val_ppm"] for k, g in sh.groupby("id")
@@ -226,6 +224,8 @@ def is_redeposition(sa, sb) -> tuple[bool, int]:
 
 
 def wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    """Wilson score interval of the share ``k / n`` (95 % at the default ``z``); NaN for
+    ``n == 0``."""
     if n == 0:
         return (np.nan, np.nan)
     p = k / n
@@ -289,6 +289,7 @@ def known_issues_path() -> Path:
 
 
 def raw_entry_file(entry: str) -> Path | None:
+    """The first ``.str`` file of ``entry`` in the raw snapshot, or None."""
     fs = sorted(glob.glob(str(RAW_BMRB / f"bmr{entry}" / "*.str")))
     return Path(fs[0]) if fs else None
 
@@ -332,8 +333,7 @@ def cluster50(seqs: dict, tag: str, refresh: bool = False) -> dict:
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         with open(d / "all_seqs.fasta", "w") as fh:
-            for k, v in seqs.items():
-                fh.write(f">{k}\n{v}\n")
+            fh.writelines(f">{k}\n{v}\n" for k, v in seqs.items())
         run_mmseqs(
             ["easy-cluster", str(d / "all_seqs.fasta"), str(d / "clu50"), str(d / "tmp"),
              *CLU50_OPTS],
@@ -602,7 +602,7 @@ def entity_records(refresh: bool = False) -> tuple[Path, Path]:
         fn = RAW_BMRB / f"bmr{e}" / f"bmr{e}_3.str"
         try:
             ent = pynmrstar.Entry.from_file(str(fn))
-        except Exception as ex:  # noqa: BLE001
+        except Exception as ex:  # an unreadable entry is recorded, not fatal
             rows.append({"entry_id": e, "err": str(ex)})
             continue
         members = set()
@@ -638,7 +638,7 @@ def entity_records(refresh: bool = False) -> tuple[Path, Path]:
 # archive_A/02_build_pairs.py: partner class of bound chains used by the direction test
 TRIVIAL_COMP_A = {"HOH", "NH2", "ACE", "PO4", "PO3", "SO4", "CL", "DSS", "TSP", "NAG", "MAN",
                   "FUC", "BGC", "GAL", "A2G", "NDG", "BMA", "MYR", "PLM", "5FW"}  # fmt: skip
-TRIVIAL_PEP_A = re.compile(r"tag|artifact|cloning|insulin", re.I)
+TRIVIAL_PEP_A = re.compile(r"tag|artifact|cloning|insulin", re.IGNORECASE)
 
 
 def partner_taxonomy(df: pd.DataFrame, refresh: bool = False) -> pd.DataFrame:
@@ -768,9 +768,8 @@ def partner_classes(df: pd.DataFrame, refresh: bool = False) -> pd.DataFrame:
         classify_entity_metal,
     )
 
-    ep, ap = entity_records(refresh)
-    ent = pd.read_csv(ep, dtype=str, keep_default_na=False)
-    asm = pd.read_csv(ap, dtype=str, keep_default_na=False)
+    # the assembly rows (entity_records()[1]) are not needed for the classes
+    ent = pd.read_csv(entity_records(refresh)[0], dtype=str, keep_default_na=False)
 
     def clean(v):
         v = (v or "").strip()
@@ -807,7 +806,6 @@ def partner_classes(df: pd.DataFrame, refresh: bool = False) -> pd.DataFrame:
         return "L"
 
     by_ent = dict(list(ent.groupby("entry_id")))
-    del asm  # assembly membership is not needed for the classes
     rows = []
     b = df[df.is_bound == True]  # noqa: E712
     for r in b.itertuples():
@@ -859,7 +857,8 @@ NONNATIVE = {"denatured", "unfolded", "molten globule", "reduced", "fibril", "am
              "fibrils", "fibrillar", "intermediate", "slas micelle-bound",
              "partially disordered"}  # fmt: skip
 DEUT_RE = re.compile(
-    r"(U-\s*\d*%?\s*2H|\b2H[, ]|U-2H|perdeuter|\bdeuterated|\[U-[^\]]*2H)", re.I
+    r"(U-\s*\d*%?\s*2H|\b2H[, ]|U-2H|perdeuter|\bdeuterated|\[U-[^\]]*2H)",
+    re.IGNORECASE,
 )
 CLASSES_A = ("a_protein", "b_nucleic", "c_metal", "d_ligand", "e_mixed")
 
@@ -872,16 +871,17 @@ def deuterated_entry(entry: str, cache: dict) -> bool | None:
     v = None
     if f is not None:
         v = False
-        for line in open(f, errors="ignore"):
-            if (
-                ("2H" in line or "euter" in line)
-                and "D2O" not in line
-                and DEUT_RE.search(line)
-            ):
-                if "H2O" in line and "2H" not in line:
-                    continue
-                v = True
-                break
+        with open(f, errors="ignore") as fh:
+            for line in fh:
+                if (
+                    ("2H" in line or "euter" in line)
+                    and "D2O" not in line
+                    and DEUT_RE.search(line)
+                ):
+                    if "H2O" in line and "2H" not in line:
+                        continue
+                    v = True
+                    break
     cache[entry] = v
     return v
 
@@ -948,16 +948,7 @@ def direction_pairs(refresh: bool = False):
     )
     shd = shift_dict(sh)
     seqd = dict(zip(df.id, df.sequence))
-    atoms = {}
-    for i, g in sh.groupby("id"):
-        L = len(seqd[i])
-        ca, cb, n = np.zeros(L, bool), np.zeros(L, bool), np.zeros(L, int)
-        s = g.seq_id.values - 1
-        v = (s >= 0) & (s < L)
-        ca[s[v & (g.atom_id.values == "CA")]] = True
-        cb[s[v & (g.atom_id.values == "CB")]] = True
-        np.add.at(n, s[v], 1)
-        atoms[i] = (ca, cb, n)
+    atoms = atom_presence(sh, seqd)
     cand["redep"] = [
         is_redeposition(shd.get(a), shd.get(b))[0] for a, b in zip(cand.a, cand.b)
     ]
@@ -1003,7 +994,26 @@ def direction_pairs(refresh: bool = False):
     return cand, res
 
 
+def atom_presence(sh: pd.DataFrame, seqd: dict) -> dict:
+    """``{chain id: (has CA, has CB, backbone shifts)}``, three arrays over the residues
+    of the chain's sequence (``seqd``) from its unique backbone shift rows ``sh``; shifts
+    outside the sequence are ignored."""
+    atoms = {}
+    for i, g in sh.groupby("id"):
+        L = len(seqd[i])
+        ca, cb, n = np.zeros(L, bool), np.zeros(L, bool), np.zeros(L, int)
+        s = g.seq_id.values - 1
+        v = (s >= 0) & (s < L)
+        ca[s[v & (g.atom_id.values == "CA")]] = True
+        cb[s[v & (g.atom_id.values == "CB")]] = True
+        np.add.at(n, s[v], 1)
+        atoms[i] = (ca, cb, n)
+    return atoms
+
+
 def _flips(r: pd.DataFrame, g_ord: float = G_ORD) -> pd.DataFrame:
+    """Per pair (``pid``): residues switching forward (``f``: confidently disordered in the
+    reference chain, below ``g_ord`` in the other) and in reverse (``r``)."""
     f = (r.gr >= G_CONF) & (r.go < g_ord)  # reference (free) disordered, other ordered
     b = (r.gr < g_ord) & (r.go >= G_CONF)
     t = pd.DataFrame({"pid": r.pid, "f": f, "r": b})
@@ -1034,6 +1044,9 @@ def _switch_lengths(s: pd.DataFrame) -> dict:
 
 
 def _summary(s: pd.DataFrame, seed: int = DIR_SEED) -> dict:
+    """Direction counts of the sequence table ``s`` (:func:`_seq_table`): sequences and
+    MMseqs2 50 % clusters by the sign of their net switches, binomial tests, the Wilson
+    interval and the cluster bootstrap (``DIR_NBOOT`` draws, ``seed``) of the share."""
     from scipy.stats import binomtest
 
     nf, nr = int((s.net > 0).sum()), int((s.net < 0).sum())
@@ -1097,27 +1110,7 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
     # the same with the binary cut (G < 0.35) as the lower cut of a switch
     s = _seq_table(pr, res, np.asarray(ctl_bf), dk2, G_BIN)
     out["primary_bin"] = {"n_pairs": len(ctl_bf), **_summary(s)}
-    # seed sensitivity of the null: the same pairs re-oriented with seeds 0-49. A pair whose
-    # flip differs from the DIR_SEED draw swaps its forward and reverse switches.
-    base = P.ff_flip.to_numpy()
-    fl = _flips(res[dk2 & res.pid.isin(ctl_ff)])  # the compared pairs (_seq_table)
-    shares, flips = [], []
-    for sd in range(50):
-        o = orient(pr[["kind", "a", "b"]].copy(), sd).ff_flip.to_numpy()
-        sw = pd.Series(o != base, index=P.index).loc[fl.index].to_numpy()
-        t = fl.copy()
-        t["f"], t["r"] = np.where(sw, fl.r, fl.f), np.where(sw, fl.f, fl.r)
-        t = t.join(pr.set_index("pid")[["sg"]])
-        g = t.groupby("sg").agg(F=("f", "mean"), R=("r", "mean"))
-        a, b = int((g.F > g.R).sum()), int((g.F < g.R).sum())
-        shares.append(a / max(a + b, 1))
-        flips.append(a + b)
-    out["null"]["seeds_0_49"] = {
-        "median_share": float(np.median(shares)), "min_share": float(np.min(shares)),
-        "max_share": float(np.max(shares)), "flip_range": [int(min(flips)), int(max(flips))],
-        "fwd_range": [int(min(round(x * y) for x, y in zip(shares, flips))),
-                      int(max(round(x * y) for x, y in zip(shares, flips)))],
-    }  # fmt: skip
+    out["null"]["seeds_0_49"] = _null_seed_sensitivity(pr, res, P, dk2, ctl_ff)
     sub = bf.loc[ctl_bf]
     for lab, cls in (
         ("nucleic", "b_nucleic"),
@@ -1138,6 +1131,33 @@ def direction_analysis(refresh: bool = False) -> tuple[dict, pd.DataFrame]:
     return out, tab
 
 
+def _null_seed_sensitivity(
+    pr: pd.DataFrame, res: pd.DataFrame, P: pd.DataFrame, dk2, ctl_ff
+) -> dict:
+    """Seed sensitivity of the null: the pairs ``ctl_ff`` re-oriented with seeds 0-49. A
+    pair whose flip differs from the DIR_SEED draw swaps its forward and reverse switches.
+    ``P`` is ``pr`` indexed by ``pid``; ``dk2`` masks the comparable residues of ``res``."""
+    base = P.ff_flip.to_numpy()
+    fl = _flips(res[dk2 & res.pid.isin(ctl_ff)])  # the compared pairs (_seq_table)
+    shares, flips = [], []
+    for sd in range(50):
+        o = orient(pr[["kind", "a", "b"]].copy(), sd).ff_flip.to_numpy()
+        sw = pd.Series(o != base, index=P.index).loc[fl.index].to_numpy()
+        t = fl.copy()
+        t["f"], t["r"] = np.where(sw, fl.r, fl.f), np.where(sw, fl.f, fl.r)
+        t = t.join(pr.set_index("pid")[["sg"]])
+        g = t.groupby("sg").agg(F=("f", "mean"), R=("r", "mean"))
+        a, b = int((g.F > g.R).sum()), int((g.F < g.R).sum())
+        shares.append(a / max(a + b, 1))
+        flips.append(a + b)
+    return {
+        "median_share": float(np.median(shares)), "min_share": float(np.min(shares)),
+        "max_share": float(np.max(shares)), "flip_range": [int(min(flips)), int(max(flips))],
+        "fwd_range": [int(min(round(x * y) for x, y in zip(shares, flips))),
+                      int(max(round(x * y) for x, y in zip(shares, flips)))],
+    }  # fmt: skip
+
+
 # ----------------------------------------------------------------------------------
 # drawing
 # ----------------------------------------------------------------------------------
@@ -1148,10 +1168,12 @@ DIR = (125.0, AX_Y0, 33.0, AX_H)  # direction axes, level with the profiles
 
 
 def _ax(fig, x0, y0, w, h, **kw):
+    """Axes at ``(x0, y0)`` mm from the bottom-left corner, ``w`` x ``h`` mm."""
     return fig.add_axes([x0 / W, y0 / H, w / W, h / H], **kw)
 
 
 def _fmt(x: float, nd: int = 2) -> str:
+    """``x`` to ``nd`` decimals with a typographic minus, never "-0.00"."""
     s = f"{x:.{nd}f}"
     if s.lstrip("-") == f"{0:.{nd}f}":
         s = s.lstrip("-")
@@ -1159,11 +1181,21 @@ def _fmt(x: float, nd: int = 2) -> str:
 
 
 def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
+    """Fig. 4d: the drawn case profiles (``T`` and ``Pr`` of :func:`case_analysis`), their
+    key, and the direction counts (``direc`` of :func:`direction_analysis`)."""
+    fig = sp.figure(W, H)
+    _draw_profiles(fig, T, Pr)
+    _draw_key(fig)
+    _draw_direction(fig, direc)
+    sp.fig_label(fig, "d", 0.0, 0.0)
+    return fig
+
+
+def _draw_profiles(fig, T: pd.DataFrame, Pr: pd.DataFrame) -> None:
+    """One axes per case with ``panel``: G of the free and the bound chain on UniProt
+    numbers, the area between them grey, mean Delta G in the title."""
     from matplotlib.ticker import MaxNLocator
 
-    fig = sp.figure(W, H)
     Ti = T.set_index("case")
     for n, c in enumerate(c for c in CASES if c.panel):
         ax = _ax(fig, LEFT + n * (PW + COL_GAP), AX_Y0, PW, AX_H)
@@ -1191,7 +1223,13 @@ def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
             pad=2.0,
             linespacing=1.1,
         )
-    # key above the profiles, as in Fig. 4c
+
+
+def _draw_key(fig) -> None:
+    """The one-row key above the profiles, as in Fig. 4c."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
+
     y, xk = (H - 1.6) / H, LEFT
     for kind, lab, w in (
         ("free", "free", 12.5),
@@ -1207,7 +1245,9 @@ def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
         fig.text((xk + 6.0) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
         xk += w
 
-    # --- direction summary: sequences whose labels switch from the free to the bound chain ---
+
+def _draw_direction(fig, direc: dict) -> None:
+    """Direction summary: sequences whose labels switch from the free to the bound chain."""
     o = direc["primary"]
     axd = _ax(fig, *DIR)
     rows = (
@@ -1227,8 +1267,6 @@ def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
     axd.set_xlabel("Sequences")
     axd.set_title(f"Free to bound,\n{o['n_seq']} sequences", fontsize=sp.FS_TICK,
                   pad=2.0, linespacing=1.1)  # fmt: skip
-    sp.fig_label(fig, "d", 0.0, 0.0)
-    return fig
 
 
 def compute(refresh: bool = False) -> dict:
@@ -1240,6 +1278,7 @@ def compute(refresh: bool = False) -> dict:
 
 
 def main(argv=None) -> None:
+    """Run the Fig. 4d analyses, write their tables and numbers and draw the panel."""
     ap = sp.cli(__doc__)
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = sp.parse_args(ap, argv)

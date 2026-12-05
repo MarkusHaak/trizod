@@ -47,9 +47,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
-from trizod.offsets import lacs_off_ppm_col  # noqa: E402
+from trizod.offsets import lacs_off_ppm_col
 
 # italic k in the same sans-serif face as the text (as Fig. 2a; mathtext defaults to DejaVu)
 sp.plt.rcParams.update(
@@ -63,9 +63,8 @@ sp.plt.rcParams.update(
 DATA_SUBDIR = "suppfigs_b_data"  # under --out-dir
 NUCLEI = ["C", "CA", "CB", "N"]
 EXTREME_PPM = 5.0
-REFERENCE_CHAIN = (
-    "25442_1_2_2"  # largest offset in the archive (excluded, not a representative)
-)
+# largest offset in the archive (excluded, not a representative)
+REFERENCE_CHAIN = "25442_1_2_2"
 MYO_CHAIN = "4676_1_1_1"
 UBQ_CHAIN = "18611_1_1_1"
 UBQ_HP = ["18610_1_1_1", "18610_2_2_1"]
@@ -77,6 +76,9 @@ COLUMNS = ["id", "entry_id", "sequence", "is_bound", "gscores", "k", "split", "t
 
 # ------------------------------------------------------------------------- panel a
 def all_zero(df: pd.DataFrame):
+    """Panel a: ``(mask, k_all_zero, k_all, info)``, the chains whose G is 0 at every
+    scored residue, the shift counts k of their scored residues and of all released
+    scored residues, and their summary."""
     G = [sp.arr(g) for g in df.gscores]
     K = [np.asarray(k, float) for k in df.k]
     az = np.array([np.isfinite(g).any() and np.all(g[np.isfinite(g)] == 0) for g in G])
@@ -103,6 +105,9 @@ def all_zero(df: pd.DataFrame):
 
 # ------------------------------------------------------------------------- panel b
 def extreme_cases(df: pd.DataFrame) -> pd.DataFrame:
+    """Panel b: per training representative with a LACS offset above ``EXTREME_PPM``
+    (and ``REFERENCE_CHAIN``) and affected nucleus, the median deviation of its deposited
+    and re-referenced shifts from the archive-wide median of residue type and nucleus."""
     import pyarrow.parquet as pq
 
     reps = df[df.split == "train"]
@@ -138,6 +143,9 @@ def extreme_cases(df: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------- panels c, d
 def profiles(df: pd.DataFrame):
+    """Panels c and d: ``(myo, ubq, ref, q)``, the chains of the apomyoglobin and the
+    ubiquitin sequence, the native ubiquitin reference chains and the 25th, 50th and 75th
+    percentile of their G per residue."""
     myo_seq = df.loc[df.id == MYO_CHAIN, "sequence"].iloc[0]
     myo = df[df.sequence == myo_seq].copy()
     ubq_seq = df.loc[df.id == UBQ_CHAIN, "sequence"].iloc[0]
@@ -156,25 +164,16 @@ def profiles(df: pd.DataFrame):
 # ------------------------------------------------------------------------------ plot
 NUC_LABEL = {"C": "C′", "CA": "Cα", "CB": "Cβ", "N": "N"}  # backbone atoms, Greek
 G_TICKS = ([0, 0.5, 1.0], ["0", "0.5", "1"])  # as Fig. 2a
+MARK_INK = "#333333"  # marks and arrows of a-c
 
 
-def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Patch
-
-    # placed at 1:1: 6 mm less than before (dataviz review 2026-12: at 140 mm it was placed
-    # at 96 %, so its 6 pt text printed at 5.8 pt)
-    W, H = sp.W_DOUBLE, 134.0
-    fig = sp.figure(W, H)
-
-    ink = "#333333"
-
-    # a ---------------------------------------------------------------
+def _plot_k_shares(fig, k_az, k_all) -> None:
+    """Panel a: k of the scored residues of the all-zero chains against all released ones."""
     axa = sp.axes_mm(fig, 13, 8, 44, 44)
     bins = np.arange(0.5, 22.5, 1)
     axa.hist(k_all, bins=bins, density=True, histtype="step", color="#8C8C8C", lw=0.9,
              label="all released residues")  # fmt: skip
-    axa.hist(k_az, bins=bins, density=True, color=ink, lw=0,
+    axa.hist(k_az, bins=bins, density=True, color=MARK_INK, lw=0,
              label="chains with G = 0 throughout")  # fmt: skip
     axa.set_xlabel(r"Shifts in the residue's window, $\mathit{k}$")
     axa.set_ylabel("Share of scored residues")
@@ -185,7 +184,11 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     axa.legend(loc="upper right", handlelength=1.2, borderaxespad=0.1)
     sp.fig_label(fig, "a", 0, 3)
 
-    # b ---------------------------------------------------------------
+
+def _plot_extreme_offsets(fig, E: pd.DataFrame) -> None:
+    """Panel b: deposited and re-referenced deviation of every extreme-offset nucleus."""
+    from matplotlib.lines import Line2D
+
     # one nucleus per row; the y labels name entry, tier and nucleus, so the marks need
     # no colour: open = deposited, filled = re-referenced, arrow = the LACS correction
     axb = sp.axes_mm(fig, 88, 8, 70, 60)
@@ -202,10 +205,12 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     labels, prev = [], None
     for yy, (_, r) in zip(y, E.iterrows()):
         axb.annotate("", xy=(r.dev_rereferenced, yy), xytext=(r.dev_deposited, yy),
-                     arrowprops={"arrowstyle": "-|>", "color": ink, "lw": 0.6, "mutation_scale": 5, "shrinkA": 1.8, "shrinkB": 1.8})  # fmt: skip
-        axb.plot([r.dev_deposited], [yy], marker="o", ms=3.2, mfc="white", mec=ink,
+                     arrowprops={"arrowstyle": "-|>", "color": MARK_INK, "lw": 0.6, "mutation_scale": 5, "shrinkA": 1.8, "shrinkB": 1.8})  # fmt: skip
+        axb.plot([r.dev_deposited], [yy], marker="o", ms=3.2, mfc="white", mec=MARK_INK,
                  mew=0.7, ls="none")  # fmt: skip
-        axb.plot([r.dev_rereferenced], [yy], marker="o", ms=3.2, color=ink, ls="none")
+        axb.plot(
+            [r.dev_rereferenced], [yy], marker="o", ms=3.2, color=MARK_INK, ls="none"
+        )
         # plain entry numbers (the excluded reference chain is entry 25442's second entity)
         lab = f"{r.id.split('_')[0]} ({r.tier})" if r.id != prev else ""
         nuc = NUC_LABEL[r.nucleus]
@@ -223,13 +228,15 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     axb.xaxis.set_minor_locator(sp.mticker.NullLocator())
     axb.set_xlabel("Deviation from the archive median (ppm)")
     axb.set_ylim(-0.7, len(E) - 0.3)
-    hand = [Line2D([], [], marker="o", ms=3.2, mfc="white", mec=ink, mew=0.7, ls="none", label="deposited"),
-            Line2D([], [], marker="o", ms=3.2, color=ink, ls="none", label="re-referenced")]  # fmt: skip
+    hand = [Line2D([], [], marker="o", ms=3.2, mfc="white", mec=MARK_INK, mew=0.7, ls="none", label="deposited"),
+            Line2D([], [], marker="o", ms=3.2, color=MARK_INK, ls="none", label="re-referenced")]  # fmt: skip
     axb.legend(handles=hand, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2,
                borderaxespad=0.2, handletextpad=0.2, columnspacing=1.2)  # fmt: skip
     sp.fig_label(fig, "b", 62, 3)
 
-    # c ---------------------------------------------------------------
+
+def _plot_myoglobin(fig, myo: pd.DataFrame) -> None:
+    """Panel c: the G profiles of the apomyoglobin sequence's chains."""
     # training chain in bluish green, excluded chain in dashed light grey (the removed
     # entity of style_paper.ENTITY; vermillion is CheZOD117)
     axc = sp.axes_mm(fig, 13, 81, 66, 41)
@@ -249,9 +256,9 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
             axc.plot(x, g, color=col, ls=ls, lw=0.9, zorder=2,
                      label=f"{r.entry_id}: molten globule, pH {r.ph:.1f} ({split_word.get(r.split, r.split)})")  # fmt: skip
         else:
-            axc.plot(x, g, color=ink, lw=0, marker="|", ms=3, mew=0.6, zorder=1)
+            axc.plot(x, g, color=MARK_INK, lw=0, marker="|", ms=3, mew=0.6, zorder=1)
     early = myo[(myo.id != MYO_CHAIN) & (myo.physical_state != "molten globule")]
-    axc.plot([], [], color=ink, lw=0, marker="|", ms=3, mew=0.6,
+    axc.plot([], [], color=MARK_INK, lw=0, marker="|", ms=3, mew=0.6,
              label=f"{len(early)} early holo-myoglobin entries")  # fmt: skip
     axc.axhline(sp.G_DIS, **sp.CUT_KW)
     axc.set_xlim(0, len(np.asarray(myo.gscores.iloc[0])) + 1)
@@ -262,7 +269,12 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
     axc.legend(loc="upper left", borderaxespad=0.1, handlelength=1.4, ncol=1)
     sp.fig_label(fig, "c", 0, 76)
 
-    # d ---------------------------------------------------------------
+
+def _plot_ubiquitin(fig, ubq: pd.DataFrame, q: np.ndarray, W: float, H: float) -> None:
+    """Panel d: the perturbed ubiquitin chains against the native reference ``q``."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
     # small multiples: one perturbed ubiquitin chain per row, each against the native
     # reference (median and interquartile band of native solution chains)
     um = ubq.set_index("id")
@@ -298,16 +310,30 @@ def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
                bbox_to_anchor=((dl + dw) / W, 1 - (dtop - 0.3) / H), ncol=2, borderaxespad=0,
                handlelength=1.6, columnspacing=1.2, fontsize=sp.FS_TICK)  # fmt: skip
     sp.fig_label(fig, "d", 84, 76)
+
+
+def plot(df, k_az, k_all, info_a, E, myo, ubq, ref, q, tier_ids):
+    """S12: panels a-d (``df``, ``info_a``, ``ref`` and ``tier_ids`` are not drawn)."""
+    # placed at 1:1: 6 mm less than before (dataviz review 2026-12: at 140 mm it was placed
+    # at 96 %, so its 6 pt text printed at 5.8 pt)
+    W, H = sp.W_DOUBLE, 134.0
+    fig = sp.figure(W, H)
+    _plot_k_shares(fig, k_az, k_all)
+    _plot_extreme_offsets(fig, E)
+    _plot_myoglobin(fig, myo)
+    _plot_ubiquitin(fig, ubq, q, W, H)
     return fig
 
 
 def _tuple_handler():
+    """Legend handler drawing a tuple of handles on top of each other."""
     from matplotlib.legend_handler import HandlerTuple
 
     return HandlerTuple(ndivide=1, pad=0)
 
 
 def main():
+    """Compute the failure cases, write the S12 data files and draw S12."""
     sp.parse_args(sp.cli(__doc__))
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
     df = sp.load_main(COLUMNS)

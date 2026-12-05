@@ -58,8 +58,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig1a_ubiquitin as f1a  # noqa: E402  (panel a: Fig. 3c's chain set and rule)
-import style_paper as sp  # noqa: E402
+import fig1a_ubiquitin as f1a  # panel a: Fig. 3c's chain set and rule
+import style_paper as sp
 
 # italic k in the same sans-serif face as the text (as Fig. 3c; mathtext defaults to DejaVu)
 sp.plt.rcParams.update(
@@ -97,7 +97,8 @@ FS_SMALL = sp.FS_SMALL
 # deposited entity names that say nothing about the protein; the gallery titles name the
 # BMRB entry instead (only for groups that GALLERY_NAMES does not name)
 GENERIC_NAME = re.compile(
-    r"(entity|entity[ _]?\d+|polymer|protein|peptide|chain[ _]?\w?|\w{0,2})", re.I
+    r"(entity|entity[ _]?\d+|polymer|protein|peptide|chain[ _]?\w?|\w{0,2})",
+    re.IGNORECASE,
 )
 # Gallery titles: the protein, named from the BMRB entry title where the deposited entity
 # name is a lab code or generic (keyed by any entry of the group; checked 11 Nov 2026
@@ -124,6 +125,8 @@ GALLERY_NAMES = {
 # data
 # --------------------------------------------------------------------------------
 def load() -> pd.DataFrame:
+    """The release chains with their sample annotations, ``perturbed`` (another sample type
+    than a native protein in aqueous solution), ``median_k`` and its ``k_class``."""
     df = sp.load_main(
         [
             "id",
@@ -142,7 +145,7 @@ def load() -> pd.DataFrame:
             "membrane_mimetic_sample",
             "pressure_bar",
             "split",
-        ]  # fmt: skip
+        ]
     )
     df["entry_id"] = df.entry_id.astype(str)
     # "perturbed" = another sample type than a native protein in aqueous solution
@@ -158,7 +161,8 @@ def load() -> pd.DataFrame:
 
 
 def case_alignments(df: pd.DataFrame, refresh: bool) -> pd.DataFrame:
-    """mmseqs easy-search of the three seed sequences against all chains, with alignments.
+    """mmseqs easy-search of the seed sequences of ``CASES`` against all chains, with
+    alignments.
 
     Cached under a key of the query and target sequences, the options and the MMseqs2
     version (``paper_config.mmseqs_exe``, which must be the build's)."""
@@ -220,6 +224,8 @@ def map_to_seed(h, n_seed: int) -> np.ndarray:
 def profiles_on_seed(
     df_idx: pd.DataFrame, hits: pd.DataFrame, seed: str
 ) -> pd.DataFrame:
+    """One row per hit of ``seed``: the member's Z and G mapped onto the seed's residues
+    (NaN at seed residues without an aligned, scored member residue) and its annotations."""
     n = len(df_idx.loc[seed, "sequence"])
     rows = []
     for h in hits[hits.q == seed].itertuples():
@@ -302,6 +308,7 @@ def _draw_group(az, ag, x, rows, lw):
 
 
 def _style(az, ag, n, show_xlabel, ylab=True, small=False):
+    """Limits, ticks and labels of one Z (``az``) over G (``ag``) pair of ``n`` residues."""
     for a, lim in ((az, Z_LIM), (ag, G_LIM)):
         a.set_xlim(0.3, n + 0.7)
         a.set_ylim(*lim)
@@ -329,6 +336,7 @@ def _case_rows(P: pd.DataFrame) -> list:
 
 
 def _gallery_rows(grp: pd.DataFrame) -> list:
+    """The chains of one gallery group, scored residues only, as :func:`_draw_group` rows."""
     rows = []
     for r in grp.itertuples():
         m = np.asarray(r.mask, bool)
@@ -347,7 +355,7 @@ def gallery_name(grp: pd.DataFrame) -> str:
     name = name.replace("_", " ").strip()
     if GENERIC_NAME.fullmatch(name):
         return f"BMRB {min(grp.entry_id.astype(str), key=int)}"
-    name = re.sub(r"^omega-", "ω-", name, flags=re.I)
+    name = re.sub(r"^omega-", "ω-", name, flags=re.IGNORECASE)
     name = (
         name[0].upper() + name[1:] if name[:1].islower() and name[:2] != "ω-" else name
     )
@@ -391,18 +399,8 @@ def condition_groups(U: pd.DataFrame) -> list:
     return [(k, float(np.median(v)), len(v)) for k, v in groups.items()]
 
 
-def plot(
-    cases: dict,
-    gal: list,
-    df_idx: pd.DataFrame,
-    by_seq: dict,
-    n_eligible: int,
-    U: pd.DataFrame,
-) -> None:
-    from matplotlib.lines import Line2D
-
-    fig = sp.figure(FIG_W, FIG_H)
-    # ---- a: the ubiquitin chains of Fig. 3c with the perturbed ones ------------
+def _plot_ubiquitin(fig, U: pd.DataFrame) -> None:
+    """Panel a: the ubiquitin chains of Fig. 3c with the perturbed ones, labelled."""
     n = len(f1a.UBQ)
     az = sp.axes_mm(fig, LEFT, CASE_TOP, CASE_W, CASE_H)
     ag = sp.axes_mm(fig, LEFT, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
@@ -422,14 +420,20 @@ def plot(
     if over > 0:  # the stack ran past the top: shift it down
         ys = [y - over for y in ys]
     x_edge = n + 0.7  # the axis' right edge (data units)
-    to_x = lambda mm: x_edge + mm / CASE_W * (x_edge - 0.3)  # noqa: E731
+
+    def to_x(mm):  # mm right of the axis edge, in data units
+        return x_edge + mm / CASE_W * (x_edge - 0.3)
+
     for (label, g_med, _), y in zip(groups, ys):
         ag.plot([x_edge, to_x(0.8), to_x(1.8)], [g_med, g_med, y], color=sp.INK_SOFT,
                 lw=0.4, clip_on=False, zorder=4)  # fmt: skip
         ag.text(to_x(2.3), y, label, fontsize=FS_SMALL, color=sp.INK, ha="left",
                 va="center", clip_on=False)  # fmt: skip
     sp.fig_label(fig, "a", 0.0, 7.5)
-    # ---- b, c: case clusters --------------------------------------------------
+
+
+def _plot_case_clusters(fig, cases: dict, df_idx: pd.DataFrame) -> None:
+    """Panels b and c: the case clusters on their seed's residue numbering."""
     for j, (letter, (name, seed)) in enumerate(CASES.items(), start=1):
         n = len(df_idx.loc[seed, "sequence"])
         left = LEFT + CASE_W + A_GUTTER + (j - 1) * (CASE_W + CASE_GAP)
@@ -440,7 +444,11 @@ def plot(
         az.set_title(name, fontsize=sp.FS_BODY, pad=2, loc="left")
         sp.fig_label(fig, letter, left - 4.5, 7.5)
 
-    # one-row key above everything, as Fig. 3c
+
+def _plot_key(fig) -> None:
+    """One-row key above everything, as Fig. 3c."""
+    from matplotlib.lines import Line2D
+
     handles = [Line2D([], [], color=sp.K_CLASS_COLORS[c], lw=1.4, label=c)
                for c in sp.K_CLASSES]  # fmt: skip
     handles.append(Line2D([], [], color=GREY, lw=1.4, label=OTHER_LABEL))
@@ -451,7 +459,9 @@ def plot(
                handlelength=1.6, handletextpad=0.5, columnspacing=1.4, borderaxespad=0,
                borderpad=0, fontsize=sp.FS_TICK)  # fmt: skip
 
-    # ---- d: seeded gallery ----------------------------------------------------
+
+def _plot_gallery(fig, gal: list, by_seq: dict) -> None:
+    """Panel d: the seeded gallery of replicate groups."""
     n_rows = int(np.ceil(len(gal) / GAL_COLS))
     for i, seq in enumerate(gal):
         c, rr = i % GAL_COLS, i // GAL_COLS
@@ -467,10 +477,28 @@ def plot(
         az.set_title(f"{gallery_name(grp)}\n{len(seq)} aa · {grp.entry_id.nunique()} entries",
                      fontsize=FS_SMALL, pad=1.5, loc="left", linespacing=1.15)  # fmt: skip
     sp.fig_label(fig, "d", 0.0, GAL_TOP - 9.5)
+
+
+def plot(
+    cases: dict,
+    gal: list,
+    df_idx: pd.DataFrame,
+    by_seq: dict,
+    n_eligible: int,
+    U: pd.DataFrame,
+) -> None:
+    """Draw and save S8: ubiquitin (a), the case clusters (b, c), the key and the
+    gallery (d)."""
+    fig = sp.figure(FIG_W, FIG_H)
+    _plot_ubiquitin(fig, U)
+    _plot_case_clusters(fig, cases, df_idx)
+    _plot_key(fig)
+    _plot_gallery(fig, gal, by_seq)
     sp.save(fig, "S8")
 
 
 def main() -> None:
+    """Rerun the case search, draw the gallery, write the S8 data files and draw S8."""
     ap = sp.cli(__doc__)
     ap.add_argument(
         "--refresh", action="store_true", help="rerun the mmseqs case search"

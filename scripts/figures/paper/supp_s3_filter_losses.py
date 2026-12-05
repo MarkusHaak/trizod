@@ -43,6 +43,7 @@ the log) and S3_cosolvent_groups.csv (the pooled rows of panel b).
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import re
@@ -56,6 +57,7 @@ sys.path.insert(0, str(HERE))
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import style_paper as sp  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 LOG = sp.REBUILD_LOG
 TIERS = sp.TIERS
@@ -92,10 +94,10 @@ def parse_blocks(text: str) -> list[dict]:
             section = "criterium"
             for line in part.splitlines():
                 st = line.strip()
-                if st.endswith("filtered   unique") or st.endswith("rejected   unique"):
+                if st.endswith(("filtered   unique", "rejected   unique")):
                     section = st.split(":")[0].strip()
                     continue
-                if st.startswith("total filtered") or st.startswith("remaining"):
+                if st.startswith(("total filtered", "remaining")):
                     continue
                 m = _ROW.match(st)
                 if not m:
@@ -347,11 +349,11 @@ def cosolvent_group_counts(B: dict) -> dict:
         "pipeline": sp.PIPELINE,
         "pickles": sp.pc.input_key(
             {p.name: [p.stat().st_size, int(p.stat().st_mtime)] for p in pkls}
-        ),  # fmt: skip
+        ),
         "filters": [
             sp.pc.file_sha256(sp.REPO / "trizod" / f)
             for f in ("trizod.py", "pipeline.py")
-        ],  # fmt: skip
+        ],
         "code": sp.pc.code_digest(_GROUP_WORKER),
         "job": {"tiers": tiers, "groups": COSOLVENT_GROUPS},
     }
@@ -388,9 +390,11 @@ POST_ROWS = [
 
 
 FILT_GREY = "#D2D2D2"
+LABEL_INK = "#222222"  # dark labels beside or over the bars
 
 
 def fmt(n):
+    """``n`` with thousands separators."""
     return f"{n:,}"
 
 
@@ -465,26 +469,13 @@ def draw_grid(
             inside_ok = filt - pad - w > uniq + pad
             if not outside_ok and not inside_ok:
                 raise SystemExit(f"S3: no room for the label {txt!r} ({t}); raise xmax")
-            if filt + pad + w > xmax * 1.02 and inside_ok:
-                ax.text(
-                    filt - pad,
-                    y,
-                    txt,
-                    va="center",
-                    ha="right",
-                    fontsize=sp.FS_SMALL,
-                    color="#222222",
-                )
-            else:
-                ax.text(
-                    filt + xmax * 0.015,
-                    y,
-                    txt,
-                    va="center",
-                    ha="left",
-                    fontsize=sp.FS_SMALL,
-                    color="#222222",
-                )
+            inside = filt + pad + w > xmax * 1.02 and inside_ok
+            x_txt, ha = (
+                (filt - pad, "right") if inside else (filt + xmax * 0.015, "left")
+            )
+            ax.text(
+                x_txt, y, txt, va="center", ha=ha, fontsize=sp.FS_SMALL, color=LABEL_INK
+            )
         ax.set_xlim(0, xmax)
         ax.set_ylim(-0.6, n - 0.4)
         drawn = [blocks_vals[t].get(r[1]) for r in rows if r[0] != "section"]
@@ -531,28 +522,11 @@ def draw_grid(
     return axes
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    text = LOG.read_text(errors="ignore")
-    B = dict(zip(TIERS, parse_blocks(text)))
-    n_cand = B["unfiltered"]["pre_total"][1]
-    for t in TIERS:
-        assert B[t]["pre_total"][1] == n_cand and B[t]["final"][1] == n_cand
-
-    # ---- report (checked against numbers.tex / writing plan Appendix A3) --------------
-    print("candidate records:", n_cand)
-    for t in TIERS:
-        b = B[t]
-        print(
-            f"{t:10s} pre {b['pre_total'][0]:6d} ({b['pre_total'][2]} %)  remaining {b['remaining'][0]}"
-            f"  post {b['post_total'][0]}  final {b['final'][0]}"
-        )
-
-    # ---- figure ---------------------------------------------------------------------
-    # Rows follow the log: a criterion no tier reports is dropped, and a keyword criterion
-    # that PRE_ROWS does not list is appended to its section in log order. The cosolvent
-    # terms are pooled into COSOLVENT_GROUPS (one row per cosolvent).
-    groups = cosolvent_group_counts(B)
+def panel_rows(B: dict) -> tuple[list, list]:
+    """The rows of panels b and c, ``(kind, key, label, italic)`` with kind "section" or
+    "row": every pre-scoring criterion of the log in ``PRE_ROWS`` order (keywords the list
+    lacks appended, cosolvents pooled), then the offset and completeness rows. Stops on a
+    pre-scoring criterion that ``PRE_ROWS`` does not list."""
     in_log = {k for t in TIERS for k in B[t]["pre"]}
     listed = {k for _sec, items in PRE_ROWS for k, _lab in items}
     kw_sec = "Keyword in the sample description"
@@ -591,7 +565,12 @@ def main():
     post_rows.append(("section", None, "Completeness after rejection", False))
     for key, lab in POST_ROWS:
         post_rows.append(("row", "post:" + key, lab, False))
+    return pre_rows, post_rows
 
+
+def row_values(B: dict, groups: dict) -> dict:
+    """``{tier: {row key: (filtered, unique)}}`` of the parsed reports ``B`` and the
+    pooled cosolvent counts ``groups``."""
     vals = {}
     for t in TIERS:
         v = {}
@@ -605,11 +584,11 @@ def main():
         for key, (f, u, _thr, _sec) in B[t]["post"].items():
             v["post:" + key] = (f, u)
         vals[t] = v
-    # the unfiltered report omits criteria it never applies; keep them "not applied"
-    for k in [r[1] for r in pre_rows if r[0] == "row"]:
-        missing = [t for t in TIERS if k not in vals[t]]
-        if missing:
-            print(f"  criterion '{k}' not applied at: {', '.join(missing)}")
+    return vals
+
+
+def drop_empty_rows(pre_rows: list, post_rows: list, vals: dict) -> tuple[list, list]:
+    """The rows without those that remove no record at any tier (named on stdout)."""
 
     # rows that remove no record at any tier carry no data; leave them out (the source
     # data keep them, and Supplementary Table 3 lists every criterion and search term)
@@ -625,22 +604,11 @@ def main():
         )
     pre_rows = [r for r in pre_rows if not _empty(r)]
     post_rows = [r for r in post_rows if not _empty(r)]
+    return pre_rows, post_rows
 
-    row_h = 2.2  # 2.2 mm per row keeps figure and legend on one page
-    label_w = 40.0
-    col_w = (sp.W_DOUBLE - 4 - label_w) / 4
-    h_a = 17.0
-    h_b = row_positions(pre_rows)[1] * row_h
-    h_c = row_positions(post_rows)[1] * row_h
-    # vertical budget (mm): a's key and bars, then for b and c a letter line that also
-    # holds the bar key (b only), the tier headers, the rows, tick labels and a centred
-    # axis title
-    top_a, gap_b, gap_c, bottom = 8.0, 17.0, 14.0, 9.0
-    H = top_a + h_a + gap_b + h_b + gap_c + h_c + bottom
-    fig = sp.figure(sp.W_DOUBLE, H)
-    W = sp.W_DOUBLE
 
-    # ---- a: fate of the candidate records ------------------------------------------------
+def _draw_candidate_fates(fig, B: dict, n_cand: int, label_w, top_a, h_a, W, H) -> None:
+    """Panel a: per tier, the candidate records scored, removed after and before scoring."""
     ax = fig.add_axes(
         [(label_w + 2) / W, (H - top_a - h_a) / H, (W - label_w - 40) / W, h_a / H]
     )
@@ -660,7 +628,7 @@ def main():
             ha="center",
             va="center",
             fontsize=sp.FS_SMALL,
-            color="#222222" if t == "unfiltered" else "white",
+            color=LABEL_INK if t == "unfiltered" else "white",
         )
         ax.text(
             n_cand * 1.01,
@@ -686,8 +654,6 @@ def main():
     ax.spines["left"].set_visible(False)
     ax.set_xlabel(f"Candidate chains (n = {n_cand:,})")  # "chain" only (review 2.1)
     ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{int(x):,}"))
-    from matplotlib.patches import Patch
-
     ax.legend(
         handles=[
             Patch(color=sp.TIER_COLORS["moderate"], label="Scored"),
@@ -703,6 +669,85 @@ def main():
         columnspacing=1.2,
     )
     sp.fig_label(fig, "a", 1, 3)
+
+
+def write_source_data(B: dict, groups: dict) -> None:
+    """``S3_filter_losses.csv`` (every parsed row, long format) and
+    ``S3_cosolvent_groups.csv`` (the pooled rows of panel b)."""
+    dd = sp.out_dir("suppfigs_a_data")
+    dd.mkdir(parents=True, exist_ok=True)
+    with open(dd / "S3_filter_losses.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["tier", "stage", "criterion", "threshold", "filtered", "unique"])
+        for t in TIERS:
+            b = B[t]
+            for key, (f, u, thr, _sec) in b["pre"].items():
+                w.writerow([t, "pre-scoring", key, thr or "", f, u])
+            for a, (f, u) in b["rej"].items():
+                w.writerow([t, "offset rejection (shift type)", a, "", f, u])
+            for key, (f, u, thr, _sec) in b["post"].items():
+                w.writerow([t, "post-scoring", key, thr or "", f, u])
+            for key in ("pre_total", "post_total", "remaining", "final"):
+                w.writerow([t, "total", key, "", b[key][0], ""])
+    with open(dd / "S3_cosolvent_groups.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["tier", "cosolvent", "search_terms", "filtered", "unique"])
+        for t in TIERS:
+            for lab, keys in COSOLVENT_GROUPS:
+                fu = groups[t][lab]
+                w.writerow([t, lab, "; ".join(keys), *(fu or ("", ""))])
+
+
+def main():
+    """Parse the build log, draw S3 and write its source data; returns the reports."""
+    sp.parse_args(sp.cli(__doc__))
+    text = LOG.read_text(errors="ignore")
+    B = dict(zip(TIERS, parse_blocks(text)))
+    n_cand = B["unfiltered"]["pre_total"][1]
+    for t in TIERS:
+        assert B[t]["pre_total"][1] == n_cand and B[t]["final"][1] == n_cand
+
+    # ---- report (checked against numbers.tex / writing plan Appendix A3) --------------
+    print("candidate records:", n_cand)
+    for t in TIERS:
+        b = B[t]
+        print(
+            f"{t:10s} pre {b['pre_total'][0]:6d} ({b['pre_total'][2]} %)  remaining {b['remaining'][0]}"
+            f"  post {b['post_total'][0]}  final {b['final'][0]}"
+        )
+
+    # ---- figure ---------------------------------------------------------------------
+    # Rows follow the log: a criterion no tier reports is dropped, and a keyword criterion
+    # that PRE_ROWS does not list is appended to its section in log order. The cosolvent
+    # terms are pooled into COSOLVENT_GROUPS (one row per cosolvent).
+    groups = cosolvent_group_counts(B)
+    pre_rows, post_rows = panel_rows(B)
+
+    vals = row_values(B, groups)
+    # the unfiltered report omits criteria it never applies; keep them "not applied"
+    for k in [r[1] for r in pre_rows if r[0] == "row"]:
+        missing = [t for t in TIERS if k not in vals[t]]
+        if missing:
+            print(f"  criterion '{k}' not applied at: {', '.join(missing)}")
+
+    pre_rows, post_rows = drop_empty_rows(pre_rows, post_rows, vals)
+
+    row_h = 2.2  # 2.2 mm per row keeps figure and legend on one page
+    label_w = 40.0
+    col_w = (sp.W_DOUBLE - 4 - label_w) / 4
+    h_a = 17.0
+    h_b = row_positions(pre_rows)[1] * row_h
+    h_c = row_positions(post_rows)[1] * row_h
+    # vertical budget (mm): a's key and bars, then for b and c a letter line that also
+    # holds the bar key (b only), the tier headers, the rows, tick labels and a centred
+    # axis title
+    top_a, gap_b, gap_c, bottom = 8.0, 17.0, 14.0, 9.0
+    H = top_a + h_a + gap_b + h_b + gap_c + h_c + bottom
+    fig = sp.figure(sp.W_DOUBLE, H)
+    W = sp.W_DOUBLE
+
+    # ---- a: fate of the candidate records ------------------------------------------------
+    _draw_candidate_fates(fig, B, n_cand, label_w, top_a, h_a, W, H)
 
     # ---- b: pre-scoring criteria -------------------------------------------------------
     def axis_title(y_mm, text):
@@ -745,31 +790,7 @@ def main():
     out = sp.save(fig, "S3")
     print("wrote", out, f"({W:.0f} x {H:.0f} mm)")
 
-    # source data: every parsed row, long format
-    import csv
-
-    dd = sp.out_dir("suppfigs_a_data")
-    dd.mkdir(parents=True, exist_ok=True)
-    with open(dd / "S3_filter_losses.csv", "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["tier", "stage", "criterion", "threshold", "filtered", "unique"])
-        for t in TIERS:
-            b = B[t]
-            for key, (f, u, thr, _sec) in b["pre"].items():
-                w.writerow([t, "pre-scoring", key, thr or "", f, u])
-            for a, (f, u) in b["rej"].items():
-                w.writerow([t, "offset rejection (shift type)", a, "", f, u])
-            for key, (f, u, thr, _sec) in b["post"].items():
-                w.writerow([t, "post-scoring", key, thr or "", f, u])
-            for key in ("pre_total", "post_total", "remaining", "final"):
-                w.writerow([t, "total", key, "", b[key][0], ""])
-    with open(dd / "S3_cosolvent_groups.csv", "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["tier", "cosolvent", "search_terms", "filtered", "unique"])
-        for t in TIERS:
-            for lab, keys in COSOLVENT_GROUPS:
-                fu = groups[t][lab]
-                w.writerow([t, lab, "; ".join(keys), *(fu if fu else ("", ""))])
+    write_source_data(B, groups)
     return B
 
 

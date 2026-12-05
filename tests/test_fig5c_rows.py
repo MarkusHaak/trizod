@@ -12,6 +12,10 @@ import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+# the replicate pairs of _toy: chain A has two (residues 0-5 and 2-8), chain B one (0-9)
+REPLICATE_RESIDUES = 6 + 7 + 10
+REPLICATE_PAIRS = 3
+TEST_CHAINS_WITH_REPLICATES = 2
 
 
 @pytest.fixture(scope="module")
@@ -49,13 +53,24 @@ def _toy(s10):
     return preds, pairs
 
 
-def test_replicate_rows_count_residues(s10):
+@pytest.fixture
+def rows(s10):
+    """The rows of :func:`replicate_rows` for the toy predictions and pairs."""
     preds, pairs = _toy(s10)
-    rows = s10.replicate_rows(preds, pairs, n_boot=20)
+    return s10.replicate_rows(preds, pairs, n_boot=20)
+
+
+def test_ceiling_rows_count_every_replicate_residue(rows):
     ceil = rows[rows.kind == "replicate ceiling"]
-    assert (ceil.n_res == 6 + 7 + 10).all() and (ceil.n_pairs == 3).all()
-    for kind in (s10.REP_KIND, s10.GAP_KIND):
-        r = rows[rows.kind == kind]
-        assert len(r) == len(s10.TESTS) * len(s10.sp.TIERS)
-        assert (r.n_res == 23).all(), r.n_res.tolist()  # residues, not pairs
-        assert (r.n_pairs == 3).all() and (r.n_chains == 2).all()
+    assert (ceil.n_res == REPLICATE_RESIDUES).all()
+    assert (ceil.n_pairs == REPLICATE_PAIRS).all()
+
+
+@pytest.mark.parametrize("kind", ["REP_KIND", "GAP_KIND"], ids=["like-for-like", "gap"])
+def test_ridge_rows_count_the_ceilings_residues(s10, rows, kind):
+    r = rows[rows.kind == getattr(s10, kind)]
+    assert len(r) == len(s10.TESTS) * len(s10.sp.TIERS)
+    # residues, not pairs
+    assert (r.n_res == REPLICATE_RESIDUES).all(), r.n_res.tolist()
+    assert (r.n_pairs == REPLICATE_PAIRS).all()
+    assert (r.n_chains == TEST_CHAINS_WITH_REPLICATES).all()

@@ -53,8 +53,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_config as pc  # noqa: E402
-import style_paper as sp  # noqa: E402
+import paper_config as pc
+import style_paper as sp
 
 W, H = sp.W_DOUBLE, 92.0  # mm
 # References: one dark grey, told apart by line style and by the letter next to each curve.
@@ -85,6 +85,7 @@ EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
 
 
 def zone_edges(cuts) -> list:
+    """The edges of the four zones on G: 0, the three cuts, 1."""
     return [0.0, *cuts, 1.0]
 
 
@@ -103,63 +104,13 @@ def shade(ax, cuts, line_top: float = 1.0) -> None:
 
 
 def fmt2(v: float) -> str:
+    """``v`` to two decimals."""
     return f"{v:.2f}"
 
 
-def main() -> None:
-    sp.parse_args(sp.cli(__doc__))
-    FW = pc.framework_dir()  # the build's threshold framework run
-    R = json.loads((FW / "results.json").read_text())
-    fine = pd.read_csv(FW / "curves_fine.csv")
-    boot = pd.read_csv(FW / "boot_thresholds.csv")
-    gh = pd.read_csv(FW / "g_histogram.csv")
-    kap = pd.read_csv(FW / "replicate_kappa_curve.csv")
-    zs = pd.read_csv(FW / "zone_shares.csv")
-    C = R["calibration"]
-    est = C["primary_estimator"]
-    cons = C["estimators"][est]["consensus"]
-    pi = cons["pi"][0]
-    paper = [float(x) for x in R["settings"]["paper_values"]]
-    cuts = (pc.G_ORD, pc.G_DIS, pc.G_CONF)
-    if not np.allclose(paper, cuts):
-        raise SystemExit(
-            f"framework paper values {paper} != paper_config cuts {list(cuts)}: rerun "
-            f"framework/compute.py with the paper_config cuts ({FW})"
-        )
+def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
+    """Panel a: posterior at the stated prevalence; the rule's levels are the y ticks."""
     x = fine.G
-
-    fig = sp.figure(W, H)
-    # left column: a (posterior) over b (bootstrap strip), sharing the G axis;
-    # right column: c (replicate kappa) over d (G distribution)
-    LX, LW = 13.0, 82.0
-    RX, RW = 112.0, 46.5
-    TOP = 9.5
-    axa = sp.axes_mm(fig, LX, TOP, LW, 50.0)
-    axb = sp.axes_mm(fig, LX, TOP + 52.5, LW, 21.0)
-    axc = sp.axes_mm(fig, RX, TOP, RW, 29.5)
-    axd = sp.axes_mm(fig, RX, TOP + 44.0, RW, 29.5)
-    # b: the cut lines stop at the interval row, so they meet the intervals but not
-    # the estimate printed above each
-    B_YMAX, WHISK_Y = 21.0, 15.5  # % of replicates
-    for ax in (axa, axb, axc, axd):
-        shade(ax, cuts, line_top=(WHISK_Y + 0.5) / B_YMAX if ax is axb else 1.0)
-
-    # zone names above a (the shading is the same in every panel)
-    e = zone_edges(cuts)
-    for i, (name, _) in enumerate(ZONES):
-        axa.text(
-            (e[i] + e[i + 1]) / 2,
-            1.015,
-            name,
-            transform=axa.get_xaxis_transform(),
-            ha="center",
-            va="bottom",
-            fontsize=sp.FS_BODY,
-            linespacing=1.0,
-            clip_on=False,
-        )
-
-    # ---- a: posterior at the stated prevalence; the rule's levels are the y ticks
     for lev in LEVELS:
         axa.axhline(float(lev), color=GRID, lw=0.5, zorder=1)
     for r, (ls, _) in REF.items():
@@ -231,7 +182,12 @@ def main() -> None:
     axa.set_ylabel("P(disordered | G)")
     axa.tick_params(axis="x", labelbottom=False)
 
-    # ---- b: bootstrap distribution of each estimated cut, with estimate and 95 % interval
+
+def _panel_bootstrap(
+    axb, boot: pd.DataFrame, est: str, cons: dict, B_YMAX: float, WHISK_Y: float
+) -> None:
+    """Panel b: bootstrap distribution of each estimated cut, with estimate and 95 %
+    interval (at ``WHISK_Y`` % of replicates)."""
     bins = np.arange(0, 1.0001, 0.01)
     for lev, key in zip(LEVELS, EDGE_KEYS):
         v = boot[f"{key}_{est}"].dropna()
@@ -256,7 +212,9 @@ def main() -> None:
     axb.set_ylabel("Bootstrap\nresamples (%)")
     axb.set_xlabel("G-score")
 
-    # ---- c: replicate agreement of the binary call
+
+def _panel_kappa(axc, kap: pd.DataFrame, R: dict, cuts) -> None:
+    """Panel c: replicate agreement (kappa) of the binary call G >= t over t."""
     for setname, col, lw, alpha in (
         ("all_unbound_chains", OTHER, 0.9, 0.16),
         ("analysis_set", CONS, 1.3, 0.16),
@@ -308,7 +266,9 @@ def main() -> None:
     axc.set_ylabel("Replicate agreement ($\\kappa$)")
     axc.set_xlabel("Cut-off $t$ (disordered if $G \\geq t$)")
 
-    # ---- d: G distribution of the scored residues, share per zone
+
+def _panel_g_distribution(axd, gh: pd.DataFrame, zs: pd.DataFrame, e: list) -> None:
+    """Panel d: G distribution of the scored residues, share per zone."""
     width = 0.01
     for col_name, col, lw in (
         ("tier_unfiltered+", OTHER, 0.8),
@@ -367,6 +327,65 @@ def main() -> None:
     axd.set_ylim(0.005, 30)
     axd.set_ylabel("Residues (density)")
     axd.set_xlabel("G-score")
+
+
+def main() -> None:
+    """Read the framework run, check its cuts, draw S20 and copy its source data."""
+    sp.parse_args(sp.cli(__doc__))
+    FW = pc.framework_dir()  # the build's threshold framework run
+    R = json.loads((FW / "results.json").read_text())
+    fine = pd.read_csv(FW / "curves_fine.csv")
+    boot = pd.read_csv(FW / "boot_thresholds.csv")
+    gh = pd.read_csv(FW / "g_histogram.csv")
+    kap = pd.read_csv(FW / "replicate_kappa_curve.csv")
+    zs = pd.read_csv(FW / "zone_shares.csv")
+    C = R["calibration"]
+    est = C["primary_estimator"]
+    cons = C["estimators"][est]["consensus"]
+    pi = cons["pi"][0]
+    paper = [float(x) for x in R["settings"]["paper_values"]]
+    cuts = (pc.G_ORD, pc.G_DIS, pc.G_CONF)
+    if not np.allclose(paper, cuts):
+        raise SystemExit(
+            f"framework paper values {paper} != paper_config cuts {list(cuts)}: rerun "
+            f"framework/compute.py with the paper_config cuts ({FW})"
+        )
+
+    fig = sp.figure(W, H)
+    # left column: a (posterior) over b (bootstrap strip), sharing the G axis;
+    # right column: c (replicate kappa) over d (G distribution)
+    LX, LW = 13.0, 82.0
+    RX, RW = 112.0, 46.5
+    TOP = 9.5
+    axa = sp.axes_mm(fig, LX, TOP, LW, 50.0)
+    axb = sp.axes_mm(fig, LX, TOP + 52.5, LW, 21.0)
+    axc = sp.axes_mm(fig, RX, TOP, RW, 29.5)
+    axd = sp.axes_mm(fig, RX, TOP + 44.0, RW, 29.5)
+    # b: the cut lines stop at the interval row, so they meet the intervals but not
+    # the estimate printed above each
+    B_YMAX, WHISK_Y = 21.0, 15.5  # % of replicates
+    for ax in (axa, axb, axc, axd):
+        shade(ax, cuts, line_top=(WHISK_Y + 0.5) / B_YMAX if ax is axb else 1.0)
+
+    # zone names above a (the shading is the same in every panel)
+    e = zone_edges(cuts)
+    for i, (name, _) in enumerate(ZONES):
+        axa.text(
+            (e[i] + e[i + 1]) / 2,
+            1.015,
+            name,
+            transform=axa.get_xaxis_transform(),
+            ha="center",
+            va="bottom",
+            fontsize=sp.FS_BODY,
+            linespacing=1.0,
+            clip_on=False,
+        )
+
+    _panel_posterior(axa, fine, cons, pi)
+    _panel_bootstrap(axb, boot, est, cons, B_YMAX, WHISK_Y)
+    _panel_kappa(axc, kap, R, cuts)
+    _panel_g_distribution(axd, gh, zs, e)
 
     sp.fig_label(fig, "a", 0.5, 1.0)
     sp.fig_label(fig, "b", 0.5, TOP + 52.5 - 1.0)

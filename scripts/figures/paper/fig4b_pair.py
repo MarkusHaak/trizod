@@ -45,8 +45,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig3_replicates as fr  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig3_replicates as fr
+import style_paper as sp
 
 # italic symbols (G, k) in the text face, as in fig1a_ubiquitin.py
 sp.plt.rcParams.update(
@@ -76,12 +76,8 @@ DEN = (63.3 + WIDEN, 21.5, 6.5, PROF[1] + PROF[3] - 1.5 - 21.5)
 KEY_Y = H - 2.2  # the one-row key above the profile, after the letter (as Fig. 4a)
 KEY_LEN = 5.5  # length of a key's line sample, mm
 BAND_W, BAND_H = 2.0, 2.6  # the grey-band key patch, mm (a residue band in miniature)
-SHADE = (
-    0.0,
-    0.0,
-    0.0,
-    0.09,
-)  # crossing residues: ink at 9 % (a highlight, not an entity)
+# crossing residues: ink at 9 % (a highlight, not an entity)
+SHADE = (0.0, 0.0, 0.0, 0.09)
 LINE = {"a": {"ls": "-", "lw": 1.0}, "b": {"ls": (0, (2.6, 1.3)), "lw": 1.0}}
 JITTER_SEED = 0
 
@@ -127,10 +123,11 @@ def _value(top, side: str) -> str:
 
 
 def _ax(fig, x0, y0, w, h, **kw):
+    """Axes at ``(x0, y0)`` mm from the bottom-left corner, ``w`` x ``h`` mm."""
     return fig.add_axes([x0 / W, y0 / H, w / W, h / H], **kw)
 
 
-def _shade(ax, res, y0=None, y1=None):
+def _shade(ax, res):
     """One span per run of consecutive residues: per-residue spans leave hairline seams
     (thin vertical lines) between neighbours in browser renderings of the PDF."""
     rs = sorted({int(r) for r in res})
@@ -178,13 +175,23 @@ def _line_key(fig, top) -> None:
 
 
 def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
+    """Fig. 4c: the profiles of the ``top`` pair (``Pr``, from :func:`profiles`) with their
+    k tracks, and the denominator strip of every qualifying pair ``P``."""
     fig = sp.figure(W, H)
     x = Pr["residue"].to_numpy()
     n = len(x)
     ga, gb = Pr[f"g_{top.a}"].to_numpy(), Pr[f"g_{top.b}"].to_numpy()
     cross = x[Pr["crossing"].to_numpy()]
+    ax = _draw_profiles(fig, x, ga, gb, cross, n, top)
+    _draw_k_tracks(fig, ax, Pr, x, n, top)
+    _draw_denominator(fig, P, top)
+    sp.fig_label(fig, "c", 0.0, 0.0)
+    return fig
 
-    # --- profiles -------------------------------------------------------------------
+
+def _draw_profiles(fig, x, ga, gb, cross, n: int, top):
+    """The G-score profiles of both chains over residues ``x`` (``n`` of them), the
+    ``cross`` residues shaded, and the line key above; returns the profile axes."""
     ax = _ax(fig, *PROF)
     _shade(ax, cross)
     for yref in (fr.CROSS_LO, fr.CROSS_HI):
@@ -200,8 +207,12 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     ax.spines["bottom"].set_visible(False)
     ax.tick_params(axis="x", length=0)
     _line_key(fig, top)  # one key for both lines (figure review 18 Nov 2026)
+    return ax
 
-    # --- k tracks: bar height and colour are the shift count k (as Fig. 1b) --------------
+
+def _draw_k_tracks(fig, ax, Pr: pd.DataFrame, x, n: int, top) -> None:
+    """One k track per chain below the profile axes ``ax``: bar height and colour are the
+    shift count k (as Fig. 1b)."""
     for j, side in enumerate(("a", "b")):
         cid = top[side]
         y0 = K_TOP - (j + 1) * K_H - j * K_GAP
@@ -238,7 +249,9 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
         fontsize=sp.FS_BODY,
     )
 
-    # --- denominator: every qualifying pair ------------------------------------------
+
+def _draw_denominator(fig, P: pd.DataFrame, top) -> None:
+    """The denominator strip: every qualifying pair ``P``, the drawn pair ``top`` filled."""
     # One dot per replicate pair (one sequence at two conditions in one study); y, that
     # pair's |dG| (mean over its co-scored residues, the measure of Fig. 4a). Titled
     # "All n pairs"; the filled dot is named as the pair drawn at the left, the line as the
@@ -272,11 +285,9 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     axd.set_ylabel("|ΔG| of each pair")  # the quantity of Fig. 4a, named the same way
     axd.set_title(f"All {len(v)} pairs", fontsize=sp.FS_BODY, pad=2.0)
 
-    sp.fig_label(fig, "c", 0.0, 0.0)
-    return fig
-
 
 def main(argv=None) -> None:
+    """Draw the top-ranked pair, write its profiles, the pair table and the numbers."""
     sp.parse_args(sp.cli(__doc__), argv)
     D, P, top = select()
     Pr = profiles(D, top)
