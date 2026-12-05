@@ -493,6 +493,9 @@ def test_sequence_members_are_the_bootstrap_units():
     assert [m.tolist() for m in members] == [[1, 4], [0, 2], [3]]
 
 
+# 5 resamples of 8 sequences: a cell whose sequences miss every resample has only NaN
+# bootstrap values, and nanpercentile warns on its CI
+@pytest.mark.filterwarnings("ignore:All-NaN slice encountered:RuntimeWarning")
 def test_class_matched_ratio_keeps_its_own_reference():
     """condRatioAcrossStudy: the across-study different-condition pairs are re-weighted to
     the across-study same-condition pairs, and the ratio divides by those (weight 1), not by

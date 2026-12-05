@@ -9,18 +9,22 @@ dataset from those scores.
 - CLI: `uv run trizod --help`
 - Tests: `uv run --with pyarrow python -m pytest tests/ -v`. Keep `python -m`: a bare
   `uv run --with pyarrow pytest` once skipped the Parquet tests silently (uv 0.13.8).
-- Lint: `uv run ruff check trizod/ tests/` and `uv run ruff format --check trizod/ tests/`
+- Lint: `uv run ruff check trizod/ tests/ scripts/` and
+  `uv run ruff format --check trizod/ tests/ scripts/`
 
 ## Before every commit
-1. `uv run ruff check trizod/ tests/`
-2. `uv run ruff format --check trizod/ tests/`
+1. `uv run ruff check trizod/ tests/ scripts/`
+2. `uv run ruff format --check trizod/ tests/ scripts/`
 3. `uv run --with pyarrow python -m pytest tests/ -v`
 
 All three must pass. Show the staged files and the proposed commit message, then wait
 for the user's approval before committing.
 
 ## Conventions
-- Python >= 3.11; ruff for linting and formatting.
+- Python >= 3.11; ruff for linting and formatting (rules in `pyproject.toml`).
+  Never apply ruff's unsafe fixes: they can change numbers, order or output.
+- pytest treats warnings as errors (`filterwarnings = ["error"]`); a new warning fails
+  the suite. Fix its cause, or add a commented, temporary ignore.
 - Scientific variable names are allowed (`T`, `pH`, `Ion`, `N`, …); see the ruff ignore rules.
 - Never claim zero leakage: training is separated from the test sets at a stated
   criterion (see "Dataset build").

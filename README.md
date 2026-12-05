@@ -83,7 +83,7 @@ directions. Each release also carries a column dictionary, a datasheet, a `CHANG
 ```bash
 uv sync --group dev
 uv run --with pyarrow python -m pytest tests/
-uv run ruff check trizod/ tests/ && uv run ruff format --check trizod/ tests/
+uv run ruff check trizod/ tests/ scripts/ && uv run ruff format --check trizod/ tests/ scripts/
 ```
 
 Keep `python -m`: a bare `pytest` can skip the Parquet tests silently. Tests that need
