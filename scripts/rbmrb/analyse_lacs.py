@@ -103,6 +103,9 @@ WINDOW = {
 DIS_G = 0.35  # TriZOD cut: disordered G >= 0.35
 ORD_G = 0.15  # TriZOD cut: ordered G < 0.15
 FIT_TOL = 0.005  # ppm: a released LACS offset and its re-run agree within this
+# ppm: TriZOD's N table minus makeshift's, the same for every preceding residue
+# (1.486 - (124.0 - 123.2); results.json n_baseline_table_constant)
+N_TABLE_GAP = 0.686
 
 # ------------------------------------------------------------------------------------
 # makeshift 0.2.0 tables (makeshift/data/*.csv @1bee3eb), transcribed
@@ -251,6 +254,8 @@ def ms_lacs(
 # statistics
 # ------------------------------------------------------------------------------------
 def deming(x, y, lam=1.0):
+    """Deming regression of y on x with error-variance ratio ``lam``: (slope,
+    intercept); NaN when x and y do not covary."""
     mx, my = x.mean(), y.mean()
     sxx, syy, sxy = (
         np.mean((x - mx) ** 2),
@@ -320,13 +325,13 @@ def agree_sets(x, y, atom) -> dict:
 # ------------------------------------------------------------------------------------
 # data
 # ------------------------------------------------------------------------------------
-def load_residue_arrays(keys: set[str]):
+def load_residue_arrays(keys: set[str]) -> pd.DataFrame:
+    """The residue table's rows of the 5 LACS atoms on the lists ``keys``."""
     cols = ["key", "rb_idx", "atom", "rb_noref", "rb_lacs", "rb_panav",
             "tz_val_ppm", "tz_val_corrected_ppm", "tz_offset_applied_ppm"]  # fmt: skip
     t = pq.read_table(MATCH / "residues.parquet", columns=cols)
     df = t.to_pandas()
-    df = df[df.atom.isin(ATOMS) & df.key.isin(keys)]
-    return df
+    return df[df.atom.isin(ATOMS) & df.key.isin(keys)]
 
 
 def build_inputs(R: pd.DataFrame, L: pd.DataFrame) -> dict:
@@ -426,7 +431,7 @@ def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
             try:
                 entry = bmrb.BmrbEntry(str(entry_id), SNAP / f"bmr{entry_id}")
                 chains = {c: (s, sh) for c, s, sh in entry_chains(entry, set(g.trizod_id))}  # fmt: skip
-            except Exception:  # noqa: BLE001 - reported by fit_disagreements
+            except Exception:  # an unread chain is reported by fit_disagreements
                 chains = {}
             for r in g.itertuples():
                 row = {"key": r.key, "scorer_input_read": False}
@@ -446,6 +451,8 @@ def run_scorer_reruns(L: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_jar(L: pd.DataFrame) -> pd.DataFrame:
+    """panav.jar's offsets per (entry_id, st_id) in TriZOD's convention (``jar_<A>`` =
+    -p); a loop that maps to no or to an ambiguous st_id is dropped."""
     pan = json.loads(JAR.read_text())
     loops = panav_loop_map(
         {e for e, v in pan.items() if v} & set(L.entry_id.astype(str))
@@ -467,8 +474,8 @@ def load_jar(L: pd.DataFrame) -> pd.DataFrame:
                          **{f"jar_{a}": (np.nan if o.get(k) is None else -float(o[k]))
                             for a, k in (("CA", "CA"), ("CB", "CB"), ("C", "CO"), ("N", "N"))}})  # fmt: skip
     J = pd.DataFrame(rows)
-    J = J.drop_duplicates(["entry_id", "st_id"], keep=False)  # ambiguous loop->st: drop
-    return J
+    # ambiguous loop -> st_id (several loops on one list): drop every copy
+    return J.drop_duplicates(["entry_id", "st_id"], keep=False)
 
 
 def fit_disagreements(X: pd.DataFrame) -> dict:
@@ -504,24 +511,15 @@ def frac_abs_le(s: pd.Series, t: float) -> float:
 
 
 # ------------------------------------------------------------------------------------
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--force", action="store_true", help="recompute the re-runs")
-    args = ap.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    res: dict = {"inputs": {"lists": str(MATCH / "lists.parquet"), "residues": str(MATCH / "residues.parquet"),
-                            "panav_jar": str(JAR), "panav_loops": f"rbmrb_common.panav_loop_map on {SNAP}"}}  # fmt: skip
-
-    L = pd.read_parquet(MATCH / "lists.parquet")
-    L["st_id"] = L["st_id"].astype("string")
-    R = load_residue_arrays(set(L.key))
-    print(f"lists {len(L):,}; residue rows (5 atoms) {len(R):,}")
-
-    # ---------------- 1. sign conventions, empirically ---------------------------------
+# the analysis, section by section
+# ------------------------------------------------------------------------------------
+def sign_check(R: pd.DataFrame, L: pd.DataFrame) -> dict:
+    """1. Both sign conventions, empirically, per atom: rBMRB lacs - noref == add, and
+    TriZOD raw - corrected == offset_applied == total_off."""
     sign = {}
+    lists_a = L.set_index("key")
     for a in ATOMS:
         Ra = R[R.atom == a]
-        lists_a = L.set_index("key")
         # rBMRB: lacs - noref == add ?
         m = Ra.rb_lacs.notna() & Ra.rb_noref.notna()
         d_rb = (Ra.rb_lacs - Ra.rb_noref)[m]
@@ -547,15 +545,13 @@ def main():
             "lists_both_corrected_n": int(len(j)),
             "pearson_r_applied_correction(corrected-raw)_rb_vs_tz": float(np.corrcoef(j.rb, j.tz)[0, 1]) if len(j) > 2 else None,
         }  # fmt: skip
-    res["sign_check"] = sign
-    res["sign_convention"] = (
-        "rBMRB: corrected = raw + add (verified: max|lacs-noref-add| ~1e-14). TriZOD: corrected = raw - "
-        "offset_applied, offset_applied == total_off_<A>_ppm. All offsets here are in TriZOD's "
-        "convention: rb_sub = -add (positive = deposited shifts too high)."
-    )
-    print(json.dumps(sign, indent=1))
+    return sign
 
-    # ---------------- 2. re-runs on the rBMRB input ---------------------------------------
+
+def load_reruns(R: pd.DataFrame, L: pd.DataFrame, force: bool) -> pd.DataFrame:
+    """2. The re-runs on the rBMRB input (run_reruns) and on the scorer's input
+    (run_scorer_reruns), one row per list; cached in reruns.parquet, keyed by the match
+    tables, the snapshot and the code."""
     rr_path = OUT / "reruns.parquet"
     rr_key = cache_key(
         lists=file_sha256(MATCH / "lists.parquet"),
@@ -574,7 +570,7 @@ def main():
             load_residue_arrays,
         ),
     )
-    if cached(rr_path, rr_key) and not args.force:
+    if cached(rr_path, rr_key) and not force:
         RR = pd.read_parquet(rr_path)
     else:
         inputs = build_inputs(R, L)
@@ -588,6 +584,13 @@ def main():
         RR = RR.merge(run_scorer_reruns(L), on="key", how="left")
         RR.to_parquet(rr_path, index=False)
         stamp(rr_path, rr_key)
+    return RR
+
+
+def offsets_table(L: pd.DataFrame, RR: pd.DataFrame) -> pd.DataFrame:
+    """One row per list: the lists table, the re-runs and, per atom, every offset in
+    TriZOD's convention (``rb_``, ``rbp_``, ``tz_`` NaN where not fitted, ``tztot_``).
+    Stops when the release and the re-run on the scorer's input disagree."""
     D = L.merge(RR, on="key", how="left")
     for a in ATOMS:
         D[f"rb_{a}"] = -D[f"rbmrb_lacs_add_{a}_ppm"]
@@ -606,17 +609,12 @@ def main():
             "its snapshot): "
             + "; ".join(f"{a} {len(k)} ({', '.join(k[:5])})" for a, k in bad.items())
         )
-    J = load_jar(L)
-    D = D.merge(J, on=["entry_id", "st_id"], how="left")
-    res["panav_jar_lists_mapped"] = int(D.jar_N.notna().sum())
+    return D
 
-    matched = D.match_status == "matched"
-    v1 = matched & D.in_lacs_v1
-    v2 = matched & D.in_lacs_v2
-    res["counts"] = {"lists": len(D), "matched": int(matched.sum()), "matched_lacs_v1": int(v1.sum()),
-                     "matched_lacs_v2": int(v2.sum()), "matched_panav_v1": int((matched & D.in_panav_v1).sum())}  # fmt: skip
 
-    # ---------------- 3. validation of the makeshift re-implementation --------------------
+def reimpl_validation(D: pd.DataFrame) -> dict:
+    """3. The makeshift re-implementation (``ms_``) against the published rBMRB LACS
+    offsets, per atom."""
     val = {}
     for a in ATOMS:
         s = D.in_lacs_v1
@@ -634,10 +632,11 @@ def main():
             "median_abs_diff": float(dd.median()),
             "zero_status_agree": float(((pub[both] == 0) == (mine[both] == 0)).mean()),
         }
-    res["makeshift_reimpl_validation"] = val
-    print("validation", json.dumps(val, indent=1))
+    return val
 
-    # ---------------- 4. N/HN baseline constant from the tables ---------------------------
+
+def n_baseline_constant() -> dict:
+    """4. The N/HN baseline constant between the two preceding-residue tables."""
     import trizod.lacs.lacs as tl
 
     const = {}
@@ -645,7 +644,7 @@ def main():
         ms_corr = MS_N_PREV[aa] - MS_N_PREV["G"]
         tz_corr = tl._NCORR[aa][tl._NCORR_N]
         const[aa] = round(ms_corr - tz_corr, 6)
-    res["n_baseline_table_constant"] = {
+    return {
         "per_prev_residue(ms_corr - tz_corr)": const,
         "unique_values": sorted(set(const.values())),
         "meaning": "TriZOD Y_N = makeshift Y_N + c for every preceding residue type, so TriZOD's N "
@@ -657,7 +656,10 @@ def main():
         "trizod_post_fit_constant": "none (removed, issue #20)",
     }
 
-    # ---------------- 5. main comparisons ------------------------------------------------
+
+def comparisons(D: pd.DataFrame, v1: pd.Series, v2: pd.Series) -> dict:
+    """5. rBMRB LACS against TriZOD's LACS and total offsets on the matched lacs_v1 and
+    lacs_v2 lists."""
     comps = {}
     sets = {"matched_lacs_v1": v1, "matched_lacs_v2": v2}
     for sname, s in sets.items():
@@ -668,9 +670,13 @@ def main():
                 "rb_lacs_vs_tz_lacs": agree_sets(X[f"tz_{a}"], X[f"rb_{a}"], a),
                 "rb_lacs_vs_tz_total": agree_sets(X[f"tztot_{a}"], X[f"rb_{a}"], a),
             }
-    res["comparison"] = comps
+    return comps
 
-    # contingency (matched lists, all, incl. those not in lacs_v1)
+
+def fit_contingency(D: pd.DataFrame, matched: pd.Series) -> dict:
+    """5. Fitted / zero / nonzero status of both sides on the matched lists (incl. those
+    not in lacs_v1), before and after makeshift's dead band, and the decision agreement
+    (apply an offset or not) under the dead band."""
     cont = {}
     for a in ATOMS:
         X = D.loc[matched]
@@ -716,9 +722,12 @@ def main():
             "frac_agree": float((rb_apply == tz_apply).mean()),
             "cohen_kappa": _kappa(rb_apply.to_numpy(), tz_apply.to_numpy()),
         }
-    res["contingency"] = cont
+    return cont
 
-    # ---------------- 6. decomposition on identical input ---------------------------------
+
+def decomposition(D: pd.DataFrame, matched: pd.Series) -> dict:
+    """6. The comparison decomposed on identical input: algorithm (tzr vs ms_raw),
+    segments (CA, CB), input (release vs tzr, tzt) and the N/HN table (tzr_msb)."""
     dec = {}
     s_all = D.in_noref_v1  # every rBMRB list, matched or not, for the re-runs
     for a in ATOMS:
@@ -752,9 +761,11 @@ def main():
             dec[a]["baseline_only:tzr_vs_tzr_msbaseline"] = agree_sets(
                 X[f"tzr_msb_{a}"], X[f"tzr_{a}"], a
             )
-    res["decomposition"] = dec
+    return dec
 
-    # ---------------- 7. PANAV triangulation ---------------------------------------------
+
+def panav_triangulation(D: pd.DataFrame, v1: pd.Series) -> dict:
+    """7. Every LACS variant against the two PANAV runs (makeshift's, panav.jar's)."""
     tri = {}
     for a in ATOMS:
         X = D.loc[v1]
@@ -767,9 +778,12 @@ def main():
                                 ("tz_lacs", f"tz_{a}"), ("tz_total", f"tztot_{a}"), ("tz_alg_on_rb_input", f"tzr_{a}")):  # fmt: skip
                 t[f"{oname}_vs_{rname}"] = agree_sets(X[rcol], X[ocol], a)
         tri[a] = t
-    res["panav_triangulation"] = tri
+    return tri
 
-    # ---------------- 8. ordered vs disordered -------------------------------------------
+
+def by_disorder(D: pd.DataFrame, v1: pd.Series) -> dict:
+    """8. rBMRB vs TriZOD LACS on disordered (chain mean G >= DIS_G), not disordered and
+    ordered (< ORD_G) lists; for N also the same-input and PANAV comparisons."""
     dis = {}
     for a in ATOMS:
         X = D.loc[v1]
@@ -802,9 +816,12 @@ def main():
                 dis[a][f"rb_lacs_vs_panav_jar_{lab}"] = agree(
                     X.loc[sel, "jar_N"], X.loc[sel, "rb_N"]
                 )
-    res["by_disorder"] = dis
+    return dis
 
-    # ---------------- 9. rBMRB's quoted N summary ---------------------------------------
+
+def n_offset_summary(D: pd.DataFrame, matched: pd.Series) -> dict:
+    """9. rBMRB's quoted N summary (add convention), with the re-implementation and
+    TriZOD next to it."""
     nsum = {}
     for sname, s in (("lacs_v1_all", D.in_lacs_v1), ("lacs_v2_all", D.in_lacs_v2)):
         v = D.loc[s, "rbmrb_lacs_add_N_ppm"].dropna()
@@ -817,11 +834,15 @@ def main():
         vt = D.loc[s & matched, "tz_N"].dropna()
         nsum[sname]["tz_lacs_N_mean_sub"] = float(vt.mean())
         nsum[sname]["tz_lacs_N_median_sub"] = float(vt.median())
-    res["n_offset_summary_add_convention"] = nsum
-    # rBMRB lists whose N was actually shifted (released v2, matched): what do the others say?
+    return nsum
+
+
+def n_rb_corrected_lists(D: pd.DataFrame, v2: pd.Series) -> dict:
+    """9. rBMRB lists whose N was actually shifted (released v2, matched): what do the
+    others say?"""
     s = v2 & D.rb_N.notna() & (D.rb_N != 0)
     X = D.loc[s]
-    res["n_rb_corrected_lists_v2"] = {
+    return {
         "n": int(s.sum()),
         "n_rb_sub_negative(N raised)": int((X.rb_N < 0).sum()),
         "median_rb_N_sub": float(X.rb_N.median()),
@@ -836,7 +857,11 @@ def main():
         "frac_rb_panav_abs_le_0.25": frac_abs_le(X.rbp_N, 0.25),
     }
 
-    # ---------------- 10. outliers -------------------------------------------------------
+
+def outliers(D: pd.DataFrame, v1: pd.Series, res: dict) -> None:
+    """10. The 10 largest rBMRB - TriZOD differences per atom with their cause
+    (outliers.csv, res["outliers_top10_per_atom"]) and the causes of every |d| > 1 ppm
+    (res["large_diff_gt1ppm"])."""
     ol = []
     for a in ATOMS:
         X = D.loc[v1 & D[f"rb_{a}"].notna() & D[f"tz_{a}"].notna()].copy()
@@ -860,6 +885,9 @@ def main():
     OL.to_csv(OUT / "outliers.csv", index=False)
     res["outliers_top10_per_atom"] = OL.round(4).to_dict(orient="records")
 
+
+def write_pairs(D: pd.DataFrame) -> None:
+    """pairs.parquet: one row per list with every offset column of the comparison."""
     keep = ["ms_raw_split1_CA", "key", "entry_id", "k", "st_id", "trizod_id", "match_status", "in_lacs_v1", "in_lacs_v2",
             "tz_mean_g", "tz_split", "content_flag", "n_cacb_noGCP_rb", "n_cacb_noGCP_tz"]  # fmt: skip
     for a in ATOMS:
@@ -878,6 +906,60 @@ def main():
         keep += [f"tzr_msb_{a}"] if a in ("N", "H") else []
     D[keep].to_parquet(OUT / "pairs.parquet", index=False)
 
+
+# ------------------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--force", action="store_true", help="recompute the re-runs")
+    args = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    res: dict = {"inputs": {"lists": str(MATCH / "lists.parquet"), "residues": str(MATCH / "residues.parquet"),
+                            "panav_jar": str(JAR), "panav_loops": f"rbmrb_common.panav_loop_map on {SNAP}"}}  # fmt: skip
+
+    L = pd.read_parquet(MATCH / "lists.parquet")
+    L["st_id"] = L["st_id"].astype("string")
+    R = load_residue_arrays(set(L.key))
+    print(f"lists {len(L):,}; residue rows (5 atoms) {len(R):,}")
+
+    # ---------------- 1. sign conventions, empirically ---------------------------------
+    sign = sign_check(R, L)
+    res["sign_check"] = sign
+    res["sign_convention"] = (
+        "rBMRB: corrected = raw + add (verified: max|lacs-noref-add| ~1e-14). TriZOD: corrected = raw - "
+        "offset_applied, offset_applied == total_off_<A>_ppm. All offsets here are in TriZOD's "
+        "convention: rb_sub = -add (positive = deposited shifts too high)."
+    )
+    print(json.dumps(sign, indent=1))
+
+    # ---------------- 2. re-runs on the rBMRB input ---------------------------------------
+    D = offsets_table(L, load_reruns(R, L, args.force))
+    J = load_jar(L)
+    D = D.merge(J, on=["entry_id", "st_id"], how="left")
+    res["panav_jar_lists_mapped"] = int(D.jar_N.notna().sum())
+
+    matched = D.match_status == "matched"
+    v1 = matched & D.in_lacs_v1
+    v2 = matched & D.in_lacs_v2
+    res["counts"] = {"lists": len(D), "matched": int(matched.sum()), "matched_lacs_v1": int(v1.sum()),
+                     "matched_lacs_v2": int(v2.sum()), "matched_panav_v1": int((matched & D.in_panav_v1).sum())}  # fmt: skip
+
+    # ---------------- 3. validation of the makeshift re-implementation --------------------
+    val = reimpl_validation(D)
+    res["makeshift_reimpl_validation"] = val
+    print("validation", json.dumps(val, indent=1))
+
+    # ---------------- 4.-10. ---------------------------------------------------------------
+    res["n_baseline_table_constant"] = n_baseline_constant()
+    res["comparison"] = comparisons(D, v1, v2)
+    res["contingency"] = fit_contingency(D, matched)
+    res["decomposition"] = decomposition(D, matched)
+    res["panav_triangulation"] = panav_triangulation(D, v1)
+    res["by_disorder"] = by_disorder(D, v1)
+    res["n_offset_summary_add_convention"] = n_offset_summary(D, matched)
+    res["n_rb_corrected_lists_v2"] = n_rb_corrected_lists(D, v2)
+    outliers(D, v1, res)
+    write_pairs(D)
+
     (OUT / "results.json").write_text(json.dumps(_clean(res), indent=1))
     plots(D, v1)
     write_md(res)
@@ -885,6 +967,7 @@ def main():
 
 
 def _kappa(a, b):
+    """Cohen's kappa of two boolean decisions; None when chance agreement is 1."""
     a, b = np.asarray(a, bool), np.asarray(b, bool)
     po = np.mean(a == b)
     pe = np.mean(a) * np.mean(b) + np.mean(~a) * np.mean(~b)
@@ -892,9 +975,11 @@ def _kappa(a, b):
 
 
 def _cause(r, a):
+    """The most likely cause of a large rBMRB - TriZOD LACS difference of atom ``a`` in
+    the pairs row ``r``."""
     rb, tz = r[f"rb_{a}"], r[f"tz_{a}"]
     msr, tzr = r[f"ms_raw_{a}"], r[f"tzr_{a}"]
-    if r.content_flag not in ("exact",):
+    if r.content_flag != "exact":
         return f"input_version({r.content_flag})"
     if not np.isfinite(tz):  # tz_lacs_fitted: TriZOD's LACS not fitted
         return "tz_not_fitted(<20 obs)"
@@ -904,7 +989,7 @@ def _cause(r, a):
         a == "N"
         and np.isfinite(tzr)
         and np.isfinite(msr)
-        and abs((tzr - 0.686) - msr) <= 0.5
+        and abs((tzr - N_TABLE_GAP) - msr) <= 0.5
     ):
         return "n_baseline_constant(+deadband)"
     if rb == 0 and np.isfinite(msr) and abs(msr) <= DEADBAND[a]:
@@ -915,6 +1000,7 @@ def _cause(r, a):
 
 
 def _clean(o):
+    """``o`` with str keys and JSON-safe values (non-finite floats as None)."""
     if isinstance(o, dict):
         return {str(k): _clean(v) for k, v in o.items()}
     if isinstance(o, list):
@@ -930,9 +1016,10 @@ def _clean(o):
 
 # ------------------------------------------------------------------------------------
 def plots(D, v1):
-    import matplotlib
+    """scatter_lacs.png (per atom: release and same input) and n_offset.png (N)."""
+    import matplotlib as mpl
 
-    matplotlib.use("Agg")
+    mpl.use("Agg")
     import matplotlib.pyplot as plt
 
     X = D.loc[v1]
@@ -960,7 +1047,7 @@ def plots(D, v1):
         if a == "N":
             ax.plot(
                 [-w, w],
-                [-w - 0.686, w - 0.686],
+                [-w - N_TABLE_GAP, w - N_TABLE_GAP],
                 c="tab:orange",
                 lw=0.7,
                 ls="--",
@@ -1008,7 +1095,7 @@ def plots(D, v1):
             label=f"{lab} (med {d.median():.3f})",
             color=c,
         )
-    axs[1].axvline(-0.686, c="tab:red", lw=0.6, ls="--")
+    axs[1].axvline(-N_TABLE_GAP, c="tab:red", lw=0.6, ls="--")
     axs[1].set(xlabel="difference (ppm)", title="N differences")
     axs[1].legend(fontsize=7)
     x, y = X.tz_N, X.rb_N
@@ -1029,10 +1116,12 @@ def plots(D, v1):
 
 
 def _f(x, nd=2):
+    """A float with ``nd`` decimals, ``NA`` for None."""
     return "NA" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
 
 
 def write_md(res):
+    """results.md: the reading and the main tables, from ``res``."""
     lines = [f"# LACS vs LACS: rBMRB (makeshift) vs TriZOD ({REL.name})", "",
              "Offsets in TriZOD's convention (subtract from the deposited shift). d = rBMRB - TriZOD.",
              "Generated by scripts/rbmrb/analyse_lacs.py; every number is in results.json.", ""]  # fmt: skip

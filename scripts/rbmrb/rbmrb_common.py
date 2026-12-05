@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +41,7 @@ import numpy as np
 from trizod import paths
 
 sys.path.insert(0, str(paths.ROOT / "scripts" / "figures" / "paper"))
-from paper_config import (  # noqa: E402
+from paper_config import (
     RECORD_RBMRB,
     RECORD_RELEASE,
     code_digest,
@@ -53,6 +54,7 @@ ROOT = paths.data_root()
 
 
 def _path(env: str, default: str) -> Path:
+    """``$env`` (else ``default``) as a path; a relative one resolves against ROOT."""
     p = Path(os.environ.get(env) or default).expanduser()
     return p if p.is_absolute() else ROOT / p
 
@@ -93,6 +95,7 @@ ALL_FILTERS = ENTRY_FILTERS + LIST_FILTERS
 
 
 def log(msg: str) -> None:
+    """Print ``msg`` at once (the scripts' progress log goes to stdout)."""
     print(msg, flush=True)
 
 
@@ -103,6 +106,7 @@ def cache_key(**parts) -> dict:
 
 
 def _key_path(path: Path) -> Path:
+    """The key file stored next to the cache ``path``: ``<name>.key.json``."""
     return Path(path).with_name(Path(path).name + ".key.json")
 
 
@@ -139,7 +143,7 @@ def tz_lacs_fitted(df, atom: str):
 
 
 # ---------------------------------------------------------------------------- panav.jar
-def loop_st_ids(entry_id: str, snap: Path = SNAP) -> list | None:
+def loop_st_ids(entry_id: str, snap: Path = SNAP) -> list[str | None] | None:
     """st_id of each ``_Atom_chem_shift`` loop of one entry, in pynmrstar order (the loop
     index of panav.jar's output, as fig2b_panav._loop_st_ids); None if the entry is not in
     the snapshot or cannot be parsed. A loop whose list IDs disagree is ``MISMATCH:...``."""
@@ -150,7 +154,7 @@ def loop_st_ids(entry_id: str, snap: Path = SNAP) -> list | None:
         return None
     try:
         ent = pynmrstar.Entry.from_file(str(f))
-    except Exception:  # noqa: BLE001
+    except Exception:  # any parse failure: the entry has no loop map, as a missing one
         return None
     out = []
     for sf in ent.frame_list:
@@ -166,7 +170,7 @@ def loop_st_ids(entry_id: str, snap: Path = SNAP) -> list | None:
     return out
 
 
-def panav_loop_map(entries, refresh: bool = False) -> dict:
+def panav_loop_map(entries: Iterable, refresh: bool = False) -> dict:
     """``{entry_id: [st_id per loop] | None}`` on SNAP, the snapshot panav.jar ran on
     (JAR). Cached in BASE/panav_loop_map.json (``paper_config.read_keyed``), keyed by the
     snapshot and this code; entries not yet in a valid cache are scanned and added."""

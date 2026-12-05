@@ -141,7 +141,38 @@ ATOMS = ["H", "N", "CA", "CB", "C", "HA"]
 CONTENT_ATOMS = ["H", "N", "CA", "CB", "C"]
 OFF_ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]  # TriZOD offset columns
 RB_OFF_ATOMS = ["C", "CA", "CB", "H", "N"]
-EXACT_TOL = 1e-4
+EXACT_TOL = 1e-4  # ppm: rule 5's "exact"
+# the release's G cuts (trizod.dataset.release_info DISORDER_CUT, ORDERED_CUT):
+# disordered G >= 0.35, ordered G < 0.15
+G_DISORDERED, G_ORDERED = 0.35, 0.15
+# fields of the chosen TriZOD chain copied into lists.parquet as tz_<name>: labels as
+# they are, sample conditions with NaN as None
+TZ_LABEL_COLS = (
+    "entity_id",
+    "entity_assem_id",
+    "split",
+    "train_tier",
+    "pool_tier",
+    "physical_state",
+    "exp_method_subtype",
+    "sample_state_evidence",
+    "label_tier_source",
+    "sequence_group",
+)
+TZ_CONDITION_COLS = (
+    "ph",
+    "temperature",
+    "ionic_strength",
+    "total_bbshifts",
+    "n_scored",
+    "length",
+    "n_entities",
+    "n_copies",
+    "is_bound",
+    "cosolvent_evidence",
+    "membrane_mimetic_sample",
+    "temperature_placeholder",
+)
 
 SUMMARY: dict = {}
 
@@ -150,16 +181,24 @@ SUMMARY: dict = {}
 # 1. rBMRB JSON
 # --------------------------------------------------------------------------------
 def parse_key(s: str) -> tuple[str, int]:
-    s = s[3:] if s.startswith("bmr") else s
+    """rBMRB ``entry_ID`` (``bmr<ID>_<k>`` or ``<ID>_<k>``) -> ``(entry_id, k)`` (rule 1)."""
+    s = s.removeprefix("bmr")
     e, k = s.rsplit("_", 1)
     return e, int(k)
 
 
 def _arr(v) -> np.ndarray:
+    """A JSON list as a float array, None as NaN."""
     return np.array([np.nan if x is None else x for x in v], dtype=float)
 
 
 def load_variant(name: str) -> dict:
+    """One rBMRB JSON file as ``{(entry_id, k): record}``.
+
+    A record holds ``row`` (the JSON row index), ``seq``, one float array per atom
+    (indexed by Seq_ID - 1, NaN = no value), the ``<atom>_mask`` / ``<atom>_flag``
+    boolean arrays and the ``offset`` dict, each where the file has the column.
+    """
     d = json.loads((RB_DIR / f"bmrb_cs_data_withoffset_{name}.json").read_text())
     atoms = [a for a in ATOMS if a in d]
     out = {}
@@ -184,13 +223,24 @@ def load_variant(name: str) -> dict:
 
 
 def load_rbmrb() -> dict[str, dict]:
+    """Every rBMRB variant (``VARIANTS`` and the flags-only file) as ``{variant:
+    load_variant(variant)}``, with the cross-variant checks of rule 1 logged and stored
+    in SUMMARY."""
     rb = {}
     for v in VARIANTS + ["panav_v2_flags_only"]:
         rb[v] = load_variant(v)
         log(f"[1] rBMRB {v}: {len(rb[v]):,} keys")
     SUMMARY["rbmrb_keys"] = {v: len(rb[v]) for v in rb}
+    chk = _consistency_counts(rb)
+    SUMMARY["rbmrb_consistency"] = dict(sorted(chk.items()))
+    for k, n in sorted(chk.items()):
+        log(f"    check {k}: {n:,}")
+    return rb
 
-    # consistency checks across variants
+
+def _consistency_counts(rb: dict[str, dict]) -> Counter:
+    """Counts of the checks across variants: same row index and sequence as noref, v2
+    identical to v1, the flags-only file identical to panav_v1, mask == non-null value."""
     chk = Counter()
     for v in VARIANTS[1:]:
         for key, rec in rb[v].items():
@@ -229,28 +279,34 @@ def load_rbmrb() -> dict[str, dict]:
                         rec[f"{a}_mask"], ~np.isnan(rec[a])
                     )
                     chk[f"{v}_mask_checked"] += 1
-    SUMMARY["rbmrb_consistency"] = dict(sorted(chk.items()))
-    for k, n in sorted(chk.items()):
-        log(f"    check {k}: {n:,}")
-    return rb
+    return chk
 
 
 # --------------------------------------------------------------------------------
 # 2. snapshot: k -> st_id
 # --------------------------------------------------------------------------------
 def _strip(s) -> str | None:
+    """``s`` without any whitespace (a multi-line one-letter sequence), None as None."""
     if s is None:
         return None
     return "".join(str(s).split())
 
 
 def snapshot_info(entry_id: str) -> dict:
+    """One snapshot entry as rule 2 reads it.
+
+    ``status`` (``ok``, ``entry_not_in_snapshot`` or ``snapshot_parse_error``); when ok,
+    ``lists`` (every assigned_chemical_shifts saveframe in file order, with its
+    framecode, st_id, row count and the raw ``(Seq_ID, Atom_ID, Val)`` arrays of the
+    content atoms), ``dup_framecode``, ``n_entity_frames`` and the first entity's ID
+    and whitespace-free sequence.
+    """
     f = SNAP / f"bmr{entry_id}" / f"bmr{entry_id}_3.str"
     if not f.exists():
         return {"status": "entry_not_in_snapshot"}
     try:
         ent = pynmrstar.Entry.from_file(str(f))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # any parse failure is recorded as the entry's status
         return {"status": "snapshot_parse_error", "error": repr(exc)}
     lists = []
     for sf in ent.frame_list:
@@ -352,7 +408,13 @@ _ALIGN_CACHE: dict = {}
 
 
 def map_positions(r: str, t: str) -> dict:
-    """rBMRB index -> TriZOD index (0-based), -1 where unmapped."""
+    """rBMRB index -> TriZOD index (0-based), -1 where unmapped (rule 4).
+
+    Returns ``map`` (int64 array over ``r``) with ``relation``, ``offset`` (TriZOD index
+    of rBMRB index 0; the most common one for ``aligned``), ``ambiguous``,
+    ``n_mismatch``, ``n_ident`` and ``identity`` (identical mapped residues over
+    ``len(r)``). Memoised per sequence pair.
+    """
     ck = (r, t)
     if ck in _ALIGN_CACHE:
         return _ALIGN_CACHE[ck]
@@ -444,6 +506,9 @@ DS_COLS = (
 
 
 def load_trizod_shifts(chain_ids: list[str]) -> pd.DataFrame:
+    """The release's shift rows of ``chain_ids`` pooled per (chain, residue, atom), rule 6:
+    HA2/HA3 counted as HA, duplicate rows averaged (``n_rows`` rows pooled, ``amb_max``
+    the largest ambiguity code, ``far_outlier_any`` any far outlier)."""
     tz_atoms = ["H", "N", "CA", "CB", "C", "HA", "HA2", "HA3"]
     t = pq.read_table(
         REL / "trizod_shifts.parquet",
@@ -526,6 +591,8 @@ class TzShifts:
         self._cache: dict = {}
 
     def dense(self, cid: str, atom: str, field: str = "val_ppm") -> np.ndarray:
+        """``field`` of ``atom`` over chain ``cid``, indexed by seq_id - 1 (NaN, or None
+        for the object fields ``comp`` and ``src``, where the chain has no value)."""
         ck = (cid, atom, field)
         if ck in self._cache:
             return self._cache[ck]
@@ -642,13 +709,11 @@ def snapshot_content(raw: dict, rseq: str, lst: dict) -> dict:
 
 
 # --------------------------------------------------------------------------------
-# main
+# one row of lists.parquet per rBMRB key
 # --------------------------------------------------------------------------------
-def main() -> int:
-    OUT.mkdir(parents=True, exist_ok=True)
-    rb = load_rbmrb()
-
-    # union of keys, deterministic order
+def union_keys(rb: dict[str, dict]) -> tuple[list[tuple[str, int]], list[str]]:
+    """The union of the keys over VARIANTS in a deterministic order (entry ID, then k),
+    and the distinct entries ordered by ID; both logged and counted in SUMMARY."""
     keys = sorted(
         set().union(*[set(rb[v]) for v in VARIANTS]), key=lambda x: (int(x[0]), x[1])
     )
@@ -665,8 +730,12 @@ def main() -> int:
     )
     SUMMARY["rbmrb_entries"] = len(entries)
     SUMMARY["rbmrb_max_entry_id"] = max(map(int, entries))
+    return keys, entries
 
-    # ---- 2. snapshot
+
+def read_snapshot(entries: list[str]) -> dict[str, dict]:
+    """``{entry_id: snapshot_info(entry_id)}`` (rule 2), with the status counts logged
+    and stored in SUMMARY."""
     snap = {}
     for i, e in enumerate(entries):
         snap[e] = snapshot_info(e)
@@ -678,15 +747,269 @@ def main() -> int:
     SUMMARY["snapshot_dup_framecode_entries"] = sum(
         1 for v in snap.values() if v.get("dup_framecode")
     )
+    return snap
+
+
+def _rbmrb_records(rb: dict[str, dict], key: tuple[str, int]) -> tuple[dict, dict]:
+    """The v1 record of ``key`` per method (None where the method has none), and the
+    first record of any variant (the source of the sequence and the row index)."""
+    rbrec = {
+        "noref": rb["noref_v1"].get(key),
+        "lacs": rb["lacs_v1"].get(key),
+        "panav": rb["panav_v1"].get(key),
+    }
+    any_rec = next(
+        r
+        for r in (
+            rbrec["noref"],
+            rbrec["lacs"],
+            rbrec["panav"],
+            rb["lacs_v2"].get(key),
+            rb["panav_v2"].get(key),
+        )
+        if r is not None
+    )
+    return rbrec, any_rec
+
+
+def _add_rbmrb_fields(row: dict, rbrec: dict) -> None:
+    """rBMRB's side of a list: value counts per method and atom, PANAV flag counts, and
+    the LACS and PANAV offsets in both sign conventions (rule 8)."""
+    for m in ("noref", "lacs", "panav"):
+        r = rbrec[m]
+        for a in ATOMS:
+            row[f"n_rb_{m}_{a}"] = (
+                int((~np.isnan(r[a])).sum()) if r is not None and a in r else 0
+            )
+        if m == "panav":
+            for a in ATOMS:
+                row[f"n_rb_panav_flag_{a}"] = (
+                    int(r[f"{a}_flag"].sum()) if r is not None else 0
+                )
+    for m in ("lacs", "panav"):
+        r = rbrec[m]
+        for a in RB_OFF_ATOMS:
+            off = None if r is None else r["offset"].get(a)
+            row[f"rbmrb_{m}_add_{a}_ppm"] = np.nan if off is None else float(off)
+            row[f"rbmrb_{m}_sub_{a}_ppm"] = np.nan if off is None else -float(off)
+        row[f"rbmrb_{m}_fitted_atoms"] = (
+            None
+            if r is None
+            else ",".join(sorted(a for a, x in r["offset"].items() if x is not None))
+        )
+
+
+def _add_snapshot_fields(row: dict, s: dict, k: int, rseq: str) -> str:
+    """The snapshot entry ``s`` and its k-th list (rule 2: ``st_id``, ``framecode``);
+    returns the list's status so far (``list_index_out_of_range`` when the entry has
+    fewer than k lists)."""
+    status = s["status"]
+    row.update(
+        snapshot_status=status,
+        snapshot_n_lists=None,
+        framecode=None,
+        st_id=None,
+        snapshot_list_n_rows=None,
+        snapshot_n_entity_frames=None,
+        snapshot_first_entity_id=None,
+        snapshot_seq_equal=None,
+        snapshot_dup_framecode=None,
+    )
+    if status == "ok":
+        row.update(
+            snapshot_n_lists=len(s["lists"]),
+            snapshot_n_entity_frames=s["n_entity_frames"],
+            snapshot_first_entity_id=s["first_entity_id"],
+            snapshot_seq_equal=s["first_entity_seq"] == rseq,
+            snapshot_dup_framecode=s["dup_framecode"],
+        )
+        if k > len(s["lists"]):
+            status = "list_index_out_of_range"
+        else:
+            li = s["lists"][k - 1]
+            row.update(
+                framecode=li["framecode"],
+                st_id=li["st_id"],
+                snapshot_list_n_rows=li["n_atom_chem_shift_rows"],
+            )
+    return status
+
+
+def _add_snapshot_content(row: dict, s: dict, raw: dict, rseq: str, k: int) -> None:
+    """Content check (a) of rule 5: rBMRB raw vs every assigned-shift list of the
+    snapshot file; ``snap_order_ok`` tests the k -> st_id rule."""
+    snap_cm = []
+    if s["status"] == "ok" and raw:
+        snap_cm = [snapshot_content(raw, rseq, li) for li in s["lists"]]
+    if snap_cm and k <= len(snap_cm):
+        nx = [c["n_exact"] for c in snap_cm]
+        best_n = max(nx)
+        row.update(
+            snap_k_n_rb=snap_cm[k - 1]["n_rb"],
+            snap_k_n_pairs=snap_cm[k - 1]["n_pairs"],
+            snap_k_n_exact=snap_cm[k - 1]["n_exact"],
+            snap_k_frac_exact=snap_cm[k - 1]["frac_exact_of_rb"],
+            snap_best_k=int(np.argmax(nx)) + 1,
+            snap_best_n_exact=best_n,
+            snap_n_lists_tied_best=int(sum(1 for x in nx if x == best_n)),
+            snap_order_ok=None if best_n == 0 else snap_cm[k - 1]["n_exact"] == best_n,
+        )
+    else:
+        row.update(
+            snap_k_n_rb=None,
+            snap_k_n_pairs=None,
+            snap_k_n_exact=None,
+            snap_k_frac_exact=np.nan,
+            snap_best_k=None,
+            snap_best_n_exact=None,
+            snap_n_lists_tied_best=None,
+            snap_order_ok=None,
+        )
+
+
+def _add_trizod_content(
+    row: dict,
+    e: str,
+    raw: dict,
+    rseq: str,
+    ds_rel_by_entry: dict,
+    tseq_of: dict,
+    tz: TzShifts,
+) -> dict:
+    """Content checks (b) and (c) of rule 5 against every TriZOD chain of entry ``e``
+    and every list (mean over the list's chains that share its first chain's sequence).
+    The best and the k-th list go into ``row``; the per-chain results are returned (the
+    representative is chosen from them)."""
+    cm_all = {}
+    cm_list = {}
+    if e in ds_rel_by_entry and raw:
+        g_e = ds_rel_by_entry[e]
+        for cid in g_e["id"]:
+            cm_all[cid] = content_match(raw, rseq, [cid], tseq_of[cid], tz)
+        for st, g_l in g_e.groupby("st_id", sort=True):
+            ids_l = sorted(g_l["id"])
+            t0 = tseq_of[ids_l[0]]
+            ids_l = [c for c in ids_l if tseq_of[c] == t0]
+            cm_list[st] = content_match(raw, rseq, ids_l, t0, tz)
+    if cm_list:
+        # most exact pairs, then fewest compared pairs; ties -> smallest st_id
+        best = sorted(
+            sorted(cm_list, key=lambda x: (len(x), x)),
+            key=lambda c: (cm_list[c]["n_exact"], -cm_list[c]["n_pairs"]),
+            reverse=True,
+        )[0]
+        row["content_best_st_id"] = best
+        row["content_best_n_exact"] = cm_list[best]["n_exact"]
+        row["content_best_frac_exact"] = cm_list[best]["frac_exact_of_rb"]
+        kk = cm_list.get(row["st_id"])
+        row["content_list_n_exact"] = None if kk is None else kk["n_exact"]
+        row["content_list_frac_exact"] = (
+            np.nan if kk is None else kk["frac_exact_of_rb"]
+        )
+        row["content_list_median_absdiff"] = (
+            np.nan if kk is None else kk["median_absdiff"]
+        )
+        row["content_list_max_absdiff"] = np.nan if kk is None else kk["max_absdiff"]
+        row["order_content_agree"] = (
+            None
+            if kk is None or cm_list[best]["n_exact"] == 0
+            else bool(kk["n_exact"] == cm_list[best]["n_exact"])
+        )
+    else:
+        row.update(
+            content_best_st_id=None,
+            content_best_n_exact=None,
+            content_best_frac_exact=np.nan,
+            content_list_n_exact=None,
+            content_list_frac_exact=np.nan,
+            content_list_median_absdiff=np.nan,
+            content_list_max_absdiff=np.nan,
+            order_content_agree=None,
+        )
+    row["trizod_entry_n_chains"] = len(cm_all)
+    row["trizod_entry_n_lists"] = (
+        ds_rel_by_entry[e]["st_id"].nunique() if e in ds_rel_by_entry else 0
+    )
+    return cm_all
+
+
+def _add_chosen_chain_fields(
+    row: dict, rr: pd.Series, tseq: str, mp: dict, cm: dict, L: int
+) -> None:
+    """The representative chain ``rr``: sequence relation (rule 4), content check (c),
+    its labels, conditions and offsets (``tz_*``) and G summaries; ``L`` is the rBMRB
+    sequence length."""
+    row.update(
+        trizod_sequence=tseq,
+        trizod_length=len(tseq),
+        seq_relation=mp["relation"],
+        seq_offset=mp["offset"],
+        seq_substring_ambiguous=mp["ambiguous"],
+        seq_n_mapped_identical=mp["n_ident"],
+        seq_identity_over_rbmrb=mp["identity"],
+        seq_n_mismatch_aligned=mp["n_mismatch"],
+        content_n_rb=cm.get("n_rb"),
+        content_n_pairs=cm.get("n_pairs"),
+        content_n_exact=cm.get("n_exact"),
+        content_frac_exact=cm.get("frac_exact_of_rb", np.nan),
+        content_median_absdiff=cm.get("median_absdiff", np.nan),
+        content_max_absdiff=cm.get("max_absdiff", np.nan),
+    )
+    for c in TZ_LABEL_COLS:
+        row[f"tz_{c}"] = rr[c]
+    for c in TZ_CONDITION_COLS:
+        v = rr[c]
+        row[f"tz_{c}"] = (
+            None if v is None or (isinstance(v, float) and np.isnan(v)) else v
+        )
+    for a in OFF_ATOMS:
+        for c in (lacs_off_ppm_col(a), off_sigma_col(a), total_off_ppm_col(a)):
+            v = rr[c]
+            row[f"tz_{c}"] = np.nan if v is None else float(v)
+    g = np.asarray(rr["gscores"], dtype=float)
+    row["tz_mean_g"] = float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
+    sc = g[np.isfinite(g)]
+    row["tz_frac_disordered"] = (
+        float((sc >= G_DISORDERED).mean()) if len(sc) else np.nan
+    )
+    row["tz_frac_ordered"] = float((sc < G_ORDERED).mean()) if len(sc) else np.nan
+    # mean G over rBMRB-mapped residues only
+    m = mp["map"]
+    gm = np.full(L, np.nan)
+    gm[m >= 0] = g[m[m >= 0]]
+    row["tz_mean_g_on_rbmrb"] = (
+        float(np.nanmean(gm)) if np.isfinite(gm).any() else np.nan
+    )
+
+
+def _to_nullable_bool(df: pd.DataFrame) -> None:
+    """Arrow-friendly dtypes, in place: an object column whose values (nulls aside) are
+    all booleans becomes pandas' nullable ``boolean``."""
+    for c in df.columns:
+        if df[c].dtype == object:
+            vals = df[c].dropna()
+            if len(vals) and all(isinstance(x, (bool, np.bool_)) for x in vals):
+                df[c] = df[c].astype("boolean")
+
+
+# --------------------------------------------------------------------------------
+# main
+# --------------------------------------------------------------------------------
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    rb = load_rbmrb()
+    keys, entries = union_keys(rb)
+    snap = read_snapshot(entries)
 
     # ---- 3. TriZOD dataset
     ds = pq.read_table(REL / "trizod_dataset.parquet", columns=DS_COLS).to_pandas()
     log(f"[3] TriZOD chains in release: {len(ds):,}")
-    ds_by_list = {k: g for k, g in ds.groupby(["entry_id", "st_id"], sort=True)}
+    # dict(groupby) would fail: dict() takes GroupBy.keys (an attribute) for a mapping
+    ds_by_list = {k: g for k, g in ds.groupby(["entry_id", "st_id"], sort=True)}  # noqa: C416
     ds_entries = set(ds["entry_id"])
     ent_set = set(entries)
     ds_rel = ds[ds["entry_id"].isin(ent_set)]
-    ds_rel_by_entry = {k: g for k, g in ds_rel.groupby("entry_id", sort=True)}
+    ds_rel_by_entry = {k: g for k, g in ds_rel.groupby("entry_id", sort=True)}  # noqa: C416
     seqlen = dict(zip(ds["id"], ds["sequence"].str.len()))
     tseq_of = dict(zip(ds["id"], ds["sequence"]))
     ds_idx = ds.set_index("id")
@@ -697,22 +1020,7 @@ def main() -> int:
     res_parts = []
     status_counter = Counter()
     for e, k in keys:
-        rbrec = {
-            "noref": rb["noref_v1"].get((e, k)),
-            "lacs": rb["lacs_v1"].get((e, k)),
-            "panav": rb["panav_v1"].get((e, k)),
-        }
-        any_rec = next(
-            r
-            for r in (
-                rbrec["noref"],
-                rbrec["lacs"],
-                rbrec["panav"],
-                rb["lacs_v2"].get((e, k)),
-                rb["panav_v2"].get((e, k)),
-            )
-            if r is not None
-        )
+        rbrec, any_rec = _rbmrb_records(rb, (e, k))
         rseq = any_rec["seq"]
         L = len(rseq)
         row = {
@@ -725,62 +1033,9 @@ def main() -> int:
             "rbmrb_sequence": rseq,
             "rbmrb_length": L,
         }
-        for m in ("noref", "lacs", "panav"):
-            r = rbrec[m]
-            for a in ATOMS:
-                row[f"n_rb_{m}_{a}"] = (
-                    int((~np.isnan(r[a])).sum()) if r is not None and a in r else 0
-                )
-            if m == "panav":
-                for a in ATOMS:
-                    row[f"n_rb_panav_flag_{a}"] = (
-                        int(r[f"{a}_flag"].sum()) if r is not None else 0
-                    )
-        for m in ("lacs", "panav"):
-            r = rbrec[m]
-            for a in RB_OFF_ATOMS:
-                off = None if r is None else r["offset"].get(a)
-                row[f"rbmrb_{m}_add_{a}_ppm"] = np.nan if off is None else float(off)
-                row[f"rbmrb_{m}_sub_{a}_ppm"] = np.nan if off is None else -float(off)
-            row[f"rbmrb_{m}_fitted_atoms"] = (
-                None
-                if r is None
-                else ",".join(
-                    sorted(a for a, x in r["offset"].items() if x is not None)
-                )
-            )
-
-        # snapshot
+        _add_rbmrb_fields(row, rbrec)
         s = snap[e]
-        status = s["status"]
-        row.update(
-            snapshot_status=status,
-            snapshot_n_lists=None,
-            framecode=None,
-            st_id=None,
-            snapshot_list_n_rows=None,
-            snapshot_n_entity_frames=None,
-            snapshot_first_entity_id=None,
-            snapshot_seq_equal=None,
-            snapshot_dup_framecode=None,
-        )
-        if status == "ok":
-            row.update(
-                snapshot_n_lists=len(s["lists"]),
-                snapshot_n_entity_frames=s["n_entity_frames"],
-                snapshot_first_entity_id=s["first_entity_id"],
-                snapshot_seq_equal=s["first_entity_seq"] == rseq,
-                snapshot_dup_framecode=s["dup_framecode"],
-            )
-            if k > len(s["lists"]):
-                status = "list_index_out_of_range"
-            else:
-                li = s["lists"][k - 1]
-                row.update(
-                    framecode=li["framecode"],
-                    st_id=li["st_id"],
-                    snapshot_list_n_rows=li["n_atom_chem_shift_rows"],
-                )
+        status = _add_snapshot_fields(row, s, k, rseq)
 
         # TriZOD candidates
         raw = rb_raw(rbrec)
@@ -793,91 +1048,8 @@ def main() -> int:
                 cand = ds_by_list.get((e, row["st_id"]))
                 if cand is None:
                     status = "list_not_in_trizod"
-        # content check 1: rBMRB raw vs every assigned-shift list of the snapshot file
-        snap_cm = []
-        if s["status"] == "ok" and raw:
-            snap_cm = [snapshot_content(raw, rseq, li) for li in s["lists"]]
-        if snap_cm and k <= len(snap_cm):
-            nx = [c["n_exact"] for c in snap_cm]
-            best_n = max(nx)
-            row.update(
-                snap_k_n_rb=snap_cm[k - 1]["n_rb"],
-                snap_k_n_pairs=snap_cm[k - 1]["n_pairs"],
-                snap_k_n_exact=snap_cm[k - 1]["n_exact"],
-                snap_k_frac_exact=snap_cm[k - 1]["frac_exact_of_rb"],
-                snap_best_k=int(np.argmax(nx)) + 1,
-                snap_best_n_exact=best_n,
-                snap_n_lists_tied_best=int(sum(1 for x in nx if x == best_n)),
-                snap_order_ok=None
-                if best_n == 0
-                else snap_cm[k - 1]["n_exact"] == best_n,
-            )
-        else:
-            row.update(
-                snap_k_n_rb=None,
-                snap_k_n_pairs=None,
-                snap_k_n_exact=None,
-                snap_k_frac_exact=np.nan,
-                snap_best_k=None,
-                snap_best_n_exact=None,
-                snap_n_lists_tied_best=None,
-                snap_order_ok=None,
-            )
-
-        # content check 2: against every TriZOD chain of the entry, and every list
-        # (mean over the list's chains that share its first chain's sequence)
-        cm_all = {}
-        cm_list = {}
-        if e in ds_rel_by_entry and raw:
-            g_e = ds_rel_by_entry[e]
-            for cid in g_e["id"]:
-                cm_all[cid] = content_match(raw, rseq, [cid], tseq_of[cid], tz)
-            for st, g_l in g_e.groupby("st_id", sort=True):
-                ids_l = sorted(g_l["id"])
-                t0 = tseq_of[ids_l[0]]
-                ids_l = [c for c in ids_l if tseq_of[c] == t0]
-                cm_list[st] = content_match(raw, rseq, ids_l, t0, tz)
-        if cm_list:
-            # most exact pairs, then fewest compared pairs; ties -> smallest st_id
-            best = sorted(
-                sorted(cm_list, key=lambda x: (len(x), x)),
-                key=lambda c: (cm_list[c]["n_exact"], -cm_list[c]["n_pairs"]),
-                reverse=True,
-            )[0]
-            row["content_best_st_id"] = best
-            row["content_best_n_exact"] = cm_list[best]["n_exact"]
-            row["content_best_frac_exact"] = cm_list[best]["frac_exact_of_rb"]
-            kk = cm_list.get(row["st_id"])
-            row["content_list_n_exact"] = None if kk is None else kk["n_exact"]
-            row["content_list_frac_exact"] = (
-                np.nan if kk is None else kk["frac_exact_of_rb"]
-            )
-            row["content_list_median_absdiff"] = (
-                np.nan if kk is None else kk["median_absdiff"]
-            )
-            row["content_list_max_absdiff"] = (
-                np.nan if kk is None else kk["max_absdiff"]
-            )
-            row["order_content_agree"] = (
-                None
-                if kk is None or cm_list[best]["n_exact"] == 0
-                else bool(kk["n_exact"] == cm_list[best]["n_exact"])
-            )
-        else:
-            row.update(
-                content_best_st_id=None,
-                content_best_n_exact=None,
-                content_best_frac_exact=np.nan,
-                content_list_n_exact=None,
-                content_list_frac_exact=np.nan,
-                content_list_median_absdiff=np.nan,
-                content_list_max_absdiff=np.nan,
-                order_content_agree=None,
-            )
-        row["trizod_entry_n_chains"] = len(cm_all)
-        row["trizod_entry_n_lists"] = (
-            ds_rel_by_entry[e]["st_id"].nunique() if e in ds_rel_by_entry else 0
-        )
+        _add_snapshot_content(row, s, raw, rseq, k)
+        cm_all = _add_trizod_content(row, e, raw, rseq, ds_rel_by_entry, tseq_of, tz)
 
         chosen = None
         if cand is not None:
@@ -886,12 +1058,12 @@ def main() -> int:
             fe = row["snapshot_first_entity_id"]
 
             def rank(cid):
-                c = cm_all.get(cid) or {"n_exact": 0}
+                c = cm_all.get(cid) or {"n_exact": 0}  # noqa: B023  sorted() below, this iteration
                 rr = ds_idx.loc[cid]
                 return (
-                    rr["entity_id"] == fe,
+                    rr["entity_id"] == fe,  # noqa: B023  sorted() below, this iteration
                     c["n_exact"],
-                    tseq_of[cid] == rseq,
+                    tseq_of[cid] == rseq,  # noqa: B023  sorted() below, this iteration
                     -1 if pd.isna(rr["total_bbshifts"]) else int(rr["total_bbshifts"]),
                 )
 
@@ -911,79 +1083,11 @@ def main() -> int:
 
         # chosen chain fields
         row["trizod_id"] = chosen
-        tzcols = dict.fromkeys(
-            [
-                "entity_id",
-                "entity_assem_id",
-                "split",
-                "train_tier",
-                "pool_tier",
-                "physical_state",
-                "exp_method_subtype",
-                "sample_state_evidence",
-                "label_tier_source",
-                "sequence_group",
-            ]
-        )
         if chosen is not None:
             rr = ds_idx.loc[chosen]
             tseq = tseq_of[chosen]
             mp = map_positions(rseq, tseq)
-            cm = cm_all.get(chosen, {})
-            row.update(
-                trizod_sequence=tseq,
-                trizod_length=len(tseq),
-                seq_relation=mp["relation"],
-                seq_offset=mp["offset"],
-                seq_substring_ambiguous=mp["ambiguous"],
-                seq_n_mapped_identical=mp["n_ident"],
-                seq_identity_over_rbmrb=mp["identity"],
-                seq_n_mismatch_aligned=mp["n_mismatch"],
-                content_n_rb=cm.get("n_rb"),
-                content_n_pairs=cm.get("n_pairs"),
-                content_n_exact=cm.get("n_exact"),
-                content_frac_exact=cm.get("frac_exact_of_rb", np.nan),
-                content_median_absdiff=cm.get("median_absdiff", np.nan),
-                content_max_absdiff=cm.get("max_absdiff", np.nan),
-            )
-            for c in tzcols:
-                row[f"tz_{c}"] = rr[c]
-            for c in [
-                "ph",
-                "temperature",
-                "ionic_strength",
-                "total_bbshifts",
-                "n_scored",
-                "length",
-                "n_entities",
-                "n_copies",
-                "is_bound",
-                "cosolvent_evidence",
-                "membrane_mimetic_sample",
-                "temperature_placeholder",
-            ]:
-                v = rr[c]
-                row[f"tz_{c}"] = (
-                    None if v is None or (isinstance(v, float) and np.isnan(v)) else v
-                )
-            for a in OFF_ATOMS:
-                for c in (lacs_off_ppm_col(a), off_sigma_col(a), total_off_ppm_col(a)):
-                    v = rr[c]
-                    row[f"tz_{c}"] = np.nan if v is None else float(v)
-            g = np.asarray(rr["gscores"], dtype=float)
-            row["tz_mean_g"] = float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
-            sc = g[np.isfinite(g)]
-            row["tz_frac_disordered"] = (
-                float((sc >= 0.35).mean()) if len(sc) else np.nan
-            )
-            row["tz_frac_ordered"] = float((sc < 0.15).mean()) if len(sc) else np.nan
-            # mean G over rBMRB-mapped residues only
-            m = mp["map"]
-            gm = np.full(L, np.nan)
-            gm[m >= 0] = g[m[m >= 0]]
-            row["tz_mean_g_on_rbmrb"] = (
-                float(np.nanmean(gm)) if np.isfinite(gm).any() else np.nan
-            )
+            _add_chosen_chain_fields(row, rr, tseq, mp, cm_all.get(chosen, {}), L)
 
             # ---------------- residues
             same_seq = [c for c in cand["id"] if tseq_of[c] == tseq]
@@ -1004,12 +1108,7 @@ def main() -> int:
 
     lists = pd.DataFrame(list_rows)
     lists["content_flag"] = [content_flag(r) for r in lists.itertuples(index=False)]
-    # arrow-friendly dtypes
-    for c in lists.columns:
-        if lists[c].dtype == object:
-            vals = lists[c].dropna()
-            if len(vals) and all(isinstance(x, (bool, np.bool_)) for x in vals):
-                lists[c] = lists[c].astype("boolean")
+    _to_nullable_bool(lists)
     lists.to_parquet(OUT / "lists.parquet", index=False)
     log(
         f"[5a] wrote {OUT / 'lists.parquet'}: {len(lists):,} rows x {lists.shape[1]} cols"
@@ -1058,6 +1157,7 @@ def content_flag(r) -> str:
 
 
 def _jd(o):
+    """JSON fallback for summary.json: NumPy scalars as Python ones, the rest as str."""
     if isinstance(o, (np.integer,)):
         return int(o)
     if isinstance(o, (np.floating,)):
@@ -1068,6 +1168,13 @@ def _jd(o):
 
 
 def residue_block(e, k, rseq, rbrec, cid, tseq, m, rr, same_seq, tz) -> pd.DataFrame:
+    """The residues.parquet rows of one list: one per (rBMRB residue, atom) with any
+    rBMRB value, mask or PANAV flag, or a value of the chosen chain ``cid``.
+
+    ``m`` maps rBMRB index -> TriZOD index (-1 unmapped), ``rr`` is the chain's
+    trizod_dataset row and ``same_seq`` its list's chains with the same sequence (the
+    ``tz_val_ppm_listmean`` mean). With ``cid`` None only the rBMRB columns are filled.
+    """
     L = len(rseq)
     parts = []
     idx = np.arange(L)
@@ -1104,7 +1211,7 @@ def residue_block(e, k, rseq, rbrec, cid, tseq, m, rr, same_seq, tz) -> pd.DataF
         if cid is not None:
 
             def take(field):
-                arr = tz.dense(cid, a, field)
+                arr = tz.dense(cid, a, field)  # noqa: B023  called below, this iteration
                 out = arr[tzi]
                 if out.dtype == object:
                     out = np.where(mapped, out, None)
@@ -1172,8 +1279,7 @@ def residue_block(e, k, rseq, rbrec, cid, tseq, m, rr, same_seq, tz) -> pd.DataF
         parts.append(pd.DataFrame(blk))
     if not parts:
         return pd.DataFrame()
-    out = pd.concat(parts, ignore_index=True)
-    return out
+    return pd.concat(parts, ignore_index=True)
 
 
 def _vc(s: pd.Series) -> dict:
@@ -1181,7 +1287,20 @@ def _vc(s: pd.Series) -> dict:
     return {("null" if pd.isna(k) else str(k)): int(v) for k, v in s.items()}
 
 
+def _frac_exact_bins(s: pd.Series) -> dict:
+    """Counts of a share of exactly reproduced values: = 1, >= 0.99, >= 0.9, < 0.5, NaN."""
+    return {
+        "eq1": int((s == 1).sum()),
+        "ge0.99": int((s >= 0.99).sum()),
+        "ge0.9": int((s >= 0.9).sum()),
+        "lt0.5": int((s < 0.5).sum()),
+        "nan": int(s.isna().sum()),
+    }
+
+
 def summarize(lists: pd.DataFrame, res: pd.DataFrame) -> None:
+    """Fill SUMMARY with the match, sequence, content and per-atom pair counts of
+    ``lists`` and ``res`` (lists.parquet, residues.parquet) and log every entry."""
     S = SUMMARY
     mt = lists[lists["match_status"] == "matched"]
     S["lists_total"] = len(lists)
@@ -1215,25 +1334,13 @@ def summarize(lists: pd.DataFrame, res: pd.DataFrame) -> None:
         (
             lists["snap_best_k"].notna()
             & (lists["snap_best_k"] != lists["k"])
-            & (lists["snap_order_ok"] == False)
-        ).sum()  # noqa: E712
+            & (lists["snap_order_ok"] == False)  # noqa: E712  elementwise on a nullable column
+        ).sum()
     )
-    sf = lists["snap_k_frac_exact"]
-    S["snap_k_frac_exact"] = {
-        "eq1": int((sf == 1).sum()),
-        "ge0.99": int((sf >= 0.99).sum()),
-        "ge0.9": int((sf >= 0.9).sum()),
-        "lt0.5": int((sf < 0.5).sum()),
-        "nan": int(sf.isna().sum()),
-    }
-    lf = mt["content_list_frac_exact"]
-    S["content_list_frac_exact_matched"] = {
-        "eq1": int((lf == 1).sum()),
-        "ge0.99": int((lf >= 0.99).sum()),
-        "ge0.9": int((lf >= 0.9).sum()),
-        "lt0.5": int((lf < 0.5).sum()),
-        "nan": int(lf.isna().sum()),
-    }
+    S["snap_k_frac_exact"] = _frac_exact_bins(lists["snap_k_frac_exact"])
+    S["content_list_frac_exact_matched"] = _frac_exact_bins(
+        mt["content_list_frac_exact"]
+    )
     S["rbmrb_empty_lists"] = int(
         (
             lists[
@@ -1245,11 +1352,7 @@ def summarize(lists: pd.DataFrame, res: pd.DataFrame) -> None:
     S["content_flag"] = lists["content_flag"].value_counts(dropna=False).pipe(_vc)
     fe = mt["content_frac_exact"]
     S["content_frac_exact_matched"] = {
-        "eq1": int((fe == 1).sum()),
-        "ge0.99": int((fe >= 0.99).sum()),
-        "ge0.9": int((fe >= 0.9).sum()),
-        "lt0.5": int((fe < 0.5).sum()),
-        "nan": int(fe.isna().sum()),
+        **_frac_exact_bins(fe),
         "median": float(fe.median()),
     }
     S["matched_split"] = mt["tz_split"].value_counts(dropna=False).pipe(_vc)
@@ -1313,7 +1416,7 @@ def summarize(lists: pd.DataFrame, res: pd.DataFrame) -> None:
         }
     S["rbmrb_sign_check_lacs"] = sign
     for k_, v in S.items():
-        if k_ in ("keys_not_in_noref_list",):
+        if k_ == "keys_not_in_noref_list":
             continue
         log(f"  {k_}: {v}")
 

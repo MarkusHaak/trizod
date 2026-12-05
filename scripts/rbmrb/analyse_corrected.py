@@ -67,12 +67,16 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from rbmrb_common import BASE, MATCH, REL, cache_key, cached, code_digest, log, stamp
 
 from trizod.offsets import off_sigma_col, total_off_ppm_col
 from trizod.provenance import file_sha256
+
+if TYPE_CHECKING:  # imported inside the stages: score must not load pandas or pyarrow
+    import pandas as pd
 
 OUT = Path(os.environ.get("RBMRB_CORRECTED_OUT") or BASE / "corrected")  # env: testing
 WT = Path(__file__).resolve().parents[2]
@@ -105,6 +109,9 @@ ORDER_CUT, DIS_CUT = 0.15, 0.35
 # stage: prepare (pyarrow)
 # =====================================================================================
 def stage_prepare() -> None:
+    """Write the re-scoring job: job_chains.json (per chain: sequence, conditions,
+    TriZOD's total offsets, masked atoms, rBMRB's offsets per method) and
+    job_shifts.npz (the chains' deposited backbone shifts, in job order)."""
     import pandas as pd
     import pyarrow.parquet as pq
 
@@ -225,6 +232,7 @@ def stage_prepare() -> None:
 # stage: score (NO pyarrow; imports trizod read-only)
 # =====================================================================================
 def _single(atom_id: str) -> str:
+    """The offset slot of an atom: HA2/HA3 -> HA, HB1-3 -> HB, else itself."""
     if atom_id in ("HA2", "HA3"):
         return "HA"
     if atom_id in ("HB1", "HB2", "HB3"):
@@ -287,14 +295,14 @@ def stage_score() -> None:
     limit = int(os.environ.get("RBMRB_SCORE_LIMIT", "0"))  # testing only
     if limit:
         chains = chains[:limit]
-    z = np.load(OUT / "job_shifts.npz")
-    seq_id, comp_id, atom_id, atom_type = (
-        z["seq_id"],
-        z["comp_id"],
-        z["atom_id"],
-        z["atom_type"],
-    )
-    val, err, amb = z["val"], z["err"], z["amb"]
+    with np.load(OUT / "job_shifts.npz") as z:
+        seq_id, comp_id, atom_id, atom_type = (
+            z["seq_id"],
+            z["comp_id"],
+            z["atom_id"],
+            z["atom_type"],
+        )
+        val, err, amb = z["val"], z["err"], z["amb"]
     single = np.array([_single(a) for a in atom_id])
     res_g, res_z, res_k, res_off = {}, {}, {}, {}
     status = {}
@@ -308,7 +316,7 @@ def stage_score() -> None:
             pred = potenci.get_pred_shifts(
                 seq, c["T"], c["pH"], c["ion"], c["pH"] != 7.0
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # any POTENCI failure is recorded per chain
             status[c["id"]] = f"potenci_failed: {e!r}"
             continue
         base_v = val[sl]
@@ -413,11 +421,14 @@ def score_key() -> dict:
 # stage: analyse (pyarrow)
 # =====================================================================================
 def _f(x) -> float | None:
+    """``x`` rounded to 6 decimals for results.json, None when not finite."""
     x = float(x)
     return None if not np.isfinite(x) else round(x, 6)
 
 
 def resid_stats(r: np.ndarray, atom: str) -> dict:
+    """Location, spread and within-threshold shares (THR) of the finite residuals ``r``
+    (ppm)."""
     r = r[np.isfinite(r)]
     t1, t2 = THR.get(atom, THR_DEFAULT)
     if len(r) == 0:
@@ -438,7 +449,9 @@ def resid_stats(r: np.ndarray, atom: str) -> dict:
     }
 
 
-def part_a(L, results: dict) -> None:
+def part_a(L: pd.DataFrame, results: dict) -> pd.DataFrame:
+    """A. Corrected shifts: results["A_corrected_shifts"]. Returns the matched residue
+    table with ``snap_diff`` and ``raw_same`` (for residual_plot)."""
     import pandas as pd
 
     R = pd.read_parquet(
@@ -555,6 +568,7 @@ def part_a(L, results: dict) -> None:
 
 
 def classes(g: np.ndarray) -> np.ndarray:
+    """G -> 0 ordered (< ORDER_CUT), 1 intermediate, 2 disordered (>= DIS_CUT), -1 NaN."""
     c = np.full(g.shape, -1)
     c[g < ORDER_CUT] = 0
     c[(g >= ORDER_CUT) & (g < DIS_CUT)] = 1
@@ -645,8 +659,186 @@ def cmp_g(G0, G1, starts, lens, sel_chain) -> dict:
     return out
 
 
-def part_b(L, results: dict) -> None:
+def validation_vs_released(
+    z: dict, Grel: np.ndarray, starts: np.ndarray, lens: np.ndarray
+) -> dict:
+    """release_both and ctrl_tz against the released gscores (float32): both must
+    reproduce them."""
+    val = {}
+    for nm in ("release_both", "ctrl_tz"):
+        G = z[f"G_{nm}"]
+        fin = np.isfinite(G) & np.isfinite(Grel)
+        val[nm] = {
+            "n_res_both": int(fin.sum()),
+            "n_res_nan_mismatch": int((np.isfinite(G) != np.isfinite(Grel)).sum()),
+            "max_abs_diff_vs_released": _f(np.max(np.abs(G[fin] - Grel[fin]))),
+            "frac_abs_diff_le_1e-4": _f(np.mean(np.abs(G[fin] - Grel[fin]) <= 1e-4)),
+            "n_res_abs_diff_gt_1e-3": int((np.abs(G[fin] - Grel[fin]) > 1e-3).sum()),
+            "n_chains_with_res_diff_gt_1e-3": int(
+                sum(
+                    np.any(
+                        np.abs(G[s : s + n] - Grel[s : s + n])[
+                            np.isfinite(G[s : s + n]) & np.isfinite(Grel[s : s + n])
+                        ]
+                        > 1e-3
+                    )
+                    for s, n in zip(starts, lens)
+                )
+            ),
+        }
+    return val
+
+
+def potenci_residuals(z: dict, names: list, have: dict, D: pd.DataFrame) -> dict:
+    """Max-offset exceedance in the *_pot scenarios (POTENCI residual in sigma units,
+    against the chain's tier ``--max-offset``)."""
+    tier_max = {"unfiltered": np.inf, "tolerant": 3.0, "moderate": 3.0, "strict": 2.0}
+    mx = np.array([tier_max[t] for t in D.label_tier_source])
+    exc = {}
+    for nm in ("lacs_pot", "panav_pot", "tz_potonly"):
+        if nm not in names:
+            continue
+        OFF = z[f"OFF_{nm}"][:, :7]
+        h = have[nm]
+        over = (np.abs(OFF) > mx[:, None]).any(axis=1) & h
+        exc[nm] = {
+            "n_chains": int(h.sum()),
+            "n_chains_any_residual_offset_over_tier_max_offset": int(over.sum()),
+            "residual_offset_sigma_median_abs_nonzero": {
+                a: _f(np.median(np.abs(OFF[h, i][OFF[h, i] != 0])))
+                if np.any(OFF[h, i] != 0)
+                else None
+                for i, a in enumerate(ATOMS7)
+            },
+            "frac_chains_nonzero_residual": {
+                a: _f(np.mean(OFF[h, i] != 0)) for i, a in enumerate(ATOMS7)
+            },
+        }
+    return exc
+
+
+def chain_table(
+    z: dict,
+    ref: np.ndarray,
+    have: dict,
+    names: list,
+    chains: list[dict],
+    D: pd.DataFrame,
+) -> pd.DataFrame:
+    """One row per chain: mean G and mean |dG| per scenario against ctrl_tz, and the
+    offset difference rBMRB - TriZOD per method and atom (ppm); chains.parquet."""
     import pandas as pd
+
+    ids, lens, starts = z["ids"], z["lens"], z["starts"]
+    rows = []
+    for j, cid in enumerate(ids):
+        s = slice(starts[j], starts[j] + lens[j])
+        r = {
+            "trizod_id": cid,
+            "key": chains[j]["key"],
+            "split": D.split.iloc[j],
+            "label_tier_source": D.label_tier_source.iloc[j],
+        }
+        g0 = ref[s]
+        for nm in (
+            "release_both",
+            "raw_none",
+            "tz_potonly",
+            "lacs_hyb",
+            "panav_hyb",
+            "lacs_pot",
+            "panav_pot",
+            "lacs_pure",
+            "panav_pure",
+        ):
+            if nm not in names or not have[nm][j]:
+                continue
+            g1 = z[f"G_{nm}"][s]
+            m = np.isfinite(g0) & np.isfinite(g1)
+            r[f"meanG_ctrl_{nm}"] = float(np.mean(g0[m])) if m.any() else np.nan
+            r[f"meanG_{nm}"] = float(np.mean(g1[m])) if m.any() else np.nan
+            r[f"mean_absdG_{nm}"] = (
+                float(np.mean(np.abs(g1[m] - g0[m]))) if m.any() else np.nan
+            )
+            r[f"frac_class_changed_{nm}"] = (
+                float(np.mean(classes(g0[m]) != classes(g1[m]))) if m.any() else np.nan
+            )
+        for m in METHODS:
+            for a in RB_FIT:
+                rb = chains[j]["rb"][m]
+                tzv = chains[j]["tz_total"][a]
+                r[f"d_{m}_{a}_ppm"] = (
+                    np.nan
+                    if rb is None or rb[a] is None or tzv is None
+                    else rb[a] - tzv
+                )
+        rows.append(r)
+    P = pd.DataFrame(rows)
+    P.to_parquet(OUT / "chains.parquet", index=False)
+    return P
+
+
+def by_chain_disorder(P: pd.DataFrame) -> dict:
+    """The effect by how disordered the chain is (chain mean G under TriZOD's own
+    offsets, in bins)."""
+    bins = [(0.0, 0.2), (0.2, 0.35), (0.35, 0.5), (0.5, 1.01)]
+    strat = {}
+    for nm in (
+        "lacs_hyb",
+        "panav_hyb",
+        "lacs_pot",
+        "panav_pot",
+        "raw_none",
+        "tz_potonly",
+    ):
+        if f"meanG_{nm}" not in P:
+            continue
+        strat[nm] = {}
+        for lo, hi in bins:
+            q = P[(P[f"meanG_ctrl_{nm}"] >= lo) & (P[f"meanG_ctrl_{nm}"] < hi)]
+            dm = (q[f"meanG_{nm}"] - q[f"meanG_ctrl_{nm}"]).dropna()
+            strat[nm][f"ctrl_meanG_[{lo},{min(hi, 1.0)})"] = {
+                "n_chains": int(len(dm)),
+                "median_signed_dmeanG": _f(dm.median()) if len(dm) else None,
+                "median_mean_absdG": _f(q[f"mean_absdG_{nm}"].median())
+                if len(dm)
+                else None,
+                "median_frac_class_changed": _f(q[f"frac_class_changed_{nm}"].median())
+                if len(dm)
+                else None,
+                "frac_chains_dmeanG_lt_-0.05": _f((dm < -0.05).mean())
+                if len(dm)
+                else None,
+            }
+    return strat
+
+
+def single_atom_swaps(comps: dict) -> dict:
+    """The attribution summary: the per-atom single swaps (<m>_only_<A>), all chains."""
+    attr = {}
+    for m in METHODS:
+        attr[m] = {}
+        for a in RB_FIT:
+            nm = f"{m}_only_{a}"
+            if nm in comps:
+                c = comps[nm]["all"]
+                attr[m][a] = {
+                    k: c[k]
+                    for k in (
+                        "n_chains",
+                        "absdG_median",
+                        "absdG_mean",
+                        "absdG_q90",
+                        "frac_class_changed_3class",
+                        "chain_meanG_pearson",
+                    )
+                }
+    return attr
+
+
+def part_b(L: pd.DataFrame, results: dict) -> None:
+    """B. G-score sensitivity: results["B_gscore_sensitivity"], chains.parquet and
+    gscore_delta.png; stops on a stale scores.npz."""
     import pyarrow.parquet as pq
 
     if not cached(OUT / "scores.npz", score_key()):
@@ -701,30 +893,7 @@ def part_b(L, results: dict) -> None:
         },
     }
     allc = np.ones(len(ids), bool)
-    # validation against the released gscores (float32)
-    val = {}
-    for nm in ("release_both", "ctrl_tz"):
-        G = z[f"G_{nm}"]
-        fin = np.isfinite(G) & np.isfinite(Grel)
-        val[nm] = {
-            "n_res_both": int(fin.sum()),
-            "n_res_nan_mismatch": int((np.isfinite(G) != np.isfinite(Grel)).sum()),
-            "max_abs_diff_vs_released": _f(np.max(np.abs(G[fin] - Grel[fin]))),
-            "frac_abs_diff_le_1e-4": _f(np.mean(np.abs(G[fin] - Grel[fin]) <= 1e-4)),
-            "n_res_abs_diff_gt_1e-3": int((np.abs(G[fin] - Grel[fin]) > 1e-3).sum()),
-            "n_chains_with_res_diff_gt_1e-3": int(
-                sum(
-                    np.any(
-                        np.abs(G[s : s + n] - Grel[s : s + n])[
-                            np.isfinite(G[s : s + n]) & np.isfinite(Grel[s : s + n])
-                        ]
-                        > 1e-3
-                    )
-                    for s, n in zip(starts, lens)
-                )
-            ),
-        }
-    B["validation_vs_released_gscores"] = val
+    B["validation_vs_released_gscores"] = validation_vs_released(z, Grel, starts, lens)
     # reference = released gscores where the chain reproduces, so the comparison is against
     # exactly what TriZOD ships; ctrl_tz is used as the like-for-like reference (same path)
     ref = z["G_ctrl_tz"]
@@ -737,7 +906,7 @@ def part_b(L, results: dict) -> None:
         "test_trizod": (D.split == "test_trizod").to_numpy(),
     }
     for nm in names:
-        if nm in ("ctrl_tz",):
+        if nm == "ctrl_tz":
             continue
         comps[nm] = {}
         for sn, ss in subsets.items():
@@ -745,9 +914,7 @@ def part_b(L, results: dict) -> None:
             if sel.sum() == 0:
                 continue
             if sn != "all" and not (
-                nm.endswith("_hyb")
-                or nm.endswith("_pot")
-                or nm in ("raw_none", "tz_potonly")
+                nm.endswith(("_hyb", "_pot")) or nm in ("raw_none", "tz_potonly")
             ):
                 continue
             comps[nm][sn] = cmp_g(ref, z[f"G_{nm}"], starts, lens, sel)
@@ -771,128 +938,11 @@ def part_b(L, results: dict) -> None:
     B["lacs_hyb_vs_panav_hyb"] = cmp_g(
         z["G_lacs_hyb"], z["G_panav_hyb"], starts, lens, both
     )
-    # max-offset exceedance in the *_pot scenarios (POTENCI residual in sigma units)
-    tier_max = {"unfiltered": np.inf, "tolerant": 3.0, "moderate": 3.0, "strict": 2.0}
-    mx = np.array([tier_max[t] for t in D.label_tier_source])
-    exc = {}
-    for nm in ("lacs_pot", "panav_pot", "tz_potonly"):
-        if nm not in names:
-            continue
-        OFF = z[f"OFF_{nm}"][:, :7]
-        h = have[nm]
-        over = (np.abs(OFF) > mx[:, None]).any(axis=1) & h
-        exc[nm] = {
-            "n_chains": int(h.sum()),
-            "n_chains_any_residual_offset_over_tier_max_offset": int(over.sum()),
-            "residual_offset_sigma_median_abs_nonzero": {
-                a: _f(np.median(np.abs(OFF[h, i][OFF[h, i] != 0])))
-                if np.any(OFF[h, i] != 0)
-                else None
-                for i, a in enumerate(ATOMS7)
-            },
-            "frac_chains_nonzero_residual": {
-                a: _f(np.mean(OFF[h, i] != 0)) for i, a in enumerate(ATOMS7)
-            },
-        }
-    B["potenci_residual_in_pot_scenarios"] = exc
+    B["potenci_residual_in_pot_scenarios"] = potenci_residuals(z, names, have, D)
     results["B_gscore_sensitivity"] = B
-    # per-chain table
-    rows = []
-    for j, cid in enumerate(ids):
-        s = slice(starts[j], starts[j] + lens[j])
-        r = {
-            "trizod_id": cid,
-            "key": chains[j]["key"],
-            "split": D.split.iloc[j],
-            "label_tier_source": D.label_tier_source.iloc[j],
-        }
-        g0 = ref[s]
-        for nm in (
-            "release_both",
-            "raw_none",
-            "tz_potonly",
-            "lacs_hyb",
-            "panav_hyb",
-            "lacs_pot",
-            "panav_pot",
-            "lacs_pure",
-            "panav_pure",
-        ):
-            if nm not in names or not have[nm][j]:
-                continue
-            g1 = z[f"G_{nm}"][s]
-            m = np.isfinite(g0) & np.isfinite(g1)
-            r[f"meanG_ctrl_{nm}"] = float(np.mean(g0[m])) if m.any() else np.nan
-            r[f"meanG_{nm}"] = float(np.mean(g1[m])) if m.any() else np.nan
-            r[f"mean_absdG_{nm}"] = (
-                float(np.mean(np.abs(g1[m] - g0[m]))) if m.any() else np.nan
-            )
-            r[f"frac_class_changed_{nm}"] = (
-                float(np.mean(classes(g0[m]) != classes(g1[m]))) if m.any() else np.nan
-            )
-        for m in METHODS:
-            for a in RB_FIT:
-                rb = chains[j]["rb"][m]
-                tzv = chains[j]["tz_total"][a]
-                r[f"d_{m}_{a}_ppm"] = (
-                    np.nan
-                    if rb is None or rb[a] is None or tzv is None
-                    else rb[a] - tzv
-                )
-        rows.append(r)
-    P = pd.DataFrame(rows)
-    P.to_parquet(OUT / "chains.parquet", index=False)
-    # effect by how disordered the chain is (chain mean G under TriZOD's own offsets)
-    bins = [(0.0, 0.2), (0.2, 0.35), (0.35, 0.5), (0.5, 1.01)]
-    strat = {}
-    for nm in (
-        "lacs_hyb",
-        "panav_hyb",
-        "lacs_pot",
-        "panav_pot",
-        "raw_none",
-        "tz_potonly",
-    ):
-        if f"meanG_{nm}" not in P:
-            continue
-        strat[nm] = {}
-        for lo, hi in bins:
-            q = P[(P[f"meanG_ctrl_{nm}"] >= lo) & (P[f"meanG_ctrl_{nm}"] < hi)]
-            dm = (q[f"meanG_{nm}"] - q[f"meanG_ctrl_{nm}"]).dropna()
-            strat[nm][f"ctrl_meanG_[{lo},{min(hi, 1.0)})"] = {
-                "n_chains": int(len(dm)),
-                "median_signed_dmeanG": _f(dm.median()) if len(dm) else None,
-                "median_mean_absdG": _f(q[f"mean_absdG_{nm}"].median())
-                if len(dm)
-                else None,
-                "median_frac_class_changed": _f(q[f"frac_class_changed_{nm}"].median())
-                if len(dm)
-                else None,
-                "frac_chains_dmeanG_lt_-0.05": _f((dm < -0.05).mean())
-                if len(dm)
-                else None,
-            }
-    B["by_chain_disorder"] = strat
-    # attribution summary: per-atom single swaps
-    attr = {}
-    for m in METHODS:
-        attr[m] = {}
-        for a in RB_FIT:
-            nm = f"{m}_only_{a}"
-            if nm in comps:
-                c = comps[nm]["all"]
-                attr[m][a] = {
-                    k: c[k]
-                    for k in (
-                        "n_chains",
-                        "absdG_median",
-                        "absdG_mean",
-                        "absdG_q90",
-                        "frac_class_changed_3class",
-                        "chain_meanG_pearson",
-                    )
-                }
-    B["attribution_single_atom_swaps"] = attr
+    P = chain_table(z, ref, have, names, chains, D)
+    B["by_chain_disorder"] = by_chain_disorder(P)
+    B["attribution_single_atom_swaps"] = single_atom_swaps(comps)
     # chains with the largest effect (lacs_hyb), with their offset differences
     top = P.sort_values("mean_absdG_lacs_hyb", ascending=False).head(15)
     B["top15_chains_lacs_hyb"] = json.loads(
@@ -917,9 +967,10 @@ def part_b(L, results: dict) -> None:
 
 
 def plots(z, ref, starts, lens, have, P, results) -> None:
-    import matplotlib
+    """gscore_delta.png: dG per residue and chain mean G against TriZOD's offsets."""
+    import matplotlib as mpl
 
-    matplotlib.use("Agg")
+    mpl.use("Agg")
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.8))
@@ -959,9 +1010,10 @@ def plots(z, ref, starts, lens, have, P, results) -> None:
 
 
 def residual_plot(R) -> None:
-    import matplotlib
+    """residual_hist.png: rBMRB - TriZOD corrected shifts on raw-identical pairs."""
+    import matplotlib as mpl
 
-    matplotlib.use("Agg")
+    mpl.use("Agg")
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 6, figsize=(16, 3.2))
@@ -991,6 +1043,7 @@ def residual_plot(R) -> None:
 
 
 def write_md(results: dict) -> None:
+    """results.md: the main numbers of A and B."""
     A = results["A_corrected_shifts"]
     B = results["B_gscore_sensitivity"]
     lines = ["# TriZOD vs rBMRB: corrected shifts and G-score sensitivity", ""]
@@ -1077,6 +1130,8 @@ def write_md(results: dict) -> None:
 
 
 def stage_analyse() -> None:
+    """Parts A and B on the prepared and scored job: results.json, results.md, the
+    plots and chains.parquet."""
     import pandas as pd
 
     L = pd.read_parquet(MATCH / "lists.parquet")
