@@ -15,10 +15,10 @@ larger markers, labels clear of every marker and CI bar, no joining line, unifor
 The chains per tier stay in the source data (``chains_in_tier``).
 
 The leave-one-entry-out deviation (the left half of the old Fig. 3a) moves to Supplementary
-Fig. 7a; :func:`draw` (the old two-measure dot plot) is kept for reuse and is no longer
-written. The statistics the panel does not draw (the deviation and its k strata, the share of
-chains deviating by > 0.1, the flip rate, r re-weighted to the unfiltered G distribution, the
-training set sizes) are still written to ``fig3_data`` and ``fig3a_numbers.json``.
+Fig. 7a; the old two-measure dot plot is no longer drawn. The statistics the panel does not
+draw (the deviation and its k strata, the share of chains deviating by > 0.1, the flip rate,
+r re-weighted to the unfiltered G distribution, the training set sizes) are still written to
+``fig3_data`` and ``fig3a_numbers.json``.
 ``supp_s7_replicates.py`` imports ``XLABEL_DEV`` and ``XLABEL_R`` from this module.
 
 Run (code worktree root):
@@ -38,13 +38,13 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig3_replicates as fr  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig3_replicates as fr
+import style_paper as sp
 
 # --- shared labels and marker style ---------------------------------------------------
-# One x label per measure, identical in a and b (and in Supplementary Fig. S7a, e): in a
-# the difference is taken from the consensus of a chain's replicates, in b between the two
-# chains of a pair; the caption says which.
+# One x label per measure, for Supplementary Fig. S7 (supp_s7_replicates imports them): the
+# difference is taken from the consensus of a chain's replicates (XLABEL_DEV) or between
+# the two chains of a pair (XLABEL_R); the caption says which.
 XLABEL_DEV = "Difference from\nreplicates (|ΔG|)"
 XLABEL_R = "Replicate\ncorrelation ($\\mathit{r}$)"
 EDGE = "#262626"  # dark marker edge keeps the pale unfiltered tier visible
@@ -52,6 +52,7 @@ CI_COLOR = "#4D4D4D"
 
 
 def n_reps() -> dict:
+    """Training representatives per tier (the bundle's ``train_<tier>_best.fasta``)."""
     return {
         t: len(sp.read_fasta(sp.BUNDLE / "train" / t / f"train_{t}_best.fasta"))
         for t in sp.TIERS
@@ -59,6 +60,9 @@ def n_reps() -> dict:
 
 
 def compute():
+    """``(D, L, S, P, R)``: the replicate data (:class:`fig3_replicates.Data`), the
+    leave-one-entry-out table and its summary, the replicate pairs per tier and, per tier,
+    their pooled r / MAE / flip with CIs plus ``r_gmatched`` and ``median_pair_absdg``."""
     D = fr.Data()
     L = fr.loo_table(D)
     S = fr.summarise_loo(L)
@@ -76,8 +80,8 @@ def compute():
     return D, L, S, P, R
 
 
-# --- Fig. 4c: size x agreement plane ------------------------------------------------
-W_C, H_C = sp.W_SINGLE, 55.0  # mm, one cell of the 2 x 2 Fig. 4 grid
+# --- Fig. 4b: size x agreement plane ------------------------------------------------
+W_C, H_C = sp.W_SINGLE, 55.0  # mm, the right half of Fig. 4's first row (a | b)
 AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 4a
 # x: the replicate pairs behind each tier's r (author review 23 Nov 2026: "number of pairs";
 # chains in the tier until then). Log axis: on a linear one the strict label would run into
@@ -103,7 +107,7 @@ def tier_sizes(D) -> dict:
 
 
 def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
-    """Fig. 4c: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
+    """Fig. 4b: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
 
     x is the number of replicate pairs behind each tier's r (``n_pairs``; author review 23
     Nov 2026), each point labelled with its tier name, right of the marker. ``sizes`` (chains
@@ -137,45 +141,12 @@ def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
     return fig
 
 
-def main(argv=None) -> None:
-    sp.parse_args(sp.cli(__doc__), argv)
-    # italic r in the text face (set here, not at import: supp_s7_replicates imports this module)
-    sp.plt.rcParams.update(
-        {
-            "mathtext.fontset": "custom",
-            "mathtext.it": "Arial:italic",
-            "mathtext.rm": "Arial",
-        }
-    )
-    reps = n_reps()
-    D, L, S, P, R = compute()
-    out = sp.out_dir("fig3_data")
-    out.mkdir(parents=True, exist_ok=True)
-    L.to_csv(out / "fig3a1_loo_chains.csv", index=False)
-    S.to_csv(out / "fig3a1_loo_summary.csv", index=False)
-    P.drop(columns=["hist"]).to_csv(out / "fig3a2_pairs.csv", index=False)
-    R.to_csv(out / "fig3a2_r_summary.csv", index=False)
-    sizes = tier_sizes(D)
-    src = sp.out_dir("source_data")
-    src.mkdir(parents=True, exist_ok=True)
-    R.assign(chains_in_tier=R["tier"].map(sizes), sqrt_r=np.sqrt(R["r"]))[
-        [
-            "tier",
-            "chains_in_tier",
-            "n_pairs",
-            "n_sequences",
-            "r",
-            "r_lo",
-            "r_hi",
-            "sqrt_r",
-            "r_gmatched",
-        ]
-    ].to_csv(src / "fig4b.csv", index=False, float_format="%.4f")
-    pdf = sp.save(draw_plane(R.copy(), sizes), "fig4b")
-
+def _numbers(reps: dict, sizes: dict, D, S: pd.DataFrame, R: pd.DataFrame) -> dict:
+    """``fig3a_numbers.json``: the definitions, the training and tier sizes, the
+    leave-one-entry-out deviation (a1, also by k bin) and the replicate r (a2) per tier."""
     s_all = S[S.kbin == "all"].set_index("tier")
     Ri = R.set_index("tier")
-    nums = {
+    return {
         "definition": {
             "scope": "non-bound chains only; tier-specific labels from scores/<tier>/scores.json; cumulative tiers",
             "a1": "per chain: mean |G_tier - median(G_unfiltered of non-bound replicates from OTHER entries)| over residues "
@@ -250,6 +221,37 @@ def main(argv=None) -> None:
             for t in sp.TIERS
         },
     }
+
+
+def main(argv=None) -> None:
+    sp.parse_args(sp.cli(__doc__), argv)
+    reps = n_reps()
+    D, L, S, P, R = compute()
+    out = sp.out_dir("fig3_data")
+    out.mkdir(parents=True, exist_ok=True)
+    L.to_csv(out / "fig3a1_loo_chains.csv", index=False)
+    S.to_csv(out / "fig3a1_loo_summary.csv", index=False)
+    P.drop(columns=["hist"]).to_csv(out / "fig3a2_pairs.csv", index=False)
+    R.to_csv(out / "fig3a2_r_summary.csv", index=False)
+    sizes = tier_sizes(D)
+    src = sp.out_dir("source_data")
+    src.mkdir(parents=True, exist_ok=True)
+    R.assign(chains_in_tier=R["tier"].map(sizes), sqrt_r=np.sqrt(R["r"]))[
+        [
+            "tier",
+            "chains_in_tier",
+            "n_pairs",
+            "n_sequences",
+            "r",
+            "r_lo",
+            "r_hi",
+            "sqrt_r",
+            "r_gmatched",
+        ]
+    ].to_csv(src / "fig4b.csv", index=False, float_format="%.4f")
+    pdf = sp.save(draw_plane(R.copy(), sizes), "fig4b")
+
+    nums = _numbers(reps, sizes, D, S, R)
     (out / "fig3a_numbers.json").write_text(
         json.dumps(nums, indent=1, ensure_ascii=False)
     )

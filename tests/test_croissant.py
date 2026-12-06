@@ -75,7 +75,7 @@ def test_the_column_dictionary_is_read_with_types_and_rules():
         ("db", "sc:Text"),
         ("identity", "sc:Float"),
     ]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no Croissant data type"):
         cr.data_type("decimal128")
 
 

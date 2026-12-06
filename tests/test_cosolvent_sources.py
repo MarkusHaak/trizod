@@ -25,12 +25,11 @@ Pinned here:
 import pynmrstar
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
-import trizod.bmrb.sample_state as sample_state
 from tests._stubs import Entry as _Entry
 from tests._stubs import Sample as _Sample
 from tests._stubs import fill, fill_real
 from tests.conftest import requires_bmrb_data
+from trizod.bmrb import bmrb, sample_state
 from trizod.trizod import (
     COSOLVENT_PATTERN_RES,
     COSOLVENT_TOKENS,

@@ -29,9 +29,9 @@ import re
 
 import pytest
 
-import trizod.bmrb.sample_state as sample_state
 from tests._stubs import Entry, Sample, fill, fill_real
 from tests.conftest import requires_bmrb_data
+from trizod.bmrb import sample_state
 from trizod.trizod import (
     COSOLVENT_PATTERN_RES,
     COSOLVENT_TOKENS,

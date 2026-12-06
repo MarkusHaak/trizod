@@ -1,8 +1,14 @@
-"""Physical and algorithmic constants for the POTENCI pKa prediction."""
+"""Physical and algorithmic constants for the POTENCI pKa prediction.
+
+The values are those of upstream POTENCI (``potenci1_3.py``).
+"""
 
 # Physical constants
 GAS_CONSTANT = 8.314472  # J/(mol·K)
 DIELECTRIC_WATER = 79.0  # relative permittivity of water at ~25°C
+COULOMB_KCAL_ANGSTROM = 332.286  # e²/(4πε₀) in kcal·Å/mol
+DEBYE_LENGTH_1M = 3.08  # Debye screening length in Å at 1 M: κ = √I / 3.08 Å⁻¹
+JOULE_PER_KCAL = 4181.2  # converts the interaction energy from kcal to J
 
 # Debye-Hückel charge interaction parameters (Ångströms)
 MIN_CHARGE_DISTANCE = 5.0  # minimum distance between titratable groups

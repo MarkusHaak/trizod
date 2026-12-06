@@ -18,21 +18,25 @@ def read_fasta(path: Path) -> dict[str, str]:
     recs: dict[str, str] = {}
     cur = None
     buf: list[str] = []
-    for line in path.open():
-        if line.startswith(">"):
-            if cur is not None:
-                recs[cur] = "".join(buf)
-            cur = line[1:].split()[0]
-            buf = []
-        else:
-            buf.append(line.strip())
+    with path.open() as fh:
+        for line in fh:
+            if line.startswith(">"):
+                if cur is not None:
+                    recs[cur] = "".join(buf)
+                cur = line[1:].split()[0]
+                buf = []
+            else:
+                buf.append(line.strip())
     if cur is not None:
         recs[cur] = "".join(buf)
     return recs
 
 
 def write_fasta(recs: dict[str, str], path: Path, prefix: str = "") -> None:
-    """Write an {id: sequence} dict to FASTA, optionally prefixing each ID."""
+    """Write an {id: sequence} dict to FASTA, optionally prefixing each ID.
+
+    Each sequence goes on one line, unwrapped.
+    """
     with path.open("w") as fh:
         for rid, seq in recs.items():
             fh.write(f">{prefix}{rid}\n{seq}\n")
@@ -40,9 +44,11 @@ def write_fasta(recs: dict[str, str], path: Path, prefix: str = "") -> None:
 
 def count_fasta(path: Path) -> int:
     """Count records (header lines) in a FASTA file."""
-    return sum(1 for ln in path.open() if ln.startswith(">"))
+    with path.open() as fh:
+        return sum(1 for ln in fh if ln.startswith(">"))
 
 
 def fasta_ids(path: Path) -> list[str]:
     """Record IDs (first header token) in file order, preserving duplicates."""
-    return [ln[1:].split()[0] for ln in path.open() if ln.startswith(">")]
+    with path.open() as fh:
+        return [ln[1:].split()[0] for ln in fh if ln.startswith(">")]

@@ -10,6 +10,7 @@ memory.
 from __future__ import annotations
 
 import logging
+from collections.abc import Container, Iterable, Iterator
 from itertools import groupby
 from pathlib import Path
 
@@ -22,13 +23,20 @@ SHIFTS_PARQUET_NAME = "trizod_shifts.parquet"
 log = logging.getLogger("trizod.shifts")
 
 
-def chain_id(entry_id, stID, entity_assemID, entityID) -> str:
+def chain_id(entry_id: str, stID: str, entity_assemID: str, entityID: str) -> str:
     """The dataset's chain key, identical to ``output_dataset()``'s ``ID``."""
     return f"{entry_id}_{stID}_{entity_assemID}_{entityID}"
 
 
-def entry_chains(entry, keep_ids=None):
-    """Yield ``(chain_id, seq, shifts)`` per polypeptide chain of ``entry``."""
+def entry_chains(
+    entry: BmrbEntry, keep_ids: Container[str] | None = None
+) -> Iterator[tuple[str, str, list]]:
+    """Yield ``(chain_id, seq, shifts)`` per polypeptide chain of ``entry``.
+
+    ``shifts`` is the chain's ``ShiftTable.shifts`` tuples. Only the chains in
+    ``keep_ids`` are yielded when it is given; a chain whose entity has no
+    sequence never is.
+    """
     for (stID, ea_id, e_id), (shifts, _, _, _) in entry.get_peptide_shifts().items():
         cid = chain_id(entry.id, stID, ea_id, e_id)
         if keep_ids is not None and cid not in keep_ids:
@@ -62,7 +70,12 @@ def load_entry(
     return BmrbEntry(entry_id, Path(bmrb_dir) / f"bmr{entry_id}")
 
 
-def iter_chains(ids, pkl_dir, bmrb_dir=None, progress_every=2000):
+def iter_chains(
+    ids: Iterable[str],
+    pkl_dir: Path,
+    bmrb_dir: Path | None = None,
+    progress_every: int = 2000,
+) -> Iterator[tuple[str, str, list]]:
     """Yield ``(chain_id, seq, shifts)`` for ``ids``, in sorted ``id`` order.
 
     Every chain of an entry is contiguous under a lexicographic sort of the IDs
@@ -75,7 +88,7 @@ def iter_chains(ids, pkl_dir, bmrb_dir=None, progress_every=2000):
     for n_entries, (entry_id, group) in enumerate(by_entry, start=1):
         group = list(group)
         if progress_every and n_entries % progress_every == 0:
-            log.info(f"  {n_entries} entries processed")
+            log.info("  %d entries processed", n_entries)
         entry = load_entry(entry_id, pkl_dir, bmrb_dir)
         chains = {
             cid: (seq, shifts) for cid, seq, shifts in entry_chains(entry, id_set)

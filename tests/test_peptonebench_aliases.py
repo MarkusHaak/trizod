@@ -168,7 +168,7 @@ def test_peptonebench_gscore_recipe_runs(inputs):
 
     predshifts, shifts = inputs
     ret = get_offset_corrected_wSCS(seq=SEQ, shifts=shifts, predshiftdct=predshifts)
-    shw, ashwi, cmp_mask, olf, offf, shw0, ashwi0, ol0, off0 = ret
+    _shw, ashwi, cmp_mask, _olf, offf, _shw0, _ashwi0, _ol0, _off0 = ret
     assert set(offf) == set(BBATNS)
     for i, at in enumerate(BBATNS):
         assert np.isfinite(offf[at]), (i, at)

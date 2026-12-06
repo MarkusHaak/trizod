@@ -19,17 +19,15 @@ from trizod.dataset.class_balance import scored_g
 from trizod.dataset.excluded import load_excluded
 from trizod.dataset.paths import resolve_paths
 
-TIERS = (
-    "unfiltered",
-    "tolerant",
-    "moderate",
-    "strict",
-)  # permissive -> strict (nested)
+# permissive -> strict (nested)
+TIERS = ("unfiltered", "tolerant", "moderate", "strict")
 TEST = ("test_trizod", "test_chezod117")
 DENATURED = {"denatured", "unfolded", "partially denatured", "partially unfolded"}
 # hetNOE field split of the field-aware reference C: nominal 600 MHz instruments are deposited
 # as 600.05 to 600.22 MHz, so the split sits between 600 and the next common field
 FIELD_SPLIT_MHZ = 610.0
+# a G difference above this counts as changed (the scores carry 4 decimals)
+G_CHANGE_TOL = 1e-3
 REL_COLS = [
     "id",
     "entry_id",
@@ -125,7 +123,7 @@ class Build:
                 continue
             d = int(np.sum(np.isfinite(gt) != np.isfinite(g)))
             both = np.isfinite(gt) & np.isfinite(g)
-            d += int(np.sum(np.abs(gt[both] - g[both]) > 1e-3))
+            d += int(np.sum(np.abs(gt[both] - g[both]) > G_CHANGE_TOL))
             ndiff_res += d
             ndiff_ch += d > 0
         check = {
@@ -145,6 +143,7 @@ class Build:
         return {c: tier.get(c) for c in self.G}, check
 
     def in_tiers(self, tiers) -> set:
+        """Chains whose score tier (the strictest tier holding them) is in ``tiers``."""
         return {c for c, t in self.tier.items() if t in tiers}
 
     def nested(self, tier: str) -> set:
@@ -152,6 +151,7 @@ class Build:
         return self.in_tiers(TIERS[TIERS.index(tier) :])
 
     def is_test(self, cid) -> bool:
+        """Whether the chain is in a test split (:data:`TEST`)."""
         return self.split[cid] in TEST
 
     def set_near_test(self, build_dir: Path | None) -> dict:
@@ -194,23 +194,30 @@ class Build:
             .to_dict(),
         }
 
+    def _scored(self, cid, krange) -> np.ndarray:
+        """Mask of the chain's scored residues, with ``krange`` = (lo, hi) only those whose
+        shift count k lies in [lo, hi]."""
+        ok = np.isfinite(self.G[cid])
+        if krange is not None:
+            ok &= (self.K[cid] >= krange[0]) & (self.K[cid] <= krange[1])
+        return ok
+
     def hist_g(self, cid, krange=None) -> np.ndarray:
+        """(NB,) counts of the chain's scored G per 0.01 bin (cached)."""
         key = (cid, krange)
         if key not in self._hg:
             g = self.G[cid]
-            ok = np.isfinite(g)
-            if krange is not None:
-                ok &= (self.K[cid] >= krange[0]) & (self.K[cid] <= krange[1])
+            ok = self._scored(cid, krange)
             self._hg[key] = np.bincount(gbin(g[ok]), minlength=NB).astype(float)
         return self._hg[key]
 
     def hist_logit(self, cid, krange=None) -> np.ndarray:
+        """Counts of the chain's scored logit G on ``LX_EDGES`` (G clipped to [0.001, 0.999];
+        cached), the input of the mixture prior."""
         key = (cid, krange)
         if key not in self._hl:
             g = self.G[cid]
-            ok = np.isfinite(g)
-            if krange is not None:
-                ok &= (self.K[cid] >= krange[0]) & (self.K[cid] <= krange[1])
+            ok = self._scored(cid, krange)
             gc = np.clip(g[ok], 1e-3, 1 - 1e-3)
             self._hl[key] = np.histogram(np.log(gc / (1 - gc)), LX_EDGES)[0].astype(
                 float
@@ -344,7 +351,7 @@ def _join(
     g0 = d.G_label_build.to_numpy(float)
     both = np.isfinite(g0)
     c["rows_G_changed_vs_label_build"] = int(
-        np.sum(np.abs(d.G.to_numpy()[both] - g0[both]) > 1e-3)
+        np.sum(np.abs(d.G.to_numpy()[both] - g0[both]) > G_CHANGE_TOL)
     )
     c["duplicate_residue_rows"] = int(
         d.duplicated(["id", "idx"] + (["set"] if "set" in d else [])).sum()
@@ -355,6 +362,9 @@ def _join(
 
 
 def join_xray(b: Build, residues: Path, chains: Path | None):
+    """References A and B (residues.parquet of xray/01_map_and_label.py) joined to the build,
+    by chain id and the label-time sequence of ``chains`` (chains_filtered.parquet; by chain id
+    alone when it is missing). Returns (joined residues, counts with a per-set summary)."""
     lab = pd.read_parquet(residues, columns=["id", "set", "idx", "y", "G"])
     seq_of = None
     if chains is not None and Path(chains).exists():
@@ -373,15 +383,16 @@ def join_xray(b: Build, residues: Path, chains: Path | None):
 
 
 def join_hetnoe(b: Build, path: Path):
+    """Reference C (noe_residues_primary.parquet of hetnoe/03_select.py) joined to the build
+    by chain id and sequence, the field in MHz. Returns (joined residues, counts)."""
     lab = pd.read_parquet(
         path, columns=["chain", "idx0", "val", "field", "sequence", "G"]
     )
     seq_of = lab.drop_duplicates("chain").set_index("chain").sequence.to_dict()
     lab = lab.drop(columns="sequence")
     d, c = _join(b, lab, "chain", "idx0", seq_of, "hetNOE C")
-    d["field"] = np.where(
-        d.field > 1e5, d.field / 1e6, d.field
-    )  # Hz -> MHz where needed
+    # Hz -> MHz where needed
+    d["field"] = np.where(d.field > 1e5, d.field / 1e6, d.field)
     return d, c
 
 

@@ -59,16 +59,19 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "framework"))
-import compute as cp  # noqa: E402
-import inputs as inp  # noqa: E402
-import thrlib as tl  # noqa: E402
+import compute as cp
+import inputs as inp
+import thrlib as tl
 
 BIN_CUT = 0.35  # the binary call (disordered iff G >= 0.35)
 K_SPLIT = 10  # the k >= 10 note
-LOG: list = []
+# a k stratum gets its own AUC only with this many residues of each class
+MIN_CLASS_RESIDUES = 20
+LOG: list[str] = []
 
 
 def log(*a) -> None:
+    """Print the arguments as one line and keep it for log.txt."""
     s = " ".join(str(x) for x in a)
     print(s, flush=True)
     LOG.append(s)
@@ -118,14 +121,9 @@ def auc_exact(score, y, col, W) -> np.ndarray:
 
 def binary_metrics(Hp: np.ndarray, Hn: np.ndarray, cut: float) -> dict:
     """Residue-level calls G >= cut against the reference, per bootstrap row."""
-    j = int(round(cut * tl.NB))
     P, N = Hp.sum(1), Hn.sum(1)
-    tp, fp = Hp[:, j:].sum(1), Hn[:, j:].sum(1)
-    fn, tn = P - tp, N - fp
-    with np.errstate(invalid="ignore", divide="ignore"):
-        mcc = (tp * tn - fp * fn) / np.sqrt(
-            (tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)
-        )
+    tp, fp, fn, tn = tl.binary_counts(Hp, Hn, P, N, cut)
+    mcc = tl.mcc(tp, fp, fn, tn)
     return {
         "accuracy": tl.pt_ci((tp + tn) / (P + N), 4),
         "balanced_accuracy": tl.pt_ci(0.5 * (tp / P + tn / N), 4),
@@ -136,6 +134,7 @@ def binary_metrics(Hp: np.ndarray, Hn: np.ndarray, cut: float) -> dict:
 
 
 def attach_z(d: pd.DataFrame, Z: dict) -> np.ndarray:
+    """The released Z of each residue of ``d`` (columns id, idx); every one must be finite."""
     z = np.array([Z[c][i] for c, i in zip(d.id, d.idx)], float)
     assert np.isfinite(z).all(), "Z missing where G is scored"
     return z
@@ -209,7 +208,7 @@ def evaluate(name, kind, b, S, xray, noe, Z, which, nboot, seed) -> tuple[dict, 
         ("k_lt_10", dA.k.to_numpy() < K_SPLIT),
         ("k_ge_10", dA.k.to_numpy() >= K_SPLIT),
     ):
-        if y[m].sum() >= 20 and (1 - y[m]).sum() >= 20:
+        if y[m].sum() >= MIN_CLASS_RESIDUES and (1 - y[m]).sum() >= MIN_CLASS_RESIDUES:
             ge = auc_exact(dA.G.to_numpy()[m], y[m], col[m], W)
             ze = auc_exact(-z[m], y[m], col[m], W)
             row[f"{lab}_residues"] = int(m.sum())
@@ -227,6 +226,8 @@ def evaluate(name, kind, b, S, xray, noe, Z, which, nboot, seed) -> tuple[dict, 
 
 # ----------------------------------------------------------------------------- main
 def parse_args(argv=None):
+    """The command line; inputs not given take the framework's defaults
+    (``compute.resolve_inputs``)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scored-dir")
     ap.add_argument("--release")
@@ -243,6 +244,8 @@ def parse_args(argv=None):
 
 
 def flat_row(r: dict) -> dict:
+    """One row of auc_by_tier.csv: [pt, lo, hi] values as three columns, the binary-call
+    metrics as ``<metric>_at_<cut>`` columns, other dicts as JSON."""
     out = {}
     for k, v in r.items():
         if isinstance(v, dict) and k.startswith("binary"):
@@ -255,27 +258,13 @@ def flat_row(r: dict) -> dict:
     return out
 
 
-def main(argv=None) -> None:
-    a = parse_args(argv)
-    t0 = time.time()
-    a.out.mkdir(parents=True, exist_ok=True)
-    log(
-        f"inputs: scored {a.scored_dir} | release {a.release} | xray {a.xray_labels} | hetnoe {a.hetnoe_labels}"
-    )
-    b = inp.Build(a.release, a.scored_dir)
-    log("tiers:", json.dumps(b.tier_check))
-    xray, jx = inp.join_xray(b, a.xray_labels, a.xray_chains)
-    noe, jn = inp.join_hetnoe(b, a.hetnoe_labels)
-    Z = load_z(b, a.release)
-    # the UniProt accession (= DisProt entry for reference A) of each labelled residue
-    accs = pd.read_parquet(a.xray_labels, columns=["id", "set", "idx", "acc"])
-    xray = xray.merge(accs, on=["id", "set", "idx"], how="left", validate="one_to_one")
-
-    # label universe: chains the label pipeline saw (its chain filter also drops membrane mimetics)
-    seen = set(pd.read_parquet(a.xray_chains, columns=["id"]).id)
+def label_universe(b: inp.Build, xray_chains) -> dict:
+    """Chain counts of the base filter, with and without membrane mimetics, and how many of
+    them the label pipeline never saw (``xray_chains``: its chains_filtered.parquet)."""
+    seen = set(pd.read_parquet(xray_chains, columns=["id"]).id)
     base_nm, _ = inp.base_filter(b, exclude_membrane=True)
     base_all, _ = inp.base_filter(b, exclude_membrane=False)
-    universe = {
+    return {
         "base_filter_chains": len(base_all),
         "base_filter_chains_without_membrane_mimetic": len(base_nm),
         "of_these_absent_from_label_pipeline": len(base_nm - seen),
@@ -283,32 +272,15 @@ def main(argv=None) -> None:
             base_all - base_nm
         ),
     }
-    log("label universe:", json.dumps(universe))
 
-    rows, acc_rows, extras = [], [], {}
-    tiers = inp.TIERS
-    for i, t in enumerate(tiers):
-        S, acc = inp.define_set(b, tiers[i:], False, None, apply_base=True)
-        assert b.nested(t) >= S
-        name = f"{t}+" if t != "strict" else "strict"
-        acc_rows += [{"set": name, **x} for x in acc]
-        for which in ("fit", "all", "test"):
-            r, ex = evaluate(name, "nested", b, S, xray, noe, Z, which, a.nboot, a.seed)
-            rows.append(r)
-            if which == "fit":
-                extras[name] = (S, ex)
-    for t in tiers[:-1]:
-        S, acc = inp.define_set(b, (t,), False, None, apply_base=True)
-        name = f"{t}_only"
-        acc_rows += [{"set": name, **x} for x in acc]
-        r, _ = evaluate(name, "exclusive", b, S, xray, noe, Z, "fit", a.nboot, a.seed)
-        rows.append(r)
 
-    # paired differences of the nested tiers against strict: one bootstrap over the A clusters of
-    # unfiltered+ (fit), applied to every nested subset
+def paired_vs_strict(extras: dict, nboot: int, seed: int) -> list:
+    """Rows of auc_diff_vs_strict.csv: the exact AUC of G and Z of every nested set (fit
+    chains; ``extras`` of :func:`evaluate`) and its difference to strict, all on one bootstrap
+    of the reference-A clusters of unfiltered+ (seed ``seed + 5``)."""
     dU = extras["unfiltered+"][1]["dA"]
     uk = np.unique(dU.ckey.astype(str).to_numpy())
-    Wu = tl.boot_weights(len(uk), a.nboot, np.random.default_rng(a.seed + 5))
+    Wu = tl.boot_weights(len(uk), nboot, np.random.default_rng(seed + 5))
     paired = {}
     for name, (_S, ex) in extras.items():
         d = ex["dA"]
@@ -333,9 +305,12 @@ def main(argv=None) -> None:
                     ),
                 }
             )
-    log("paired differences vs strict:", json.dumps(drows))
+    return drows
 
-    # ROC curves (full data, fit chains): G on 0.01 bins, Z on 0.1 bins
+
+def roc_rows(extras: dict) -> list:
+    """Rows of roc_curves.csv (full data, fit chains of every nested set): G on its 0.01
+    bins, Z on 0.1 steps (disordered iff Z <= t)."""
     roc = []
     for name, (_S, ex) in extras.items():
         hp, hn = ex["pos"].sum(0), ex["neg"].sum(0)
@@ -353,7 +328,58 @@ def main(argv=None) -> None:
                  "TPR": (dis & (y == 1)).sum() / (y == 1).sum(),
                  "FPR": (dis & (y == 0)).sum() / (y == 0).sum()}
             )  # fmt: skip
-    pd.DataFrame(roc).to_csv(a.out / "roc_curves.csv", index=False, float_format="%.6g")
+    return roc
+
+
+def main(argv=None) -> None:
+    """Evaluate every nested and tier-exclusive set, then write the tables and results.json."""
+    a = parse_args(argv)
+    t0 = time.time()
+    a.out.mkdir(parents=True, exist_ok=True)
+    log(
+        f"inputs: scored {a.scored_dir} | release {a.release} | xray {a.xray_labels} | hetnoe {a.hetnoe_labels}"
+    )
+    b = inp.Build(a.release, a.scored_dir)
+    log("tiers:", json.dumps(b.tier_check))
+    xray, jx = inp.join_xray(b, a.xray_labels, a.xray_chains)
+    noe, jn = inp.join_hetnoe(b, a.hetnoe_labels)
+    Z = load_z(b, a.release)
+    # the UniProt accession (= DisProt entry for reference A) of each labelled residue
+    accs = pd.read_parquet(a.xray_labels, columns=["id", "set", "idx", "acc"])
+    xray = xray.merge(accs, on=["id", "set", "idx"], how="left", validate="one_to_one")
+
+    # label universe: chains the label pipeline saw (its chain filter also drops membrane mimetics)
+    universe = label_universe(b, a.xray_chains)
+    log("label universe:", json.dumps(universe))
+
+    rows, acc_rows, extras = [], [], {}
+    tiers = inp.TIERS
+    for i, t in enumerate(tiers):
+        S, acc = inp.define_set(b, tiers[i:], False, None, apply_base=True)
+        assert b.nested(t) >= S
+        name = f"{t}+" if t != "strict" else "strict"
+        acc_rows += [{"set": name, **x} for x in acc]
+        for which in ("fit", "all", "test"):
+            r, ex = evaluate(name, "nested", b, S, xray, noe, Z, which, a.nboot, a.seed)
+            rows.append(r)
+            if which == "fit":
+                extras[name] = (S, ex)
+    for t in tiers[:-1]:
+        S, acc = inp.define_set(b, (t,), False, None, apply_base=True)
+        name = f"{t}_only"
+        acc_rows += [{"set": name, **x} for x in acc]
+        r, _ = evaluate(name, "exclusive", b, S, xray, noe, Z, "fit", a.nboot, a.seed)
+        rows.append(r)
+
+    # paired differences of the nested tiers against strict: one bootstrap over the A clusters of
+    # unfiltered+ (fit), applied to every nested subset
+    drows = paired_vs_strict(extras, a.nboot, a.seed)
+    log("paired differences vs strict:", json.dumps(drows))
+
+    # ROC curves (full data, fit chains): G on 0.01 bins, Z on 0.1 bins
+    pd.DataFrame(roc_rows(extras)).to_csv(
+        a.out / "roc_curves.csv", index=False, float_format="%.6g"
+    )
 
     pd.DataFrame([flat_row(r) for r in rows]).to_csv(
         a.out / "auc_by_tier.csv", index=False

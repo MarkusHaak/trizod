@@ -91,11 +91,11 @@ def test_status_priority_is_total():
     assert cw.release_status(["redundant", "train"]) == "train"
     assert cw.release_status(["test_chezod117"]) == "chezod117"
     assert cw.release_status(["train", "test_trizod"]) == "test"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown release split"):
         cw.release_status(["mystery"])
     # dataset release 0.4.1: no split sets a test chain aside
     assert "retired" not in cw.STATUSES
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown release split"):
         cw.release_status(["test_retired"])
 
 
@@ -159,7 +159,10 @@ def test_load_fasta_and_git_sources(tmp_path):
     git("add", "pin.fasta")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
     first = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     (repo / "pin.fasta").write_text(">p1\nAAA\n>p2\nCCC\n")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "two")
@@ -168,8 +171,20 @@ def test_load_fasta_and_git_sources(tmp_path):
 
 
 def test_bad_source_spec():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown set source"):
         cw.load_source("ftp:somewhere")
+
+
+def test_a_set_option_names_its_source_and_describes_it_by_it():
+    """``--set NAME=SPEC`` (test-crosswalk and finalize): split at the first
+    ``=``; the spec is its own description."""
+    assert cw.parse_set_spec("pin=git:HEAD:a=b.fasta") == (
+        "pin",
+        "git:HEAD:a=b.fasta",
+        "git:HEAD:a=b.fasta",
+    )
+    with pytest.raises(SystemExit, match="--set expects NAME=SPEC"):
+        cw.parse_set_spec("fasta:pin.fasta")
 
 
 def test_parquet_source(tmp_path):
@@ -228,6 +243,7 @@ def test_real_pins_present_in_git():
     probe = subprocess.run(
         ["git", "-C", str(repo), "cat-file", "-e", "cc5b006^{commit}"],
         capture_output=True,
+        check=False,
     )
     if probe.returncode != 0:
         pytest.skip("pin history not available (no git checkout)")

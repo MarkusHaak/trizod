@@ -92,10 +92,10 @@ import shutil
 from pathlib import Path
 
 from trizod.dataset import mmseqs as mm
-from trizod.dataset.chezod_overlap import chezod1325_records
+from trizod.dataset.chezod_overlap import chezod1325_records, read_chezod117
 from trizod.dataset.ids import natural_key
 from trizod.dataset.mmseqs import COMMON, cluster_tsv_groups, run
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.release_info import TEST_SET_NAME
 from trizod.dataset.tiers import STRICT_TO_LOOSE, strictest_tier
 from trizod.io.fasta import read_fasta, write_fasta
@@ -463,6 +463,8 @@ def find_within_test_pairs(
 
 
 def _write_fasta_with_attrs(path: Path, recs: dict[str, str], attrs: dict) -> None:
+    """Write ``recs`` ({id: sequence}) as FASTA, each header ``>id`` followed by
+    the ``key=value`` pairs of ``attrs[id]``."""
     with path.open("w") as fh:
         for rid, seq in recs.items():
             tokens = " ".join(f"{k}={v}" for k, v in attrs[rid].items())
@@ -498,18 +500,7 @@ def _write_testset(out: Path, test_recs: dict[str, str], info: dict) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     ap.add_argument(
         "--pin",
         type=Path,
@@ -591,7 +582,7 @@ def main(argv=None) -> None:
                 f"CheZOD117 sequences not found at {src}: the test set is checked "
                 "against every released and original CheZOD117 sequence"
             )
-    chezod117 = {**read_fasta(paths.chezod117), **read_fasta(paths.chezod117_original)}
+    chezod117 = read_chezod117(paths.chezod117, paths.chezod117_original)
     work = out / "_checks"
     if work.exists():
         shutil.rmtree(work)

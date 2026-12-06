@@ -22,14 +22,30 @@ import pandas as pd
 import pynmrstar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import data_root, optional_sha256  # noqa: E402
+from _common import data_root, optional_sha256
 
 # Data root: the checkout that holds data/ (_common.data_root).
 ROOT = data_root()
 BMRB_DIR = ROOT / "data" / "raw" / "bmrb_entries_2026-11-11"
+PROCESSES = 12
+# a temperature value below this is read as deg C, whatever its stated unit
+KELVIN_MIN = 150
+# the _Heteronucl_NOE loop tags read (those an entry lacks are skipped)
+NOE_TAGS = [
+    "Entity_assembly_ID_1",
+    "Entity_ID_1",
+    "Comp_index_ID_1",
+    "Seq_ID_1",
+    "Comp_ID_1",
+    "Atom_ID_1",
+    "Atom_ID_2",
+    "Val",
+    "Val_err",
+]
 
 
 def fnum(x):
+    """``x`` as a float, NaN when it is no number (None, '.', text)."""
     try:
         return float(x)
     except (TypeError, ValueError):
@@ -37,7 +53,8 @@ def fnum(x):
 
 
 def cond_map(entry):
-    """sample_conditions list ID -> {pH, T(K)}"""
+    """sample_conditions list ID -> {pH, T (K)}: the first pH and temperature of each list
+    (NaN when not deposited), a temperature in deg C converted to K."""
     out = {}
     for sf in entry.get_saveframes_by_category("sample_conditions"):
         sid = sf.get_tag("ID")[0] if sf.get_tag("ID") else None
@@ -47,12 +64,13 @@ def cond_map(entry):
                 continue
             for row in lp.get_tag(["Type", "Val", "Val_units"]):
                 t, v, u = (str(row[0]).lower(), row[1], str(row[2]).lower())
+                # the first value wins (d[...] != d[...]: still NaN)
                 if t == "ph" and d["pH"] != d["pH"]:
                     d["pH"] = fnum(v)
                 elif t == "temperature" and d["T"] != d["T"]:
                     val = fnum(v)
                     if u in ("c", "°c", "degc", "celsius") or (
-                        val == val and val < 150
+                        val == val and val < KELVIN_MIN
                     ):
                         val = val + 273.15
                     d["T"] = val
@@ -61,11 +79,15 @@ def cond_map(entry):
 
 
 def first(sf, tag):
+    """The first value of a saveframe tag, None when the tag is absent."""
     v = sf.get_tag(tag)
     return v[0] if v else None
 
 
 def parse(entry_dir):
+    """The hetNOE lists of one ``bmr<ID>`` folder: ``{"entry_id", "lists", "noe"}`` (list
+    metadata and value rows), ``{"entry_id", "error"}`` when the file does not parse, None
+    when it is unreadable or its text never mentions heteronucl_NOEs."""
     eid = entry_dir.name[3:]
     f = entry_dir / f"bmr{eid}_3.str"
     try:
@@ -76,21 +98,10 @@ def parse(entry_dir):
         return None
     try:
         entry = pynmrstar.Entry.from_string(txt)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # pynmrstar raises many types: recorded, not fatal
         return {"entry_id": eid, "error": str(exc)[:200]}
     conds = cond_map(entry)
     lists, noe = [], []
-    tags = [
-        "Entity_assembly_ID_1",
-        "Entity_ID_1",
-        "Comp_index_ID_1",
-        "Seq_ID_1",
-        "Comp_ID_1",
-        "Atom_ID_1",
-        "Atom_ID_2",
-        "Val",
-        "Val_err",
-    ]
     for sf in entry.get_saveframes_by_category("heteronucl_NOEs"):
         lid = first(sf, "ID")
         scid = first(sf, "Sample_condition_list_ID")
@@ -112,7 +123,7 @@ def parse(entry_dir):
         for lp in sf.loops:
             if lp.category != "_Heteronucl_NOE":
                 continue
-            have = [t for t in tags if t in lp.tags]
+            have = [t for t in NOE_TAGS if t in lp.tags]
             for row in lp.get_tag(have):
                 r = dict(zip(have, row))
                 noe.append(
@@ -137,6 +148,7 @@ def parse(entry_dir):
 
 
 def parse_args(argv=None):
+    """The command line: --base (required) and --bmrb-dir."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument(
         "--bmrb-dir", type=Path, default=BMRB_DIR, help=f"snapshot (default {BMRB_DIR})"
@@ -148,13 +160,14 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Scan every entry of the snapshot and write the hetNOE rows, list metadata and counts."""
     a = parse_args(argv)
     out = a.base / "out"
     out.mkdir(parents=True, exist_ok=True)
     dirs = sorted(
         p for p in a.bmrb_dir.iterdir() if p.is_dir() and p.name.startswith("bmr")
     )
-    with Pool(12) as p:
+    with Pool(PROCESSES) as p:
         res = [r for r in p.imap_unordered(parse, dirs, chunksize=50) if r]
     errs = [r for r in res if "error" in r]
     lists = pd.DataFrame([m for r in res if "lists" in r for m in r["lists"]])

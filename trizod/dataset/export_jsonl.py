@@ -63,7 +63,7 @@ record (``trizod.dataset.tiers.LABEL_SOURCE_RULE``), whichever tier is exported.
 
 Usage
 -----
-    uv run --with pyarrow trizod dataset export-jsonl \\
+    uv run --with pyarrow python -m trizod.dataset.export_jsonl \\
         --parquet <trizod_dataset.parquet> [--out DIR] \\
         [--tier tolerant --tier moderate --tier strict] \\
         [--valid-fraction 0.10] [--seed 42]
@@ -127,11 +127,13 @@ _META_KEYS = re.compile(
     r"label_source|test_set|license|calibration|k_reliability"
 )
 
-# G range with the same float tolerance as trizod.dataset.deploy_fasta
-_G_LO, _G_HI = -1e-6, 1.0 + 1e-6
+#: The range a scored G must lie in, [0, 1] with a float tolerance of 1e-6;
+#: :mod:`trizod.dataset.deploy_fasta` checks its labels against it too.
+G_LO, G_HI = -1e-6, 1.0 + 1e-6
 
 
 def tier_folder(tier: str) -> str:
+    """The output folder of a training tier, e.g. ``trizod_tolerant``."""
     return f"trizod_{tier}"
 
 
@@ -153,7 +155,7 @@ def label_values(gscores, mask) -> list[float]:
         if not m or g is None or math.isnan(g):
             out.append(MASK_VALUE)
             continue
-        if not _G_LO <= g <= _G_HI:
+        if not G_LO <= g <= G_HI:
             raise ValueError(f"G = {g} outside [0, 1]")
         out.append(s)
     return out
@@ -194,6 +196,13 @@ def training_leakage_pairs(reps) -> list[tuple[str, str]]:
         )
     mm.warn_mmseqs_version()
     return mm.self_leak_pairs(seqs, rule=VALID_RULE)
+
+
+def _loosest_tier_pairs(ordered, tiers) -> list[tuple[str, str]]:
+    """:func:`training_leakage_pairs` of the loosest of ``tiers``, whose
+    training representatives hold every other tier's."""
+    loosest = min(tiers, key=TIER_ORDER.index)
+    return training_leakage_pairs(training_representatives(ordered, loosest))
 
 
 def representative_components(reps, pairs) -> dict[str, str]:
@@ -238,6 +247,7 @@ def crossing_pairs(train, valid, pairs) -> list[tuple[str, str]]:
 
 
 def _exact_shared(a, b) -> int:
+    """Number of distinct sequences that rows ``a`` and rows ``b`` share."""
     return len({r["sequence"] for r in a} & {r["sequence"] for r in b})
 
 
@@ -271,9 +281,7 @@ def build_views(
     test = [r for r in ordered if r["split"] == TEST_SPLIT]
     chezod = [r for r in ordered if r["split"] == CHEZOD_SPLIT]
     if pairs is None and tiers:
-        # the loosest tier's representatives hold every other tier's
-        loosest = min(tiers, key=TIER_ORDER.index)
-        pairs = training_leakage_pairs(training_representatives(ordered, loosest))
+        pairs = _loosest_tier_pairs(ordered, tiers)
     pairs = list(pairs or ())
 
     views: dict[str, dict[str, list[dict]]] = {}
@@ -319,7 +327,8 @@ def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]
     except ImportError as exc:  # pragma: no cover - environment-dependent
         raise SystemExit(
             "pyarrow is required to read the release Parquet but is not a project "
-            "dependency. Re-run with:  uv run --with pyarrow trizod dataset ..."
+            "dependency. Re-run with:  uv run --with pyarrow python -m "
+            "trizod.dataset.export_jsonl ..."
         ) from exc
     pf = pq.ParquetFile(path)
     names = set(pf.schema_arrow.names)
@@ -328,8 +337,12 @@ def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]
         raise SystemExit(f"{path}: missing column(s) {missing}")
     cols = [c for c in columns if c in names]
     rows = pq.read_table(path, columns=cols).to_pylist()
-    meta = {k.decode(): v.decode() for k, v in (pf.schema_arrow.metadata or {}).items()}
-    return rows, meta
+    return rows, decoded_metadata(pf.schema_arrow)
+
+
+def decoded_metadata(schema) -> dict[str, str]:
+    """The key-value metadata of a pyarrow ``schema`` as text (empty if none)."""
+    return {k.decode(): v.decode() for k, v in (schema.metadata or {}).items()}
 
 
 def meta_json(meta: dict[str, str], key: str) -> dict | None:
@@ -385,6 +398,45 @@ def write_views(views, out) -> dict[str, dict[str, dict]]:
     return stats
 
 
+def _check_view_file(
+    rel: str, path: Path, by_id: dict[str, dict]
+) -> tuple[list[str], list[str]]:
+    """The record IDs of one written JSONL file, in file order, and its
+    problems against the Parquet rows ``by_id``: keys other than
+    :data:`RECORD_FIELDS`, an ID the Parquet lacks, a differing sequence or
+    length, and every residue whose ``y`` is not the Parquet's value
+    (:func:`verify_views`)."""
+    ids: list[str] = []
+    problems: list[str] = []
+    with path.open() as fh:
+        for n, line in enumerate(fh, 1):
+            rec = json.loads(line)
+            if tuple(rec) != RECORD_FIELDS:
+                problems.append(f"{rel}:{n}: keys {tuple(rec)}")
+                continue
+            rid = rec["id"]
+            ids.append(rid)
+            src = by_id.get(rid)
+            if src is None:
+                problems.append(f"{rel}: {rid} not in the Parquet")
+                continue
+            if rec["x_0"] != src["sequence"]:
+                problems.append(f"{rel}: {rid}: sequence differs")
+            y, g, m = rec["y"], src["gscores"], src["mask"]
+            if not len(y) == len(g) == len(m) == len(src["sequence"]):
+                problems.append(f"{rel}: {rid}: length mismatch")
+                continue
+            gs = cb.scored_g(g).tolist()
+            for i, (yi, gi, mi, si) in enumerate(zip(y, g, m, gs)):
+                masked = (not mi) or gi is None or math.isnan(gi)
+                # exact on purpose: y is G as scored, so it equals si bit for bit
+                if masked != (yi == MASK_VALUE) or (not masked and float(yi) != si):
+                    problems.append(
+                        f"{rel}: {rid}: residue {i}: y={yi} G={gi} mask={mi}"
+                    )
+    return ids, problems
+
+
 def verify_views(out, rows, views, pairs=None) -> list[str]:
     """Check F29: the written files agree with the Parquet rows, by ``id``.
 
@@ -409,31 +461,8 @@ def verify_views(out, rows, views, pairs=None) -> list[str]:
             if not path.is_file():
                 problems.append(f"{rel}: missing")
                 continue
-            ids: list[str] = []
-            for n, line in enumerate(path.open(), 1):
-                rec = json.loads(line)
-                if tuple(rec) != RECORD_FIELDS:
-                    problems.append(f"{rel}:{n}: keys {tuple(rec)}")
-                    continue
-                rid = rec["id"]
-                ids.append(rid)
-                src = by_id.get(rid)
-                if src is None:
-                    problems.append(f"{rel}: {rid} not in the Parquet")
-                    continue
-                if rec["x_0"] != src["sequence"]:
-                    problems.append(f"{rel}: {rid}: sequence differs")
-                y, g, m = rec["y"], src["gscores"], src["mask"]
-                if not len(y) == len(g) == len(m) == len(src["sequence"]):
-                    problems.append(f"{rel}: {rid}: length mismatch")
-                    continue
-                gs = cb.scored_g(g).tolist()
-                for i, (yi, gi, mi, si) in enumerate(zip(y, g, m, gs)):
-                    masked = (not mi) or gi is None or math.isnan(gi)
-                    if masked != (yi == MASK_VALUE) or (not masked and float(yi) != si):
-                        problems.append(
-                            f"{rel}: {rid}: residue {i}: y={yi} G={gi} mask={mi}"
-                        )
+            ids, file_problems = _check_view_file(rel, path, by_id)
+            problems += file_problems
             if len(ids) != len(set(ids)):
                 problems.append(f"{rel}: duplicate ids")
             seen[split] = set(ids)
@@ -478,6 +507,7 @@ UDONPRED_SCHEMA_SOURCES = {
 
 
 def _source_metadata(meta: dict[str, str]) -> dict[str, str]:
+    """The Parquet metadata keys :data:`_META_KEYS` selects."""
     return {k: v for k, v in meta.items() if _META_KEYS.search(k)}
 
 
@@ -532,6 +562,10 @@ def build_summary(
     components=None,
     pairs=(),
 ):
+    """``export_summary.json``: the record schema and its UdonPred sources,
+    the release the view was made from, the valid draw (seed, fraction,
+    components), every written file with its counts and checksums, the valid
+    IDs and the F29 problems (the first 50, and their number)."""
     files = {}
     for folder, splits in stats.items():
         for split, st in splits.items():
@@ -593,6 +627,7 @@ def build_summary(
 
 
 def render_readme(summary: dict) -> str:
+    """The view's ``README.md``, from its :func:`build_summary`."""
     n = {rel: st["n_records"] for rel, st in summary["files"].items()}
     n_test = n[f"{tier_folder(summary['tiers'][0])}/test.jsonl"]
     n_chezod = n[f"{CHEZOD_FOLDER}/test.jsonl"]
@@ -714,6 +749,7 @@ def render_readme(summary: dict) -> str:
 
 
 def _class_balance_lines(table) -> list[str]:
+    """The README's class-balance section; none without a table."""
     if not table:
         return []
     return [
@@ -738,13 +774,7 @@ def export(
     out = Path(out)
     rows, meta = read_release(parquet)
     ordered = sorted(rows, key=lambda r: natural_key(r["id"]))
-    pairs = (
-        training_leakage_pairs(
-            training_representatives(ordered, min(tiers, key=TIER_ORDER.index))
-        )
-        if tiers
-        else []
-    )
+    pairs = _loosest_tier_pairs(ordered, tiers) if tiers else []
     components: dict[str, dict[str, str]] = {}
     views = build_views(
         rows,
@@ -780,6 +810,8 @@ def export(
 
 
 def main(argv=None) -> None:
+    """``trizod dataset export-jsonl``: write and verify the view, then print
+    its counts."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--parquet", type=Path, required=True, help="release Parquet")
     ap.add_argument(

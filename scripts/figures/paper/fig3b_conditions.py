@@ -64,14 +64,16 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig3_replicates as fr  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig3_replicates as fr
+import style_paper as sp
 
-from trizod.offsets import off_sigma_col  # noqa: E402
+from trizod.offsets import off_sigma_col
 
 DEV_CUT = 0.1
+# the tolerant tier's limits: condition ranges and the POTENCI max-offset (sigma)
 TOL_PH = (2.0, 12.0)
 TOL_T = (263.0, 333.0)
+TOL_MAX_OFFSET_SIGMA = 3.0
 # One name per annotation across the paper (figure review item 7; review_burkhard 2.10,
 # 2.11): the words of Fig. 2b ("Non-native state", "Cosolvent", "Solid sample") and of the
 # Fig. 4 legend ("residual offset", "out of range").
@@ -99,7 +101,7 @@ W_FLAGS, H_FLAGS = 100.0, 52.0
 FLAGS_AX = (38.0, 9.5, 58.0, 31.0)  # x0, y0, w, h (mm); the two-line key above
 
 # --- Fig. 4a ---------------------------------------------------------------------------
-W, H = sp.W_SINGLE, 55.0  # mm, one cell of the 2 x 2 Fig. 4 grid
+W, H = sp.W_SINGLE, 55.0  # mm, the left half of Fig. 4's first row (a | b)
 CI_COLOR = sp.INK_SOFT
 GRID = "#E6E6E6"  # light grid along the compared axis
 MS = 5.0  # marker size, pt
@@ -136,21 +138,30 @@ A_KEY = ("Same pH and temperature", "Different pH or temperature")
 JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
 
 
-def state_signature(D: fr.Data) -> pd.DataFrame:
-    """Per non-bound chain (index ``id``): the four sample-state annotations that make two
-    chains of a pair differ in state (as ``make_numbers.py``, section (3) of the revision
-    numbers): a physical state the strict tier denies, cosolvent evidence, solid-state
-    evidence and a membrane-mimetic sample (``style_paper.membrane_sample``)."""
+def _strict_denied(physical_state: pd.Series, corroborated: np.ndarray):
+    """Per chain: its physical state is one the strict tier denies (the pipeline's rule,
+    ``trizod.bmrb.sample_state.denied_physical_states``; ``corroborated``: cosolvent
+    evidence)."""
     from trizod.bmrb.sample_state import (
         PHYSICAL_STATE_STRICT_DENY,
         denied_physical_states,
     )
 
+    return denied_physical_states(
+        physical_state, PHYSICAL_STATE_STRICT_DENY, corroborated=corroborated
+    )
+
+
+def state_signature(D: fr.Data) -> pd.DataFrame:
+    """Per non-bound chain (index ``id``): the four sample-state annotations that make two
+    chains of a pair differ in state (as ``make_numbers.py``, section (3) of the revision
+    numbers): a physical state the strict tier denies, cosolvent evidence, solid-state
+    evidence and a membrane-mimetic sample (``style_paper.membrane_sample``)."""
     nb = D.nb.set_index("id")
     cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
     return pd.DataFrame(
         {
-            "state": np.asarray(denied_physical_states(nb["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor.to_numpy()), bool),
+            "state": np.asarray(_strict_denied(nb["physical_state"], cor.to_numpy()), bool),
             "cosolvent": cor.to_numpy(),
             "solid": (nb["sample_state_evidence"].astype(str) == "solid").to_numpy(),
             "membrane": sp.membrane_sample(nb).to_numpy(),
@@ -272,23 +283,16 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     return fig
 
 
-# --- Fig. 4d ---------------------------------------------------------------------------
+# --- Supplementary Fig. 21 (fig4d.pdf) ---------------------------------------------------
 def flag_table(D: fr.Data, L: pd.DataFrame) -> pd.DataFrame:
     """Flags for the chains scored only at the unfiltered tier (a1 table, unfiltered row)."""
-    from trizod.bmrb.sample_state import (
-        PHYSICAL_STATE_STRICT_DENY,
-        denied_physical_states,
-    )
-
     u = L[(L.tier == "unfiltered") & (L.strictest == "unfiltered")].copy()
     m = D.nb.set_index("id").loc[u["id"]]
     cor = m["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
-    u["state"] = denied_physical_states(
-        m["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor
-    )
+    u["state"] = _strict_denied(m["physical_state"], cor)
     u["cosolvent"] = cor
     offs = np.abs(m[[off_sigma_col(a) for a in sp.BACKBONE_ATOMS]].to_numpy(float))
-    u["offset"] = (np.nan_to_num(offs) > 3.0).any(axis=1)
+    u["offset"] = (np.nan_to_num(offs) > TOL_MAX_OFFSET_SIGMA).any(axis=1)
     u["solid"] = (m["sample_state_evidence"].astype(str) == "solid").to_numpy()
     ph, temp = m["ph"].to_numpy(float), m["temperature"].to_numpy(float)
     ph_ok = (ph >= TOL_PH[0]) & (ph <= TOL_PH[1])
@@ -302,9 +306,10 @@ def flag_table(D: fr.Data, L: pd.DataFrame) -> pd.DataFrame:
 def boot_shares(
     F: pd.DataFrame, n_boot: int = fr.N_BOOT, seed: int = fr.SEED
 ) -> pd.DataFrame:
+    """Per group (deviant, consistent) and flag of :func:`flag_table` ``F``: the share of
+    chains carrying the flag, with a 95 % CI from resampling sequences."""
     keys = [k for k, _ in FLAGS]
-    uniq, inv = np.unique(F["sequence"].to_numpy(), return_inverse=True)
-    members = [np.flatnonzero(inv == i) for i in range(len(uniq))]
+    uniq, members = fr.sequence_members(F["sequence"].to_numpy())
     X = F[keys].to_numpy(float)
     dv = F["deviant"].to_numpy()
     rng = np.random.default_rng(seed)
@@ -385,6 +390,80 @@ def draw_flags(B: pd.DataFrame):
     return fig
 
 
+def _numbers(
+    R: pd.DataFrame,
+    ratios: dict,
+    n_unclassified: int,
+    cond_raw: dict,
+    cond_m: dict,
+    F: pd.DataFrame,
+    B: pd.DataFrame,
+) -> dict:
+    """``fig3b_numbers.json``: the definitions, the Fig. 4a rows and ratios, the
+    condition comparison without and with shift-count matching (b1) and the flag shares
+    of Supplementary Fig. 21 (b2) with its most deviating chains."""
+
+    def rnd(d):
+        return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in d.items()}
+
+    top = F.sort_values("dev", ascending=False).head(15)
+    return {
+        "definition": {
+            "fig4a": "non-bound replicate pairs (identical sequence, different entries), unfiltered labels, >= 10 co-scored "
+            "residues, both chains depositing pH and temperature; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or "
+            "|dT| >= 10 K; <= 20 seeded pairs per sequence and class; shift-count matching re-weights different-condition pairs "
+            "to the same-condition mean-|dk| distribution; 'clean' drops pairs whose chains differ in sample state; 95 % CI "
+            "from 1,000 sequence bootstraps",
+            "fig4d": "leave-one-entry-out chains scored only at the unfiltered tier; deviant = deviation > 0.1; flags as in the "
+            "script docstring; 95 % CI from 1,000 sequence bootstraps",
+        },
+        "fig4a_rows": R.round(4).to_dict("records"),
+        "fig4a_study_unclassified_pairs": n_unclassified,
+        "fig4a_ratios": {k: rnd(v) for k, v in ratios.items()},
+        "b1_unmatched": {k: rnd(v) for k, v in cond_raw.items()},
+        "b1_dk_matched": {k: rnd(v) for k, v in cond_m.items()},
+        "b2": {
+            g: {
+                "n_chains": int(B[B.group == g].n_chains.iloc[0]),
+                **{
+                    r.flag: {
+                        "pct": round(100 * r.share, 1),
+                        "n": int(r.n_flagged),
+                        "ci": [round(100 * r.lo, 1), round(100 * r.hi, 1)],
+                    }
+                    for r in B[B.group == g].itertuples()
+                },
+            }
+            for g in ("deviant", "consistent")
+        },
+        "b2_any_of_state_cosolvent_offset_pct": {
+            "deviant": round(
+                100 * F[F.deviant][["state", "cosolvent", "offset"]].any(axis=1).mean(),
+                1,
+            ),
+            "consistent": round(
+                100
+                * F[~F.deviant][["state", "cosolvent", "offset"]].any(axis=1).mean(),
+                1,
+            ),
+        },
+        "b2_top_deviants": top[
+            [
+                "id",
+                "dev",
+                "n_res",
+                "physical_state",
+                "state",
+                "cosolvent",
+                "offset",
+                "solid",
+            ]
+        ]
+        .round(3)
+        .to_dict("records"),
+    }
+
+
 def main(argv=None) -> None:
     sp.parse_args(sp.cli(__doc__), argv)
     D = fr.Data()
@@ -419,65 +498,7 @@ def main(argv=None) -> None:
     pdf_a = sp.save(draw_conditions(R, ratios), "fig4a")
     pdf_d = sp.save(draw_flags(B), "fig4d")
 
-    def rnd(d):
-        return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in d.items()}
-
-    top = F.sort_values("dev", ascending=False).head(15)
-    nums = {
-        "definition": {
-            "fig4a": "non-bound replicate pairs (identical sequence, different entries), unfiltered labels, >= 10 co-scored "
-            "residues, both chains depositing pH and temperature; same: |dpH| <= 0.2 and |dT| <= 2 K; different: |dpH| >= 1 or "
-            "|dT| >= 10 K; <= 20 seeded pairs per sequence and class; shift-count matching re-weights different-condition pairs "
-            "to the same-condition mean-|dk| distribution; 'clean' drops pairs whose chains differ in sample state; 95 % CI "
-            "from 1,000 sequence bootstraps",
-            "fig4d": "leave-one-entry-out chains scored only at the unfiltered tier; deviant = deviation > 0.1; flags as in the "
-            "script docstring; 95 % CI from 1,000 sequence bootstraps",
-        },
-        "fig4a_rows": R.round(4).to_dict("records"),
-        "fig4a_study_unclassified_pairs": n_unclassified,
-        "fig4a_ratios": {k: rnd(v) for k, v in ratios.items()},
-        "b1_unmatched": {k: rnd(v) for k, v in cond_raw.items()},
-        "b1_dk_matched": {k: rnd(v) for k, v in cond_m.items()},
-        "b2": {
-            g: {
-                "n_chains": int(B[B.group == g].n_chains.iloc[0]),
-                **{
-                    r.flag: {
-                        "pct": round(100 * r.share, 1),
-                        "n": int(r.n_flagged),
-                        "ci": [round(100 * r.lo, 1), round(100 * r.hi, 1)],
-                    }
-                    for r in B[B.group == g].itertuples()
-                },  # fmt: skip
-            }
-            for g in ("deviant", "consistent")
-        },
-        "b2_any_of_state_cosolvent_offset_pct": {
-            "deviant": round(
-                100 * F[F.deviant][["state", "cosolvent", "offset"]].any(axis=1).mean(),
-                1,
-            ),
-            "consistent": round(
-                100
-                * F[~F.deviant][["state", "cosolvent", "offset"]].any(axis=1).mean(),
-                1,
-            ),
-        },
-        "b2_top_deviants": top[
-            [
-                "id",
-                "dev",
-                "n_res",
-                "physical_state",
-                "state",
-                "cosolvent",
-                "offset",
-                "solid",
-            ]
-        ]
-        .round(3)
-        .to_dict("records"),
-    }
+    nums = _numbers(R, ratios, n_unclassified, cond_raw, cond_m, F, B)
     (out / "fig3b_numbers.json").write_text(
         json.dumps(nums, indent=1, ensure_ascii=False, default=str)
     )

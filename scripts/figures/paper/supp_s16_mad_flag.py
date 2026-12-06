@@ -47,11 +47,10 @@ C_FLAG = "#333333"  # flagged shifts
 C_KEPT = "#BDBDBD"  # shifts below the threshold
 
 
-def fmt(n) -> str:
-    return f"{int(n):,}"
-
-
 def load():
+    """``(t, rule, main)``: the assessed shift rows (``absz`` = |mad_z|, ``flag``,
+    ``metal``: the chain's assembly holds a metal), the flag rule of the Parquet metadata
+    and the release chains' ``has_metal``."""
     meta = pq.read_schema(sp.PQ_SHIFTS).metadata or {}
     rule = meta.get(b"far_outlier_rule", b"").decode()
     t = pq.read_table(
@@ -70,29 +69,9 @@ def load():
     return t, rule, main
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    DATA_OUT = sp.out_dir(DATA_SUBDIR)
-    t, rule, main_df = load()
-    # the published flag is exactly the documented rule
-    for a in ATOMS:
-        s = t[t.atom_id == a]
-        mism = int(((s.absz > K[a]) != s.flag).sum())
-        assert mism == 0, (a, mism)
-    tids = sp.load_tier_ids()
-    summ: dict = {
-        "assessed": len(t),
-        "flagged": int(t.flag.sum()),
-        "pct_flagged": round(100 * t.flag.mean(), 3),
-        "by_atom": {
-            a: {
-                "assessed": int((t.atom_id == a).sum()),
-                "flagged": int(t.flag[t.atom_id == a].sum()),
-            }
-            for a in ATOMS
-        },
-        "rule": rule,
-    }
+def flags_by_residue(t: pd.DataFrame) -> pd.DataFrame:
+    """Flags per residue type and atom, their total, the assessed shifts and the flags per
+    1,000 of them, most flagged residue type first."""
     byres = (
         t.groupby(["comp_id", "atom_id"], observed=True)
         .flag.sum()
@@ -103,8 +82,12 @@ def main():
     byres["total"] = byres[ATOMS].sum(axis=1)
     byres["assessed"] = n_res
     byres["per_1000"] = 1000 * byres.total / byres.assessed
-    byres = byres.sort_values("total", ascending=False)
-    summ["by_residue"] = byres.astype(float).round(3).to_dict(orient="index")
+    return byres.sort_values("total", ascending=False)
+
+
+def tier_rates(t: pd.DataFrame, tids: dict) -> dict:
+    """Per cumulative tier: assessed and flagged shifts, flags per 1,000, chains and the
+    chains with at least one flag."""
     tier = {}
     for tr in TIERS:
         s = t[t.id.astype(str).isin(tids[tr])]
@@ -118,8 +101,12 @@ def main():
         tier[tr]["pct_chains_flagged"] = round(
             100 * tier[tr]["chains_flagged"] / tier[tr]["chains"], 2
         )
-    summ["tiers"] = tier
-    met = {
+    return tier
+
+
+def metal_rates(t: pd.DataFrame, main_df: pd.DataFrame) -> dict:
+    """Flags on chains whose assembly contains a metal against all other chains."""
+    return {
         "flags_on_metal": int(t.flag[t.metal].sum()),
         "pct_flags_on_metal": round(100 * t.flag[t.metal].sum() / t.flag.sum(), 2),
         "pct_assessed_on_metal": round(100 * t.metal.mean(), 2),
@@ -132,21 +119,11 @@ def main():
         },
         "metal_chains": int(main_df.has_metal.fillna(False).sum()),
     }
-    summ["metal"] = met
-    print(
-        json.dumps(
-            {k: v for k, v in summ.items() if k not in ("by_residue", "rule")}, indent=1
-        )
-    )
-    print(byres)
 
-    # ---------------- figure ----------------------------------------------------------
-    # No colour for atoms: each panel already separates them (a, d) or pools them (b),
-    # so flagged shifts are dark ink and unflagged ones light grey. The counts behind
-    # the old in-panel notes are in S16_summary.json.
-    W, H = sp.W_DOUBLE, 104.0
-    fig = sp.figure(W, H)
 
+def _panel_histograms(fig, t: pd.DataFrame, summ: dict) -> tuple[np.ndarray, dict]:
+    """Panel a: |mad_z| per atom, kept and flagged shifts apart; returns the bin edges and
+    the counts per atom (the source data)."""
     # a: four histograms (shared y axis: tick labels on the first panel only). The
     # cut-off is a bin edge, and flagged and kept shifts are counted apart, so a bar is
     # dark exactly when its shifts are flagged (none straddles the dashed line).
@@ -191,8 +168,11 @@ def main():
         else:
             ax.tick_params(axis="y", labelleft=False)
     sp.fig_label(fig, "a", 0, 3)
+    return bins, hist
 
-    # b: per residue type (all four atoms pooled)
+
+def _panel_residues(fig, byres: pd.DataFrame) -> None:
+    """Panel b: flags per residue type (all four atoms pooled) and their rate."""
     ax = sp.axes_mm(fig, 16, 50, 52, 45)
     res = list(byres.index)
     ys = np.arange(len(res))[::-1]
@@ -202,7 +182,7 @@ def main():
         ax.text(
             n + 0.012 * byres.total.max(),
             y,
-            f"{fmt(n)} ({byres.loc[r, 'per_1000']:.1f})",
+            f"{sp.count_label(n)} ({byres.loc[r, 'per_1000']:.1f})",
             va="center",
             ha="left",
             fontsize=sp.FS_SMALL,
@@ -218,6 +198,9 @@ def main():
     ax.set_xlabel("Flagged shifts")
     sp.fig_label(fig, "b", 0, 46)
 
+
+def _panel_tiers(fig, tier: dict) -> None:
+    """Panel c: flags per 1,000 assessed shifts per cumulative tier."""
     # c: per tier, as horizontal bars so the tier names stay horizontal (figure review
     # item 16: no rotated tick labels)
     ax = sp.axes_mm(fig, 92, 50, 26, 38)
@@ -243,7 +226,9 @@ def main():
     ax.set_xlabel("Flags per 1,000 shifts")
     sp.fig_label(fig, "c", 74, 46)
 
-    # d: metal vs other
+
+def _panel_metal(fig, met: dict) -> None:
+    """Panel d: flag rate per atom on chains with a metal in the assembly and on others."""
     ax = sp.axes_mm(fig, 131, 50, 27, 38)
     xx = np.arange(len(ATOMS))
     w = 0.38
@@ -265,9 +250,60 @@ def main():
         handlelength=1.0,
         borderaxespad=0.2,
     )
-    ymax = max(max(met["per_1000_metal"].values()), max(met["per_1000_other"].values()))
+    ymax = max(max(met["per_1000_metal"].values()), max(met["per_1000_other"].values()))  # noqa: PLW3301  not flattened (rule B10)
     ax.set_ylim(0, ymax * 1.45)
     sp.fig_label(fig, "d", 118, 46)
+
+
+def main():
+    """Check the published flag against its rule, count, draw S16 and write its data
+    files; returns the summary."""
+    sp.parse_args(sp.cli(__doc__))
+    DATA_OUT = sp.out_dir(DATA_SUBDIR)
+    t, rule, main_df = load()
+    # the published flag is exactly the documented rule
+    for a in ATOMS:
+        s = t[t.atom_id == a]
+        mism = int(((s.absz > K[a]) != s.flag).sum())
+        assert mism == 0, (a, mism)
+    tids = sp.load_tier_ids()
+    summ: dict = {
+        "assessed": len(t),
+        "flagged": int(t.flag.sum()),
+        "pct_flagged": round(100 * t.flag.mean(), 3),
+        "by_atom": {
+            a: {
+                "assessed": int((t.atom_id == a).sum()),
+                "flagged": int(t.flag[t.atom_id == a].sum()),
+            }
+            for a in ATOMS
+        },
+        "rule": rule,
+    }
+    byres = flags_by_residue(t)
+    summ["by_residue"] = byres.astype(float).round(3).to_dict(orient="index")
+    tier = tier_rates(t, tids)
+    summ["tiers"] = tier
+    met = metal_rates(t, main_df)
+    summ["metal"] = met
+    print(
+        json.dumps(
+            {k: v for k, v in summ.items() if k not in ("by_residue", "rule")}, indent=1
+        )
+    )
+    print(byres)
+
+    # ---------------- figure ----------------------------------------------------------
+    # No colour for atoms: each panel already separates them (a, d) or pools them (b),
+    # so flagged shifts are dark ink and unflagged ones light grey. The counts behind
+    # the old in-panel notes are in S16_summary.json.
+    W, H = sp.W_DOUBLE, 104.0
+    fig = sp.figure(W, H)
+
+    bins, hist = _panel_histograms(fig, t, summ)
+    _panel_residues(fig, byres)
+    _panel_tiers(fig, tier)
+    _panel_metal(fig, met)
 
     out = sp.save(fig, "S16")
     print("wrote", out)

@@ -89,11 +89,14 @@ def scoring_code_sha256() -> str:
 
 
 def _snapshot(bmrb_dir) -> dict:
+    """The snapshot's identity (:func:`~trizod.dataset.release_info.snapshot_block`),
+    or its directory name alone when it records none."""
     bmrb_dir = Path(bmrb_dir)
     return ri.snapshot_block(bmrb_dir) or {"name": bmrb_dir.resolve().name}
 
 
 def _records(path: Path) -> int:
+    """Number of records (non-blank lines) of a ``scores.json``."""
     with path.open("rb") as fh:
         return sum(1 for line in fh if line.strip())
 
@@ -121,6 +124,7 @@ def make_stamp(scored_dir, bmrb_dir) -> dict:
 
 
 def write_stamp(scored_dir, bmrb_dir) -> Path:
+    """Write :func:`make_stamp` to ``<scored_dir>/SCORED_BY.json``."""
     path = Path(scored_dir) / STAMP
     path.write_text(json.dumps(make_stamp(scored_dir, bmrb_dir), indent=2) + "\n")
     return path
@@ -181,6 +185,8 @@ def problems(scored_dir, bmrb_dir=None, require_clean: bool = False) -> list[str
 
 
 def main(argv=None) -> None:
+    """``write`` the stamp of a scored folder, or ``check`` it against this
+    checkout (exit status 1 with the problems)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("action", choices=("write", "check"))
     ap.add_argument(

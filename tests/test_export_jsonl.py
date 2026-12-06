@@ -123,12 +123,12 @@ def test_labels_are_the_g_as_scored():
 
 
 def test_label_length_mismatch_raises():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="differ"):
         ex.label_values([0.1, 0.2], [True])
 
 
 def test_out_of_range_label_raises():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="outside"):
         ex.label_values([0.1, 1.5], [True, True])
 
 
@@ -155,7 +155,7 @@ def test_training_representatives_follow_train_tier(rows, tier, allowed):
 
 
 def test_unknown_tier_rejected(rows):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="tier must be one of"):
         ex.training_representatives(rows, "lenient")
 
 
@@ -225,7 +225,7 @@ def test_deterministic_with_seed(rows, tmp_path):
 
 
 def test_invalid_fraction_rejected(rows):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="valid fraction"):
         ex.build_views(rows, valid_fraction=1.0)
 
 

@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gzip
-import hashlib
 import json
 import re
 import sys
@@ -48,7 +47,7 @@ from trizod.dataset import release_info as ri
 from trizod.provenance import file_sha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import data_root, label_release  # noqa: E402
+from _common import data_root, label_release
 
 # Data root: the checkout that holds data/ (set TRIZOD_DATA_ROOT when running from a worktree).
 ROOT = data_root()
@@ -56,6 +55,7 @@ PARQUET = label_release()
 BMRB_DIR = ROOT / "data" / "raw" / "bmrb_entries_2026-11-11"
 SOURCES_DIR = ROOT / "data" / "external" / "xref_sources" / "2026-11-13"
 UNIPROT_DIR = ROOT / ri.UNIPROT_SOURCE
+PROCESSES = 12
 
 # The label filter, on top of the release's choice of accessions (uniprot_map: >= 80 %)
 MIN_IDENTITY = 0.95  # over aligned positions
@@ -74,11 +74,14 @@ DENATURED_STATES = {
 
 
 def log(*a):
+    """Print at once (the steps run for minutes)."""
     print(*a, flush=True)
 
 
 # ----------------------------------------------------------------- chain filter
 def chain_filter(d: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Unbound native solution chains without a membrane mimetic, with scored residues.
+    Returns the kept chains and the chain count after each rule."""
     counts = {"all_chains": len(d)}
     ps = d.physical_state.fillna("").str.strip().str.lower()
     rules = [
@@ -103,6 +106,8 @@ def chain_filter(d: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 # ------------------------------------------------------------------ xrefs (mp)
 def _read(task):
+    """(entry_id, its cross-references), or (entry_id, None) for an unreadable entry (a
+    Pool task)."""
     bmrb_dir, entry_id = task
     try:
         return entry_id, xr.read_entry_xrefs(bmrb_dir, entry_id)
@@ -111,7 +116,8 @@ def _read(task):
 
 
 def load_xrefs_mp(bmrb_dir, entry_ids):
-    with Pool(12) as p:
+    """The cross-references of every readable entry of ``entry_ids`` (in parallel)."""
+    with Pool(PROCESSES) as p:
         res = p.map(_read, [(bmrb_dir, e) for e in sorted(entry_ids)], chunksize=20)
     return {e: x for e, x in res if x is not None}
 
@@ -145,6 +151,8 @@ def chain_accessions(f: pd.DataFrame, xrefs: dict, external, uni) -> tuple:
 
 # ---------------------------------------------------------------- downloads
 def record_download(dl, name, url, path, manifest, note=None):
+    """Record one downloaded file in ``manifest`` under ``name``: URL, path below ``dl``,
+    retrieval time (the file's mtime), size and SHA-256."""
     path = Path(path)
     manifest[name] = {
         "url": url,
@@ -154,7 +162,7 @@ def record_download(dl, name, url, path, manifest, note=None):
             "%Y-%m-%dT%H:%M:%SZ"
         ),
         "bytes": path.stat().st_size,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sha256": file_sha256(path),
     }
     if note:
         manifest[name]["note"] = note
@@ -188,7 +196,10 @@ def align_map(task):
 
 # ------------------------------------------------------------- references
 def load_disprot(dl):
-    d = json.load(open(dl / "disprot" / "disprot_current.json"))
+    """DisProt of ``dl``: sequence and positive (IDPO disorder, not obsolete) regions per
+    accession, the region count per term, and the latest region release tag."""
+    with (dl / "disprot" / "disprot_current.json").open() as fh:
+        d = json.load(fh)
     regions = defaultdict(list)
     seq = {}
     n_reg = Counter()
@@ -205,6 +216,7 @@ def load_disprot(dl):
 
 
 def load_xray_ids(dl):
+    """Lower-case PDB IDs of the protein entries solved by diffraction (wwPDB entry types)."""
     xray = set()
     with open(dl / "wwpdb_entry_type" / "pdb_entry_type.txt") as fh:
         for line in fh:
@@ -215,10 +227,12 @@ def load_xray_ids(dl):
 
 
 def _read_sifts(path, accs, xray):
+    """SIFTS UniProt ranges of the X-ray chains of ``accs``: accession -> (PDB, chain) ->
+    [(start, end)], 1-based on the UniProt sequence."""
     out = defaultdict(lambda: defaultdict(list))
     with gzip.open(path, "rt") as fh:
         for line in fh:
-            if line.startswith("#") or line.startswith("PDB\t"):
+            if line.startswith(("#", "PDB\t")):
                 continue
             p = line.rstrip("\n").split("\t")
             if p[2] in accs and p[0].lower() in xray:
@@ -228,6 +242,8 @@ def _read_sifts(path, accs, xray):
 
 
 def mark(ranges, n):
+    """Boolean mask over UniProt positions 0..n+1 (1-based use) of the ``ranges``, clipped
+    to the sequence of length ``n``."""
     a = np.zeros(n + 2, bool)
     for b, e in ranges:
         b, e = max(b, 1), min(e, n)
@@ -236,7 +252,118 @@ def mark(ranges, n):
     return a
 
 
+def reference_labels(accs_used, useqs, dp_ok, dp_regions, observed, construct):
+    """Per-position labels on each UniProt sequence (int8, -1 = no label, 1-based positions):
+    reference A (1 = DisProt disorder region, 0 = observed in an X-ray structure outside
+    them; only where DisProt's sequence equals UniProt's, ``dp_ok``) and reference B
+    (1 = in an X-ray construct but missing from every covering structure, 0 = observed).
+    Returns (labA, labB), accession -> label array."""
+    labA, labB = {}, {}
+    for a in accs_used:
+        n = len(useqs.get(a, ""))
+        if not n:
+            continue
+        obs_any = mark([r for v in observed.get(a, {}).values() for r in v], n)
+        if dp_ok.get(a):
+            dis = mark(dp_regions.get(a, []), n)
+            la = np.full(n + 2, -1, np.int8)
+            la[obs_any & ~dis] = 0
+            la[dis] = 1
+            labA[a] = la
+        if construct.get(a):
+            cons = mark([r for v in construct[a].values() for r in v], n)
+            lb = np.full(n + 2, -1, np.int8)
+            lb[cons & obs_any] = 0
+            lb[cons & ~obs_any] = 1
+            labB[a] = lb
+    return labA, labB
+
+
+# ------------------------------------------------------------------- outputs
+def residue_table(passing, fi, labA, labB) -> pd.DataFrame:
+    """One row per labelled, scored residue: per chain and reference set the passing
+    accession with the best (coverage, identity, labelled residues, accession), its mapped
+    residues that carry a label. ``passing``: chain -> [(cov, ident, acc, {idx: pos})];
+    ``fi``: the filtered chains indexed by id."""
+    rows = []
+    for cid, L in passing.items():
+        r = fi.loc[cid]
+        g = np.asarray(r.gscores, float)
+        k = np.asarray(r.k, int)
+        for setname, lab in (("A", labA), ("B", labB)):
+            best = None
+            for cov, ident, a, mp in L:
+                if a not in lab:
+                    continue
+                nlab = sum(1 for p in mp.values() if lab[a][p] >= 0)
+                key = (cov, ident, nlab, a)
+                if nlab and (best is None or key > best[0]):
+                    best = (key, a, mp)
+            if best is None:
+                continue
+            _, a, mp = best
+            for i, p in mp.items():
+                y = lab[a][p]
+                if y >= 0 and np.isfinite(g[i]):
+                    rows.append((cid, setname, a, i, p, g[i], k[i], int(y)))
+    return pd.DataFrame(
+        rows, columns=["id", "set", "acc", "idx", "uniprot_pos", "G", "k", "y"]
+    )
+
+
+def labelled_summary(res_df: pd.DataFrame) -> dict:
+    """Chains, clusters, accessions and residues (positives, negatives) per reference set
+    and split."""
+    summ = {}
+    for (s, sp), g in res_df.groupby(["set", "split"]):
+        summ[f"set {s} | {sp}"] = {
+            "chains": int(g.id.nunique()),
+            "clusters": int(g.cluster_repr.fillna(g.id).nunique()),
+            "accessions": int(g.acc.nunique()),
+            "residues": len(g),
+            "positives": int(g.y.sum()),
+            "negatives": int((g.y == 0).sum()),
+        }
+    return summ
+
+
+def record_downloads(dl, dp_release) -> None:
+    """Update ``dl``/MANIFEST.json with the downloads this run read (other entries kept)."""
+    mpath = dl / "MANIFEST.json"
+    man = json.loads(mpath.read_text()) if mpath.exists() else {}
+    for name, url, path, note in [
+        (
+            "disprot",
+            "https://disprot.org/api/search?release=current&show_ambiguous=false&show_obsolete=false&format=json&namespace=all&get_consensus=false",
+            dl / "disprot" / "disprot_current.json",
+            f"DisProt 'current' release; latest region release tag in file: {dp_release}",
+        ),
+        (
+            "sifts_uniprot_segments_observed",
+            "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/uniprot_segments_observed.tsv.gz",
+            dl / "sifts_observed" / "uniprot_segments_observed.tsv.gz",
+            "file header: 2026/11/08",
+        ),
+        (
+            "sifts_pdb_chain_uniprot",
+            "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz",
+            dl / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz",
+            None,
+        ),
+        (
+            "wwpdb_pdb_entry_type",
+            "https://files.wwpdb.org/pub/pdb/derived_data/pdb_entry_type.txt",
+            dl / "wwpdb_entry_type" / "pdb_entry_type.txt",
+            "Last-Modified Fri, 06 Nov 2026 21:30:34 GMT",
+        ),
+    ]:
+        record_download(dl, name, url, path, man, note)
+    mpath.write_text(json.dumps(man, indent=1))
+
+
 def parse_args(argv=None):
+    """The command line: --base (required), --release, --bmrb-dir, --xref-sources and
+    --uniprot-source."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument(
         "--base",
@@ -270,6 +397,8 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Steps 1-4: filter the chains, choose and align their UniProt accessions, label the
+    UniProt positions and write the residue table, the filtered chains and the counts."""
     a = parse_args(argv)
     dl, out = a.base / "downloads", a.base / "out"
     out.mkdir(parents=True, exist_ok=True)
@@ -382,7 +511,7 @@ def main(argv=None):
         for acc in accs:
             tasks.append((cid, acc, seq, useqs[acc], scored))
     t0 = time.time()
-    with Pool(12) as p:
+    with Pool(PROCESSES) as p:
         res = p.map(align_map, tasks, chunksize=50)
     log(f"aligned {len(tasks)} chain-accession pairs in {time.time() - t0:.0f}s")
     passing = defaultdict(list)
@@ -436,51 +565,13 @@ def main(argv=None):
         ),
         "xray_chains_for_mapped_accessions": sum(len(v) for a, v in construct.items()),
     }
-    labA, labB = {}, {}
-    for a in accs_used:
-        n = len(useqs.get(a, ""))
-        if not n:
-            continue
-        obs_any = mark([r for v in observed.get(a, {}).values() for r in v], n)
-        if dp_ok.get(a):
-            dis = mark(dp_regions.get(a, []), n)
-            la = np.full(n + 2, -1, np.int8)
-            la[obs_any & ~dis] = 0
-            la[dis] = 1
-            labA[a] = la
-        if construct.get(a):
-            cons = mark([r for v in construct[a].values() for r in v], n)
-            lb = np.full(n + 2, -1, np.int8)
-            lb[cons & obs_any] = 0
-            lb[cons & ~obs_any] = 1
-            labB[a] = lb
+    labA, labB = reference_labels(
+        accs_used, useqs, dp_ok, dp_regions, observed, construct
+    )
 
     # ---- 4. residue table; per set the best passing accession with any label
-    rows = []
     fi = f.set_index("id")
-    for cid, L in passing.items():
-        r = fi.loc[cid]
-        g = np.asarray(r.gscores, float)
-        k = np.asarray(r.k, int)
-        for setname, lab in (("A", labA), ("B", labB)):
-            best = None
-            for cov, ident, a, mp in L:
-                if a not in lab:
-                    continue
-                nlab = sum(1 for p in mp.values() if lab[a][p] >= 0)
-                key = (cov, ident, nlab, a)
-                if nlab and (best is None or key > best[0]):
-                    best = (key, a, mp)
-            if best is None:
-                continue
-            _, a, mp = best
-            for i, p in mp.items():
-                y = lab[a][p]
-                if y >= 0 and np.isfinite(g[i]):
-                    rows.append((cid, setname, a, i, p, g[i], k[i], int(y)))
-    res_df = pd.DataFrame(
-        rows, columns=["id", "set", "acc", "idx", "uniprot_pos", "G", "k", "y"]
-    )
+    res_df = residue_table(passing, fi, labA, labB)
     meta = fi[
         [
             "split",
@@ -493,16 +584,7 @@ def main(argv=None):
     ]
     res_df = res_df.join(meta, on="id")
     res_df.to_parquet(out / "residues.parquet", index=False)
-    summ = {}
-    for (s, sp), g in res_df.groupby(["set", "split"]):
-        summ[f"set {s} | {sp}"] = {
-            "chains": int(g.id.nunique()),
-            "clusters": int(g.cluster_repr.fillna(g.id).nunique()),
-            "accessions": int(g.acc.nunique()),
-            "residues": len(g),
-            "positives": int(g.y.sum()),
-            "negatives": int((g.y == 0).sum()),
-        }
+    summ = labelled_summary(res_df)
     counts["labelled"] = summ
     f.assign(uniprot_ids=f.uniprot_ids.map(";".join))[
         [
@@ -521,36 +603,7 @@ def main(argv=None):
     (out / "counts_mapping.json").write_text(json.dumps(counts, indent=1, default=str))
     log(json.dumps(summ, indent=1))
 
-    mpath = dl / "MANIFEST.json"
-    man = json.loads(mpath.read_text()) if mpath.exists() else {}
-    for name, url, path, note in [
-        (
-            "disprot",
-            "https://disprot.org/api/search?release=current&show_ambiguous=false&show_obsolete=false&format=json&namespace=all&get_consensus=false",
-            dl / "disprot" / "disprot_current.json",
-            f"DisProt 'current' release; latest region release tag in file: {dp_release}",
-        ),
-        (
-            "sifts_uniprot_segments_observed",
-            "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/uniprot_segments_observed.tsv.gz",
-            dl / "sifts_observed" / "uniprot_segments_observed.tsv.gz",
-            "file header: 2026/11/08",
-        ),
-        (
-            "sifts_pdb_chain_uniprot",
-            "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz",
-            dl / "sifts_chain_uniprot" / "pdb_chain_uniprot.tsv.gz",
-            None,
-        ),
-        (
-            "wwpdb_pdb_entry_type",
-            "https://files.wwpdb.org/pub/pdb/derived_data/pdb_entry_type.txt",
-            dl / "wwpdb_entry_type" / "pdb_entry_type.txt",
-            "Last-Modified Fri, 06 Nov 2026 21:30:34 GMT",
-        ),
-    ]:
-        record_download(dl, name, url, path, man, note)
-    mpath.write_text(json.dumps(man, indent=1))
+    record_downloads(dl, dp_release)
 
 
 if __name__ == "__main__":

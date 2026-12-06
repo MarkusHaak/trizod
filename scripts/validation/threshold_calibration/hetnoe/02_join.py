@@ -41,17 +41,24 @@ from trizod.constants import AA3TO1
 from trizod.provenance import file_sha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import label_release  # noqa: E402
+from _common import label_release
 
 PARQUET = label_release()
 DPH, DT = 0.5, 5.0
 TERM = 3  # residues from either sequence end counted as terminal
+# value QC of a list: values in [VAL_LO, VAL_HI] count as an I/I0 ratio; a list needs its
+# median in [MEDIAN_LO, MEDIAN_HI] and at least MIN_IN_RANGE of its values in range
+VAL_LO, VAL_HI = -2.0, 1.05
+MEDIAN_LO, MEDIAN_HI = -1.0, 0.95
+MIN_IN_RANGE = 0.9
+MIN_NAME_MATCH = 0.9  # share of a list's residue names that must match the chain
 # hetNOE enhancement lists (I/I0 - 1): every value <= ENH_MAX, median < 0, value type not stated
 ENH_MAX = 0.1
 NULL_VAL_TYPES = {"", ".", "?", "na", "n/a", "nan", "none", "not reported"}
 
 
 def to_int(x):
+    """``x`` as an int (via float, so "12.0" reads), None when it is no number."""
     try:
         return int(float(x))
     except (TypeError, ValueError):
@@ -86,17 +93,16 @@ def qc(raw, lists, counts):
     c["rows_non_backbone"] = int((~bb & ~((a1 == ".") & (a2 == "."))).sum())
     raw = raw[bb].copy()
     c["rows_backbone_NH"] = len(raw)
-    lo, hi, med_lo, med_hi = -2.0, 1.05, -1.0, 0.95
     raw = raw[np.isfinite(raw.val)]
     g = raw.groupby(["entry_id", "list_id"]).val
     st = pd.DataFrame(
         {
             "med": g.median(),
             "max": g.max(),
-            "inrange": g.apply(lambda v: ((v >= lo) & (v <= hi)).mean()),
+            "inrange": g.apply(lambda v: ((v >= VAL_LO) & (v <= VAL_HI)).mean()),
         }
     )
-    bad = st[(st.med < med_lo) | (st.med > med_hi) | (st.inrange < 0.9)]
+    bad = st[(st.med < MEDIAN_LO) | (st.med > MEDIAN_HI) | (st.inrange < MIN_IN_RANGE)]
     c["lists_before_value_qc"] = len(st)
     c["lists_dropped_value_qc"] = len(bad)
     c["lists_dropped_value_qc_ids"] = [f"{e}:{lid}" for e, lid in bad.index]
@@ -109,7 +115,7 @@ def qc(raw, lists, counts):
         raw.set_index(["entry_id", "list_id"]).drop(bad, errors="ignore").reset_index()
     )
     n0 = len(raw)
-    raw = raw[(raw.val >= lo) & (raw.val <= hi)]
+    raw = raw[(raw.val >= VAL_LO) & (raw.val <= VAL_HI)]
     c["rows_dropped_out_of_range"] = n0 - len(raw)
     c["rows_after_qc"] = len(raw)
     c["lists_after_qc"] = int(raw.groupby(["entry_id", "list_id"]).ngroups)
@@ -150,10 +156,12 @@ def map_list(sub, ch_rows):
                     }
                 ),
             )
-    return best if best else (0.0, pd.DataFrame(columns=["idx0", "val", "err"]))
+    return best or (0.0, pd.DataFrame(columns=["idx0", "val", "err"]))
 
 
 def cond_ok(ph1, t1, ph2, t2):
+    """Whether two sample conditions agree (|dpH| <= DPH and |dT| <= DT, a missing value on
+    either side passes), with |dpH| and |dT| (NaN when missing)."""
     dph = abs(ph1 - ph2) if np.isfinite(ph1) and np.isfinite(ph2) else np.nan
     dt = abs(t1 - t2) if np.isfinite(t1) and np.isfinite(t2) else np.nan
     ok = (not np.isfinite(dph) or dph <= DPH) and (not np.isfinite(dt) or dt <= DT)
@@ -161,6 +169,11 @@ def cond_ok(ph1, t1, ph2, t2):
 
 
 def join(qcd, rel, filt_ids):
+    """Same-entry join of the QC'd rows to the release chains, per (list, entity): the chain
+    of the entity whose shift list is closest in pH/T, the rows mapped onto its sequence
+    (:func:`map_list`), residues listed twice dropped, and a status per list and entity.
+    Returns (status per list and entity, mapped residues of the lists that mapped with good
+    names, counts)."""
     c = {}
     rel_e = rel.groupby("entry_id")
     # assign entity for rows lacking ea/ent when the entry has a single protein chain entity
@@ -221,7 +234,7 @@ def join(qcd, rel, filt_ids):
                     "sequence": row.sequence,
                 }
             )
-            if rate < 0.9:
+            if rate < MIN_NAME_MATCH:
                 rec["status"] = "residue names mismatch (<90%)"
             elif not ok:
                 rec["status"] = "conditions differ"
@@ -263,6 +276,7 @@ def join(qcd, rel, filt_ids):
 
 
 def parse_args(argv=None):
+    """The command line: --base, --chains-filtered (required) and --release."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument(
         "--base", type=Path, required=True, help="the label folder of 01_extract.py"
@@ -284,6 +298,8 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """QC the extracted lists, join them to the label build and write the residue table, the
+    per-list status and the counts."""
     a = parse_args(argv)
     out = a.base / "out"
     for f in (a.release, a.chains_filtered):

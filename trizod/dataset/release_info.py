@@ -19,6 +19,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from trizod import paths
 from trizod.provenance import file_sha256 as sha256_file
 
 #: Dataset release version (semantic versioning of the Zenodo deposit).
@@ -151,6 +152,7 @@ def cut_block() -> dict:
 
 
 def cut_label(c: float) -> str:
+    """A cut as every release file names it, two decimals (``"0.35"``)."""
     return f"{c:.2f}"
 
 
@@ -187,6 +189,8 @@ def testset_block(splits) -> dict:
 
 
 def _git(repo, *args) -> str:
+    """Standard output of ``git -C repo args``, stripped; a failing command
+    raises."""
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -197,7 +201,7 @@ def code_commit(repo=None, path: str | None = None) -> dict | None:
     (default: this code repository); with ``path``, the last commit touching
     that path and whether it has uncommitted changes. None outside git."""
     if repo is None:
-        repo = Path(__file__).resolve().parents[2]
+        repo = paths.repo_root()
     try:
         if path is None:
             commit = _git(repo, "rev-parse", "HEAD")
@@ -234,6 +238,10 @@ CHAIN_SCOPE = (
 
 
 def _commit_block(pipeline_version: str | None, scope: str, repo=None) -> dict:
+    """``{"commit", "dirty", "pipeline_version", "scope"}`` of a recorded
+    ``trizod-<sha>[-dirty]`` label (or a bare commit): ``commit`` is the full
+    SHA when ``repo`` knows it, else the label's SHA as written; ``dirty`` and
+    ``commit`` are None without a label."""
     label = (pipeline_version or "").strip()
     short = label.removeprefix("trizod-")
     dirty = short.endswith("-dirty")
@@ -241,7 +249,7 @@ def _commit_block(pipeline_version: str | None, scope: str, repo=None) -> dict:
     full = None
     if short:
         if repo is None:
-            repo = Path(__file__).resolve().parents[2]
+            repo = paths.repo_root()
         try:
             full = _git(repo, "rev-parse", "--verify", "--quiet", f"{short}^{{commit}}")
         except (OSError, subprocess.CalledProcessError):
@@ -410,38 +418,8 @@ def read_calibration(path, framework_commit: dict | None = None) -> dict:
         }
         for v in check.values()
     }
-    by_split = {}
-    for row in R.get("transport", []):
-        name = row.get("set")
-        if name in TRANSPORT_SPLITS or str(name).startswith("train_"):
-            by_split[name] = {
-                "chains": row.get("chains"),
-                "residues": row.get("residues"),
-                "pi": {
-                    "value": row["pi_em"],
-                    "ci95": [row["pi_em_lo"], row["pi_em_hi"]],
-                },
-                "posterior_at_cuts": {
-                    cut_label(c): {
-                        "value": row[f"posterior_at_{c:.2f}"],
-                        "ci95": [
-                            row[f"posterior_at_{c:.2f}_lo"],
-                            row[f"posterior_at_{c:.2f}_hi"],
-                        ],
-                    }
-                    for c in CUTS
-                    if f"posterior_at_{c:.2f}" in row
-                },
-            }
-    replicates = {}
-    for row in R.get("k_check", {}).get("replicates", []):
-        if row.get("k") in ("k1-9", "k10-21"):
-            key = f"k < {K_MIN_RELIABLE}" if row["k"] == "k1-9" else "k >= 10"
-            replicates[key] = {
-                "kappa_binary": _ci(row["kappa_binary"]),
-                "disordered_flip": _ci(row["disordered_flip"]),
-                "residue_pairs": row.get("n_residue_pairs"),
-            }
+    by_split = _prevalence_by_split(R)
+    replicates = _replicates_by_k(R)
     if framework_commit is None:
         framework_commit = code_commit(path=FRAMEWORK_PATH)
     analysis = R.get("analysis_set", {})
@@ -481,11 +459,56 @@ def read_calibration(path, framework_commit: dict | None = None) -> dict:
     }
 
 
+def _prevalence_by_split(R: dict) -> dict:
+    """The framework's ``transport`` rows (``R``: its ``results.json``) of the
+    release splits (:data:`TRANSPORT_SPLITS`, ``train_<tier>``): chains,
+    residues, the prevalence pi and the posterior at each cut it states, each
+    with its 95 % interval."""
+    by_split = {}
+    for row in R.get("transport", []):
+        name = row.get("set")
+        if name in TRANSPORT_SPLITS or str(name).startswith("train_"):
+            by_split[name] = {
+                "chains": row.get("chains"),
+                "residues": row.get("residues"),
+                "pi": {
+                    "value": row["pi_em"],
+                    "ci95": [row["pi_em_lo"], row["pi_em_hi"]],
+                },
+                "posterior_at_cuts": {
+                    cut_label(c): {
+                        "value": row[f"posterior_at_{c:.2f}"],
+                        "ci95": [
+                            row[f"posterior_at_{c:.2f}_lo"],
+                            row[f"posterior_at_{c:.2f}_hi"],
+                        ],
+                    }
+                    for c in CUTS
+                    if f"posterior_at_{c:.2f}" in row
+                },
+            }
+    return by_split
+
+
+def _replicates_by_k(R: dict) -> dict:
+    """Replicate agreement (binary kappa, disordered flips, residue pairs) of
+    the framework's ``k_check`` below and from :data:`K_MIN_RELIABLE` on (its
+    bins ``k1-9`` and ``k10-21``)."""
+    replicates = {}
+    for row in R.get("k_check", {}).get("replicates", []):
+        if row.get("k") in ("k1-9", "k10-21"):
+            key = f"k < {K_MIN_RELIABLE}" if row["k"] == "k1-9" else "k >= 10"
+            replicates[key] = {
+                "kappa_binary": _ci(row["kappa_binary"]),
+                "disordered_flip": _ci(row["disordered_flip"]),
+                "residue_pairs": row.get("n_residue_pairs"),
+            }
+    return replicates
+
+
 def _data_roots() -> list[Path]:
     """Where a recorded input path may be made relative: the data root
     (``$TRIZOD_DATA_ROOT``) and this checkout."""
-    from trizod import paths
-
     return [paths.data_root(), paths.repo_root()]
 
 

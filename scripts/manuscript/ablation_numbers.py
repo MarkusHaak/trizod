@@ -73,6 +73,7 @@ SET_TXT = {
 
 
 def pct(x: float, nd: int = 1) -> str:
+    """Percentage of a fraction ``x`` with ``nd`` decimals and the percent sign."""
     return f"{100 * x:.{nd}f}\\%"
 
 

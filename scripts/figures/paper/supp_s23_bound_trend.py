@@ -26,14 +26,15 @@ Outputs: S23.pdf; fig4_data/S23_bins.csv, S23_sequences.csv. ``bound_numbers.py`
 from __future__ import annotations
 
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig4d_bound as fb  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig4d_bound as fb
+import style_paper as sp
 
 EDGES = (0.1, 0.3, 0.5, 0.7, 1.0)  # |Delta G| bins; smaller changes are not drawn
 LARGE = 0.5  # a large change (text)
@@ -46,12 +47,15 @@ MORE, LESS, REP = "#4D4D4D", "#ADADAD", sp.INK
 
 
 def _rep_fx():
+    """A white outline under the replicate ticks, so they read on both greys."""
     from matplotlib import patheffects as pe
 
     return [pe.withStroke(linewidth=2.6, foreground="white")]
 
 
 def _boot_mean(v: np.ndarray, clu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """95 % interval of the column means of ``v`` (one row per sequence) over ``NBOOT``
+    resamples of its clusters ``clu`` (seed ``SEED``): ``(lo, hi)`` per column."""
     rng = np.random.default_rng(SEED)
     _, inv = np.unique(clu, return_inverse=True)
     idx = [np.nonzero(inv == i)[0] for i in range(inv.max() + 1)]
@@ -63,6 +67,10 @@ def _boot_mean(v: np.ndarray, clu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def analysis(refresh: bool = False) -> dict:
+    """Shares of residues per size and direction of the change in G, per sequence and
+    with cluster-bootstrap intervals, for bound pairs (``bf``) and unbound replicates
+    (``ff``) of Fig. 4d; ``n_more`` / ``n_less`` count the bound sequences whose mean
+    drops / rises by at least ``CLEAR``."""
     pr, res = fb.direction_pairs(refresh)
     seqs = fb.load_chains(["sequence_group", "sequence"]).drop_duplicates(
         "sequence_group"
@@ -78,7 +86,7 @@ def analysis(refresh: bool = False) -> dict:
     ].copy()
     res = res[(res.ko - res.kr).abs() <= 2].copy()
     res["d"] = res.gr - res.go
-    bins = list(zip(EDGES[:-1], EDGES[1:]))
+    bins = list(pairwise(EDGES))
     out = {"bins": bins}
     for kind in ("bf", "ff"):
         p = keep[keep.kind == kind].set_index("pid")
@@ -107,17 +115,11 @@ def analysis(refresh: bool = False) -> dict:
     return out
 
 
-def draw(R: dict):
+def _draw_key(fig, W: float, H: float) -> None:
+    """One key for both panels, on top."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
 
-    W, H = sp.W_DOUBLE, 58.0
-    fig = sp.figure(W, H)
-
-    def ax_mm(x0, y0, w, h):
-        return fig.add_axes([x0 / W, y0 / H, w / W, h / H])
-
-    # one key for both panels, on top
     x, y = 8.0, (H - 2.2) / H
     for kind, col, lab, step in (
         ("box", MORE, "more ordered when bound", 41.0),
@@ -134,8 +136,10 @@ def draw(R: dict):
         fig.text((x + 4.6) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
         x += step
 
-    # a: one row of equal height per size of change, larger changes higher up
-    ax = ax_mm(21.0, 10.0, 52.0, 37.0)
+
+def _panel_shares(ax, R: dict) -> tuple:
+    """Panel a: residues by size and direction of the change, bound pairs as bars and
+    the unbound replicates as ticks; returns the y limits."""
     E, F = R["bf"]["est"], R["ff"]["est"]
     for k in range(len(R["bins"])):
         mid, hgt = k, 0.68
@@ -161,11 +165,11 @@ def draw(R: dict):
     ax.set_xticklabels(["6", "3", "0", "3", "6"])
     ax.set_xlabel("Residues (%)")
     ax.set_ylabel("Size of the change in G")
-    ylim = ax.get_ylim()
-    # a, right: the net change (more minus less) per size, bound pairs against the unbound
-    # replicates, with 95 % intervals (dataviz review 2026-12: the title's claim, more gain
-    # than lose, rests on this net change, which was only in S23_bins.csv)
-    ax = ax_mm(79.0, 10.0, 24.0, 37.0)
+    return ax.get_ylim()
+
+
+def _panel_net_change(ax, R: dict, ylim: tuple) -> None:
+    """Panel a, right: the net change (more minus less) per size with its interval."""
     top = len(R["bins"]) - 1
     for k in range(len(R["bins"])):
         for kind, dy, mfc, lab in (("bf", 0.14, sp.INK, "bound"), ("ff", -0.14, "white", "replicates")):  # fmt: skip
@@ -182,8 +186,10 @@ def draw(R: dict):
     ax.set_xticks([-2, 0, 2])
     ax.set_title("Net change", fontsize=sp.FS_BODY, pad=2)
     ax.set_xlabel("Residues (%)")
-    # b: mean change per sequence
-    ax = ax_mm(117.0, 10.0, 41.0, 37.0)
+
+
+def _panel_sequences(ax, R: dict) -> None:
+    """Panel b: mean change per bound sequence, sorted."""
     m = np.sort(R["bf"]["seq"]["mean"].to_numpy())[::-1]
     ax.bar(
         np.arange(1, len(m) + 1), m, width=1.0, lw=0, color=np.where(m >= 0, MORE, LESS)
@@ -200,12 +206,33 @@ def draw(R: dict):
     ax.set_xticks([1, 100, 200, 300, 400])
     ax.set_xlabel(f"{len(m)} sequences, sorted")
     ax.set_ylabel("Mean drop in G on binding")
+
+
+def draw(R: dict):
+    """S23 from :func:`analysis`: the key, panel a with its net change and panel b."""
+    W, H = sp.W_DOUBLE, 58.0
+    fig = sp.figure(W, H)
+
+    def ax_mm(x0, y0, w, h):
+        return fig.add_axes([x0 / W, y0 / H, w / W, h / H])
+
+    _draw_key(fig, W, H)
+
+    # a: one row of equal height per size of change, larger changes higher up
+    ylim = _panel_shares(ax_mm(21.0, 10.0, 52.0, 37.0), R)
+    # a, right: the net change (more minus less) per size, bound pairs against the unbound
+    # replicates, with 95 % intervals (dataviz review 2026-12: the title's claim, more gain
+    # than lose, rests on this net change, which was only in S23_bins.csv)
+    _panel_net_change(ax_mm(79.0, 10.0, 24.0, 37.0), R, ylim)
+    # b: mean change per sequence
+    _panel_sequences(ax_mm(117.0, 10.0, 41.0, 37.0), R)
     sp.fig_label(fig, "a", 0.0, 6.0)
     sp.fig_label(fig, "b", 106.0, 6.0)
     return fig
 
 
 def main(argv=None) -> None:
+    """Run the analysis, write ``S23_bins.csv`` and ``S23_sequences.csv`` and draw S23."""
     ap = sp.cli(__doc__)
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = sp.parse_args(ap, argv)

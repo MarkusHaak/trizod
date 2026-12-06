@@ -135,7 +135,7 @@ _ORDN_NCORR_RAW = {
     "K": (2.4, 0.08), "L": (1.8, 0.02), "M": (1.9, 0.06), "N": (1.5, 0.04),
     "P": (1.2, 0.16), "Q": (2.1, 0.10), "R": (2.2, 0.10), "S": (2.7, 0.08),
     "T": (3.2, 0.09), "V": (4.7, 0.14), "W": (3.6, -0.08), "Y": (3.6, 0.01),
-}  # fmt: skip
+}
 # fmt: on
 # _NCORR columns are (H_corr, N_corr) to match _NCORR_H / _NCORR_N below.
 _NCORR = {
@@ -203,7 +203,7 @@ def _robustfit(
     y: np.ndarray,
     max_iter: int = _ROBUSTFIT_ITERLIM,
     tol: float = _ROBUSTFIT_TOL,
-):
+) -> tuple[float, float, np.ndarray]:
     """MATLAB ``robustfit(x, y)`` with the default bisquare weight function.
 
     Returns (intercept, slope, weights). Follows MATLAB's statrobustfit:
@@ -343,7 +343,14 @@ class LacsFit:
     offset: float | None
 
 
-def _apply_pre_pro(seq, seq_nums, ca, cb, target, target_rc_col):
+def _apply_pre_pro(
+    seq: str,
+    seq_nums: np.ndarray,
+    ca: np.ndarray,
+    cb: np.ndarray,
+    target: np.ndarray,
+    target_rc_col: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Copies of CA, CB and the target shifts with the pre-proline correction
     added to each residue directly followed by Pro (ord.m, ordN.m)."""
     ca, cb, target = ca.copy(), cb.copy(), target.copy()
@@ -363,9 +370,12 @@ def _apply_pre_pro(seq, seq_nums, ca, cb, target, target_rc_col):
 # ---------------------------------------------------------------------------
 
 
-def _two_line_fit(x: np.ndarray, y: np.ndarray, threshold: float):
+def _two_line_fit(
+    x: np.ndarray, y: np.ndarray, threshold: float
+) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
     """ord.m `twolines`: one robust line through X < t, one through X > -t,
-    each only with more than 10 points."""
+    each only with more than 10 points. Returns (intercept, slope) of each,
+    None for a line with too few points."""
     lines = []
     for sel in (x < threshold, x > -threshold):
         if sel.sum() >= _MIN_POINTS_PER_LINE:
@@ -480,7 +490,9 @@ def _bounded_line_fit(
     return min(feasible, key=lambda ab: float(np.sum((y - ab[0] - ab[1] * x) ** 2)))
 
 
-def _fit_ordn_line(x: np.ndarray, y: np.ndarray, target_type: str):
+def _fit_ordn_line(
+    x: np.ndarray, y: np.ndarray, target_type: str
+) -> tuple[float, float, np.ndarray, bool] | None:
     """ordN.m `findoffset` on its points: Mahalanobis passes, then the lowest
     robust weight removed while it is below 0.2 (refit each time), then the
     slope rule. Returns (intercept, slope, keep, constrained), or None if the
@@ -529,18 +541,22 @@ def _fit_n(
     obs_cb: np.ndarray,
     obs_target: np.ndarray,
     target_type: str,
+    ncorr: dict | None = None,
 ) -> LacsFit | None:
     """ordN.m for 15N (``target_type`` "N") or 1HN ("H"); None if too few
     residue pairs.
 
     X: CA - CB of the preceding residue minus ordN.m's (CA-CB) random-coil
     value of that residue. Y: the target's secondary shift minus the
-    preceding-residue correction ``_NCORR``. A pair needs consecutive residue
+    preceding-residue correction ``ncorr`` (default ``_NCORR``; same layout,
+    ``{residue: (H_corr, N_corr)}``). A pair needs consecutive residue
     numbers, CA and CB before, the target shift, a current residue other than
     Pro, a preceding residue other than Gly and His, and |X| <= 10.
     """
     target_rc_col = _RC_H if target_type == "H" else _RC_N
     ncorr_col = _NCORR_H if target_type == "H" else _NCORR_N
+    if ncorr is None:
+        ncorr = _NCORR
     ca, cb, target = _apply_pre_pro(
         seq, seq_nums, obs_ca, obs_cb, obs_target, target_rc_col
     )
@@ -560,7 +576,7 @@ def _fit_n(
         if abs(x_val) > _MAX_ABS_X:
             continue
         xs.append(x_val)
-        ys.append(target[i] - _RC_SHIFTS[curr][target_rc_col] - _NCORR[prev][ncorr_col])
+        ys.append(target[i] - _RC_SHIFTS[curr][target_rc_col] - ncorr[prev][ncorr_col])
         index.append(i)
 
     if len(xs) <= _MIN_RESIDUES:
@@ -592,9 +608,11 @@ def _compute_n_offset(
     obs_cb: np.ndarray,
     obs_target: np.ndarray,
     target_type: str,
+    ncorr: dict | None = None,
 ) -> float | None:
-    """Referencing offset of 15N or 1HN (ordN.m), or None."""
-    fit = _fit_n(seq, seq_nums, obs_ca, obs_cb, obs_target, target_type)
+    """Referencing offset of 15N or 1HN (ordN.m), or None; ``ncorr`` as in
+    :func:`_fit_n`."""
+    fit = _fit_n(seq, seq_nums, obs_ca, obs_cb, obs_target, target_type, ncorr)
     return None if fit is None else fit.offset
 
 
@@ -607,6 +625,8 @@ def compute_lacs_offsets(
     seq: str,
     seq_nums: np.ndarray,
     obs_shifts: dict[str, np.ndarray],
+    *,
+    ncorr: dict | None = None,
 ) -> dict[str, float | None]:
     """Compute LACS referencing offsets for all available atom types.
 
@@ -621,6 +641,10 @@ def compute_lacs_offsets(
         Observed chemical shifts keyed by atom type.  Each value is a
         float array of shape (n,) with NaN for missing assignments.
         Expected keys: any subset of {"CA", "CB", "C", "HA", "H", "N"}.
+    ncorr : dict, optional
+        The preceding-residue correction of the H and N fits, ``{residue:
+        (H_corr, N_corr)}``; default ``_NCORR`` (ordN.m). For comparisons with
+        another table only: the scorer always uses the default.
 
     Returns
     -------
@@ -681,6 +705,8 @@ def compute_lacs_offsets(
     for atom in ("H", "N"):
         shifts = obs_shifts.get(atom)
         if shifts is not None:
-            offsets[atom] = _compute_n_offset(seq, seq_nums, ca, cb, shifts, atom)
+            offsets[atom] = _compute_n_offset(
+                seq, seq_nums, ca, cb, shifts, atom, ncorr
+            )
 
     return offsets

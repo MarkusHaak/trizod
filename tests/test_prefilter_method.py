@@ -1,4 +1,5 @@
-"""Experimental-method prefilter and post-filter index alignment (``trizod.pipeline``).
+"""Experimental-method prefilter, post-filter index alignment and the loss
+report (``trizod.pipeline``).
 
 Two defects are pinned here:
 
@@ -9,7 +10,13 @@ Two defects are pinned here:
 * ``postfilter_dataframe`` built its offset-rejection mask with a fresh
   ``RangeIndex`` and OR-ed it against index-aligned columns, so any caller that
   passes a filtered subset silently got a wrong ``pass_post``.
+
+Also pinned: the inclusive non-canonical maximum, keyword and cosolvent flags in
+columns of their own, and the text of ``print_filter_losses``, which build logs
+are parsed for.
 """
+
+import warnings
 
 import numpy as np
 import pytest
@@ -246,6 +253,136 @@ def test_loss_report_counts_rows_with_a_missing_value(capsys):
     assert rows["missing values"] == (3, 1)  # only the row without bb shifts
     assert rows["ionic strength"] == (2, 1)  # the NaN row lacks a value too
     assert rows["method (sub-)type"] == (1, 0)
+
+
+# --------------------------------------------------------------------------- #
+# the loss report's layout is an interface: build logs are parsed by
+# scripts/manuscript/make_numbers.py and scripts/figures/paper/supp_s3_filter_losses.py
+# --------------------------------------------------------------------------- #
+
+
+def _loss_report(capsys, ionic_strength, keyword, cosolvent, paramagnetic, ca_offset):
+    """The report of a strict run over ``condition_frame`` rows with these
+    per-row values, keyword ``denatur`` and cosolvent ``urea``."""
+    from trizod.pipeline import print_filter_losses
+
+    df = condition_frame(ionic_strength=ionic_strength, paramagnetic=paramagnetic)
+    df[flag_column("keyword", "denatur")] = keyword
+    df[flag_column("cosolvent", "urea")] = cosolvent
+    pre = prefilter_tier(
+        df,
+        "strict",
+        item=None,
+        keywords=["denatur"],
+        perturbing_cosolvents=["urea"],
+        exclude_paramagnetic=True,
+    )
+    for column, value in post_frame(len(df)).items():
+        if column not in df:
+            df[column] = value
+    df[off_sigma_col("CA")] = ca_offset
+    post = postfilter_dataframe(df, 1, 1, 0.0, False, ["zscores"])
+    print_filter_losses(df, *pre[1:], *post)
+    return capsys.readouterr().out
+
+
+#: The report of :func:`test_loss_report_layout_is_pinned`, line by line.
+#: Trailing blanks are part of the layout (the header columns are padded).
+PINNED_LOSS_REPORT = (
+    "",
+    "Pre-computation filtering results",
+    "=" * 75,
+    "                               criterium : filtered   unique    ",
+    "missing values                           :          0          0",
+    "method (sub-)type                        :          0          0",
+    "temperature               [273.0, 313.0] :          0          0",
+    "ionic strength                [0.0, 0.5] :          1          1",
+    "pH                            [6.0, 8.0] :          0          0",
+    "peptide length                 [15, inf] :          0          0",
+    "bb shift types                  [4, inf] :          0          0",
+    "bb shift positions             [12, inf] :          0          0",
+    "bb shift fraction             [0.8, inf] :          0          0",
+    "non-canonical frac              [0, 0.0] :          0          0",
+    "X fraction                      [0, 0.0] :          0          0",
+    "pressure                    [0, 400) bar :          0          0",
+    "membrane mimetic                         :          0          0",
+    "",
+    "                                 keyword : filtered   unique    ",
+    ".*denatur.*                              :          1          1",
+    "",
+    "                    perturbing cosolvent : filtered   unique    ",
+    ".*urea.*                                 :          1          0",
+    "",
+    "paramagnetic                             :          1          0",
+    "-" * 75,
+    "total filtered                           :          3 of       5 ( 60.00 %)",
+    "=" * 75,
+    "",
+    "remaining for scores computation         :          2 of       5 ( 40.00 %)",
+    "",
+    "",
+    "Rejected offsets stats",
+    "=" * 75,
+    "                backbone atom identifier : rejected   unique    ",
+    "C                                        :          0          0",
+    "CA                                       :          1          1",
+    "CB                                       :          0          0",
+    "HA                                       :          0          0",
+    "H                                        :          0          0",
+    "N                                        :          0          0",
+    "HB                                       :          0          0",
+    "=" * 75,
+    "",
+    "",
+    "Post-computation filtering results",
+    "=" * 75,
+    "                               criterium : filtered   unique    ",
+    "bb shift types                  [1, inf] :          0          0",
+    "bb shift positions              [1, inf] :          0          0",
+    "bb shift fraction             [0.0, inf] :          0          0",
+    "error in computation                     :          0          0",
+    "rejected due to any offset               :          1          1",
+    "-" * 75,
+    "total filtered                           :          1 of       2 ( 50.00 %)",
+    "=" * 75,
+    "",
+    "final dataset entries                    :          1 of       5 ( 20.00 %)",
+)
+
+
+def test_loss_report_layout_is_pinned(capsys):
+    """Every block, row and total of the report, byte for byte. Row 1 fails the
+    ionic strength, row 2 the keyword, row 3 the cosolvent and the paramagnetic
+    flag, and row 4 has its CA offset rejected after scoring."""
+    report = _loss_report(
+        capsys,
+        ionic_strength=[0.1, 1.0, 0.1, 0.1, 0.1],
+        keyword=[False, False, True, False, False],
+        cosolvent=[False, False, False, True, False],
+        paramagnetic=[False, False, False, True, False],
+        ca_offset=[0.0, 0.0, 0.0, 0.0, np.nan],
+    )
+    assert report.split("\n") == [*PINNED_LOSS_REPORT, ""]
+
+
+def test_loss_report_with_nothing_scored_prints_nan_without_a_warning(capsys):
+    """No row passes the pre-filter: the post-filter share is 0 of 0, which
+    prints as ``nan`` and is not a numerical problem worth a RuntimeWarning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report = _loss_report(
+            capsys,
+            ionic_strength=[1.0, 1.0],
+            keyword=[True, False],
+            cosolvent=[False, False],
+            paramagnetic=[False, False],
+            ca_offset=[0.0, 0.0],
+        )
+    post = report.split("Post-computation filtering results")[1]
+    assert (
+        "total filtered                           :          0 of       0 (   nan %)"
+        in post.splitlines()
+    )
 
 
 @pytest.mark.parametrize("kind", ["keywords", "perturbing_cosolvents"])

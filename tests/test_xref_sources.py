@@ -122,7 +122,7 @@ def test_a_substitution_near_an_end_keeps_the_residues_beyond_it():
 
 
 def test_an_unrelated_sequence_does_not_match():
-    coverage, identity = xs.sequence_match(UBQ, PARTNER)
+    coverage, _identity = xs.sequence_match(UBQ, PARTNER)
     assert coverage < xs.MIN_COVERAGE
 
 
@@ -198,7 +198,7 @@ def test_load_refuses_a_file_that_does_not_match_its_manifest(sources):
 
 
 def test_load_refuses_a_directory_without_a_manifest(tmp_path):
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match=r"MANIFEST\.json"):
         xs.ExternalSources.load(tmp_path, ["16000"])
 
 

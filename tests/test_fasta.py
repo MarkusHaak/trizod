@@ -5,6 +5,10 @@ IDs, sequence concatenation, round-trip fidelity, and the order/dedup distinctio
 between fasta_ids (ordered, keeps dupes) and read_fasta (dict, last wins).
 """
 
+from pathlib import Path
+
+import pytest
+
 from trizod.io.fasta import count_fasta, fasta_ids, read_fasta, write_fasta
 
 
@@ -36,3 +40,25 @@ def test_fasta_ids_preserves_order_and_duplicates(tmp_path):
     # ... read_fasta collapses to a dict (last occurrence wins).
     assert read_fasta(p) == {"z": "GG", "a": "CC"}
     assert count_fasta(p) == 3
+
+
+@pytest.mark.parametrize(
+    "reader", [read_fasta, count_fasta, fasta_ids], ids=lambda f: f.__name__
+)
+def test_readers_close_the_file(tmp_path, monkeypatch, reader):
+    """A reader closes its file before it returns, instead of leaving it to the
+    garbage collector (and a ResourceWarning)."""
+    p = tmp_path / "in.fasta"
+    p.write_text(">a\nAC\n>b\nDE\n")
+    opened = []
+    real_open = Path.open
+
+    def recording_open(self, *args, **kwargs):
+        fh = real_open(self, *args, **kwargs)
+        opened.append(fh)
+        return fh
+
+    monkeypatch.setattr(Path, "open", recording_open)
+    reader(p)
+    assert len(opened) == 1
+    assert opened[0].closed

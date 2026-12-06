@@ -1,3 +1,7 @@
+"""The pinned TriZOD test set: the committed pin and its record, its
+resolution against the strict pool (``testset.resolve_pinned_testset``), the
+outputs of ``trizod dataset test-set`` and the guard on ``--redraw``."""
+
 import hashlib
 import json
 import subprocess
@@ -79,6 +83,19 @@ def _pin(root):
     return root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
 
 
+def _run_main(root, wd, *extra):
+    """``trizod dataset test-set`` on a test root and work dir, with the
+    root's synthetic pin and the ``extra`` arguments."""
+    testset.main(
+        ["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root)), *extra]
+    )
+
+
+def _tsv_rows(path: Path) -> list[list[str]]:
+    """The tab-separated fields of every line of ``path``."""
+    return [ln.split("\t") for ln in path.read_text().splitlines()]
+
+
 def test_root_does_not_replace_the_committed_pin(tmp_path):
     """bug50: --root pointed the chain at the pin under that root, so an
     older pin there was resolved and gated without notice."""
@@ -126,7 +143,7 @@ def test_main_pinned_mode_emits_pinned_set(tmp_path):
         pin_records={"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"},
         tier_records={"strict": pool, "moderate": pool, "tolerant": pool},
     )
-    testset.main(["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))])
+    _run_main(root, wd)
     out = read_fasta(wd / "testset" / "TriZOD_test_set.fasta")
     assert out == {"100_1_1_1": "AAAA", "200_1_1_1": "CCCC"}
 
@@ -137,9 +154,7 @@ def test_main_missing_pin_errors(tmp_path):
     (wd / "final_dataset" / "strict").mkdir(parents=True)
     (wd / "final_dataset" / "strict" / "strict.fasta").write_text(">1_1_1_1\nAA\n")
     with pytest.raises(SystemExit):
-        testset.main(
-            ["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))]
-        )
+        _run_main(root, wd)
 
 
 def test_duplicate_sequence_pin_raises():
@@ -250,9 +265,7 @@ def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
     # instead of setting them aside.
     root, wd = _three_tier_pin(tmp_path)
     with pytest.raises(SystemExit) as err:
-        testset.main(
-            ["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))]
-        )
+        _run_main(root, wd)
     msg = str(err.value)
     assert "200_1_1_1" in msg and "300_1_1_1" in msg
     assert "100_1_1_1" not in msg
@@ -262,18 +275,7 @@ def test_main_refuses_a_pin_whose_chains_left_strict(tmp_path):
 @requires_mmseqs
 def test_main_with_a_looser_resolve_tier_writes_labels(tmp_path):
     root, wd = _three_tier_pin(tmp_path)
-    testset.main(
-        [
-            "--work-dir",
-            str(wd),
-            "--root",
-            str(root),
-            "--pin",
-            str(_pin(root)),
-            "--resolve-tier",
-            "tolerant",
-        ]
-    )
+    _run_main(root, wd, "--resolve-tier", "tolerant")
 
     out_dir = wd / "testset"
     assert read_fasta(out_dir / "TriZOD_test_set.fasta") == {
@@ -284,17 +286,14 @@ def test_main_with_a_looser_resolve_tier_writes_labels(tmp_path):
     # label_tier is carried on the FASTA header too, so the sequence file is
     # self-describing without the sidecar.
     headers = [
-        ln.strip()
-        for ln in (out_dir / "TriZOD_test_set.fasta").open()
+        ln
+        for ln in (out_dir / "TriZOD_test_set.fasta").read_text().splitlines()
         if ln.startswith(">")
     ]
     assert ">100_1_1_1 label_tier=strict pinned_id=100_1_1_1" in headers
     assert ">200_1_1_1 label_tier=tolerant pinned_id=200_1_1_1" in headers
 
-    rows = [
-        ln.rstrip("\n").split("\t")
-        for ln in (out_dir / "TriZOD_test_set_labels.tsv").open()
-    ]
+    rows = _tsv_rows(out_dir / "TriZOD_test_set_labels.tsv")
     assert rows[0] == ["test_id", "pinned_id", "substituted", "label_tier", "length"]
     labels = {r[0]: r[3] for r in rows[1:]}
     assert labels == {
@@ -319,11 +318,8 @@ def test_main_records_id_substitution_in_label_map(tmp_path):
         pin_records={"999_1_1_1": "AAAA"},
         tier_records={"strict": strict},
     )
-    testset.main(["--work-dir", str(wd), "--root", str(root), "--pin", str(_pin(root))])
-    rows = [
-        ln.rstrip("\n").split("\t")
-        for ln in (wd / "testset" / "TriZOD_test_set_labels.tsv").open()
-    ]
+    _run_main(root, wd)
+    rows = _tsv_rows(wd / "testset" / "TriZOD_test_set_labels.tsv")
     assert rows[1][:3] == ["50_1_1_1", "999_1_1_1", "True"]
 
 
@@ -336,20 +332,10 @@ def test_redraw_requires_explicit_confirmation(tmp_path, monkeypatch):
     called = []
     monkeypatch.setattr(testset, "_redraw", lambda *a, **k: called.append(1) or {})
     with pytest.raises(SystemExit, match="comparability"):
-        testset.main(
-            [
-                "--work-dir",
-                str(wd),
-                "--root",
-                str(root),
-                "--pin",
-                str(_pin(root)),
-                "--redraw",
-            ]
-        )
+        _run_main(root, wd, "--redraw")
     assert called == [], "redraw must not run without confirmation"
     # the committed pin is untouched
-    assert read_fasta(root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta")
+    assert read_fasta(_pin(root)) == {"100_1_1_1": "AAAA"}
 
 
 def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
@@ -364,20 +350,8 @@ def test_redraw_runs_when_confirmed(tmp_path, monkeypatch):
     stale = wd / "testset"
     stale.mkdir(parents=True)
     (stale / "TriZOD_test_set_labels.tsv").write_text("test_id\n100_1_1_1\n")
-    testset.main(
-        [
-            "--work-dir",
-            str(wd),
-            "--root",
-            str(root),
-            "--pin",
-            str(_pin(root)),
-            "--redraw",
-            "--confirm-redraw",
-        ]
-    )
-    pin = root / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
-    assert read_fasta(pin) == {"7_1_1_1": "TTTT"}
+    _run_main(root, wd, "--redraw", "--confirm-redraw")
+    assert read_fasta(_pin(root)) == {"7_1_1_1": "TTTT"}
     assert not (stale / "TriZOD_test_set_labels.tsv").exists()
 
 
@@ -445,6 +419,7 @@ def _git_blob(blob: str) -> str | None:
         ["git", "-C", str(repo), "cat-file", "-p", blob],
         capture_output=True,
         text=True,
+        check=False,
     )
     return res.stdout if res.returncode == 0 else None
 

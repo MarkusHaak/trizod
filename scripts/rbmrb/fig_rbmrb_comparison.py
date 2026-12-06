@@ -3,7 +3,7 @@
 
 Panels (160 mm text width, the style of scripts/figures/paper/, e.g. fig2b_panav.py):
 
-a  TriZOD chains (17,403) by their relation to rBMRB: on a released (v2) rBMRB list,
+a  TriZOD chains by their relation to rBMRB: on a released (v2) rBMRB list,
    on an rBMRB list that rBMRB's own PANAV/LACS step dropped, or outside rBMRB with the
    first rBMRB filter that excludes the chain (rBMRB filter order). Right-hand numbers:
    share of the group's scored residues with G >= 0.35.
@@ -38,11 +38,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from rbmrb_common import ALL_FILTERS, tz_lacs_fitted
+from rbmrb_common import ALL_FILTERS, parse_args, tz_lacs_fitted
 from rbmrb_common import BASE as B
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures" / "paper"))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 NAME = "fig_rbmrb_comparison"
 ATOMS = ["CA", "CB", "C", "N"]
@@ -60,11 +60,8 @@ ROW_D, ROW_E = 51.0, 92.0
 STATS: dict = {}
 
 
-def _axes(fig, left, top, w, h):
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
-
-
 def pearson(x, y) -> float:
+    """Pearson r over the finite pairs."""
     m = np.isfinite(x) & np.isfinite(y)
     return float(np.corrcoef(x[m], y[m])[0, 1])
 
@@ -99,9 +96,10 @@ GROUPS.append(
 
 
 def panel_a(fig):
+    """TriZOD chains per coverage group (GROUPS) with each group's disordered share."""
     C = pd.read_parquet(B / "coverage/chain_coverage.parquet")
     assert sum(len(C[C.coverage.isin(g)]) for _, g in GROUPS) == len(C)
-    ax = _axes(fig, 33.0, TOP_Y, 16.0, TOP_H)
+    ax = sp.axes_mm(fig, 33.0, TOP_Y, 16.0, TOP_H)
     yy = np.arange(len(GROUPS))[::-1]
     out = []
     for yi, (lab, cats) in zip(yy, GROUPS):
@@ -168,11 +166,13 @@ def panel_a(fig):
 
 # ------------------------------------------------------------------------------ b
 def panel_b(fig):
+    """Histogram of the N LACS offset difference rBMRB - TriZOD, as published and with
+    the N table swapped."""
     P = pd.read_parquet(B / "lacs/pairs.parquet")
     v = P[(P.match_status == "matched") & P.in_lacs_v2 & P.rb_N.notna() & (P.rb_N != 0)]
     d1 = (v.rb_N - tz_lacs_fitted(v, "N")).dropna().to_numpy()
     d2 = (v.rb_N - v.tzr_msb_N).dropna().to_numpy()
-    ax = _axes(fig, 66.0, TOP_Y, 36.0, TOP_H)
+    ax = sp.axes_mm(fig, 66.0, TOP_Y, 36.0, TOP_H)
     bins = np.arange(-2.0, 1.21, 0.05)
     for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "rBMRB N table")]:
         ax.hist(
@@ -218,62 +218,65 @@ SCEN = [
 
 
 def panel_c(fig):
-    z = np.load(B / "corrected/scores.npz")
-    ids, lens, starts = z["ids"], z["lens"], z["starts"]
-    g0 = z["G_ctrl_tz"]
-    ax = _axes(fig, 117.0, TOP_Y, 40.0, TOP_H)
-    xs = np.logspace(-3, 0, 200)
-    st = {}
-    # like for like: every curve on the chains that have every scenario (both an rBMRB
-    # LACS and an rBMRB PANAV record)
-    have = z["HAVE_ctrl_tz"].copy()
-    for s, *_ in SCEN:
-        have &= z[f"HAVE_{s}"]
-    sel = np.zeros(len(g0), bool)
-    for h, a, n in zip(have, starts, lens):
-        if h:
-            sel[a : a + n] = True
-    for s, col, ls, lab in SCEN:
-        g1 = z[f"G_{s}"]
-        m = sel & np.isfinite(g0) & np.isfinite(g1)
-        d = np.abs(g1[m] - g0[m])
-        sv = np.array([(d > x).mean() for x in xs])
-        ax.plot(xs, 100 * sv, color=col, ls=ls, lw=0.9, label=lab)
-        st[s] = {
-            "n_chains": int(have.sum()),
-            "n_res": int(m.sum()),
-            "median_absdG": round(float(np.median(d)), 4),
-            "frac_gt_0.1": round(float((d > 0.1).mean()), 4),
-            "frac_cross_0.35": round(
-                float(((g0[m] >= 0.35) != (g1[m] >= 0.35)).mean()), 4
-            ),
-        }
-    ax.set_xscale("log")
-    ax.set_xlim(1e-3, 1)
-    ax.set_ylim(0, 100)
-    ax.set_yticks([0, 50, 100])
-    ax.set_xlabel("|ΔG| against TriZOD's offsets")
-    ax.set_ylabel("Residues above (%)")
-    ax.legend(
-        loc="upper right",
-        title=f"rBMRB offsets ({int(have.sum()):,} chains)",
-        title_fontsize=sp.FS_SMALL,
-        fontsize=sp.FS_SMALL,
-        handlelength=1.6,
-        borderaxespad=0.1,
-        labelspacing=0.25,
-        frameon=False,
-    )
-    STATS["c"] = st
-    STATS["c_common_chains"] = int(have.sum())
-    _ = ids
+    """Complementary CDF of |dG| per scenario against ctrl_tz (TriZOD's offsets), on
+    the chains that have every scenario."""
+    with np.load(B / "corrected/scores.npz") as z:
+        lens, starts = z["lens"], z["starts"]
+        g0 = z["G_ctrl_tz"]
+        ax = sp.axes_mm(fig, 117.0, TOP_Y, 40.0, TOP_H)
+        xs = np.logspace(-3, 0, 200)
+        st = {}
+        # like for like: every curve on the chains that have every scenario (both an rBMRB
+        # LACS and an rBMRB PANAV record)
+        have = z["HAVE_ctrl_tz"].copy()
+        for s, *_ in SCEN:
+            have &= z[f"HAVE_{s}"]
+        sel = np.zeros(len(g0), bool)
+        for h, a, n in zip(have, starts, lens):
+            if h:
+                sel[a : a + n] = True
+        for s, col, ls, lab in SCEN:
+            g1 = z[f"G_{s}"]
+            m = sel & np.isfinite(g0) & np.isfinite(g1)
+            d = np.abs(g1[m] - g0[m])
+            sv = np.array([(d > x).mean() for x in xs])
+            ax.plot(xs, 100 * sv, color=col, ls=ls, lw=0.9, label=lab)
+            st[s] = {
+                "n_chains": int(have.sum()),
+                "n_res": int(m.sum()),
+                "median_absdG": round(float(np.median(d)), 4),
+                "frac_gt_0.1": round(float((d > 0.1).mean()), 4),
+                "frac_cross_0.35": round(
+                    float(((g0[m] >= 0.35) != (g1[m] >= 0.35)).mean()), 4
+                ),
+            }
+        ax.set_xscale("log")
+        ax.set_xlim(1e-3, 1)
+        ax.set_ylim(0, 100)
+        ax.set_yticks([0, 50, 100])
+        ax.set_xlabel("|ΔG| against TriZOD's offsets")
+        ax.set_ylabel("Residues above (%)")
+        ax.legend(
+            loc="upper right",
+            title=f"rBMRB offsets ({int(have.sum()):,} chains)",
+            title_fontsize=sp.FS_SMALL,
+            fontsize=sp.FS_SMALL,
+            handlelength=1.6,
+            borderaxespad=0.1,
+            labelspacing=0.25,
+            frameon=False,
+        )
+        STATS["c"] = st
+        STATS["c_common_chains"] = int(have.sum())
 
 
 # ------------------------------------------------------------------------------ d, e
 def scatter_row(fig, top, xs, ys, xlabel, ylabel, key):
+    """One row of four per-nucleus scatter panels (``xs``, ``ys``: {atom: array}, ppm);
+    points outside LIMS are drawn as open circles on the frame."""
     st = {}
     for j, a in enumerate(ATOMS):
-        ax = _axes(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), top, SC_SIZE, SC_SIZE)
+        ax = sp.axes_mm(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), top, SC_SIZE, SC_SIZE)
         x, y = xs[a], ys[a]
         m = np.isfinite(x) & np.isfinite(y)
         x, y = x[m], y[m]
@@ -355,6 +358,7 @@ def scatter_row(fig, top, xs, ys, xlabel, ylabel, key):
 
 
 def panels_de(fig):
+    """d: LACS offsets, rBMRB vs TriZOD; e: rBMRB PANAV vs TriZOD total offsets."""
     P = pd.read_parquet(B / "lacs/pairs.parquet")
     v = P[(P.match_status == "matched") & P.in_lacs_v2]
     scatter_row(
@@ -380,6 +384,7 @@ def panels_de(fig):
 
 
 def main() -> None:
+    parse_args(__doc__)
     fig = sp.figure(FIG_W, FIG_H)
     panel_a(fig)
     panel_b(fig)

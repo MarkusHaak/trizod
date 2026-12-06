@@ -28,7 +28,7 @@ axes, not in a legend. The per-bin pair counts are in the Source Data, not in th
 artwork.
 
 Story-blueprint redesign (12 Nov 2026): the panel is 106 mm wide (was 100 mm), so
-that Fig. 3a (52 mm, ``fig2c_chezod.py``) and this panel fill the 160 mm text
+that Fig. 3c (52 mm, ``fig2c_chezod.py``) and this panel fill the 160 mm text
 width with a 2 mm gap; the shared y title now sits clear of the tick labels.
 
 Run (code worktree root):
@@ -49,17 +49,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fig3_replicates as fr  # noqa: E402
-import style_paper as sp  # noqa: E402
-
-# italic k in the same sans-serif face as the text (mathtext defaults to DejaVu)
-sp.plt.rcParams.update(
-    {
-        "mathtext.fontset": "custom",
-        "mathtext.it": "Arial:italic",
-        "mathtext.rm": "Arial",
-    }
-)
+import fig3_replicates as fr
+import style_paper as sp
 
 # make_numbers reads PARQUET, MAX_PAIRS_PER_SEQ, SEED and residue_pairs: keep the names
 PARQUET = sp.PQ_MAIN
@@ -83,8 +74,9 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
         columns=["id", "entry_id", "sequence", "gscores", "zscores", "k", "is_bound"],
     ).to_pandas()
     redep = fr.redeposition_pairs(df, Path(parquet).with_name("trizod_shifts.parquet"))
+    pairs = fr.iter_kpairs(df[~df.is_bound], redep, MAX_PAIRS_PER_SEQ, SEED)
     out = []
-    for G, Z, K, cons, a, b, ix, hi, lo in fr.iter_kpairs(df[~df.is_bound], redep, MAX_PAIRS_PER_SEQ, SEED):  # fmt: skip
+    for G, Z, K, cons, a, b, ix, hi, lo in pairs:
         out.append(
             pd.DataFrame(
                 {
@@ -108,6 +100,9 @@ def residue_pairs(parquet: Path) -> pd.DataFrame:
 
 
 def summarise(R: pd.DataFrame) -> pd.DataFrame:
+    """Per consensus state (ordered, disordered) and dk bin of :func:`residue_pairs`
+    ``R``: the residue pairs and the median, quartiles (and, for dG, the mean) of dZ and
+    dG."""
     rows = []
     for state in ("ordered", "disordered"):
         s = R[R.state == state]
@@ -130,16 +125,16 @@ def summarise(R: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# Fig. 3 top row: a (fig2c_chezod.py) and b (this file) side by side, together the 160 mm
-# text width (W_DOUBLE), placed at 1:1 (a at A_W, b at FIG_W of the 160 mm \textwidth).
-A_W = 52.0  # width of Fig. 3a
-ROW_GAP = 2.0  # between a and b
+# Fig. 3, second row: b (this file) and c (fig2c_chezod.py) side by side, together the
+# 160 mm text width (W_DOUBLE), placed at 1:1 (b at FIG_W, c at A_W of the 160 mm
+# \textwidth).
+A_W = 52.0  # width of Fig. 3c (fig2c_chezod.py)
+ROW_GAP = 2.0  # between b and c
 FIG_W, FIG_H = sp.W_DOUBLE - A_W - ROW_GAP, 52.0  # 106 x 52 mm
-AX_TOP, AX_H = 6.0, 36.5  # shared by a and b, so the axes of the row align
+AX_TOP, AX_H = 6.0, 36.5  # shared by b and c, so the axes of the row align
 XLABEL_Y_MM = 1.4  # x-label baseline above the bottom edge; same in fig2c_chezod.py
-YLABEL_X_MM = (
-    2.2  # left edge of the shared, two-line y title (clear of the tick labels)
-)
+# left edge of the shared, two-line y title (clear of the tick labels)
+YLABEL_X_MM = 2.2
 LEFT, RIGHT = 12.0, 1.5  # Z axes start; right margin after the G axes
 AX_GAP = 9.0  # between the Z and G axes: holds the G-score tick labels
 AX_W = (FIG_W - LEFT - RIGHT - AX_GAP) / 2  # 41.75 mm each
@@ -193,6 +188,8 @@ def _label_series(ax, S: pd.DataFrame, x: np.ndarray, gap: float) -> None:
 
 
 def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
+    """Fig. 3b from the :func:`summarise` table ``S``: dZ (left) and dG (right) by dk bin,
+    each y axis scaled to its score's ordered-to-disordered gap (``gaps``)."""
     fig = sp.figure(FIG_W, FIG_H)
     x = np.arange(len(BIN_LABELS))
     titles = {"Z": "Z-score", "G": "G-score"}

@@ -80,9 +80,9 @@ import pandas as pd
 from matplotlib.lines import Line2D
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
-from trizod.dataset import mmseqs as mm  # noqa: E402
+from trizod.dataset import mmseqs as mm
 
 # The earlier panel's search; kept verbatim for scripts/manuscript/make_numbers.py.
 MMSEQS_ARGS = [
@@ -148,8 +148,7 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
     target = work / "test_all.fasta"
     with open(target, "w") as fh:
         for path in TEST_FASTAS.values():
-            for k, s in sp.read_fasta(path).items():
-                fh.write(f">{k}\n{s}\n")
+            fh.writelines(f">{k}\n{s}\n" for k, s in sp.read_fasta(path).items())
     query = sp.BUNDLE / "train" / "unfiltered" / "train_unfiltered_best.fasta"
     opts = panel_search_options()
     exe, version = sp.pc.build_mmseqs(sp.B)  # stops unless it is the build's MMseqs2
@@ -171,6 +170,10 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
 
 
 def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: str):
+    """``(h, P, counts)``: the hits of the held-out chains (``set_of``: chain -> set) with
+    the tested coverage ``xcov`` (``rule``), ``in_region`` and ``leak``; ``P``, one row per
+    held-out chain at its nearest training representative (highest bit score); and
+    ``counts``, per tier, the chains of each set that meet each of ``RULES``."""
     h = hits[hits["test_id"].isin(set_of)].copy()
     h["set"] = h["test_id"].map(set_of)
     h["ttier"] = h["train_id"].map(rep_tier)
@@ -282,9 +285,8 @@ AX_Y0_AB, AX_H_AB = 9.5, 40.5  # bottom and height of both axes, mm
 Y_LIM_A = (17.5, 102.0)  # identity (%): no marker on an axis
 X_LIM_A = (-2.0, 102.0)  # coverage (%)
 EDGE = "white"  # thin white edge separates overlapping markers
-RULE_Y_A = (
-    91.0  # Fig. 5a: identity (%) of the top of the rule label, below the 100 % row
-)
+# Fig. 5a: identity (%) of the top of the rule label, below the 100 % row
+RULE_Y_A = 91.0
 MARK_X, LABEL_X = 1.8, 3.6  # Fig. 5b row labels: marker centre and text start, mm
 
 
@@ -389,7 +391,10 @@ def draw_b(strip: list):
     ax.set_xlabel("Chains (%)")
     # row labels: set marker (test sets) or tier marker (training), then the name and n
     span = ys[-1] + 1.1
-    to_fig_y = lambda y: (AX_Y0_AB + AX_H_AB * (ys[-1] + 0.55 - y) / span) / H  # noqa: E731
+
+    def to_fig_y(y):
+        return (AX_Y0_AB + AX_H_AB * (ys[-1] + 0.55 - y) / span) / H
+
     keys = ["test", "chezod117"]
     for k, (y, s) in enumerate(zip(ys, strip)):
         fy = to_fig_y(y)
@@ -427,43 +432,11 @@ def draw_b(strip: list):
     return fig
 
 
-def main(argv=None) -> None:
-    ap = sp.cli(__doc__)
-    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
-    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
-    args = sp.parse_args(ap, argv)
-
-    test_ids = {s: list(sp.read_fasta(p)) for s, p in TEST_FASTAS.items()}
-    set_of = {i: s for s, ids in test_ids.items() for i in ids}
-    reps = {
-        t: set(sp.read_fasta(sp.BUNDLE / "train" / t / f"train_{t}_best.fasta"))
-        for t in sp.TIERS
-    }
-    for a, b in zip(sp.TIERS[1:], sp.TIERS[:-1]):
-        assert reps[a] <= reps[b], "training representatives are expected to be nested"
-    rep_tier = {}
-    for t in sp.TIERS:  # strictest tier at which a chain is a representative
-        for i in reps[t]:
-            rep_tier[i] = t
-    rule = leakage_rule()
-
-    hits, mm_version = run_search(args.work_dir, args.refresh)
-    H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
-    n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
-    print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
-          f"{BITS_MIN:g} bits (leaks): {n_leak}", file=sys.stderr)  # fmt: skip
-    if n_leak:
-        print(
-            f"WARNING: {n_leak} alignments meet the full leakage rule", file=sys.stderr
-        )
-    strip = disorder_strip(test_ids, reps)
-
-    pdf = sp.save(draw_a(P, rule), "fig5a_split")
-    pdf_d = sp.save(draw_b(strip), "fig5b_disorder")
-
-    # drawn = what Fig. 5a shows: a chain's best alignment at or above the bit floor (draw_a)
-    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
-    plotted = {
+def _plotted_points(P: pd.DataFrame) -> dict:
+    """Per held-out set: the chains, those drawn in Fig. 5a, with and without a hit, in
+    the hatched region (below and at or above the bit floor) and the drawn bits and
+    identity."""
+    return {
         s: {
             "n": int((P.set == s).sum()),
             "drawn": int(((P.set == s) & P.drawn).sum()),
@@ -487,7 +460,20 @@ def main(argv=None) -> None:
         }
         for s in TEST_FASTAS
     }
-    out = {
+
+
+def _numbers(
+    rule: str,
+    mm_version: str,
+    counts: dict,
+    plotted: dict,
+    H: pd.DataFrame,
+    P: pd.DataFrame,
+    strip: list,
+) -> dict:
+    """``fig5ab_numbers.json``: the definitions, the counts by tier and rule, the drawn
+    points, the alignments in the region and the disorder classes of Fig. 5b."""
+    return {
         "definition": {
             "release": sp.RELEASE,
             "pipeline": sp.PIPELINE,
@@ -539,6 +525,46 @@ def main(argv=None) -> None:
             for s in strip
         },
     }
+
+
+def main(argv=None) -> None:
+    ap = sp.cli(__doc__)
+    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
+    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
+    args = sp.parse_args(ap, argv)
+
+    test_ids = {s: list(sp.read_fasta(p)) for s, p in TEST_FASTAS.items()}
+    set_of = {i: s for s, ids in test_ids.items() for i in ids}
+    reps = {
+        t: set(sp.read_fasta(sp.BUNDLE / "train" / t / f"train_{t}_best.fasta"))
+        for t in sp.TIERS
+    }
+    for a, b in zip(sp.TIERS[1:], sp.TIERS[:-1]):
+        assert reps[a] <= reps[b], "training representatives are expected to be nested"
+    rep_tier = {}
+    for t in sp.TIERS:  # strictest tier at which a chain is a representative
+        for i in reps[t]:
+            rep_tier[i] = t
+    rule = leakage_rule()
+
+    hits, mm_version = run_search(args.work_dir, args.refresh)
+    H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
+    n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
+    print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
+          f"{BITS_MIN:g} bits (leaks): {n_leak}", file=sys.stderr)  # fmt: skip
+    if n_leak:
+        print(
+            f"WARNING: {n_leak} alignments meet the full leakage rule", file=sys.stderr
+        )
+    strip = disorder_strip(test_ids, reps)
+
+    pdf = sp.save(draw_a(P, rule), "fig5a_split")
+    pdf_d = sp.save(draw_b(strip), "fig5b_disorder")
+
+    # drawn = what Fig. 5a shows: a chain's best alignment at or above the bit floor (draw_a)
+    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
+    plotted = _plotted_points(P)
+    out = _numbers(rule, mm_version, counts, plotted, H, P, strip)
     data_dir = sp.out_dir("fig5_data")
     data_dir.mkdir(parents=True, exist_ok=True)
     P.to_csv(data_dir / "fig5a_points.csv", index=False)

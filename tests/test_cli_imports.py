@@ -7,9 +7,8 @@ resolving to the moved implementations, and that the entries are passed
 explicitly rather than through a module global.
 """
 
-import trizod.cache as cache
-import trizod.pipeline as pipeline
 import trizod.trizod as trizod_mod
+from trizod import cache, pipeline
 
 
 def test_cache_reexports_are_identical():

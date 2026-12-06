@@ -41,10 +41,12 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 sys.path.insert(0, str(sp.REPO))
-from trizod.figures.chezod import (  # noqa: E402
+from trizod.figures.chezod import (
+    OFFSET_DRIVEN_POTENCI_SIGMA,
+    OFFSET_DRIVEN_SHIFT_Z,
     classify,
     load_chezod,  # make_numbers reads it as s17.load_chezod
     load_trizod,
@@ -61,9 +63,20 @@ CAT_LABEL = {
     "offset_shift": "offset shift",
     "genuine": "genuine",
 }
+# In c and d, ink = TriZOD and grey = the published CheZOD Z-scores; the region labels of a
+# are grey.
+MARK_INK, LABEL_GREY = sp.MARK_INK, "#6E6E6E"
+# same encoding as Fig. 2c: grey = without LACS (CheZOD method), black = released
+MODES = {
+    "potenci-only": ("Without LACS (CheZOD method)", sp.CAT["chezod1325"]),
+    "both": ("With LACS (released labels)", MARK_INK),
+}
 
 
 def per_entry(chezod, trizod, mode):
+    """One row per CheZOD1325 entry that ``trizod`` scores: Pearson r, MAE, mean shift
+    and residues compared (``trizod.figures.chezod.stats``), the largest residual
+    POTENCI/AIC offset (sigma) and the outcome category, labelled ``mode``."""
     rows = []
     for eid, cz in chezod.items():
         recs = trizod.get(eid)
@@ -94,13 +107,9 @@ def profile(chezod, trizod, eid):
     return s["pos"], s["cz"], s["tz"]
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    chezod = load_chezod(sp.CHEZOD_1325)
-    po = load_trizod(PO)
-    both = load_trizod(BOTH)
-    d_po = per_entry(chezod, po, "potenci-only")
-    d_bo = per_entry(chezod, both, f"both ({sp.RELEASE} release)")
+def summarise(d_po: pd.DataFrame, d_bo: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    """``(summary, genuine)``: the outcome counts and MAE quantiles without and with
+    LACS, and the genuine discrepancies without LACS, largest MAE first."""
     summ = {}
     for name, d in (("potenci_only", d_po), ("both_2026_10", d_bo)):
         summ[name] = {
@@ -114,46 +123,21 @@ def main():
     gen = d_po[d_po.category == "genuine"].sort_values("mae", ascending=False)
     summ["genuine_potenci_only"] = int(len(gen))
     summ["genuine_offset_driven"] = int(
-        ((gen.mean_shift.abs() > 0.8) | (gen.max_potenci_off_sigma >= 2.0)).sum()
+        (
+            (gen.mean_shift.abs() > OFFSET_DRIVEN_SHIFT_Z)
+            | (gen.max_potenci_off_sigma >= OFFSET_DRIVEN_POTENCI_SIGMA)
+        ).sum()
     )
     summ["genuine_top5"] = (
         gen.head(5)[["bmrb_id", "pearson", "mae", "mean_shift"]]
         .round(3)
         .to_dict("records")
     )
+    return summ, gen
 
-    # ---- figure
-    # Layout in mm, derived from the 160 mm text width (W_DOUBLE; placed at 1:1). The
-    # outcome categories are regions of panel a and rows of panel b, so they are labelled
-    # in place and need no colour. One key at the top names the two modes, in the paper's
-    # wording and with Fig. 2c's encoding: grey = TriZOD without LACS (CheZOD method;
-    # a, b), black = with LACS (released labels; b). In c and d, ink = TriZOD and grey =
-    # the published CheZOD Z-scores (the CheZOD1325 entity of style_paper.ENTITY).
-    fig_w, fig_h = sp.W_DOUBLE, 58.0
-    ax_top, ax_h = 10.0, 40.5
-    boxes = {  # left, width (mm)
-        "a": (11.0, 30.0),
-        "b": (58.0, 22.0),
-        "c": (93.5, 24.5),
-        "d": (128.0, sp.W_DOUBLE - 3.0 - 128.0),
-    }
-    fig = sp.figure(fig_w, fig_h)
 
-    def _ax(key):
-        left, w = boxes[key]
-        return fig.add_axes(
-            [left / fig_w, 1 - (ax_top + ax_h) / fig_h, w / fig_w, ax_h / fig_h]
-        )
-
-    axa, axb, axc, axd = (_ax(k) for k in "abcd")
-    ink, grey = "#333333", "#6E6E6E"
-    modes = {
-        # same encoding as Fig. 2c: grey = without LACS (CheZOD method), black = released
-        "potenci-only": ("Without LACS (CheZOD method)", sp.CAT["chezod1325"]),
-        "both": ("With LACS (released labels)", ink),
-    }
-
-    # a: r vs MAE scatter, without LACS
+def _panel_outcomes(axa, d_po: pd.DataFrame) -> None:
+    """Panel a: per-entry r against MAE without LACS, with the outcome regions."""
     axa.scatter(
         d_po.mae,
         d_po.pearson,
@@ -170,7 +154,7 @@ def main():
     axa.plot([0.008, 8], [0.9, 0.9], **kw)
     axa.plot([1.0, 1.0], [0.9, 1.16], **kw)
     axa.plot([0.8, 0.8], [-0.6, 0.9], **kw)
-    lab = {"fontsize": sp.FS_SMALL, "color": grey}
+    lab = {"fontsize": sp.FS_SMALL, "color": LABEL_GREY}
     axa.text(0.011, 1.09, CAT_LABEL["agree"], ha="left", va="center", **lab)
     axa.text(7.5, 1.09, CAT_LABEL["offset_shift"], ha="right", va="center", **lab)
     axa.text(0.011, -0.5, CAT_LABEL["low_variance"], ha="left", va="center", **lab)
@@ -180,11 +164,13 @@ def main():
     axa.set_xlabel("Mean absolute error per entry")
     axa.set_ylabel("Pearson $r$ per entry")
 
-    # b: category counts, both modes
+
+def _panel_counts(axb, d_po: pd.DataFrame, d_bo: pd.DataFrame) -> None:
+    """Panel b: entries per outcome category, without and with LACS."""
     y = np.arange(len(CATS))
     h = 0.38
     for j, (d, mode) in enumerate(((d_po, "potenci-only"), (d_bo, "both"))):
-        lab_, col = modes[mode]
+        lab_, col = MODES[mode]
         cnt = [int((d.category == c).sum()) for c in CATS]
         bars = axb.barh(y + (j - 0.5) * h, cnt, height=h, color=col, lw=0, label=lab_)
         for bb, n in zip(bars, cnt):
@@ -204,24 +190,14 @@ def main():
     axb.tick_params(axis="y", length=0)
     axb.invert_yaxis()
     axb.set_xlabel("CheZOD1325 entries")
-    # the key for both modes, above a and b
-    fig.legend(
-        *axb.get_legend_handles_labels(),
-        loc="center left",
-        bbox_to_anchor=(boxes["a"][0] / fig_w, 1 - 5.2 / fig_h),
-        ncol=2,
-        handlelength=1.2,
-        columnspacing=1.6,
-        borderaxespad=0,
-        borderpad=0,
-        fontsize=sp.FS_TICK,
-    )
 
-    # c: genuine discrepancies (without LACS)
-    drv = gen.max_potenci_off_sigma >= 2.0
+
+def _panel_genuine(axc, gen: pd.DataFrame) -> None:
+    """Panel c: the genuine discrepancies without LACS, mean Z difference against MAE."""
+    drv = gen.max_potenci_off_sigma >= OFFSET_DRIVEN_POTENCI_SIGMA
     axc.scatter(gen.mae[~drv], gen.mean_shift[~drv], s=10, facecolor="white",
-                edgecolor=ink, lw=0.7, label="Offset < 2σ")  # fmt: skip
-    axc.scatter(gen.mae[drv], gen.mean_shift[drv], s=10, color=ink, lw=0,
+                edgecolor=MARK_INK, lw=0.7, label="Offset < 2σ")  # fmt: skip
+    axc.scatter(gen.mae[drv], gen.mean_shift[drv], s=10, color=MARK_INK, lw=0,
                 label="Offset ≥ 2σ")  # fmt: skip
     axc.axhline(0, color="#7a7a7a", lw=0.5, ls=":")
     for eid in SKIP_CO:
@@ -243,10 +219,13 @@ def main():
     axc.legend(loc="lower right", borderaxespad=0.1, handletextpad=0.2)
     axc.set_title("Genuine discrepancies", fontsize=sp.FS_TICK, pad=2)
 
-    # d: 15506 profile (TriZOD without LACS)
+
+def _panel_profile(axd, chezod: dict, po: dict) -> None:
+    """Panel d: per-residue Z of BMRB 15506 (TriZOD without LACS), the largest
+    discrepancy."""
     pos, zc, zt = profile(chezod, po, "15506")
     axd.plot(pos, zc, color=sp.CAT["chezod1325"], lw=0.9, label="CheZOD")
-    axd.plot(pos, zt, color=ink, lw=0.9, label="TriZOD")
+    axd.plot(pos, zt, color=MARK_INK, lw=0.9, label="TriZOD")
     axd.set_xlabel("Residue (BMRB 15506)")
     axd.set_ylabel("Z-score")
     axd.legend(
@@ -271,6 +250,53 @@ def main():
     axd.set_ylim(lo - 4, max(np.nanmax(zc), np.nanmax(zt)) + 2.5)
     axd.yaxis.set_major_locator(sp.mticker.MultipleLocator(5))  # integer ticks
     axd.set_title("Largest discrepancy", fontsize=sp.FS_TICK, pad=2)
+
+
+def main():
+    """Compare both TriZOD modes with CheZOD1325, draw S17 and write its data files."""
+    sp.parse_args(sp.cli(__doc__))
+    chezod = load_chezod(sp.CHEZOD_1325)
+    po = load_trizod(PO)
+    both = load_trizod(BOTH)
+    d_po = per_entry(chezod, po, "potenci-only")
+    d_bo = per_entry(chezod, both, f"both ({sp.RELEASE} release)")
+    summ, gen = summarise(d_po, d_bo)
+
+    # ---- figure
+    # Layout in mm, derived from the 160 mm text width (W_DOUBLE; placed at 1:1). The
+    # outcome categories are regions of panel a and rows of panel b, so they are labelled
+    # in place and need no colour. One key at the top names the two modes, in the paper's
+    # wording and with Fig. 2c's encoding: grey = TriZOD without LACS (CheZOD method;
+    # a, b), black = with LACS (released labels; b). In c and d, ink = TriZOD and grey =
+    # the published CheZOD Z-scores (the CheZOD1325 entity of style_paper.ENTITY).
+    fig_w, fig_h = sp.W_DOUBLE, 58.0
+    ax_top, ax_h = 10.0, 40.5
+    boxes = {  # left, width (mm)
+        "a": (11.0, 30.0),
+        "b": (58.0, 22.0),
+        "c": (93.5, 24.5),
+        "d": (128.0, sp.W_DOUBLE - 3.0 - 128.0),
+    }
+    fig = sp.figure(fig_w, fig_h)
+    axa, axb, axc, axd = (
+        sp.axes_mm(fig, boxes[k][0], ax_top, boxes[k][1], ax_h) for k in "abcd"
+    )
+    _panel_outcomes(axa, d_po)
+    _panel_counts(axb, d_po, d_bo)
+    # the key for both modes, above a and b
+    fig.legend(
+        *axb.get_legend_handles_labels(),
+        loc="center left",
+        bbox_to_anchor=(boxes["a"][0] / fig_w, 1 - 5.2 / fig_h),
+        ncol=2,
+        handlelength=1.2,
+        columnspacing=1.6,
+        borderaxespad=0,
+        borderpad=0,
+        fontsize=sp.FS_TICK,
+    )
+    _panel_genuine(axc, gen)
+    _panel_profile(axd, chezod, po)
 
     # panel letters, one baseline, left of each panel's y label
     for key, dx in (("a", 11.0), ("b", 16.5), ("c", 13.5), ("d", 10.0)):

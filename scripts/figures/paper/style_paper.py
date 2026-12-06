@@ -25,17 +25,19 @@ figures share one look and one set of inputs:
   different bluish green, different but state-clean bluish green open). The four
   nested tiers use one sequential reddish-purple ramp, light = permissive
   (unfiltered) to dark = strict, so "darker is stricter"; shift count k is a
-  brown-to-gold ramp (``trizod_k``: none of the entity hues, no grey). Two groups of one entity (ordered and disordered residues) differ by
-  marker and fill in ink (:data:`CONTRAST`), never by grey, which is CheZOD1325.
+  brown-to-gold ramp (``trizod_k``: none of the entity hues, no grey). Two groups
+  of one entity (ordered and disordered residues) differ by marker and fill in ink
+  (:data:`CONTRAST`), never by grey, which is CheZOD1325.
 * **Output.** Vector PDF into the directory given by the required ``--out-dir``
   argument (the draft's ``Figures/paper``; :func:`set_out_dir`), data tables into
   its sub-folders; an optional PNG preview goes to a scratch directory for visual
   checks only.
 
 Data are read from the build that :func:`paper_config.resolve` selects: by default the build
-of record (dataset v0.4.2, bundle ``trizod-2db6457``); the ``TRIZOD_*`` variables select
-another build and ``$TRIZOD_CACHE_DIR`` moves the caches (``README.md``, "Selecting the
-build"). A default build that is not the current dataset version stops :func:`parse_args`.
+of record (``paper_config.BUILD_OF_RECORD``, the bundle behind the dataset version
+``paper_config.RECORD_VERSION``); the ``TRIZOD_*`` variables select another build and
+``$TRIZOD_CACHE_DIR`` moves the caches (``README.md``, "Selecting the build"). A default
+build that is not the current dataset version stops :func:`parse_args`.
 ``scripts/manuscript/make_numbers.py`` resolves its paths with the same code.
 
 Float32 columns of the release (G-scores, pH, temperature, offsets) are read with
@@ -57,21 +59,21 @@ import re
 import sys
 from pathlib import Path
 
-import matplotlib
+import matplotlib as mpl
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib import text as mtext  # noqa: E402
-from matplotlib import ticker as mticker  # noqa: E402
+mpl.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib import text as mtext
+from matplotlib import ticker as mticker
 
 # ----------------------------------------------------------------------------------
 # paths: the build is chosen in paper_config (shared with scripts/manuscript/make_numbers.py)
 # ----------------------------------------------------------------------------------
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import paper_config as pc  # noqa: E402
+import paper_config as pc
 
-from trizod.io.fasta import read_fasta  # noqa: E402, F401 (sp.read_fasta)
+from trizod.io.fasta import read_fasta  # noqa: F401 (re-exported: sp.read_fasta)
 
 REPO = pc.REPO  # the code checkout: scripts/, docs/, trizod/
 # git-ignored caches of the generators (raw scan, mmseqs, PANAV loops, recovery runs); each
@@ -186,7 +188,7 @@ def membrane_sample(df):
     ``trizod/bmrb/membrane.py``: bilayer lipids and micelle formers at any concentration,
     additive detergents only at or above their CMC). ``membrane_mimetic`` names every class
     found, a sub-CMC additive included, so it is not the verdict. A null verdict counts as
-    no membrane mimetic (none in v0.4.2)."""
+    no membrane mimetic (none in v0.4.2 or v0.4.3)."""
     return df["membrane_mimetic_sample"].astype("boolean").fillna(False).astype(bool)
 
 
@@ -234,6 +236,7 @@ OKABE_ITO = {
 }
 INK = "#000000"  # text, axes and the TriZOD release
 INK_SOFT = "#4D4D4D"  # secondary text, CI whiskers, separators
+MARK_INK = "#333333"  # the marks of the supplementary panels drawn in ink only
 GREY_CHEZOD = OKABE_ITO["grey"]  # CheZOD1325 (3.4:1 on white), always with open markers
 GREY_REMOVED = "#B3B3B3"  # removed / excluded items, always hatched or dashed
 HATCH = "////"  # hatching of removed / excluded areas (hatch colour = edgecolor)
@@ -406,7 +409,7 @@ K_CMAP = "trizod_k"
 
 
 def _register_k_cmap() -> None:
-    import matplotlib as mpl
+    """Register :data:`K_CMAP` (once per process) so ``cmap="trizod_k"`` works anywhere."""
     from matplotlib.colors import LinearSegmentedColormap
 
     if K_CMAP not in mpl.colormaps:
@@ -420,8 +423,6 @@ K_CLASSES = {"≤6": (0, 6), "7–15": (7, 15), "16–21": (16, 21)}  # (lo, hi]
 
 def k_color(k: float) -> str:
     """Hex colour of shift count ``k`` on the shared k scale (:data:`K_CMAP`)."""
-    import matplotlib as mpl
-
     lo, hi = K_RANGE
     return mpl.colors.to_hex(mpl.colormaps[K_CMAP]((k - lo) / (hi - lo)))
 
@@ -501,6 +502,7 @@ RC = {
 
 
 def apply_style() -> None:
+    """Set the paper's :data:`RC` in matplotlib (done once, when this module is imported)."""
     plt.rcParams.update(RC)
 
 
@@ -510,10 +512,8 @@ apply_style()
 def figure(width_mm: float = W_DOUBLE, height_mm: float = 100.0, **kw):
     """A figure of the given size in millimetres (constrained layout off by default)."""
     fig = plt.figure(figsize=(width_mm * MM, height_mm * MM), **kw)
-    fig._size_mm = (
-        width_mm,
-        height_mm,
-    )  # for axes_mm: the exact numbers, no round trip
+    # for axes_mm: the exact numbers, no round trip through inches
+    fig._size_mm = (width_mm, height_mm)
     return fig
 
 
@@ -586,6 +586,11 @@ def direct_label(
 # ----------------------------------------------------------------------------------
 # minimum text size: plain log labels and a floor enforced at save time
 # ----------------------------------------------------------------------------------
+def count_label(n) -> str:
+    """``n`` as an integer with thousands separators: 1,234."""
+    return f"{int(n):,}"
+
+
 def plain_number(x: float, compact: bool = False) -> str:
     """``x`` without an exponent: 0.01, 1, 10, 1,000 (``compact``: 1k, 10k, 1M)."""
     if x == 0:

@@ -48,6 +48,7 @@ sys.path.insert(0, str(HERE))
 import numpy as np  # noqa: E402
 import paper_raw_scan as rs  # noqa: E402
 import style_paper as sp  # noqa: E402
+from matplotlib import ticker  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 TIERS = sp.TIERS
@@ -93,6 +94,11 @@ ANNOT = [
 
 
 def load():
+    """``(df, n_unresolved)``: one row per released chain with its sample conditions,
+    ``<col>_deposited`` flags for pH, temperature and ionic strength
+    (``paper_raw_scan.chain_deposited``), the deposited pressure row, the annotation
+    columns of ``ANNOT`` and ``in_<tier>`` membership; ``n_unresolved`` counts the chains
+    whose condition list the raw scan could not resolve."""
     cols = [
         "id",
         "entry_id",
@@ -141,6 +147,31 @@ def load():
     return df, n_unres
 
 
+# the columns of S4_chains.csv, followed by the in_<tier> flags
+CHAIN_COLUMNS = [
+    "id",
+    "entry_id",
+    "st_id",
+    "split",
+    "ph",
+    "ph_deposited",
+    "temperature",
+    "temperature_deposited",
+    "ionic_strength",
+    "ionic_strength_deposited",
+    "pressure_bar",
+    "physical_state",
+    "membrane_mimetic",
+    "membrane_mimetic_sample",
+    "membrane",
+    "cosolvent_evidence",
+    "is_bound",
+    "has_metal",
+    "has_nucleic",
+    "n_copies",
+    "sample_state_evidence",
+]
+
 LOG_FLOOR = 0.6  # y floor of the log histograms: empty bins drop to it
 
 
@@ -165,25 +196,21 @@ def nested_hist(ax, df, col, bins, logy=False, mask_col=None):
 
 
 def headroom(ax, f=1.75):
-    lo, hi = ax.get_ylim()
+    """Raise the y top of ``ax`` to ``f`` times its current value, the bottom to 0."""
+    _lo, hi = ax.get_ylim()
     ax.set_ylim(0, hi * f)
 
 
 def thousands(ax, step):
     """Linear count axis with ticks every ``step`` and thousands separators."""
-    from matplotlib import ticker
-
     ax.yaxis.set_major_locator(ticker.MultipleLocator(step))
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{int(v):,}"))
 
 
-def main():
-    sp.parse_args(sp.cli(__doc__))
-    DATA_OUT = sp.out_dir(DATA_SUBDIR)
-    df, n_unres = load()
+def condition_summary(df, n_unres: int, ps) -> dict:
+    """The counts of ``S4_summary.json`` before the figure: values not deposited, the
+    pressure rows, annotation counts and physical states (``ps``) per cumulative tier."""
     summ: dict = {"chains": len(df), "unresolved_condition_lists": n_unres}
-
-    # ---------------- numbers for the notes / legend ---------------------------------
     for col in RAW_KEY:
         summ[f"{col}_not_deposited"] = {
             t: int((df[f"in_{t}"] & ~df[f"{col}_deposited"]).sum()) for t in TIERS
@@ -216,37 +243,14 @@ def main():
         key: {t: int((df[f"in_{t}"] & df[key]).sum()) for t in TIERS}
         for key, _ in ANNOT
     }
-    ps = df.physical_state.fillna("(not recorded)")
     summ["physical_state"] = {
         t: ps[df[f"in_{t}"]].value_counts().to_dict() for t in TIERS
     }
-    print(
-        json.dumps({k: v for k, v in summ.items() if k != "physical_state"}, indent=1)
-    )
+    return summ
 
-    # ---------------- counts of the untrimmed figure (kept in the summary JSON) -------
-    summ["ph_above_14"] = int((df.ph_deposited & (df.ph > 14)).sum())
-    summ["temperature_outside_255_345"] = int(
-        (df.temperature_deposited & ~df.temperature.between(255, 345)).sum()
-    )
-    summ["ionic_above_1M"] = int(
-        (df.ionic_strength_deposited & (df.ionic_strength > 1)).sum()
-    )
 
-    # ---------------- figure ----------------------------------------------------------
-    # Three panels that Fig. 2 does not show (Fig. 2a: pH x temperature; Fig. 2b:
-    # annotation shares). One message per panel and little text: the counts behind
-    # them are in S4_summary.json.
-    from matplotlib import ticker
-
-    W, H = sp.W_DOUBLE, 53.0
-    fig = sp.figure(W, H)
-
-    top, hh = 9.0, 35.0
-    lab_y = top - 3.5
-    grey_note = {"fontsize": sp.FS_SMALL, "color": "#555555"}
-
-    # a ionic strength
+def _panel_ionic_strength(fig, df, top: float, hh: float, lab_y: float) -> None:
+    """Panel a: deposited ionic strength per cumulative tier."""
     ax = sp.axes_mm(fig, 12.5, top, 36.0, hh)
     bins = np.arange(-0.0125, 1.0126, 0.025)
     nested_hist(ax, df, "ionic_strength", bins, mask_col="ionic_strength_deposited")
@@ -258,7 +262,12 @@ def main():
     thousands(ax, 1000)
     sp.fig_label(fig, "a", 0.5, lab_y)
 
-    # b pressure
+
+def _panel_pressure(
+    fig, df, top: float, hh: float, lab_y: float, grey_note: dict
+) -> None:
+    """Panel b: sample pressure (bar) per cumulative tier, log-log; adds the column
+    ``_p`` (pressures of at least 0.01 bar) to ``df``."""
     ax = sp.axes_mm(fig, 60.0, top, 36.0, hh)
     pbins = np.logspace(-2, np.log10(5000), 45)
     df["_p"] = df.pressure_bar.where(df.pressure_bar >= 0.01)
@@ -287,19 +296,15 @@ def main():
     )
     ax.set_xlabel("Deposited pressure (bar)")
     ax.set_ylabel("Chains")
-    ps_ = summ["pressure"]
-    ps_["chains_below_0.01_bar"] = int((df.pressure_bar < 0.01).sum())
-    summ["pressure_strict_entries"] = [
-        r["id"].split("_")[0]
-        for r in ps_["high_list"]
-        if r["strictest_tier"] == "strict"
-    ]
-    summ["pressure_train_entries"] = [
-        r["id"].split("_")[0] for r in ps_["high_list"] if r["split"] == "train"
-    ]
     sp.fig_label(fig, "b", 49.0, lab_y)
 
-    # c physical state (marker shape and colour per tier, as the legend)
+
+def _panel_physical_state(
+    fig, df, ps, top: float, hh: float, lab_y: float, W, H
+) -> int:
+    """Panel c: chains per deposited physical state (``ps``) and cumulative tier;
+    returns the number of distinct values pooled as "other"."""
+    # marker shape and colour per tier, as the legend
     ax = sp.axes_mm(fig, 129.0, top, 29.0, hh)
     cats = PHYS_MAIN + ["(not recorded)", "other"]
     cats_lab = PHYS_MAIN + ["not recorded", "other values"]
@@ -320,7 +325,6 @@ def main():
             zorder=3,
         )
     n_other = ps[~ps.isin(cats)].nunique()
-    summ["physical_state_other_distinct"] = int(n_other)
     ax.set_xscale("log")
     ax.set_xlim(0.7, 3e4)
     ax.xaxis.set_major_locator(ticker.FixedLocator([1, 100, 1e4]))
@@ -341,7 +345,11 @@ def main():
     # a short title beside the panel letter, since the category labels fill the y axis
     fig.text(101.0 / W, 1 - (lab_y + 0.3) / H, "Deposited physical state", fontsize=sp.FS_BODY,
              ha="left", va="top")  # fmt: skip
+    return n_other
 
+
+def _tier_legend(fig, W) -> None:
+    """The tier key shared by the three panels."""
     # shared tier legend: the outline of a and b and the marker of c, in the tier colour
     handles = [
         Line2D(
@@ -368,33 +376,63 @@ def main():
         frameon=False,
     )
 
+
+def main():
+    """Draw S4 and write ``S4_chains.csv`` and ``S4_summary.json``; returns the summary."""
+    sp.parse_args(sp.cli(__doc__))
+    DATA_OUT = sp.out_dir(DATA_SUBDIR)
+    df, n_unres = load()
+    # ---------------- numbers for the notes / legend ---------------------------------
+    ps = df.physical_state.fillna("(not recorded)")
+    summ = condition_summary(df, n_unres, ps)
+    print(
+        json.dumps({k: v for k, v in summ.items() if k != "physical_state"}, indent=1)
+    )
+
+    # ---------------- counts of the untrimmed figure (kept in the summary JSON) -------
+    summ["ph_above_14"] = int((df.ph_deposited & (df.ph > 14)).sum())
+    summ["temperature_outside_255_345"] = int(
+        (df.temperature_deposited & ~df.temperature.between(255, 345)).sum()
+    )
+    summ["ionic_above_1M"] = int(
+        (df.ionic_strength_deposited & (df.ionic_strength > 1)).sum()
+    )
+
+    # ---------------- figure ----------------------------------------------------------
+    # Three panels that Fig. 2 does not show (Fig. 2a: pH x temperature; Fig. 2b:
+    # annotation shares). One message per panel and little text: the counts behind
+    # them are in S4_summary.json.
+    W, H = sp.W_DOUBLE, 53.0
+    fig = sp.figure(W, H)
+
+    top, hh = 9.0, 35.0
+    lab_y = top - 3.5
+    grey_note = {"fontsize": sp.FS_SMALL, "color": "#555555"}
+
+    _panel_ionic_strength(fig, df, top, hh, lab_y)
+
+    _panel_pressure(fig, df, top, hh, lab_y, grey_note)
+    ps_ = summ["pressure"]
+    ps_["chains_below_0.01_bar"] = int((df.pressure_bar < 0.01).sum())
+    summ["pressure_strict_entries"] = [
+        r["id"].split("_")[0]
+        for r in ps_["high_list"]
+        if r["strictest_tier"] == "strict"
+    ]
+    summ["pressure_train_entries"] = [
+        r["id"].split("_")[0] for r in ps_["high_list"] if r["split"] == "train"
+    ]
+
+    n_other = _panel_physical_state(fig, df, ps, top, hh, lab_y, W, H)
+    summ["physical_state_other_distinct"] = int(n_other)
+
+    _tier_legend(fig, W)
+
     out = sp.save(fig, "S4")
     print("wrote", out)
 
     DATA_OUT.mkdir(parents=True, exist_ok=True)
-    keep = [
-        "id",
-        "entry_id",
-        "st_id",
-        "split",
-        "ph",
-        "ph_deposited",
-        "temperature",
-        "temperature_deposited",
-        "ionic_strength",
-        "ionic_strength_deposited",
-        "pressure_bar",
-        "physical_state",
-        "membrane_mimetic",
-        "membrane_mimetic_sample",
-        "membrane",
-        "cosolvent_evidence",
-        "is_bound",
-        "has_metal",
-        "has_nucleic",
-        "n_copies",
-        "sample_state_evidence",
-    ] + [f"in_{t}" for t in TIERS]
+    keep = CHAIN_COLUMNS + [f"in_{t}" for t in TIERS]
     df[keep].to_csv(DATA_OUT / "S4_chains.csv", index=False)
     (DATA_OUT / "S4_summary.json").write_text(json.dumps(summ, indent=1, default=str))
     return summ

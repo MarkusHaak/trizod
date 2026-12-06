@@ -2,18 +2,13 @@
 against the dated UniProt file, returning candidates for
 ``trizod.bmrb.uniprot_map.choose`` to align and accept. Skips without mmseqs."""
 
-import shutil
-
 import pytest
 
+from tests._mmseqs_helpers import requires_mmseqs
 from trizod.bmrb import uniprot_source as us
 from trizod.dataset import uniprot_search as usr
 
 from ._uniprot_fixtures import ASYN, CAM, LYSO, asyn_cam_seqs, seqs_of
-
-requires_mmseqs = pytest.mark.skipif(
-    shutil.which("mmseqs") is None, reason="mmseqs binary not found in PATH"
-)
 
 
 @pytest.fixture

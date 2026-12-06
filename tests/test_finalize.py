@@ -316,7 +316,9 @@ def test_rendered_docs_carry_this_builds_identity(release):
         assert "TriZOD test set" in text and "TriZOD-test" not in text, name
         assert "CC BY 4.0" in text, name
         assert "UdonPred view" not in text and "999" not in text, name
-        assert not re.search(r"leakage[- ]free|no train/test leakage", text, re.I), name
+        assert not re.search(
+            r"leakage[- ]free|no train/test leakage", text, re.IGNORECASE
+        ), name
     readme = (out / "README.md").read_text()
     flat = " ".join(readme.split())
     assert "(`test_trizod`, n = 2)" in flat

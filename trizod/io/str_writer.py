@@ -9,8 +9,11 @@ sample saveframes: it is NMR-STAR syntax with its own layout, not a complete
 NMR-STAR 3 entry.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 
+import numpy as np
+import numpy.typing as npt
 import pynmrstar
 
 from trizod.constants import AA1TO3, BACKBONE_ATOMS
@@ -22,6 +25,9 @@ _AMBIGUITY_NOT_SET = "."
 #: rejected by ``--max-offset``, which is NOT the same statement as a measured
 #: offset of 0.000000.
 _NULL = "."
+
+#: ``_Atom_chem_shift.Atom_isotope_number`` per ``Atom_type``.
+_ISOTOPE = {"H": "1", "C": "13", "N": "15"}
 
 
 def _fmt(value):
@@ -38,32 +44,28 @@ def _atom_type_for(atom_id):
     return "C"
 
 
-#: ``_Atom_chem_shift.Atom_isotope_number`` per ``Atom_type``.
-_ISOTOPE = {"H": "1", "C": "13", "N": "15"}
-
-
 def _id(value):
     """A source ID as written, or the NMR-STAR null when it is not known."""
     return _NULL if value is None or str(value) == "" else str(value)
 
 
 def write_rereferenced_str(
-    out_path,
-    entry_id,
-    seq,
-    bbshifts_arr,
-    bbshifts_mask,
-    lacs_offsets_ppm,
-    potenci_residual_offsets_sigma,
-    rereference_mode,
-    pipeline_version,
+    out_path: Path | str,
+    entry_id: str,
+    seq: str,
+    bbshifts_arr: npt.NDArray[np.float64],
+    bbshifts_mask: npt.NDArray[np.bool_],
+    lacs_offsets_ppm: Mapping[str, float | None],
+    potenci_residual_offsets_sigma: Mapping[str, float | None],
+    rereference_mode: str,
+    pipeline_version: str,
     *,
-    entity_assembly_id=None,
-    entity_id=None,
-    shift_list_id=None,
-    sample_condition_list_id=None,
-    chem_shift_reference_id=None,
-):
+    entity_assembly_id: str | None = None,
+    entity_id: str | None = None,
+    shift_list_id: str | None = None,
+    sample_condition_list_id: str | None = None,
+    chem_shift_reference_id: str | None = None,
+) -> None:
     """Write the re-referenced backbone shifts of one chain as NMR-STAR text.
 
     Args:
@@ -102,23 +104,65 @@ def write_rereferenced_str(
     out_path = Path(out_path)
     entry = pynmrstar.Entry.from_scratch(f"bmr{entry_id}_rereferenced")
     list_id = "1" if shift_list_id in (None, "") else str(shift_list_id)
-    entity_assembly_id, entity_id = _id(entity_assembly_id), _id(entity_id)
+    shifts = _atom_chem_shift_loop(
+        entry_id,
+        seq,
+        bbshifts_arr,
+        bbshifts_mask,
+        list_id,
+        _id(entity_assembly_id),
+        _id(entity_id),
+    )
+    entry.add_saveframe(
+        _shift_saveframe(
+            entry_id,
+            list_id,
+            shifts,
+            sample_condition_list_id=_id(sample_condition_list_id),
+            chem_shift_reference_id=_id(chem_shift_reference_id),
+        )
+    )
+    entry.add_saveframe(
+        _rereferencing_saveframe(
+            entry_id,
+            lacs_offsets_ppm,
+            potenci_residual_offsets_sigma,
+            rereference_mode,
+            pipeline_version,
+        )
+    )
 
-    # Saveframe 1: chemical shifts, with the dictionary's tags
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_to_file(str(out_path))
+
+
+def _shift_saveframe(
+    entry_id, list_id, shifts, *, sample_condition_list_id, chem_shift_reference_id
+):
+    """Saveframe 1: the chemical shifts (the loop ``shifts``), with the
+    dictionary's tags. The IDs come as written."""
     framecode = f"assigned_chem_shift_list_{list_id}"
     sf = pynmrstar.Saveframe.from_scratch(framecode, "_Assigned_chem_shift_list")
     sf.add_tag("Sf_category", "assigned_chemical_shifts")
     sf.add_tag("Sf_framecode", framecode)
     sf.add_tag("Entry_ID", str(entry_id))
     sf.add_tag("ID", list_id)
-    sf.add_tag("Sample_condition_list_ID", _id(sample_condition_list_id))
-    sf.add_tag("Chem_shift_reference_ID", _id(chem_shift_reference_id))
+    sf.add_tag("Sample_condition_list_ID", sample_condition_list_id)
+    sf.add_tag("Chem_shift_reference_ID", chem_shift_reference_id)
     sf.add_tag(
         "Details",
         "Backbone shifts re-referenced by TriZOD; the offsets are in "
         "save_trizod_rereferencing_info.",
     )
+    sf.add_loop(shifts)
+    return sf
 
+
+def _atom_chem_shift_loop(
+    entry_id, seq, bbshifts_arr, bbshifts_mask, list_id, entity_assembly_id, entity_id
+):
+    """The ``_Atom_chem_shift`` loop: one row per unmasked backbone shift of a
+    canonical residue, in sequence then ``BACKBONE_ATOMS`` order."""
     loop = pynmrstar.Loop.from_scratch("_Atom_chem_shift")
     loop.add_tag(
         [
@@ -161,16 +205,31 @@ def write_rereferenced_str(
                     atom_type,
                     _ISOTOPE[atom_type],
                     f"{bbshifts_arr[i, j]:.4f}",
-                    ".",
+                    _NULL,  # Val_err: the shift array carries no error
                     _AMBIGUITY_NOT_SET,
                     str(entry_id),
                     list_id,
                 ]
             )
-    sf.add_loop(loop)
-    entry.add_saveframe(sf)
+    return loop
 
-    # Saveframe 2: trizod re-referencing metadata + per-atom offsets
+
+def _offset_loop(category, tags):
+    """An empty per-atom offset loop of the TriZOD saveframe."""
+    loop = pynmrstar.Loop.from_scratch(category)
+    loop.set_category(category)
+    loop.add_tag(tags)
+    return loop
+
+
+def _rereferencing_saveframe(
+    entry_id,
+    lacs_offsets_ppm,
+    potenci_residual_offsets_sigma,
+    rereference_mode,
+    pipeline_version,
+):
+    """Saveframe 2: the TriZOD re-referencing metadata and per-atom offsets."""
     aux = pynmrstar.Saveframe.from_scratch(
         "trizod_rereferencing_info", "trizod_rereferencing"
     )
@@ -182,20 +241,19 @@ def write_rereferenced_str(
 
     # `Offset_ppm` is the right tag name here and only here: LACS offsets are
     # subtracted from the raw ppm shift array, so the number really is ppm.
-    lacs_loop = pynmrstar.Loop.from_scratch("LACS_offsets")
-    lacs_loop.set_category("LACS_offsets")
-    lacs_loop.add_tag(["Atom_ID", "Offset_ppm"])
+    lacs_loop = _offset_loop("LACS_offsets", ["Atom_ID", "Offset_ppm"])
     for atom in BACKBONE_ATOMS:
         lacs_loop.add_data([atom, _fmt(lacs_offsets_ppm.get(atom))])
     aux.add_loop(lacs_loop)
 
-    # The POTENCI/AIC offsets come in as sigma units (see docstring). Feeding
-    # them to a bare `Offset_ppm` tag -- as this loop once did -- is the unit
-    # error the whole column rename exists to prevent, so the sigma value gets
-    # a tag that says sigma and the ppm equivalent is written alongside.
-    potenci_loop = pynmrstar.Loop.from_scratch("POTENCI_residual_offsets")
-    potenci_loop.set_category("POTENCI_residual_offsets")
-    potenci_loop.add_tag(["Atom_ID", "Offset_sigma", "Offset_ppm"])
+    # The POTENCI/AIC offsets come in as sigma units (see the docstring of
+    # write_rereferenced_str). Feeding them to a bare `Offset_ppm` tag -- as
+    # this loop once did -- is the unit error the whole column rename exists to
+    # prevent, so the sigma value gets a tag that says sigma and the ppm
+    # equivalent is written alongside.
+    potenci_loop = _offset_loop(
+        "POTENCI_residual_offsets", ["Atom_ID", "Offset_sigma", "Offset_ppm"]
+    )
     for atom in BACKBONE_ATOMS:
         offset_sigma = potenci_residual_offsets_sigma.get(atom)
         offset_ppm = None if offset_sigma is None else sigma_to_ppm(atom, offset_sigma)
@@ -203,9 +261,7 @@ def write_rereferenced_str(
     aux.add_loop(potenci_loop)
 
     # The one loop a reader needs: total ppm to subtract from a deposited shift.
-    total_loop = pynmrstar.Loop.from_scratch("Total_offsets")
-    total_loop.set_category("Total_offsets")
-    total_loop.add_tag(["Atom_ID", "Offset_ppm"])
+    total_loop = _offset_loop("Total_offsets", ["Atom_ID", "Offset_ppm"])
     for atom in BACKBONE_ATOMS:
         lacs = lacs_offsets_ppm.get(atom)
         sigma = potenci_residual_offsets_sigma.get(atom)
@@ -218,8 +274,4 @@ def write_rereferenced_str(
         )
         total_loop.add_data([atom, _fmt(total_ppm)])
     aux.add_loop(total_loop)
-
-    entry.add_saveframe(aux)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_to_file(str(out_path))
+    return aux

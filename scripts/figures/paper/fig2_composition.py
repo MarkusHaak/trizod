@@ -175,20 +175,18 @@ def shift_table() -> pd.DataFrame:
 # ----------------------------------------------------------------------------------
 def draw_a(fig, box, df, summ):
     """pH x temperature density with tier windows; imputed values apart."""
-    x0, y0, W_, H_ = box  # mm, top-left origin of the panel
+    x0, y0, _w, _h = box  # mm, top-left origin of the panel
 
     strip = 3.6  # mm, the "none" row / column
     gap = 0.8
     main_w, main_h = 44.0, 33.0
     left, top = x0 + 10.0, y0 + AX_BOTTOM - main_h - gap - strip
     ax = sp.axes_mm(fig, left, top + strip + gap, main_w, main_h)
-    ax_top = sp.axes_mm(
-        fig, left, top, main_w, strip
-    )  # pH not deposited: temperature known
-    ax_rt = sp.axes_mm(
-        fig, left + main_w + gap, top + strip + gap, strip, main_h
-    )  # T missing
-    ax_cn = sp.axes_mm(fig, left + main_w + gap, top, strip, strip)  # both missing
+    # the "none" strips: pH not deposited, temperature known (top row); temperature not
+    # deposited (right column); both not deposited (corner)
+    ax_top = sp.axes_mm(fig, left, top, main_w, strip)
+    ax_rt = sp.axes_mm(fig, left + main_w + gap, top + strip + gap, strip, main_h)
+    ax_cn = sp.axes_mm(fig, left + main_w + gap, top, strip, strip)
     cax = sp.axes_mm(
         fig, left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
     )
@@ -335,7 +333,7 @@ def draw_b(fig, box, tab):
     """Annotation shares per tier as a table: one row per annotation, one column per
     tier (a strip of the tier colour above each column), the share printed in every cell
     and shaded by it; the chain count of the release at the right."""
-    x0, y0, W_, H_ = box
+    x0, y0, W_, _h = box
     ax = _panel_mm_axes(fig, box)
     lab_x = 22.6  # right edge of the row labels
     c0, cw, cg = 23.6, 11.3, 0.4  # first cell, cell width, gap
@@ -422,7 +420,7 @@ def _isotope_label(ax, y: float, nucleus: str, x: float = -0.02) -> None:
 
 def draw_c(fig, box, at):
     """Shifts per atom type: the seven scoring atom types filled, other atoms open."""
-    x0, y0, W_, H_ = box
+    x0, y0, W_, _h = box
     FW, FH = fig.get_size_inches() / sp.MM
     h = 33.0
     left, top, w = x0 + 17.0, y0 + AX_BOTTOM - h, W_ - 17.0 - 6.0
@@ -478,7 +476,7 @@ def draw_c(fig, box, at):
 
 def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     """Exact sequences by the number of entries that measured them (log-log)."""
-    x0, y0, W_, H_ = box
+    x0, y0, W_, _h = box
     h = 37.0
     left, top, w = x0 + 12.0, y0 + AX_BOTTOM - h, W_ - 12.0 - 2.0
     ax = sp.axes_mm(fig, left, top, w, h)
@@ -529,6 +527,21 @@ def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
 
 
 # ----------------------------------------------------------------------------------
+def _write_source_data(data_out: Path, df, tab, st, at, rh, summ: dict) -> None:
+    """The Source Data of the four panels and ``fig2_summary.json`` in ``data_out``."""
+    data_out.mkdir(parents=True, exist_ok=True)
+    keep = ["id", "entry_id", "st_id", "ph", "ph_imputed", "temperature",
+            "temperature_imputed", "ionic_strength", "ionic_strength_imputed"]  # fmt: skip
+    df[keep + [f"in_{t}" for t in TIERS]].to_csv(data_out / "fig2a_conditions.csv",
+                                                 index=False)  # fmt: skip
+    tab.to_csv(data_out / "fig2b_annotations.csv", index=False)
+    st.to_csv(data_out / "fig2c_shifts.csv", index=False)
+    at.to_csv(data_out / "fig2c_atom_types.csv", index=False)
+    rh.hist.to_csv(data_out / "fig2d_repeats.csv", index=False)
+    rh.top.to_csv(data_out / "fig2d_top_sequences.csv", index=False)
+    (data_out / "fig2_summary.json").write_text(json.dumps(summ, indent=1, default=int))
+
+
 def main():
     ap = sp.cli(__doc__)
     ap.add_argument(
@@ -564,17 +577,7 @@ def main():
     out = sp.save(fig, NAME)
     print("wrote", out)
 
-    data_out.mkdir(parents=True, exist_ok=True)
-    keep = ["id", "entry_id", "st_id", "ph", "ph_imputed", "temperature",
-            "temperature_imputed", "ionic_strength", "ionic_strength_imputed"]  # fmt: skip
-    df[keep + [f"in_{t}" for t in TIERS]].to_csv(data_out / "fig2a_conditions.csv",
-                                                 index=False)  # fmt: skip
-    tab.to_csv(data_out / "fig2b_annotations.csv", index=False)
-    st.to_csv(data_out / "fig2c_shifts.csv", index=False)
-    at.to_csv(data_out / "fig2c_atom_types.csv", index=False)
-    rh.hist.to_csv(data_out / "fig2d_repeats.csv", index=False)
-    rh.top.to_csv(data_out / "fig2d_top_sequences.csv", index=False)
-    (data_out / "fig2_summary.json").write_text(json.dumps(summ, indent=1, default=int))
+    _write_source_data(data_out, df, tab, st, at, rh, summ)
     print(json.dumps({k: v for k, v in summ.items() if k != "repeat_stats"}, indent=1,
                      default=int))  # fmt: skip
     return summ
