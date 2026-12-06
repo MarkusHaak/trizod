@@ -155,7 +155,7 @@ def profiles(df: pd.DataFrame):
 # ------------------------------------------------------------------------------ plot
 NUC_LABEL = {"C": "C′", "CA": "Cα", "CB": "Cβ", "N": "N"}  # backbone atoms, Greek
 G_TICKS = ([0, 0.5, 1.0], ["0", "0.5", "1"])  # as Fig. 2a
-MARK_INK = "#333333"  # marks and arrows of a-c
+MARK_INK = sp.MARK_INK  # marks and arrows of a-c
 
 
 def _plot_k_shares(fig, k_az, k_all) -> None:

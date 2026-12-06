@@ -59,11 +59,6 @@ SET_COLORS = {
 N_ORG = 10
 
 
-def fmt(n) -> str:
-    """``n`` as an integer with thousands separators."""
-    return f"{int(n):,}"
-
-
 def set_line_style(k: str):
     """Line style of chain set ``k`` in a and b: CheZOD117 dashed, every other set solid."""
     return (0, (3, 1)) if k == "CheZOD117" else "-"
@@ -295,7 +290,7 @@ def _panel_organisms(fig, sets: dict, names: list, cols: list, org_tab, W, H) ->
     ax.xaxis.tick_top()
     ax.set_xticks(range(len(names)))
     # each set's full size under its name (it was in the row labels of the old bar panel b)
-    ax.set_xticklabels([f"{n.replace('TriZOD test set', 'TriZOD test')}\n({fmt(len(sets[n]))})"
+    ax.set_xticklabels([f"{n.replace('TriZOD test set', 'TriZOD test')}\n({sp.count_label(len(sets[n]))})"
                         for n in names], fontsize=sp.FS_TICK, linespacing=1.05)  # fmt: skip
     ax.tick_params(axis="both", length=0, pad=1.5)
     for sp_ in ax.spines.values():

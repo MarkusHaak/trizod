@@ -43,7 +43,7 @@ Unpublished intermediate pins are left out; ``--set NAME=git:REV:PATH`` adds one
 
 Usage
 -----
-    uv run --with pyarrow trizod dataset test-crosswalk \\
+    uv run --with pyarrow python -m trizod.dataset.testset_crosswalk \\
         --parquet <final trizod_dataset.parquet> [--out DIR] [--root DIR] \\
         [--set NAME=fasta:PATH|parquet:PATH|git:REV:PATH ...]
 """

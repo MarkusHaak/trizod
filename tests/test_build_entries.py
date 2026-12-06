@@ -49,8 +49,8 @@ def parser(monkeypatch):
     ``"re-parsed <ID>"`` for each, or the failures in ``parser.failed``."""
 
     class Fake:
-        calls: list = []
-        failed: dict = {}
+        def __init__(self):
+            self.calls, self.failed = [], {}
 
         def __call__(self, files):
             self.calls.append(dict(files))
@@ -59,7 +59,6 @@ def parser(monkeypatch):
             return frame, dict(self.failed)
 
     fake = Fake()
-    fake.calls, fake.failed = [], {}
     monkeypatch.setattr(build_entries, "load_bmrb_entries", fake)
     return fake
 

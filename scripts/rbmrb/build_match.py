@@ -132,8 +132,9 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pynmrstar
 from rbmrb_common import MATCH as OUT
-from rbmrb_common import RB_DIR, REL, SNAP, log
+from rbmrb_common import RB_DIR, REL, SNAP, log, parse_args
 
+from trizod.dataset.release_info import DISORDER_CUT, ORDERED_CUT
 from trizod.offsets import lacs_off_ppm_col, off_sigma_col, total_off_ppm_col
 
 VARIANTS = ["noref_v1", "lacs_v1", "lacs_v2", "panav_v1", "panav_v2"]
@@ -142,9 +143,6 @@ CONTENT_ATOMS = ["H", "N", "CA", "CB", "C"]
 OFF_ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]  # TriZOD offset columns
 RB_OFF_ATOMS = ["C", "CA", "CB", "H", "N"]
 EXACT_TOL = 1e-4  # ppm: rule 5's "exact"
-# the release's G cuts (trizod.dataset.release_info DISORDER_CUT, ORDERED_CUT):
-# disordered G >= 0.35, ordered G < 0.15
-G_DISORDERED, G_ORDERED = 0.35, 0.15
 # fields of the chosen TriZOD chain copied into lists.parquet as tz_<name>: labels as
 # they are, sample conditions with NaN as None
 TZ_LABEL_COLS = (
@@ -970,9 +968,9 @@ def _add_chosen_chain_fields(
     row["tz_mean_g"] = float(np.nanmean(g)) if np.isfinite(g).any() else np.nan
     sc = g[np.isfinite(g)]
     row["tz_frac_disordered"] = (
-        float((sc >= G_DISORDERED).mean()) if len(sc) else np.nan
+        float((sc >= DISORDER_CUT).mean()) if len(sc) else np.nan
     )
-    row["tz_frac_ordered"] = float((sc < G_ORDERED).mean()) if len(sc) else np.nan
+    row["tz_frac_ordered"] = float((sc < ORDERED_CUT).mean()) if len(sc) else np.nan
     # mean G over rBMRB-mapped residues only
     m = mp["map"]
     gm = np.full(L, np.nan)
@@ -996,6 +994,7 @@ def _to_nullable_bool(df: pd.DataFrame) -> None:
 # main
 # --------------------------------------------------------------------------------
 def main() -> int:
+    parse_args(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     rb = load_rbmrb()
     keys, entries = union_keys(rb)

@@ -352,7 +352,6 @@ def build_inputs(R: pd.DataFrame, L: pd.DataFrame) -> dict:
 def run_reruns(inputs: dict) -> pd.DataFrame:
     import trizod.lacs.lacs as tl
 
-    orig = tl._NCORR
     # makeshift baseline: N corr = Table8(prev) - Table8(Gly) = ordN raw - 0.8 ; HN corr = 0
     msb = {
         aa: (0.0, n_raw - (MS_N_PREV["G"] - MS_N_PREV["A"]))
@@ -360,48 +359,42 @@ def run_reruns(inputs: dict) -> pd.DataFrame:
     }
     rows = []
     t0 = time.time()
-    try:
-        for i, (key, (seq, vals, tzv)) in enumerate(inputs.items()):
-            row = {"key": key}
-            ms = ms_lacs(seq, vals)
-            for a in ATOMS:
-                row[f"ms_raw_{a}"], row[f"ms_{a}"] = ms[a]
-            row["ms_raw_split1_CA"] = ms_lacs(seq, vals, split=1.0)["CA"][0]
-            obs = {a: vals[a] for a in ATOMS}
-            nums = np.arange(1, len(seq) + 1)
-            tl._NCORR = orig
-            r1 = tl.compute_lacs_offsets(seq, nums, obs)
-            tl._NCORR = msb
-            r2 = tl.compute_lacs_offsets(
-                seq, nums, {a: obs[a] for a in ("CA", "CB", "N", "H")}
+    for i, (key, (seq, vals, tzv)) in enumerate(inputs.items()):
+        row = {"key": key}
+        ms = ms_lacs(seq, vals)
+        for a in ATOMS:
+            row[f"ms_raw_{a}"], row[f"ms_{a}"] = ms[a]
+        row["ms_raw_split1_CA"] = ms_lacs(seq, vals, split=1.0)["CA"][0]
+        obs = {a: vals[a] for a in ATOMS}
+        nums = np.arange(1, len(seq) + 1)
+        r1 = tl.compute_lacs_offsets(seq, nums, obs)
+        r2 = tl.compute_lacs_offsets(
+            seq, nums, {a: obs[a] for a in ("CA", "CB", "N", "H")}, ncorr=msb
+        )
+        # TriZOD algorithm on the representative chain's deposited values, unfiltered
+        # (the scorer's filtered input is tzs: run_scorer_reruns)
+        r3 = (
+            tl.compute_lacs_offsets(seq, nums, {a: tzv[a] for a in ATOMS})
+            if np.isfinite(tzv["CA"]).any()
+            else {}
+        )
+        for a in ATOMS:
+            row[f"tzr_{a}"] = np.nan if r1.get(a) is None else r1[a]
+            row[f"tzt_{a}"] = np.nan if r3.get(a) is None else r3[a]
+        for a in ("N", "H"):
+            row[f"tzr_msb_{a}"] = np.nan if r2.get(a) is None else r2[a]
+        # counts that gate the fits
+        own = np.array([aa not in MS_EXCLUDE for aa in seq])
+        both = np.isfinite(vals["CA"]) & np.isfinite(vals["CB"])
+        row["n_cacb_noGCP_rb"] = int((both & own).sum())
+        bt = np.isfinite(tzv["CA"]) & np.isfinite(tzv["CB"])
+        row["n_cacb_noGCP_tz"] = int((bt & own).sum())
+        rows.append(row)
+        if (i + 1) % 500 == 0:
+            print(
+                f"  re-runs {i + 1:,}/{len(inputs):,}  {time.time() - t0:.0f}s",
+                flush=True,
             )
-            tl._NCORR = orig
-            # TriZOD algorithm on the representative chain's deposited values, unfiltered
-            # (the scorer's filtered input is tzs: run_scorer_reruns)
-            r3 = (
-                tl.compute_lacs_offsets(seq, nums, {a: tzv[a] for a in ATOMS})
-                if np.isfinite(tzv["CA"]).any()
-                else {}
-            )
-            for a in ATOMS:
-                row[f"tzr_{a}"] = np.nan if r1.get(a) is None else r1[a]
-                row[f"tzt_{a}"] = np.nan if r3.get(a) is None else r3[a]
-            for a in ("N", "H"):
-                row[f"tzr_msb_{a}"] = np.nan if r2.get(a) is None else r2[a]
-            # counts that gate the fits
-            own = np.array([aa not in MS_EXCLUDE for aa in seq])
-            both = np.isfinite(vals["CA"]) & np.isfinite(vals["CB"])
-            row["n_cacb_noGCP_rb"] = int((both & own).sum())
-            bt = np.isfinite(tzv["CA"]) & np.isfinite(tzv["CB"])
-            row["n_cacb_noGCP_tz"] = int((bt & own).sum())
-            rows.append(row)
-            if (i + 1) % 500 == 0:
-                print(
-                    f"  re-runs {i + 1:,}/{len(inputs):,}  {time.time() - t0:.0f}s",
-                    flush=True,
-                )
-    finally:
-        tl._NCORR = orig
     return pd.DataFrame(rows)
 
 

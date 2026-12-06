@@ -4,14 +4,11 @@ The like-for-like ridge rows and the gap rows are scored on exactly the residue 
 behind the replicate ceiling, so they must report the same residue count as the ceiling.
 """
 
-import importlib
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+from tests.conftest import import_script
+
 # the replicate pairs of _toy: chain A has two (residues 0-5 and 2-8), chain B one (0-9)
 REPLICATE_RESIDUES = 6 + 7 + 10
 REPLICATE_PAIRS = 3
@@ -21,10 +18,7 @@ TEST_CHAINS_WITH_REPLICATES = 2
 @pytest.fixture(scope="module")
 def s10():
     pytest.importorskip("matplotlib")
-    path = str(REPO / "scripts/figures/paper")
-    if path not in sys.path:
-        sys.path.insert(0, path)
-    return importlib.import_module("supp_s10_baselines")
+    return import_script("scripts/figures/paper", "supp_s10_baselines")
 
 
 def _toy(s10):

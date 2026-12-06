@@ -15,6 +15,7 @@ once, when they load, so it is pinned to 1 here, before any test imports numpy;
 every subprocess a test starts inherits it (:data:`BLAS_SINGLE_THREAD`).
 """
 
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -41,6 +42,17 @@ def subprocess_env(**extra) -> dict:
 
 
 TESTS_DIR = Path(__file__).resolve().parent
+
+
+def import_script(folder: str, module: str):
+    """Import the script ``module`` of the repository folder ``folder``
+    (e.g. ``"scripts/manuscript"``; the scripts are no package)."""
+    path = str(TESTS_DIR.parent / folder)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    return importlib.import_module(module)
+
+
 BMRB_DIR = paths.RAW_BMRB
 SUBSET_DIR = TESTS_DIR / "bmrb_subset"
 SUBSET_IDS_FILE = TESTS_DIR / "quick_subset_ids.txt"

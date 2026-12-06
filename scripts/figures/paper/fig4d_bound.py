@@ -83,6 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_raw_scan as rs
 import style_paper as sp
 
+from trizod.io.fasta import write_fasta
 from trizod.offsets import off_sigma_col
 
 # ----------------------------------------------------------------------------------
@@ -332,8 +333,7 @@ def cluster50(seqs: dict, tag: str, refresh: bool = False) -> dict:
     if refresh or stale:
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
-        with open(d / "all_seqs.fasta", "w") as fh:
-            fh.writelines(f">{k}\n{v}\n" for k, v in seqs.items())
+        write_fasta(seqs, d / "all_seqs.fasta")
         run_mmseqs(
             ["easy-cluster", str(d / "all_seqs.fasta"), str(d / "clu50"), str(d / "tmp"),
              *CLU50_OPTS],

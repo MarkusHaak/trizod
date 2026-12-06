@@ -36,6 +36,7 @@ key differs is recomputed, never reused.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -193,3 +194,13 @@ def panav_loop_map(entries: Iterable, refresh: bool = False) -> dict:
     if todo:
         write_keyed(path, key, dict(sorted(data.items())))
     return data
+
+
+def parse_args(doc: str | None, refresh: str | None = None) -> argparse.Namespace:
+    """The command line of a comparison script: ``--help`` (the first line of the
+    module docstring ``doc``) and, given its help text ``refresh``, ``--refresh``.
+    Anything else stops the script before its analysis starts."""
+    ap = argparse.ArgumentParser(description=(doc or "").split("\n")[0])
+    if refresh:
+        ap.add_argument("--refresh", action="store_true", help=refresh)
+    return ap.parse_args()

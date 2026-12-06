@@ -28,7 +28,7 @@ import json
 import numpy as np
 import pandas as pd
 from rbmrb_common import BASE as B
-from rbmrb_common import tz_lacs_fitted
+from rbmrb_common import parse_args, tz_lacs_fitted
 
 OUT = B / "synth"
 WIN = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0, "H": 1.0}
@@ -347,6 +347,7 @@ def corrected(R: dict) -> None:
 
 
 def main() -> None:
+    parse_args(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     R: dict = {}
     L = pd.read_parquet(B / "match/lists.parquet")

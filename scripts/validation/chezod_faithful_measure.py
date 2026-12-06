@@ -15,9 +15,12 @@ import sys
 import numpy as np
 
 from trizod import paths
-from trizod.figures.chezod import best, load_chezod, load_trizod
-
-MIN_COMPARED = 5  # fewer co-scored residues: the entry is not compared
+from trizod.figures.chezod import (
+    MIN_COMPARED_RESIDUES,
+    co_scored,
+    load_chezod,
+    load_trizod,
+)
 
 
 def main():
@@ -31,14 +34,8 @@ def main():
         recs = tz.get(eid)
         if not recs:
             continue
-        rec, off = best(cz, recs)
-        a, b = [], []
-        for k, cv in enumerate(cz["z"]):
-            m = k + off
-            if 0 <= m < len(rec["z"]) and cv is not None and rec["z"][m] is not None:
-                a.append(cv)
-                b.append(rec["z"][m])
-        if len(a) < MIN_COMPARED:
+        _, _, a, b = co_scored(cz, recs)
+        if len(a) < MIN_COMPARED_RESIDUES:
             continue
         d = np.abs(np.array(b) - np.array(a))
         maxdiffs.append(float(d.max()))

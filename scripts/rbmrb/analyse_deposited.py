@@ -48,7 +48,7 @@ from collections import Counter
 import numpy as np
 import pandas as pd
 import pynmrstar
-from rbmrb_common import BASE, MATCH, RB_DIR, SNAP
+from rbmrb_common import BASE, MATCH, RB_DIR, SNAP, parse_args
 
 from trizod.constants import AA3TO1 as THREE
 
@@ -815,6 +815,7 @@ def plots(per_atom: dict, det: pd.DataFrame) -> list[str]:
 
 
 def main() -> int:
+    parse_args(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     stats = load_stats()
     RES["makeshift_bmrb_stats"] = {"path": str(STATS_COPY), "n_rows": len(stats)}

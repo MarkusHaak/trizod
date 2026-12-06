@@ -508,7 +508,7 @@ uv run --with pyarrow python scripts/build_parquet_dataset.py \
     --pkl-dir <the build's tmp/bmrb_entries> --root <the build's data root> \
     --bmrb-dir <snapshot> --xref-sources <xref dir> \
     --uniprot-source data/external/uniprot/<date> --calibration <framework dir>
-uv run --with pyarrow trizod dataset finalize --parquet <trizod_dataset.parquet> \
+uv run --with pyarrow python -m trizod.dataset.finalize --parquet <trizod_dataset.parquet> \
     --shifts <trizod_shifts.parquet> --bundle <bundle> --bmrb-dir <snapshot> \
     --out <release dir> --crosswalk-root <checkout holding data/> \
     --pkl-dir <the build's tmp/bmrb_entries> \

@@ -47,11 +47,6 @@ C_FLAG = "#333333"  # flagged shifts
 C_KEPT = "#BDBDBD"  # shifts below the threshold
 
 
-def fmt(n) -> str:
-    """``n`` as an integer with thousands separators."""
-    return f"{int(n):,}"
-
-
 def load():
     """``(t, rule, main)``: the assessed shift rows (``absz`` = |mad_z|, ``flag``,
     ``metal``: the chain's assembly holds a metal), the flag rule of the Parquet metadata
@@ -187,7 +182,7 @@ def _panel_residues(fig, byres: pd.DataFrame) -> None:
         ax.text(
             n + 0.012 * byres.total.max(),
             y,
-            f"{fmt(n)} ({byres.loc[r, 'per_1000']:.1f})",
+            f"{sp.count_label(n)} ({byres.loc[r, 'per_1000']:.1f})",
             va="center",
             ha="left",
             fontsize=sp.FS_SMALL,

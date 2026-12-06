@@ -10,11 +10,15 @@ Each re-parsed file must be the one the build read (the SHA-256 its pickle
 recorded), and S3 checks its recount against the build log.
 """
 
-import pickle
 from pathlib import Path
 
-from trizod.pipeline import find_bmrb_files, load_bmrb_entries
-from trizod.provenance import bmrb_parser_version, file_sha256
+from trizod.pipeline import (
+    find_bmrb_files,
+    load_bmrb_entries,
+    parsed_by_this_code,
+    read_pickled_entry,
+)
+from trizod.provenance import file_sha256
 
 
 def load_build_entries(pkl_dir, raw_dir, skip=()):
@@ -25,18 +29,19 @@ def load_build_entries(pkl_dir, raw_dir, skip=()):
 
     A pickle of this parser is used as it is. Any other pickle (written by
     other parsing code, from before the stamp, or unreadable) is re-parsed from
-    ``raw_dir/bmr<ID>/bmr<ID>_3.str`` with ``pandarallel``, which must be
-    initialized. ``pkl_dir`` is never written. Stops with ``SystemExit`` if such
-    an entry has no file in ``raw_dir``, if its file is not the one the build
-    parsed, or if it no longer parses.
+    the file :func:`~trizod.pipeline.find_bmrb_files` finds for it in
+    ``raw_dir``, with ``pandarallel``, which must be initialized. ``pkl_dir``
+    is never written. Stops with ``SystemExit`` if such an entry has no file in
+    ``raw_dir``, if its file is not the one the build parsed, or if it no
+    longer parses.
     """
     entries, stale = {}, {}
     for fp in sorted(Path(pkl_dir).glob("*.pkl")):
         entry_id = fp.stem
         if entry_id in skip:
             continue
-        entry = _unpickle(fp)
-        if getattr(entry, "parser_version", None) == bmrb_parser_version():
+        entry = read_pickled_entry(fp)
+        if parsed_by_this_code(entry):
             entries[entry_id] = entry
         else:
             entries[entry_id] = None  # a place in the order, filled below
@@ -44,17 +49,6 @@ def load_build_entries(pkl_dir, raw_dir, skip=()):
     if stale:
         entries.update(_reparse(raw_dir, stale))
     return entries, list(stale)
-
-
-def _unpickle(fp):
-    """The pickled object, or None if it cannot be read back."""
-    try:
-        with fp.open("rb") as f:
-            return pickle.load(f)
-    # unpickling raises whatever the pickled classes raise once they have
-    # changed; any such pickle is re-parsed, like one of other parsing code
-    except Exception:
-        return None
 
 
 def _reparse(raw_dir, stale):

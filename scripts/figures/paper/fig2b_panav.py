@@ -81,7 +81,7 @@ PANAV_KEY = {"CA": "CA", "CB": "CB", "C": "CO", "N": "N"}
 LIMS = {"CA": 4.0, "CB": 4.0, "C": 4.0, "N": 6.0}  # plotted window (ppm, +/-)
 LACS_HALF_PPM = 0.5
 # the atoms with a LACS offset column in the release (panel b: share of chains per atom)
-LACS_ATOMS = ("C", "CA", "CB", "H", "HA", "HB", "N")
+LACS_ATOMS = sp.BACKBONE_ATOMS
 GROSS_PPM = 20  # a gross deposition error: one method's offset beyond this, the other 0
 CACHE = sp.TMP / "paper_figs" / "panav_loop_to_st_id.json"
 

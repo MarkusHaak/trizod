@@ -45,17 +45,15 @@ import numpy as np
 from scipy.stats import pearsonr, spearmanr
 
 from trizod import paths
-from trizod.figures.chezod import load_chezod
+from trizod.figures.chezod import ATOMS, MIN_COMPARED_RESIDUES, load_chezod
 from trizod.offsets import max_abs_offset, total_off_ppm_col
 
 CHEZOD = paths.EXT_CHEZOD_1325
 TRIZOD_SCORES = paths.INTERIM_SCORED / "unfiltered" / "scores.json"
 OUT = paths.INTERIM_CHEZOD_VERIFICATION
 
-ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
 LOW_CORR = 0.5  # flag matched entries below this Pearson r
 SMALL_REREF = 0.5  # |total offset| (ppm) below which divergence is NOT re-ref
-MIN_COMPARED = 5  # fewer co-scored residues: no correlation
 N_DISCREPANCIES_SHOWN = 15
 PER_ENTRY_COLS = [
     "bmrb_id",
@@ -122,14 +120,14 @@ def best_record(cz_seq: str, recs: list[dict]) -> tuple[dict | None, str]:
 
 def concordance(cz_z: list, tz_z: list) -> dict:
     """Pearson r, Spearman rho and MAE of the residues both Z lists score (position by
-    position); None below MIN_COMPARED residues."""
+    position); None below MIN_COMPARED_RESIDUES residues."""
     a, b = [], []
     for cz, tz in zip(cz_z, tz_z):
         if cz is not None and tz is not None:
             a.append(cz)
             b.append(tz)
     n = len(a)
-    if n < MIN_COMPARED:
+    if n < MIN_COMPARED_RESIDUES:
         return {"n": n, "pearson": None, "spearman": None, "mae": None}
     a_arr, b_arr = np.array(a), np.array(b)
     pear = float(pearsonr(a_arr, b_arr)[0])

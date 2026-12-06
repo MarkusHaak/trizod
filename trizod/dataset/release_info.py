@@ -19,6 +19,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from trizod import paths
 from trizod.provenance import file_sha256 as sha256_file
 
 #: Dataset release version (semantic versioning of the Zenodo deposit).
@@ -195,18 +196,12 @@ def _git(repo, *args) -> str:
     ).stdout.strip()
 
 
-def _code_repo() -> Path:
-    """The checkout this package is in (the default ``repo`` of the commit
-    blocks)."""
-    return Path(__file__).resolve().parents[2]
-
-
 def code_commit(repo=None, path: str | None = None) -> dict | None:
     """``{"commit": <full sha>, "dirty": bool}`` of the checkout ``repo``
     (default: this code repository); with ``path``, the last commit touching
     that path and whether it has uncommitted changes. None outside git."""
     if repo is None:
-        repo = _code_repo()
+        repo = paths.repo_root()
     try:
         if path is None:
             commit = _git(repo, "rev-parse", "HEAD")
@@ -254,7 +249,7 @@ def _commit_block(pipeline_version: str | None, scope: str, repo=None) -> dict:
     full = None
     if short:
         if repo is None:
-            repo = _code_repo()
+            repo = paths.repo_root()
         try:
             full = _git(repo, "rev-parse", "--verify", "--quiet", f"{short}^{{commit}}")
         except (OSError, subprocess.CalledProcessError):
@@ -514,8 +509,6 @@ def _replicates_by_k(R: dict) -> dict:
 def _data_roots() -> list[Path]:
     """Where a recorded input path may be made relative: the data root
     (``$TRIZOD_DATA_ROOT``) and this checkout."""
-    from trizod import paths
-
     return [paths.data_root(), paths.repo_root()]
 
 

@@ -38,13 +38,12 @@ three offsets), PNG diagnostics; the loop scan is cached in ../panav_loop_map.js
 
 from __future__ import annotations
 
-import argparse
 import json
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from rbmrb_common import BASE, JAR, MATCH, REL, log, panav_loop_map
+from rbmrb_common import BASE, JAR, MATCH, REL, log, panav_loop_map, parse_args
 from scipy import stats
 
 from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col
@@ -691,13 +690,10 @@ def flags(res: pd.DataFrame, T: pd.DataFrame) -> None:
 # main
 # ----------------------------------------------------------------------------------
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument(
-        "--refresh",
-        action="store_true",
-        help="rescan the snapshot's loop order instead of reading panav_loop_map.json",
-    )
-    refresh = ap.parse_args().refresh
+    refresh = parse_args(
+        __doc__,
+        refresh="rescan the snapshot's loop order instead of reading panav_loop_map.json",
+    ).refresh
     OUT.mkdir(parents=True, exist_ok=True)
 
     L = pd.read_parquet(MATCH / "lists.parquet")

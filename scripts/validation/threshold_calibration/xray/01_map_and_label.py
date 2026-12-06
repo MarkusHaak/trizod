@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gzip
-import hashlib
 import json
 import re
 import sys
@@ -163,7 +162,7 @@ def record_download(dl, name, url, path, manifest, note=None):
             "%Y-%m-%dT%H:%M:%SZ"
         ),
         "bytes": path.stat().st_size,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sha256": file_sha256(path),
     }
     if note:
         manifest[name]["note"] = note

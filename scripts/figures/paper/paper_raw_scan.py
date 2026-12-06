@@ -40,6 +40,7 @@ condition comparison of Fig. 4a and the ``\\n*NotDeposited*`` macros) uses
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -390,5 +391,9 @@ def entry_authors(entry_ids, workers: int | None = None) -> dict:
 
 
 if __name__ == "__main__":
-    r = scan_raw(refresh="--refresh" in sys.argv)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--refresh", action="store_true", help="rescan the snapshot, ignoring the cache"
+    )
+    r = scan_raw(refresh=ap.parse_args().refresh)
     print(len(r), "entries scanned")

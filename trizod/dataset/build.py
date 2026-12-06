@@ -400,15 +400,12 @@ def load_all_tiers(scored: Path) -> tuple[pd.DataFrame, dict[str, int]]:
     return pd.concat(all_rows, ignore_index=True), raw_counts
 
 
-def assign_global_representatives(
-    kept_all: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+def assign_global_representatives(kept_all: pd.DataFrame) -> pd.DataFrame:
     """Reduce the kept rows to one per chain, at its strictest tier, and name
     each sequence after its highest-quality chain across all tiers.
 
     Returns the rows with ``seq_rank_global``, ``is_global_seq_repr``,
-    ``global_repr_ID`` and ``global_repr_tier`` added, and the table of the
-    representatives (``seq``, ``global_repr_ID``, ``global_repr_tier``)."""
+    ``global_repr_ID`` and ``global_repr_tier`` added."""
     # Reduce each (ID) appearance to its strictest tier — quality_score
     # already has tier_rank * 1e6 baked in, so the highest-quality row
     # per ID is necessarily in the strictest tier where it was scored.
@@ -428,8 +425,7 @@ def assign_global_representatives(
     global_repr = kept_all.loc[
         kept_all["is_global_seq_repr"], ["seq", "ID", "tier"]
     ].rename(columns={"ID": "global_repr_ID", "tier": "global_repr_tier"})
-    kept_all = kept_all.merge(global_repr, on="seq", how="left")
-    return kept_all, global_repr
+    return kept_all.merge(global_repr, on="seq", how="left")
 
 
 def write_tier(
@@ -630,9 +626,7 @@ def main(argv=None) -> None:
             f"  --exclude-homo-oligomers: dropping {n_dropped_oligomer_global} "
             "rows with n_copies >= 2"
         )
-    kept_all, global_repr = assign_global_representatives(
-        all_df.loc[universal_keep].copy()
-    )
+    kept_all = assign_global_representatives(all_df.loc[universal_keep].copy())
 
     overall_summary = {
         "composition_cache_size": int(len(comp_df)),
@@ -654,7 +648,7 @@ def main(argv=None) -> None:
             "entries": int(len(review)),
         },
         "global_dropped_homo_oligomer": n_dropped_oligomer_global,
-        "global_unique_sequences": int(global_repr["seq"].nunique()),
+        "global_unique_sequences": int(kept_all["seq"].nunique()),
         "tiers": {},
     }
 

@@ -13,6 +13,7 @@ import logging
 import pickle
 import re
 import time
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -154,16 +155,10 @@ def load_cached_entry(cache_fp, source=None, source_sha256=None):
     caller has hashed it already, so is an entry parsed from a file with other
     contents, e.g. after the snapshot was refreshed in place.
     """
-    cache_fp = Path(cache_fp)
-    if not cache_fp.exists():
+    entry = read_pickled_entry(cache_fp)
+    if entry is None:
         return None
-    try:
-        with cache_fp.open("rb") as f:
-            entry = pickle.load(f)
-    except Exception:
-        _BMRB_LOG.debug("cache file %s corrupt or formatted wrong", cache_fp)
-        return None
-    if getattr(entry, "parser_version", None) != bmrb_parser_version():
+    if not parsed_by_this_code(entry):
         _BMRB_LOG.debug(
             "cache file %s written by other parsing code, re-parsing", cache_fp
         )
@@ -179,6 +174,27 @@ def load_cached_entry(cache_fp, source=None, source_sha256=None):
         )
         return None
     return entry
+
+
+def read_pickled_entry(cache_fp):
+    """The object pickled at ``cache_fp``, or ``None`` if there is none or it
+    cannot be read back. It may be stale: see :func:`parsed_by_this_code`."""
+    cache_fp = Path(cache_fp)
+    if not cache_fp.exists():
+        return None
+    try:
+        with cache_fp.open("rb") as f:
+            return pickle.load(f)
+    # unpickling raises whatever the pickled classes raise once they have changed
+    except Exception:
+        _BMRB_LOG.debug("cache file %s corrupt or formatted wrong", cache_fp)
+        return None
+
+
+def parsed_by_this_code(entry):
+    """Whether ``entry`` carries the stamp of this parsing code,
+    :func:`~trizod.provenance.bmrb_parser_version`."""
+    return getattr(entry, "parser_version", None) == bmrb_parser_version()
 
 
 def wscs_cache_path(
@@ -338,9 +354,10 @@ def prefilter_dataframe(
     missing_vals = ~df[
         ["exp_method", "temperature", "ionic_strength", "pH", "seq", "total_bbshifts"]
     ].isna().any(axis=1)
-    method_sel, missing_vals = _method_selection(
-        df, method_whitelist, method_blacklist, method_fallback, missing_vals
+    method_sel, subtype_known = _method_selection(
+        df, method_whitelist, method_blacklist, method_fallback
     )
+    missing_vals &= subtype_known
     sels_pre = {
         ("method (sub-)type", ""): method_sel,
         ("temperature", f"{list(temperature_range)}"): (
@@ -467,19 +484,17 @@ def prefilter_dataframe(
     )
 
 
-def _method_selection(
-    df, method_whitelist, method_blacklist, method_fallback, missing_vals
-):
+def _method_selection(df, method_whitelist, method_blacklist, method_fallback):
     """The experimental-method criterion of :func:`prefilter_dataframe`.
 
     ``_Entry.Experimental_method`` must contain NMR; the subtype is then
     matched against the white- and blacklist, and ``method_fallback`` decides
     from ``sample_state_evidence`` (see ``docs/filtering.md``).
 
-    Returns ``(method_sel, missing_vals)``: the method selection, NA where a
-    row cannot be judged, and the missing-value gate ``missing_vals``, which
-    outside the ``""``-sentinel branch also fails a missing subtype that the
-    fallback does not re-admit (updated in place there).
+    Returns ``(method_sel, subtype_known)``: the method selection, NA where a
+    row cannot be judged, and a bool Series that is False for a missing
+    subtype the ``""`` sentinel or the fallback does not admit; the caller
+    counts those rows as missing values.
     """
     method_sel = df.exp_method.str.lower().str.contains("nmr")
     # "" is a SENTINEL meaning "accept a MISSING subtype" and must never reach
@@ -530,18 +545,19 @@ def _method_selection(
     # leaves `readmitted` dead, so the flag silently degraded to `reject-solid`.
     # Routing to the else branch instead is a no-op for every shipped tier
     # (strict, the only require-solution tier, has no "" in its whitelist) and
-    # is the NA-safe path that also tightens `missing_vals`.
+    # is the NA-safe path that also tightens the missing-value gate.
     if (
         "" in whitelist_lower
         and "" not in blacklist_lower
         and method_fallback != "require-solution"
     ):
         method_sel |= df.exp_method.str.lower().str.contains("nmr") & subtype_missing
+        subtype_known = pd.Series(True, index=df.index)
     else:
         # `& ~subtype_missing` first, then `| readmitted`: str.contains() on a
         # missing subtype yields NA, and NA | True is True while NA & True is NA.
         method_sel = (method_sel & ~subtype_missing) | readmitted
-        missing_vals &= ~subtype_missing | readmitted
+        subtype_known = ~subtype_missing | readmitted
     if method_fallback in ("reject-solid", "require-solution"):
         # The refined solid veto: solid evidence disqualifies a row whatever its
         # declared subtype says. This is what removes bmr25289 (Abeta fibrils,
@@ -550,7 +566,7 @@ def _method_selection(
         # v0.4.0 `reject-solid` vetoed only a NULL subtype, which left 27211 as a
         # moderate-tier training chain.
         method_sel &= evidence != "solid"
-    return method_sel, missing_vals
+    return method_sel, subtype_known
 
 
 def postfilter_dataframe(
@@ -681,86 +697,64 @@ def print_filter_losses(
         10,
     )
     total_width = w_str + 2 * w_num + 7 + 8
+    header = partial(_report_header, w_str=w_str, w_num=w_num)
+    row = partial(_report_row, w_str=w_str, w_num=w_num)
+    total_line = partial(_report_total, w_str=w_str, w_num=w_num)
     print("\nPre-computation filtering results")
     print("=" * total_width)
-    print(_report_header("criterium", w_str, w_num))
+    print(header("criterium"))
     for (name, crit), sel in {(MISSING_VALUES, ""): missing_vals, **sels_pre}.items():
         uniq = uniquely_filtered((name, crit), sel, sels_all_pre)
-        label = _criterion_label(name, crit, w_str)
-        print(_report_row(label, (~sel).sum(), uniq.sum(), w_str, w_num))
-    if sels_kws:
+        print(row(_criterion_label(name, crit, w_str), (~sel).sum(), uniq.sum()))
+    for title, kind, sels in (
+        ("keyword", "keyword", sels_kws),
+        ("perturbing cosolvent", "cosolvent", sels_cosolvent),
+    ):
+        if not sels:
+            continue
         print()
-        print(_report_header("keyword", w_str, w_num))
-        for name, sel in sels_kws.items():
-            uniq = uniquely_filtered(("keyword", name), sel, sels_all_pre)
-            label = ".*" + name + ".*"
-            print(_report_row(label, (~sel).sum(), uniq.sum(), w_str, w_num))
-    if sels_cosolvent:
-        print()
-        print(_report_header("perturbing cosolvent", w_str, w_num))
-        for name, sel in sels_cosolvent.items():
-            uniq = uniquely_filtered(("cosolvent", name), sel, sels_all_pre)
-            label = ".*" + name + ".*"
-            print(_report_row(label, (~sel).sum(), uniq.sum(), w_str, w_num))
+        print(header(title))
+        for name, sel in sels.items():
+            uniq = uniquely_filtered((kind, name), sel, sels_all_pre)
+            print(row(f".*{name}.*", (~sel).sum(), uniq.sum()))
 
     if sels_paramag:
         print()
         for name, sel in sels_paramag.items():
             uniq = uniquely_filtered((name, ""), sel, sels_all_pre)
-            print(_report_row(name, (~sel).sum(), uniq.sum(), w_str, w_num))
+            print(row(name, (~sel).sum(), uniq.sum()))
     print("-" * total_width)
-    passing_pre = df["pass_pre"].copy()
-    print(_report_total("total filtered", (~passing_pre).sum(), len(df), w_str, w_num))
+    passing_pre = df["pass_pre"]
+    print(total_line("total filtered", (~passing_pre).sum(), len(df)))
     print("=" * total_width)
     print()
-    print(
-        _report_total(
-            "remaining for scores computation",
-            (passing_pre).sum(),
-            len(df),
-            w_str,
-            w_num,
-        )
-    )
+    print(total_line("remaining for scores computation", passing_pre.sum(), len(df)))
     print()
     print("\nRejected offsets stats")
     print("=" * total_width)
-    print(_report_header("backbone atom identifier", w_str, w_num, "rejected"))
+    print(header("backbone atom identifier", counted="rejected"))
     for column, sel in sels_off.items():
         uniq = uniquely_filtered(column, sel, sels_off) & passing_pre
         # sels_off is keyed by column name (off_<atom>_sigma); the report wants
         # the bare atom, so strip both the prefix and the unit suffix.
         atom = column.removeprefix("off_").removesuffix("_sigma")
-        rejected = (~sel & passing_pre).sum()
-        print(_report_row(atom, rejected, uniq.sum(), w_str, w_num))
+        print(row(atom, (~sel & passing_pre).sum(), uniq.sum()))
     print("=" * total_width)
     print()
     print("\nPost-computation filtering results")
     print("=" * total_width)
-    print(_report_header("criterium", w_str, w_num))
+    print(header("criterium"))
     for (name, crit), sel in sels_post.items():
         uniq = uniquely_filtered(name, sel, sels_all_post) & passing_pre
         label = _criterion_label(name, crit, w_str)
-        filtered = (~sel & passing_pre).sum()
-        print(_report_row(label, filtered, uniq.sum(), w_str, w_num))
+        print(row(label, (~sel & passing_pre).sum(), uniq.sum()))
     print("-" * total_width)
     passing_post = df["pass_post"]
-    print(
-        _report_total(
-            "total filtered",
-            (~passing_post & passing_pre).sum(),
-            passing_pre.sum(),
-            w_str,
-            w_num,
-        )
-    )
+    filtered_post = (~passing_post & passing_pre).sum()
+    print(total_line("total filtered", filtered_post, passing_pre.sum()))
     print("=" * total_width)
     print()
-    print(
-        _report_total(
-            "final dataset entries", (passing_post).sum(), len(df), w_str, w_num
-        )
-    )
+    print(total_line("final dataset entries", passing_post.sum(), len(df)))
 
 
 def _report_header(title, w_str, w_num, counted="filtered"):
@@ -845,14 +839,15 @@ def compute_scores(
         if cache_dir
         else None
     )
+    weighted = None
     if cache_dir and shifts_cache_path.exists():
         weighted = _read_wscs_cache(shifts_cache_path)
-    if not (cache_dir and shifts_cache_path.exists()):
+    if weighted is None:
+        chain = (entry.id, stID, entity_assemID, entityID)
+        shifts = entry.get_peptide_shifts()[chain[1:]][0]
         weighted, exe_times[0], exe_times[1] = _corrected_weighted_shifts(
-            entry,
-            stID,
-            entity_assemID,
-            entityID,
+            chain,
+            shifts,
             seq,
             ion,
             pH,
@@ -939,26 +934,15 @@ class _WeightedShifts(NamedTuple):
 
 
 def _corrected_weighted_shifts(
-    entry,
-    stID,
-    entity_assemID,
-    entityID,
-    seq,
-    ion,
-    pH,
-    temperature,
-    cache_dir,
-    rereference_mode,
+    chain, shifts, seq, ion, pH, temperature, cache_dir, rereference_mode
 ):
-    """POTENCI prediction and re-referencing of one chain, uncached.
+    """The POTENCI prediction (through the ``tmp/potenci/`` cache) and the
+    re-referencing of one chain's ``shifts``; ``chain`` (entry, shift table,
+    entity assembly and entity IDs) labels the log messages.
 
-    Returns ``(weighted_shifts, potenci_seconds, correction_seconds)``; the
-    POTENCI prediction itself goes through the ``tmp/potenci/`` cache. Raises
+    Returns ``(weighted_shifts, potenci_seconds, correction_seconds)``. Raises
     :class:`ZscoreComputationError` if POTENCI or the correction fails.
     """
-    peptide_shifts = entry.get_peptide_shifts()
-    shifts, _, _, _ = peptide_shifts[(stID, entity_assemID, entityID)]
-
     try:
         # predict random coil chemical shifts using POTENCI
         # the rule lives in trizod/potenci, which both cache versions hash
@@ -978,7 +962,7 @@ def _corrected_weighted_shifts(
     except Exception as err:
         _LOG.exception(
             "POTENCI failed for %s due to the following error:",
-            (entry.id, stID, entity_assemID, entityID),
+            chain,
         )
         raise ZscoreComputationError from err
     start_time = time.time()
@@ -989,7 +973,7 @@ def _corrected_weighted_shifts(
         _LOG.error(
             "TriZOD failed for %s due to an error in computation of corrected "
             "weighted shifts.",
-            (entry.id, stID, entity_assemID, entityID),
+            chain,
         )
         raise ZscoreComputationError
     correction_seconds = time.time() - start_time
@@ -1023,8 +1007,8 @@ def _corrected_weighted_shifts(
 
 def _read_wscs_cache(path):
     """The :class:`_WeightedShifts` cached at ``path`` (see
-    :func:`wscs_cache_path`), or ``None`` if the file cannot be read, in which
-    case it is deleted so that the caller computes it anew."""
+    :func:`wscs_cache_path`), or ``None`` if the file cannot be read (it is
+    then deleted, and the caller's recomputation writes it anew)."""
     try:
         with np.load(str(path)) as cached:
             return _WeightedShifts(

@@ -40,15 +40,18 @@ import tempfile
 from pathlib import Path
 
 from trizod import paths, provenance
-from trizod.figures.chezod import load_chezod, load_trizod, summarize
+from trizod.figures.chezod import (
+    OFFSET_DRIVEN_POTENCI_SIGMA,
+    OFFSET_DRIVEN_SHIFT_Z,
+    load_chezod,
+    load_trizod,
+    summarize,
+)
 
 CHEZOD = paths.EXT_CHEZOD_1325
 PO = paths.INTERIM_CHEZOD_VERIFICATION / "trizod_potenci_only.json"
 BOTH = paths.INTERIM_SCORED / "unfiltered" / "scores.json"
 OUT = paths.INTERIM_CHEZOD_VERIFICATION
-# a genuine discrepancy counts as driven by the offset correction above either value
-OFFSET_DRIVEN_SHIFT_Z = 0.8  # |mean Z shift TriZOD - CheZOD|
-OFFSET_DRIVEN_POTENCI_SIGMA = 2.0  # largest POTENCI offset, in sigma
 N_GENUINE_SHOWN = 12
 # columns of reproduce_genuine.csv when there is no genuine discrepancy to take them from
 GENUINE_FIELDS = [

@@ -1301,7 +1301,6 @@ class BmrbEntry:
         entry without an experiment list cannot resolve a cited Experiment_ID,
         so the citation is ignored there.
         """
-        exp_missing = False
         sampleIDs = []
         experimentIDs = []
         for eID, _, sID, _ in st.experiments:
@@ -1309,18 +1308,15 @@ class BmrbEntry:
             # resolve a cited Experiment_ID; its Sample_ID still counts.
             if eID and self.experiment_dict:
                 if eID not in self.experiment_dict:
-                    exp_missing = True
-                    break
+                    log.error(
+                        "skipping shift table %s due to missing experiment entry: %s",
+                        stID,
+                        eID,
+                    )
+                    return None
                 experimentIDs.append(eID)
             if sID:
                 sampleIDs.append(sID)
-        if exp_missing:
-            log.error(
-                "skipping shift table %s due to missing experiment entry: %s",
-                stID,
-                eID,
-            )
-            return None
         if len(sampleIDs) == 0:
             log.debug(
                 "missing sample ID references in shift table, trying to retrive "
@@ -1328,15 +1324,11 @@ class BmrbEntry:
             )
             sampleIDs = [self.experiment_dict[eID][3] for eID in experimentIDs]
         sampleIDs = set(sampleIDs)
-        sample_missing = False
         for sID in sampleIDs:
             if sID and sID not in self.samples:
-                sample_missing = True
-                break
-        if sample_missing:
-            # conservatively reject entries with false links to non-existing samples
-            log.error("skipping shift table %s, sample ID %s unknown.", stID, sID)
-            return None
+                # conservatively reject entries with false links to non-existing samples
+                log.error("skipping shift table %s, sample ID %s unknown.", stID, sID)
+                return None
         sampleIDs = [sID.strip() for sID in set(sampleIDs) if sID in self.samples]
         if not sampleIDs:
             # do not require link to samples - only necessary if filtered for cosolvents

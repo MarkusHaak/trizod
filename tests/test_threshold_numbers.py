@@ -5,29 +5,19 @@ No framework run or release is needed: the release check and the macro builders
 are replaced by stubs, so the tests cover how ``main`` writes the macros.
 """
 
-import importlib
 import json
 import sys
-from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-
-
-def _import(sub: str, mod: str):
-    """Import the script module ``mod`` of the folder ``sub`` (scripts are no package)."""
-    path = str(REPO / sub)
-    if path not in sys.path:
-        sys.path.insert(0, path)
-    return importlib.import_module(mod)
+from tests.conftest import import_script
 
 
 @pytest.fixture
 def run_main(tmp_path, monkeypatch):
     """Run ``main`` on a stub framework run whose macros are ``macros`` (name, value,
     description); returns the path ``main`` writes to."""
-    tn = _import("scripts/manuscript", "threshold_numbers")
+    tn = import_script("scripts/manuscript", "threshold_numbers")
     fdir = tmp_path / "framework"
     fdir.mkdir()
     results = {

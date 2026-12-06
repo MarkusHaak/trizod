@@ -105,11 +105,6 @@ METHYL_LABEL = (
 )
 
 
-def fmt(n) -> str:
-    """``n`` as an integer with thousands separators."""
-    return f"{int(n):,}"
-
-
 def source_class(sh) -> np.ndarray:
     """Panel a's class of each row: ``offset_source``, with ``none`` split into a zero
     offset (``none``: ``offset_applied_ppm`` 0.0) and no offset known (``none_unknown``:
@@ -257,7 +252,7 @@ def _panel_sources(fig, ct: pd.DataFrame) -> None:
         ax.text(
             left + 0.05,
             y,
-            fmt(tot),
+            sp.count_label(tot),
             va="center",
             ha="left",
             fontsize=sp.FS_SMALL,

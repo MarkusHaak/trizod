@@ -704,6 +704,21 @@ class TestNFit:
         assert fit.x == pytest.approx(np.linspace(-4, 4, 25), abs=1e-9)
         assert lacs._RC_CACB["A"] == 33.6  # ordN.m; CA - CB of the table is 33.4
 
+    def test_another_preceding_residue_table_is_passed_not_patched(self):
+        """``ncorr`` replaces ``_NCORR`` for one call: the same table gives the
+        same offset, one whose N corrections are 0.5 ppm higher one 0.5 ppm
+        lower, and ``_NCORR`` is left as it is."""
+        x, y = _line_points(25, intercept=0.2, slope=-0.4)
+        seq, nums, ca, cb, target = _chain_n(x, y)
+        obs = {"CA": ca, "CB": cb, "N": target}
+        table = dict(lacs._NCORR)
+        default = lacs.compute_lacs_offsets(seq, nums, obs)["N"]
+        assert lacs.compute_lacs_offsets(seq, nums, obs, ncorr=table)["N"] == default
+        raised = {aa: (h, n + 0.5) for aa, (h, n) in lacs._NCORR.items()}
+        shifted = lacs.compute_lacs_offsets(seq, nums, obs, ncorr=raised)["N"]
+        assert shifted == pytest.approx(default - 0.5, abs=1e-9)
+        assert table == lacs._NCORR
+
     @pytest.mark.parametrize(("n_pairs", "fitted"), [(21, True), (20, False)])
     def test_minimum_pairs(self, n_pairs, fitted):
         x, y = _line_points(n_pairs, intercept=0.2, slope=-0.4)

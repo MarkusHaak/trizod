@@ -542,20 +542,13 @@ def log_main_table(A: pd.DataFrame, Dd: pd.DataFrame, I_rows: list[dict]) -> Non
                 f"{r['large_minus_rest']:+.4f} [{r['lo']:+.4f}, {r['hi']:+.4f}]")  # fmt: skip
 
 
-def write_tables(out, chain_acc, acc_rows, A, Dd, I_rows, S_rows, LS, fixed) -> None:
-    """Write the CSV tables of the run to ``out`` (values rounded to 6 decimals)."""
-    pd.DataFrame(chain_acc).to_csv(out / "chain_accounting.csv", index=False)
-    pd.DataFrame(acc_rows).to_csv(out / "pair_accounting.csv", index=False)
-    A.round(6).to_csv(out / "agreement_by_mode.csv", index=False)
-    Dd.round(6).to_csv(out / "paired_differences.csv", index=False)
-    pd.DataFrame(I_rows).round(6).to_csv(out / "offset_interaction.csv", index=False)
-    pd.DataFrame(S_rows).round(6).to_csv(
-        out / "offset_split_sensitivity.csv", index=False
-    )
-    pd.DataFrame(LS).round(6).to_csv(out / "label_shift_vs_release.csv", index=False)
-    pd.concat(fixed, ignore_index=True).round(6).to_csv(
-        out / "pairs_fixed.csv", index=False
-    )
+def write_tables(out, counts: dict, results: dict) -> None:
+    """Write the CSV tables of the run to ``out``: ``{file name: frame}``, the
+    ``counts`` as they are and the ``results`` rounded to 6 decimals."""
+    for name, frame in counts.items():
+        frame.to_csv(out / name, index=False)
+    for name, frame in results.items():
+        frame.round(6).to_csv(out / name, index=False)
 
 
 def main(argv=None) -> None:
@@ -704,7 +697,21 @@ def main(argv=None) -> None:
     (out / "results.json").write_text(
         json.dumps(clean(results), indent=1, allow_nan=False)
     )
-    write_tables(out, chain_acc, acc_rows, A, Dd, I_rows, S_rows, LS, fixed)
+    write_tables(
+        out,
+        counts={
+            "chain_accounting.csv": pd.DataFrame(chain_acc),
+            "pair_accounting.csv": pd.DataFrame(acc_rows),
+        },
+        results={
+            "agreement_by_mode.csv": A,
+            "paired_differences.csv": Dd,
+            "offset_interaction.csv": pd.DataFrame(I_rows),
+            "offset_split_sensitivity.csv": pd.DataFrame(S_rows),
+            "label_shift_vs_release.csv": pd.DataFrame(LS),
+            "pairs_fixed.csv": pd.concat(fixed, ignore_index=True),
+        },
+    )
     log(f"\ninputs (SHA-256): {json.dumps(results['input_sha256'], indent=1)}")
     log(f"code: {json.dumps(results['code'])}")
     log(f"scoring runs: {json.dumps(results['scoring'])}")

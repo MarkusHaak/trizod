@@ -17,6 +17,7 @@
   missing one stops the build before anything runs.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -236,3 +237,25 @@ def test_an_overlaid_package_reaches_the_command():
     overlaid = [(o, cmd) for o, cmd in calls if "--with" in o]
     assert overlaid, "no uv run --with call found: the parser is out of date"
     assert [cmd for _, cmd in overlaid if cmd != "python"] == []
+
+
+#: ``uv run --with <package> trizod …``: the console script under an overlay.
+_CONSOLE_SCRIPT_UNDER_OVERLAY = re.compile(r"uv run (?:--with \S+ )+trizod\b")
+
+
+def test_no_documented_command_runs_the_console_script_under_an_overlay():
+    """The same holds for the commands the modules, scripts and docs tell a
+    user to run, and for the hint an error message gives."""
+    files = [REPO / "README.md", REPO / "CLAUDE.md"] + [
+        p
+        for top in ("trizod", "scripts", "docs")
+        for p in sorted((REPO / top).rglob("*"))
+        if p.suffix in {".py", ".md", ".sh"}
+    ]
+    hits = [
+        f"{p.relative_to(REPO)}:{n}"
+        for p in files
+        for n, line in enumerate(p.read_text().splitlines(), 1)
+        if _CONSOLE_SCRIPT_UNDER_OVERLAY.search(line)
+    ]
+    assert hits == []

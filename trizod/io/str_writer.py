@@ -104,17 +104,22 @@ def write_rereferenced_str(
     out_path = Path(out_path)
     entry = pynmrstar.Entry.from_scratch(f"bmr{entry_id}_rereferenced")
     list_id = "1" if shift_list_id in (None, "") else str(shift_list_id)
+    shifts = _atom_chem_shift_loop(
+        entry_id,
+        seq,
+        bbshifts_arr,
+        bbshifts_mask,
+        list_id,
+        _id(entity_assembly_id),
+        _id(entity_id),
+    )
     entry.add_saveframe(
         _shift_saveframe(
             entry_id,
-            seq,
-            bbshifts_arr,
-            bbshifts_mask,
             list_id,
-            entity_assembly_id=_id(entity_assembly_id),
-            entity_id=_id(entity_id),
-            sample_condition_list_id=sample_condition_list_id,
-            chem_shift_reference_id=chem_shift_reference_id,
+            shifts,
+            sample_condition_list_id=_id(sample_condition_list_id),
+            chem_shift_reference_id=_id(chem_shift_reference_id),
         )
     )
     entry.add_saveframe(
@@ -132,46 +137,24 @@ def write_rereferenced_str(
 
 
 def _shift_saveframe(
-    entry_id,
-    seq,
-    bbshifts_arr,
-    bbshifts_mask,
-    list_id,
-    *,
-    entity_assembly_id,
-    entity_id,
-    sample_condition_list_id,
-    chem_shift_reference_id,
+    entry_id, list_id, shifts, *, sample_condition_list_id, chem_shift_reference_id
 ):
-    """Saveframe 1: the chemical shifts, with the dictionary's tags.
-
-    ``list_id``, ``entity_assembly_id`` and ``entity_id`` come as written;
-    the other two IDs are written through :func:`_id`.
-    """
+    """Saveframe 1: the chemical shifts (the loop ``shifts``), with the
+    dictionary's tags. The IDs come as written."""
     framecode = f"assigned_chem_shift_list_{list_id}"
     sf = pynmrstar.Saveframe.from_scratch(framecode, "_Assigned_chem_shift_list")
     sf.add_tag("Sf_category", "assigned_chemical_shifts")
     sf.add_tag("Sf_framecode", framecode)
     sf.add_tag("Entry_ID", str(entry_id))
     sf.add_tag("ID", list_id)
-    sf.add_tag("Sample_condition_list_ID", _id(sample_condition_list_id))
-    sf.add_tag("Chem_shift_reference_ID", _id(chem_shift_reference_id))
+    sf.add_tag("Sample_condition_list_ID", sample_condition_list_id)
+    sf.add_tag("Chem_shift_reference_ID", chem_shift_reference_id)
     sf.add_tag(
         "Details",
         "Backbone shifts re-referenced by TriZOD; the offsets are in "
         "save_trizod_rereferencing_info.",
     )
-    sf.add_loop(
-        _atom_chem_shift_loop(
-            entry_id,
-            seq,
-            bbshifts_arr,
-            bbshifts_mask,
-            list_id,
-            entity_assembly_id,
-            entity_id,
-        )
-    )
+    sf.add_loop(shifts)
     return sf
 
 

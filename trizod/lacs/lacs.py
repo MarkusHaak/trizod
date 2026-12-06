@@ -541,18 +541,22 @@ def _fit_n(
     obs_cb: np.ndarray,
     obs_target: np.ndarray,
     target_type: str,
+    ncorr: dict | None = None,
 ) -> LacsFit | None:
     """ordN.m for 15N (``target_type`` "N") or 1HN ("H"); None if too few
     residue pairs.
 
     X: CA - CB of the preceding residue minus ordN.m's (CA-CB) random-coil
     value of that residue. Y: the target's secondary shift minus the
-    preceding-residue correction ``_NCORR``. A pair needs consecutive residue
+    preceding-residue correction ``ncorr`` (default ``_NCORR``; same layout,
+    ``{residue: (H_corr, N_corr)}``). A pair needs consecutive residue
     numbers, CA and CB before, the target shift, a current residue other than
     Pro, a preceding residue other than Gly and His, and |X| <= 10.
     """
     target_rc_col = _RC_H if target_type == "H" else _RC_N
     ncorr_col = _NCORR_H if target_type == "H" else _NCORR_N
+    if ncorr is None:
+        ncorr = _NCORR
     ca, cb, target = _apply_pre_pro(
         seq, seq_nums, obs_ca, obs_cb, obs_target, target_rc_col
     )
@@ -572,7 +576,7 @@ def _fit_n(
         if abs(x_val) > _MAX_ABS_X:
             continue
         xs.append(x_val)
-        ys.append(target[i] - _RC_SHIFTS[curr][target_rc_col] - _NCORR[prev][ncorr_col])
+        ys.append(target[i] - _RC_SHIFTS[curr][target_rc_col] - ncorr[prev][ncorr_col])
         index.append(i)
 
     if len(xs) <= _MIN_RESIDUES:
@@ -604,9 +608,11 @@ def _compute_n_offset(
     obs_cb: np.ndarray,
     obs_target: np.ndarray,
     target_type: str,
+    ncorr: dict | None = None,
 ) -> float | None:
-    """Referencing offset of 15N or 1HN (ordN.m), or None."""
-    fit = _fit_n(seq, seq_nums, obs_ca, obs_cb, obs_target, target_type)
+    """Referencing offset of 15N or 1HN (ordN.m), or None; ``ncorr`` as in
+    :func:`_fit_n`."""
+    fit = _fit_n(seq, seq_nums, obs_ca, obs_cb, obs_target, target_type, ncorr)
     return None if fit is None else fit.offset
 
 
@@ -619,6 +625,8 @@ def compute_lacs_offsets(
     seq: str,
     seq_nums: np.ndarray,
     obs_shifts: dict[str, np.ndarray],
+    *,
+    ncorr: dict | None = None,
 ) -> dict[str, float | None]:
     """Compute LACS referencing offsets for all available atom types.
 
@@ -633,6 +641,10 @@ def compute_lacs_offsets(
         Observed chemical shifts keyed by atom type.  Each value is a
         float array of shape (n,) with NaN for missing assignments.
         Expected keys: any subset of {"CA", "CB", "C", "HA", "H", "N"}.
+    ncorr : dict, optional
+        The preceding-residue correction of the H and N fits, ``{residue:
+        (H_corr, N_corr)}``; default ``_NCORR`` (ordN.m). For comparisons with
+        another table only: the scorer always uses the default.
 
     Returns
     -------
@@ -693,6 +705,8 @@ def compute_lacs_offsets(
     for atom in ("H", "N"):
         shifts = obs_shifts.get(atom)
         if shifts is not None:
-            offsets[atom] = _compute_n_offset(seq, seq_nums, ca, cb, shifts, atom)
+            offsets[atom] = _compute_n_offset(
+                seq, seq_nums, ca, cb, shifts, atom, ncorr
+            )
 
     return offsets

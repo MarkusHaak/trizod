@@ -91,27 +91,27 @@ def test_a_chain_the_rerun_could_not_read_stops_the_comparison():
     assert al.fit_disagreements(X) == {"unread": ["k1"]}
 
 
-def test_a_failing_rerun_leaves_the_lacs_n_table_as_it_was(monkeypatch):
-    """run_reruns swaps trizod.lacs.lacs._NCORR for makeshift's N baseline; an error
-    in the loop must not leave the swapped table for the rest of the process."""
+def test_the_makeshift_n_table_is_passed_not_swapped_in(monkeypatch):
+    """run_reruns fits makeshift's N baseline by passing its table to
+    compute_lacs_offsets; trizod.lacs.lacs._NCORR itself is never replaced, so
+    nothing else in the process can fit with the wrong table."""
     import trizod.lacs.lacs as tl
 
     orig = tl._NCORR
-    monkeypatch.setattr(tl, "_NCORR", orig)  # restored after the test, whatever happens
     monkeypatch.setattr(
         al, "ms_lacs", lambda seq, vals, split=None: dict.fromkeys(al.ATOMS, (nan, nan))
     )
     tables = []
 
-    def fail_on_the_swapped_table(seq, nums, obs):
-        tables.append(tl._NCORR)
-        if tl._NCORR is not orig:
-            raise RuntimeError("fit failed")
+    def record(seq, nums, obs, ncorr=None):
+        assert tl._NCORR is orig
+        tables.append(ncorr)
         return {}
 
-    monkeypatch.setattr(tl, "compute_lacs_offsets", fail_on_the_swapped_table)
+    monkeypatch.setattr(tl, "compute_lacs_offsets", record)
     vals = {a: np.full(6, nan) for a in al.ATOMS}
-    with pytest.raises(RuntimeError, match="fit failed"):
-        al.run_reruns({"k": ("ACDEFG", vals, vals)})
-    assert tables[-1] is not orig  # the swap happened
+    al.run_reruns({"k": ("ACDEFG", vals, vals)})
+    assert tables[0] is None  # TriZOD's own table
+    gly_n = tl._ORDN_NCORR_RAW["G"][0] - (al.MS_N_PREV["G"] - al.MS_N_PREV["A"])
+    assert tables[1]["G"] == (0.0, gly_n)  # makeshift's
     assert tl._NCORR is orig

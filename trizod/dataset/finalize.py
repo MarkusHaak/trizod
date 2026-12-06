@@ -68,7 +68,7 @@ version may deflate it differently, with the same members. Nothing is uploaded.
 
 Usage
 -----
-    uv run --with pyarrow trizod dataset finalize \\
+    uv run --with pyarrow python -m trizod.dataset.finalize \\
         --parquet <trizod_dataset.parquet> --shifts <trizod_shifts.parquet> \\
         --bundle <work-dir>/release_bundle/trizod-dataset-<version> \\
         --bmrb-dir <data/raw/bmrb_entries_YYYY-MM-DD> --out <release dir> \\
@@ -106,7 +106,7 @@ from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
 from trizod.dataset.designed import design_class_problem
 from trizod.dataset.excluded import EXCLUDED_TSV
-from trizod.dataset.export_jsonl import meta_json
+from trizod.dataset.export_jsonl import decoded_metadata, meta_json
 from trizod.dataset.mmseqs import describe_rule
 from trizod.dataset.tiers import TIER_ORDER, training_representatives
 from trizod.io.fasta import count_fasta, read_fasta
@@ -873,10 +873,7 @@ def check_shifts(shifts: Path, meta: dict[str, str], ids: set[str]) -> None:
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
-    stated = {
-        k.decode(): v.decode()
-        for k, v in (pq.read_schema(shifts).metadata or {}).items()
-    }
+    stated = decoded_metadata(pq.read_schema(shifts))
     differ = [
         k for k in SHARED_RELEASE_KEYS if k in stated and stated[k] != meta.get(k)
     ]

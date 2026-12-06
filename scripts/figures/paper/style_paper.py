@@ -236,6 +236,7 @@ OKABE_ITO = {
 }
 INK = "#000000"  # text, axes and the TriZOD release
 INK_SOFT = "#4D4D4D"  # secondary text, CI whiskers, separators
+MARK_INK = "#333333"  # the marks of the supplementary panels drawn in ink only
 GREY_CHEZOD = OKABE_ITO["grey"]  # CheZOD1325 (3.4:1 on white), always with open markers
 GREY_REMOVED = "#B3B3B3"  # removed / excluded items, always hatched or dashed
 HATCH = "////"  # hatching of removed / excluded areas (hatch colour = edgecolor)
@@ -585,6 +586,11 @@ def direct_label(
 # ----------------------------------------------------------------------------------
 # minimum text size: plain log labels and a floor enforced at save time
 # ----------------------------------------------------------------------------------
+def count_label(n) -> str:
+    """``n`` as an integer with thousands separators: 1,234."""
+    return f"{int(n):,}"
+
+
 def plain_number(x: float, compact: bool = False) -> str:
     """``x`` without an exponent: 0.01, 1, 10, 1,000 (``compact``: 1k, 10k, 1M)."""
     if x == 0:

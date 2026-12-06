@@ -45,6 +45,11 @@ AGREE_MAX_MAE = 1.0
 #: :func:`classify`: an uncorrelated entry up to this MAE is put down to low
 #: variance (little to correlate), not to a genuine difference.
 LOW_VARIANCE_MAX_MAE = 0.8
+#: A genuine discrepancy is put down to the offset correction when the mean Z
+#: shift (TriZOD - CheZOD) exceeds this in magnitude, or ...
+OFFSET_DRIVEN_SHIFT_Z = 0.8
+#: ... when the chain's largest POTENCI offset reaches this many sigma.
+OFFSET_DRIVEN_POTENCI_SIGMA = 2.0
 
 
 def _nonblank_lines(path: Path) -> list[str]:
@@ -153,14 +158,10 @@ def best(cz: dict, recs: list[dict]) -> tuple[dict | None, int]:
     return best_rec, best_offset
 
 
-def stats(cz: dict, recs: list[dict]) -> dict | None:
-    """Per-entry concordance stats between CheZOD and the best TriZOD record.
-
-    The residues compared are those both score, after the alignment of :func:`best`.
-    Returns None for no record or for fewer than :data:`MIN_COMPARED_RESIDUES` of
-    them. Besides the statistics, the result holds the compared residues themselves:
-    ``pos`` (1-based CheZOD residue numbers), ``cz`` and ``tz`` (the CheZOD and the
-    TriZOD Z-scores there)."""
+def co_scored(cz: dict, recs: list[dict]) -> tuple | None:
+    """The residues CheZOD and the best TriZOD record (:func:`best`) both score:
+    ``(rec, pos, cz_z, tz_z)``, with ``pos`` the 1-based CheZOD residue numbers
+    and ``cz_z``, ``tz_z`` the two Z-scores there (lists). None for no record."""
     rec, off = best(cz, recs)
     if rec is None:
         return None
@@ -171,6 +172,21 @@ def stats(cz: dict, recs: list[dict]) -> dict | None:
             pos.append(k + 1)
             cz_z.append(cv)
             tz_z.append(rec["z"][m])
+    return rec, pos, cz_z, tz_z
+
+
+def stats(cz: dict, recs: list[dict]) -> dict | None:
+    """Per-entry concordance stats between CheZOD and the best TriZOD record.
+
+    The residues compared are those both score (:func:`co_scored`).
+    Returns None for no record or for fewer than :data:`MIN_COMPARED_RESIDUES` of
+    them. Besides the statistics, the result holds the compared residues themselves:
+    ``pos`` (1-based CheZOD residue numbers), ``cz`` and ``tz`` (the CheZOD and the
+    TriZOD Z-scores there)."""
+    found = co_scored(cz, recs)
+    if found is None:
+        return None
+    rec, pos, cz_z, tz_z = found
     if len(cz_z) < MIN_COMPARED_RESIDUES:
         return None
     cz_z, tz_z = np.array(cz_z, float), np.array(tz_z, float)

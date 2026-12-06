@@ -51,7 +51,7 @@ strict = true  # strict_config, strict_markers, strict_xfail, strict_parametriza
 filterwarnings = [
     "error",
     # Third-party: pandarallel's reduce step calls pd.concat(copy=False), deprecated in pandas 3.
-    "ignore:The copy keyword is deprecated:pandas.errors.Pandas4Warning",
+    "ignore:The copy keyword is deprecated:pandas.errors.Pandas4Warning:pandarallel",
 ]
 log_level = "INFO"
 markers = [
@@ -110,7 +110,6 @@ max-complexity = 15
 [tool.ruff.lint.pylint]
 max-branches = 15
 max-statements = 75
-max-args = 8
 
 [tool.ruff.lint.per-file-ignores]
 # str+Enum -> StrEnum would change str()/format() of the Typer CLI enums.

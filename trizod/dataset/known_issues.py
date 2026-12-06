@@ -29,6 +29,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+from trizod.align import STANDARD
 from trizod.dataset import release_info as ri
 from trizod.dataset.ids import natural_key
 
@@ -51,8 +52,6 @@ TEMPERATURE_PLACEHOLDER_EVIDENCE = (
 #: it up to 100 as °F (``SampleConditions.get_temperature`` in
 #: :mod:`trizod.bmrb.bmrb`).
 CELSIUS_BELOW = 50
-#: The one-letter codes of the 20 standard amino acids.
-STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
 
 
 # --------------------------------------------------------------------------- #
@@ -234,7 +233,7 @@ CONSTRUCT_INPUT = f"{INPUTS_DIR}/construct_caveats.tsv"
 def _nonstandard_positions(row) -> tuple[list[int], int]:
     """The 1-based positions of the non-standard letters of a row's sequence,
     and how many of them are scored (``mask`` true)."""
-    pos = [i + 1 for i, ch in enumerate(row["sequence"]) if ch not in STANDARD_AA]
+    pos = [i + 1 for i, ch in enumerate(row["sequence"]) if ch not in STANDARD]
     mask = row.get("mask") or []
     scored = sum(1 for p in pos if p - 1 < len(mask) and mask[p - 1])
     return pos, scored

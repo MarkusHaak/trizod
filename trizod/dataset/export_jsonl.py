@@ -63,7 +63,7 @@ record (``trizod.dataset.tiers.LABEL_SOURCE_RULE``), whichever tier is exported.
 
 Usage
 -----
-    uv run --with pyarrow trizod dataset export-jsonl \\
+    uv run --with pyarrow python -m trizod.dataset.export_jsonl \\
         --parquet <trizod_dataset.parquet> [--out DIR] \\
         [--tier tolerant --tier moderate --tier strict] \\
         [--valid-fraction 0.10] [--seed 42]
@@ -327,7 +327,8 @@ def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]
     except ImportError as exc:  # pragma: no cover - environment-dependent
         raise SystemExit(
             "pyarrow is required to read the release Parquet but is not a project "
-            "dependency. Re-run with:  uv run --with pyarrow trizod dataset ..."
+            "dependency. Re-run with:  uv run --with pyarrow python -m "
+            "trizod.dataset.export_jsonl ..."
         ) from exc
     pf = pq.ParquetFile(path)
     names = set(pf.schema_arrow.names)
@@ -336,8 +337,12 @@ def read_release(path, columns=READ_COLUMNS) -> tuple[list[dict], dict[str, str]
         raise SystemExit(f"{path}: missing column(s) {missing}")
     cols = [c for c in columns if c in names]
     rows = pq.read_table(path, columns=cols).to_pylist()
-    meta = {k.decode(): v.decode() for k, v in (pf.schema_arrow.metadata or {}).items()}
-    return rows, meta
+    return rows, decoded_metadata(pf.schema_arrow)
+
+
+def decoded_metadata(schema) -> dict[str, str]:
+    """The key-value metadata of a pyarrow ``schema`` as text (empty if none)."""
+    return {k.decode(): v.decode() for k, v in (schema.metadata or {}).items()}
 
 
 def meta_json(meta: dict[str, str], key: str) -> dict | None:

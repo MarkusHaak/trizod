@@ -2,6 +2,7 @@
 message for a missing input. No comparison is run; the output folders are moved
 into a temporary directory first."""
 
+import importlib
 import sys
 
 import pytest
@@ -65,3 +66,42 @@ def test_analyse_deposited_names_the_missing_makeshift_stats(tmp_path, monkeypat
     msg = str(err.value)
     assert str(tmp_path / "makeshift_src" / "bmrb_stats.csv") in msg
     assert "makeshift/data/bmrb_stats.csv" in msg and "1bee3eb" in msg
+
+
+class _Started(Exception):
+    """Raised by the first step of a script's analysis, in place of the step."""
+
+
+def _start(*_args, **_kwargs):
+    raise _Started
+
+
+#: Per script: the module attributes its analysis touches first, replaced so
+#: that a run that gets past the command line stops at once, writing nothing.
+_FIRST_STEPS = {
+    "analyse_deposited": ("load_stats",),
+    "build_match": ("load_rbmrb",),
+    "synth_numbers": ("B",),
+    "fig_rbmrb_comparison": ("panel_a",),
+}
+
+
+@pytest.mark.parametrize("script", sorted(_FIRST_STEPS))
+@pytest.mark.parametrize(("flag", "code"), [("--help", 0), ("--refrsh", 2)])
+def test_a_script_reads_its_command_line_before_it_starts(
+    script, flag, code, tmp_path, monkeypatch
+):
+    """``--help`` or a typo stops every comparison script before its analysis,
+    as in analyse_panav."""
+    if script == "fig_rbmrb_comparison":
+        pytest.importorskip("matplotlib")
+    mod = importlib.import_module(script)
+    if hasattr(mod, "OUT"):
+        monkeypatch.setattr(mod, "OUT", tmp_path / "out")
+    for name in _FIRST_STEPS[script]:
+        monkeypatch.setattr(mod, name, tmp_path / "missing" if name == "B" else _start)
+    monkeypatch.setattr(sys, "argv", [f"{script}.py", flag])
+    with pytest.raises(SystemExit) as err:
+        mod.main()
+    assert err.value.code == code
+    assert not (tmp_path / "out").exists()

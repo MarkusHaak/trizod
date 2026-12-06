@@ -81,6 +81,7 @@ sys.path.insert(0, str(PAPER_DIR))
 import paper_config as cfg  # noqa: E402
 from texmacros import I  # noqa: E402
 
+from trizod.dataset.export_jsonl import decoded_metadata  # noqa: E402
 from trizod.io.fasta import read_fasta  # noqa: E402
 from trizod.offsets import (  # noqa: E402
     lacs_off_ppm_col,
@@ -503,9 +504,7 @@ class Ctx:
 
 def parquet_metadata(path: Path) -> dict[str, str]:
     """The key-value metadata of the Parquet schema at ``path``, decoded."""
-    return {
-        k.decode(): v.decode() for k, v in (pq.read_schema(path).metadata or {}).items()
-    }
+    return decoded_metadata(pq.read_schema(path))
 
 
 def load_context(refresh: bool) -> Ctx:
@@ -2295,21 +2294,18 @@ def chezod_run() -> tuple[str, str, str]:
 
 def call_agreement(cz_all: dict, tz_all: dict) -> tuple[int, int]:
     """``(same, total)``: of the ``total`` residues that CheZOD1325 and TriZOD both score
-    (best-aligned record per entry, ``trizod.figures.chezod.best``), the ``same`` ones with
+    (best-aligned record per entry, ``trizod.figures.chezod.co_scored``), the ``same`` ones with
     the same order/disorder call at Z = Z_DIS."""
     from trizod.figures import chezod as tzc
 
     same = total = 0
     for eid, cz in cz_all.items():
-        if eid not in tz_all:
+        found = tzc.co_scored(cz, tz_all.get(eid, []))
+        if found is None:
             continue
-        rec, off = tzc.best(cz, tz_all[eid])
-        for i, cv in enumerate(cz["z"]):
-            j = i + off
-            if cv is None or not 0 <= j < len(rec["z"]) or rec["z"][j] is None:
-                continue
-            total += 1
-            same += (cv < Z_DIS) == (rec["z"][j] < Z_DIS)
+        _, _, cz_z, tz_z = found
+        total += len(cz_z)
+        same += sum((c < Z_DIS) == (t < Z_DIS) for c, t in zip(cz_z, tz_z))
     return same, total
 
 

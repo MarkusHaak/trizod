@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from rbmrb_common import ALL_FILTERS, tz_lacs_fitted
+from rbmrb_common import ALL_FILTERS, parse_args, tz_lacs_fitted
 from rbmrb_common import BASE as B
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures" / "paper"))
@@ -58,11 +58,6 @@ TOP_Y, TOP_H = 6.0, 30.0
 SC_LEFT, SC_SIZE, SC_GAP = 12.0, 27.0, 10.0
 ROW_D, ROW_E = 51.0, 92.0
 STATS: dict = {}
-
-
-def _axes(fig, left, top, w, h):
-    """An axes placed in mm from the figure's top left corner."""
-    return fig.add_axes([left / FIG_W, 1 - (top + h) / FIG_H, w / FIG_W, h / FIG_H])
 
 
 def pearson(x, y) -> float:
@@ -104,7 +99,7 @@ def panel_a(fig):
     """TriZOD chains per coverage group (GROUPS) with each group's disordered share."""
     C = pd.read_parquet(B / "coverage/chain_coverage.parquet")
     assert sum(len(C[C.coverage.isin(g)]) for _, g in GROUPS) == len(C)
-    ax = _axes(fig, 33.0, TOP_Y, 16.0, TOP_H)
+    ax = sp.axes_mm(fig, 33.0, TOP_Y, 16.0, TOP_H)
     yy = np.arange(len(GROUPS))[::-1]
     out = []
     for yi, (lab, cats) in zip(yy, GROUPS):
@@ -177,7 +172,7 @@ def panel_b(fig):
     v = P[(P.match_status == "matched") & P.in_lacs_v2 & P.rb_N.notna() & (P.rb_N != 0)]
     d1 = (v.rb_N - tz_lacs_fitted(v, "N")).dropna().to_numpy()
     d2 = (v.rb_N - v.tzr_msb_N).dropna().to_numpy()
-    ax = _axes(fig, 66.0, TOP_Y, 36.0, TOP_H)
+    ax = sp.axes_mm(fig, 66.0, TOP_Y, 36.0, TOP_H)
     bins = np.arange(-2.0, 1.21, 0.05)
     for d, col, lab in [(d1, INK, "TriZOD N table"), (d2, C_LACS, "rBMRB N table")]:
         ax.hist(
@@ -228,7 +223,7 @@ def panel_c(fig):
     with np.load(B / "corrected/scores.npz") as z:
         lens, starts = z["lens"], z["starts"]
         g0 = z["G_ctrl_tz"]
-        ax = _axes(fig, 117.0, TOP_Y, 40.0, TOP_H)
+        ax = sp.axes_mm(fig, 117.0, TOP_Y, 40.0, TOP_H)
         xs = np.logspace(-3, 0, 200)
         st = {}
         # like for like: every curve on the chains that have every scenario (both an rBMRB
@@ -281,7 +276,7 @@ def scatter_row(fig, top, xs, ys, xlabel, ylabel, key):
     points outside LIMS are drawn as open circles on the frame."""
     st = {}
     for j, a in enumerate(ATOMS):
-        ax = _axes(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), top, SC_SIZE, SC_SIZE)
+        ax = sp.axes_mm(fig, SC_LEFT + j * (SC_SIZE + SC_GAP), top, SC_SIZE, SC_SIZE)
         x, y = xs[a], ys[a]
         m = np.isfinite(x) & np.isfinite(y)
         x, y = x[m], y[m]
@@ -389,6 +384,7 @@ def panels_de(fig):
 
 
 def main() -> None:
+    parse_args(__doc__)
     fig = sp.figure(FIG_W, FIG_H)
     panel_a(fig)
     panel_b(fig)

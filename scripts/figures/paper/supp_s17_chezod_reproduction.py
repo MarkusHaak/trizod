@@ -45,6 +45,8 @@ import style_paper as sp
 
 sys.path.insert(0, str(sp.REPO))
 from trizod.figures.chezod import (
+    OFFSET_DRIVEN_POTENCI_SIGMA,
+    OFFSET_DRIVEN_SHIFT_Z,
     classify,
     load_chezod,  # make_numbers reads it as s17.load_chezod
     load_trizod,
@@ -63,7 +65,7 @@ CAT_LABEL = {
 }
 # In c and d, ink = TriZOD and grey = the published CheZOD Z-scores; the region labels of a
 # are grey.
-MARK_INK, LABEL_GREY = "#333333", "#6E6E6E"
+MARK_INK, LABEL_GREY = sp.MARK_INK, "#6E6E6E"
 # same encoding as Fig. 2c: grey = without LACS (CheZOD method), black = released
 MODES = {
     "potenci-only": ("Without LACS (CheZOD method)", sp.CAT["chezod1325"]),
@@ -121,7 +123,10 @@ def summarise(d_po: pd.DataFrame, d_bo: pd.DataFrame) -> tuple[dict, pd.DataFram
     gen = d_po[d_po.category == "genuine"].sort_values("mae", ascending=False)
     summ["genuine_potenci_only"] = int(len(gen))
     summ["genuine_offset_driven"] = int(
-        ((gen.mean_shift.abs() > 0.8) | (gen.max_potenci_off_sigma >= 2.0)).sum()
+        (
+            (gen.mean_shift.abs() > OFFSET_DRIVEN_SHIFT_Z)
+            | (gen.max_potenci_off_sigma >= OFFSET_DRIVEN_POTENCI_SIGMA)
+        ).sum()
     )
     summ["genuine_top5"] = (
         gen.head(5)[["bmrb_id", "pearson", "mae", "mean_shift"]]
@@ -189,7 +194,7 @@ def _panel_counts(axb, d_po: pd.DataFrame, d_bo: pd.DataFrame) -> None:
 
 def _panel_genuine(axc, gen: pd.DataFrame) -> None:
     """Panel c: the genuine discrepancies without LACS, mean Z difference against MAE."""
-    drv = gen.max_potenci_off_sigma >= 2.0
+    drv = gen.max_potenci_off_sigma >= OFFSET_DRIVEN_POTENCI_SIGMA
     axc.scatter(gen.mae[~drv], gen.mean_shift[~drv], s=10, facecolor="white",
                 edgecolor=MARK_INK, lw=0.7, label="Offset < 2σ")  # fmt: skip
     axc.scatter(gen.mae[drv], gen.mean_shift[drv], s=10, color=MARK_INK, lw=0,
@@ -273,14 +278,9 @@ def main():
         "d": (128.0, sp.W_DOUBLE - 3.0 - 128.0),
     }
     fig = sp.figure(fig_w, fig_h)
-
-    def _ax(key):
-        left, w = boxes[key]
-        return fig.add_axes(
-            [left / fig_w, 1 - (ax_top + ax_h) / fig_h, w / fig_w, ax_h / fig_h]
-        )
-
-    axa, axb, axc, axd = (_ax(k) for k in "abcd")
+    axa, axb, axc, axd = (
+        sp.axes_mm(fig, boxes[k][0], ax_top, boxes[k][1], ax_h) for k in "abcd"
+    )
     _panel_outcomes(axa, d_po)
     _panel_counts(axb, d_po, d_bo)
     # the key for both modes, above a and b
