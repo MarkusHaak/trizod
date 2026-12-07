@@ -1,0 +1,40 @@
+{
+  "title": "TriZOD — code for BMRB chemical-shift disorder scores and the TriZOD dataset",
+  "description": "The source code of TriZOD (https://github.com/MarkusHaak/trizod), archived at its version tag. TriZOD scores per-residue protein disorder from the NMR chemical shifts in the Biological Magnetic Resonance Data Bank (BMRB): it re-references the shifts (LACS, then a POTENCI-based offset correction) and compares them with POTENCI random-coil predictions, giving the CheZOD Z-score and the TriZOD G-score per residue. It also builds the TriZOD dataset from these scores: four nested quality tiers, the test sets, training sets separated from them at a stated sequence-identity criterion, the Parquet files and the Zenodo deposit. The repository holds the scripts behind every number and figure of the TriZOD paper as well. Version 0.4.3 rebuilds TriZOD dataset v0.4.3 (doi:10.5281/zenodo.24784439) with identical data; that deposit names the earlier commit af777c4 that built it.",
+  "version": "0.4.3",
+  "creators": [
+    {
+      "name": "Haak, Markus",
+      "affiliation": "Translational Microbiome Data Integration, School of Life Sciences, Technical University of Munich (TUM), Freising, Germany",
+      "orcid": "0000-0003-0819-1182"
+    },
+    {
+      "name": "Senoner, Tobias",
+      "affiliation": "Department of Informatics, Bioinformatics & Computational Biology - i12, Technical University of Munich (TUM), Garching/Munich, Germany",
+      "orcid": "0000-0002-7900-5896"
+    }
+  ],
+  "keywords": [
+    "NMR",
+    "BMRB",
+    "chemical shift",
+    "intrinsically disordered proteins",
+    "protein disorder",
+    "re-referencing",
+    "LACS",
+    "POTENCI",
+    "CheZOD",
+    "Python"
+  ],
+  "license": "mit",
+  "upload_type": "software",
+  "related_identifiers": [
+    {
+      "identifier": "10.5281/zenodo.24784439",
+      "relation": "compiles",
+      "scheme": "doi",
+      "resource_type": "dataset"
+    }
+  ],
+  "notes": "Code: MIT. The TriZOD dataset built by this code is a separate record under CC BY 4.0 (all versions: doi:10.5281/zenodo.21309963)."
+}
