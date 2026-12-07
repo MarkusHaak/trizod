@@ -47,7 +47,7 @@ STALE = (
 
 
 def load_jsonl(path):
-    with open(path) as fh:
+    with Path(path).open() as fh:
         return {rec["ID"]: rec for rec in map(json.loads, fh)}
 
 
@@ -77,6 +77,7 @@ def score_subset(out_dir, mode, cache_dir):
         text=True,
         timeout=600,
         env=subprocess_env(),
+        check=False,
     )
     assert result.returncode == 0, f"Pipeline failed:\n{result.stderr}"
     return Path(out_dir) / f"{mode}.json"

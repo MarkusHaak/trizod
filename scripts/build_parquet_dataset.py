@@ -193,7 +193,10 @@ from trizod.shifts.parquet import (
 # ``BACKBONE_ATOMS`` (whose order is the internal shift-array column order):
 # these columns are published, so their order is frozen at what v0.3.0 shipped.
 BACKBONE = ["C", "CA", "CB", "H", "HA", "HB", "N"]
-assert set(BACKBONE) == set(BACKBONE_ATOMS)
+if set(BACKBONE) != set(BACKBONE_ATOMS):
+    raise ValueError(
+        f"BACKBONE {BACKBONE} names other atoms than BACKBONE_ATOMS {BACKBONE_ATOMS}"
+    )
 # Three offset columns per atom, in three DIFFERENT units -- the names say which:
 # off_<a>_sigma is a multiple of the per-atom POTENCI RMSD, lacs_off_<a>_ppm and
 # total_off_<a>_ppm are ppm. total_off is the one to subtract from a deposited
@@ -256,9 +259,8 @@ def unit_error_of(cols: dict) -> dict | None:
     )
 
 
-# pyarrow is deliberately NOT a project dependency (nothing in the pipeline or
-# the dataset chain needs it), so it is imported lazily — the column contract
-# below stays importable, and testable, without it.
+#: The molecular-composition cache ``trizod dataset build`` writes into
+#: ``<work-dir>/final_dataset/`` (the default of ``--composition-csv``).
 COMPOSITION_CACHE_NAME = "_composition_cache.csv"
 
 #: Physical layout of the main table, requested by David Wagemann for his web
@@ -308,6 +310,7 @@ def sort_order_doc(row_group_size: int, straddling: list[str] | None = None) -> 
 
 
 def read_jsonl(path: Path) -> list[dict]:
+    """The records of a JSON-lines file (a ``scores.json``), blank lines skipped."""
     records = []
     with open(path) as fh:
         for line in fh:
@@ -344,6 +347,8 @@ def read_cluster_map(path: Path) -> dict[str, str]:
 
 
 def as_float(value) -> float | None:
+    """A number (JSON) or numeric text (CSV) -> float; unset, unparsable or NaN
+    -> None, so a missing value is a null in the Parquet, never NaN."""
     if value is None or value == "":
         return None
     try:
@@ -354,11 +359,13 @@ def as_float(value) -> float | None:
 
 
 def as_int(value) -> int | None:
+    """:func:`as_float`, truncated to an int (``"2.0"`` -> 2); unset -> None."""
     f = as_float(value)
     return int(f) if f is not None else None
 
 
 def clean_str(value) -> str | None:
+    """``str(value)`` without surrounding whitespace; None or blank -> None."""
     if value is None:
         return None
     s = str(value).strip()
@@ -417,7 +424,10 @@ def as_str_list(value) -> list[str] | None:
 # --------------------------------------------------------------------------- #
 
 #: Arrow type per token. Tokens (not ``pa`` objects) so ``COLUMNS`` can be
-#: imported without pyarrow installed.
+#: imported without pyarrow installed: pyarrow is deliberately not a project
+#: dependency (nothing in the pipeline or the dataset chain needs it), so it is
+#: imported lazily (``import_pyarrow``) and the column contract stays
+#: importable, and testable, without it.
 ARROW_TYPES = {
     "string": lambda pa: pa.string(),
     "bool": lambda pa: pa.bool_(),
@@ -460,10 +470,14 @@ class Column:
     derive: Callable | None = None
 
     def __post_init__(self):
-        assert self.arrow in ARROW_TYPES, f"unknown arrow type {self.arrow!r}"
-        assert self.origin in ORIGINS, f"unknown origin {self.origin!r}"
-        assert self.derive is not None or self.convert is not None, self.name
-        assert self.derive is not None or self.source is not None, self.name
+        if self.arrow not in ARROW_TYPES:
+            raise ValueError(f"{self.name}: unknown arrow type {self.arrow!r}")
+        if self.origin not in ORIGINS:
+            raise ValueError(f"{self.name}: unknown origin {self.origin!r}")
+        if self.derive is None and self.convert is None:
+            raise ValueError(f"{self.name}: needs a derive or a convert function")
+        if self.derive is None and self.source is None:
+            raise ValueError(f"{self.name}: a converted column needs a source key")
 
 
 def _xref_col(ctx: dict, fn: Callable):
@@ -623,10 +637,12 @@ SEQUENCE_GROUP_DOC = (
 
 
 def _scores(name, arrow, source, convert):
+    """A column copied from the ``scores.json`` key ``source`` by ``convert``."""
     return Column(name, arrow, origin="scores", source=source, convert=convert)
 
 
 def _composition(name, arrow, convert):
+    """A column copied from the composition cache by ``convert``."""
     # source == name: the cache column is the classifier's own key
     return Column(name, arrow, origin="composition", source=name, convert=convert)
 
@@ -873,6 +889,9 @@ class ColumnDoc:
 def _doc(
     meaning: str, null_rule: str = NEVER_NULL, nullable: bool | None = None
 ) -> ColumnDoc:
+    """A :class:`ColumnDoc`, nullable unless ``null_rule`` is ``never``.
+    ``nullable`` overrides that, e.g. for ``gscores``, whose rule names its NaN
+    elements although the column itself is never null."""
     if nullable is None:
         nullable = null_rule != NEVER_NULL
     return ColumnDoc(nullable, meaning, null_rule)
@@ -902,6 +921,7 @@ def _offset_docs() -> dict[str, ColumnDoc]:
 
 
 def _overlap_docs() -> dict[str, ColumnDoc]:
+    """The ``<set>_overlap`` flags, one per CheZOD set."""
     what = {
         "chezod117": "CheZOD117 (released chains + SETH's 117 originals)",
         "chezod1325": "CheZOD1325 (allseqs1325, ODiNPred's training set)",
@@ -1434,19 +1454,7 @@ def collect(
     test_chezod = set(fasta_ids(in_bundle / "test" / "CheZOD117_test_set.fasta"))
     test_trizod = set(fasta_ids(in_bundle / "test" / "TriZOD_test_set.fasta"))
 
-    composition = {}
-    if composition_csv is not None:
-        composition = read_composition_cache(composition_csv)
-        print(f"loaded composition for {len(composition)} BMRB entries")
-        missing_cols = COMPOSITION_SOURCES - set(next(iter(composition.values()), {}))
-        if missing_cols:
-            print(
-                f"  WARNING: {composition_csv} predates "
-                f"{sorted(missing_cols)} — those columns will be null. "
-                "Re-run `trizod dataset build` to refresh it."
-            )
-    else:
-        print("  WARNING: --skip-composition — every composition column will be null")
+    composition = _load_composition(composition_csv)
 
     if xrefs is None:
         print("  WARNING: --skip-xrefs — every cross-reference column will be null")
@@ -1457,20 +1465,7 @@ def collect(
     test_component = testset_components(labelled, test_trizod - test_chezod)
 
     # every chain's links first: the UniProt mapping searches all chains at once
-    links_of: dict[str, tuple[xr.EntryXrefs | None, list[xr.Xref] | None]] = {}
-    for rid, (_, rec) in labelled.items():
-        entry_id = clean_str(rec.get("entryID"))
-        entry_xrefs = (xrefs or {}).get(entry_id)
-        chain_links = None
-        if entry_xrefs is not None:
-            chain_links = xs.chain_links(
-                entry_xrefs,
-                clean_str(rec.get("entityID")),
-                entry_id,
-                rec["seq"],
-                external,
-            )
-        links_of[rid] = (entry_xrefs, chain_links)
+    links_of = _links_by_chain(labelled, xrefs, external)
     choices: dict[str, um.Choice] = {}
     report = None
     if uniprot is not None:
@@ -1494,26 +1489,12 @@ def collect(
 
         train_tier = strictest_tier(rid, reps)
         pool_tier = strictest_tier(rid, pool)
-        if rid in test_chezod:
-            split = "test_chezod117"
-        elif rid in test_trizod:
-            split = "test_trizod"
-        elif train_tier is not None:
-            split = "train"
-        elif pool_tier is not None:
-            split = "redundant"
-        else:
-            split = "excluded"
+        split = _chain_split(rid, test_chezod, test_trizod, train_tier, pool_tier)
 
         entry_id = clean_str(rec.get("entryID"))
         entry_xrefs, chain_links = links_of[rid]
         choice = choices.get(rid)
-        if chain_links is None:
-            uniprot_ids = None
-        elif choice is not None:
-            uniprot_ids = (choice.accessions, choice.source)
-        else:
-            uniprot_ids = entry_xrefs.uniprot_ids(chain_links)
+        uniprot_ids = _chain_uniprot_ids(entry_xrefs, chain_links, choice)
         design = designed.get((entry_id, clean_str(rec.get("entityID"))))
         comp_row = composition.get(entry_id)
         n_comp_hits += comp_row is not None
@@ -1541,16 +1522,7 @@ def collect(
             "design_class": None if design is None else design.design_class,
             "test_component": test_component.get(rid),
         }
-        for col in COLUMNS:
-            if col.derive is not None:
-                cols[col.name].append(col.derive(ctx))
-                continue
-            # An absent upstream record yields null, never a default: "unknown"
-            # and "measured negative" must stay distinguishable downstream.
-            record = records[col.origin]
-            cols[col.name].append(
-                None if record is None else col.convert(record.get(col.source))
-            )
+        _append_row(cols, ctx, records)
 
     print(
         f"composition joined for {n_comp_hits}/{len(labelled)} chains; "
@@ -1570,6 +1542,101 @@ def collect(
     if uniprot is not None:
         print_uniprot_positions(cols)
     return cols, report
+
+
+def _load_composition(composition_csv: Path | None) -> dict[str, dict[str, str]]:
+    """The composition cache by entry ID (:func:`read_composition_cache`), or
+    empty without one; warns when the cache lacks a carried column."""
+    composition = {}
+    if composition_csv is not None:
+        composition = read_composition_cache(composition_csv)
+        print(f"loaded composition for {len(composition)} BMRB entries")
+        missing_cols = COMPOSITION_SOURCES - set(next(iter(composition.values()), {}))
+        if missing_cols:
+            print(
+                f"  WARNING: {composition_csv} predates "
+                f"{sorted(missing_cols)} — those columns will be null. "
+                "Re-run `trizod dataset build` to refresh it."
+            )
+    else:
+        print("  WARNING: --skip-composition — every composition column will be null")
+    return composition
+
+
+def _links_by_chain(
+    labelled: dict[str, tuple[str, dict]],
+    xrefs: dict[str, xr.EntryXrefs] | None,
+    external: xs.ExternalSources | None,
+) -> dict[str, tuple[xr.EntryXrefs | None, list[xr.Xref] | None]]:
+    """``chain ID -> (its entry's links, the chain's links)``; both None when
+    the entry was not read (:func:`trizod.bmrb.xref_sources.chain_links`)."""
+    links_of: dict[str, tuple[xr.EntryXrefs | None, list[xr.Xref] | None]] = {}
+    for rid, (_, rec) in labelled.items():
+        entry_id = clean_str(rec.get("entryID"))
+        entry_xrefs = (xrefs or {}).get(entry_id)
+        chain_links = None
+        if entry_xrefs is not None:
+            chain_links = xs.chain_links(
+                entry_xrefs,
+                clean_str(rec.get("entityID")),
+                entry_id,
+                rec["seq"],
+                external,
+            )
+        links_of[rid] = (entry_xrefs, chain_links)
+    return links_of
+
+
+def _chain_split(
+    rid: str,
+    test_chezod: set[str],
+    test_trizod: set[str],
+    train_tier: str | None,
+    pool_tier: str | None,
+) -> str:
+    """The ``split`` of chain ``rid``: a test set first (CheZOD117 before the
+    TriZOD test set), else ``train`` for a training representative at any
+    tier, ``redundant`` for a chain in a redundancy pool, else ``excluded``."""
+    if rid in test_chezod:
+        return "test_chezod117"
+    if rid in test_trizod:
+        return "test_trizod"
+    if train_tier is not None:
+        return "train"
+    if pool_tier is not None:
+        return "redundant"
+    return "excluded"
+
+
+def _chain_uniprot_ids(
+    entry_xrefs: xr.EntryXrefs | None,
+    chain_links: list[xr.Xref] | None,
+    choice: um.Choice | None,
+) -> tuple[list[str], str | None] | None:
+    """``(uniprot_ids, uniprot_source)`` of a chain: the UniProt mapping's
+    choice when it ran, else the first evidence tier unchecked; None when the
+    entry was not read."""
+    if chain_links is None:
+        return None
+    if choice is not None:
+        return (choice.accessions, choice.source)
+    return entry_xrefs.uniprot_ids(chain_links)
+
+
+def _append_row(cols: dict[str, list], ctx: dict, records: dict) -> None:
+    """Append one chain's value to every column of ``cols``: a derived column
+    from the row context ``ctx``, any other from its ``origin`` record in
+    ``records`` (``scores`` / ``composition``, None when absent)."""
+    for col in COLUMNS:
+        if col.derive is not None:
+            cols[col.name].append(col.derive(ctx))
+            continue
+        # An absent upstream record yields null, never a default: "unknown"
+        # and "measured negative" must stay distinguishable downstream.
+        record = records[col.origin]
+        cols[col.name].append(
+            None if record is None else col.convert(record.get(col.source))
+        )
 
 
 def print_uniprot_positions(cols: dict) -> None:
@@ -1639,6 +1706,7 @@ def xref_coverage(cols: dict) -> dict:
 
 
 def print_xref_coverage(cols: dict) -> None:
+    """:func:`xref_coverage`, as counts and shares of all chains."""
     cov = xref_coverage(cols)
     n = cov["chains"] or 1
     print(f"cross-references read for {cov['chains_read']}/{cov['chains']} chains")
@@ -1906,8 +1974,12 @@ def build(
         uniprot_report.write_missing(missing_accessions_path(out_path))
     else:  # an earlier build's list does not describe this file
         missing_accessions_path(out_path).unlink(missing_ok=True)
+    print_build_summary(out_path, table, cols, row_group_size)
 
-    # summary
+
+def print_build_summary(out_path: Path, table, cols: dict, row_group_size: int) -> None:
+    """The written main table: size, shape, layout, split and tier counts and
+    the largest sequence groups."""
     split_counts = Counter(cols["split"])
     tier_counts = Counter(t for t in cols["train_tier"] if t is not None)
     n_groups = math.ceil(table.num_rows / row_group_size)
@@ -1995,9 +2067,8 @@ def build_shifts(
     (:class:`trizod.shifts.ShiftTableStats`), then restamped at zstd-19 into
     ``out_path`` with the release keys ``release`` (:func:`release_keys`;
     default: this checkout and the bundle's scoring and chain commits) and the
-    counts, so
-    no number in its metadata is typed by hand. Nothing is written to
-    ``out_path`` unless every step succeeds.
+    counts, so no number in its metadata is typed by hand. Nothing is written
+    to ``out_path`` unless every step succeeds.
     """
     if labelled is None:
         labelled = label_records(in_bundle)
@@ -2064,6 +2135,8 @@ def build_shifts(
 
 
 def print_shift_counts(path: Path, stats, n_chains_released: int) -> None:
+    """The written shift table: its row and chain counts and the counts of
+    ``stats`` (:class:`trizod.shifts.ShiftTableStats`)."""
     c = stats.counts()
     print(f"wrote {path}  ({path.stat().st_size / 1e6:.2f} MB)")
     print(f"rows: {c['rows']}   chains: {c['chains']} / {n_chains_released}")
@@ -2173,60 +2246,12 @@ def build_main_table(
 ) -> None:
     """Read the main table's inputs named by the command line ``args`` and
     write it (:func:`build`)."""
-    xrefs = xrefs_snapshot = None
-    if not args.skip_xrefs:
-        entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
-        print(f"reading cross-references for {len(entry_ids)} entries ...")
-        xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
-        xrefs_snapshot = snapshot_label(args.bmrb_dir)
-    external = None
-    if xrefs is not None and args.xref_sources is not None:
-        print(f"reading dated cross-reference sources from {args.xref_sources}")
-        external = xs.ExternalSources.load_for(args.xref_sources, xrefs, entry_ids)
-    uniprot = None
-    if args.uniprot_source is not None:
-        print(f"reading the UniProt sequences from {args.uniprot_source}")
-        uniprot = UniProtMapping.load(args.uniprot_source)
-        print(
-            f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
-            f"{len(uniprot.seqs.entries)} accessions"
-        )
-    else:
-        print(
-            "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
-            "against the sequences and the alignment columns are null"
-        )
+    xrefs, xrefs_snapshot, external = _read_cross_references(args, labelled)
+    uniprot = _load_uniprot_mapping(args)
     leakage = ri.bundle_manifest(args.in_bundle).get("leakage", {})
     warn_mmseqs_version(leakage.get("mmseqs_version"))
-    overlaps = None
-    if args.skip_chezod_overlap:
-        print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
-    else:
-        chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
-        sets = co.load_chezod_sets(root=args.root)
-        print(
-            "searching CheZOD overlaps: "
-            + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
-        )
-        with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
-            overlaps = co.chezod_overlaps(chains, sets, Path(td))
-        for name, ids in overlaps.items():
-            print(f"  {co.overlap_column(name)}: {len(ids)} chains")
-    calibration = None
-    if args.calibration is not None:
-        fw_commit = (
-            {"commit": args.calibration_commit, "dirty": None}
-            if args.calibration_commit
-            else None
-        )
-        calibration = ri.read_calibration(args.calibration, fw_commit)
-        print(
-            f"calibration: pi {calibration['prevalence']['value']} "
-            f"{calibration['prevalence']['ci95']}, results.json "
-            f"{calibration['results_json_sha256'][:12]}"
-        )
-    else:
-        print("  WARNING: no --calibration -- the calibration metadata is empty")
+    overlaps = _search_chezod_overlaps(args, labelled)
+    calibration = _read_calibration(args)
     build(
         args.in_bundle,
         args.out,
@@ -2245,7 +2270,89 @@ def build_main_table(
     )
 
 
-def main(argv=None) -> None:
+def _read_cross_references(
+    args: argparse.Namespace, labelled: dict[str, tuple[str, dict]]
+) -> tuple[dict[str, xr.EntryXrefs] | None, str | None, xs.ExternalSources | None]:
+    """``(xrefs, xrefs_snapshot, external)``: the chains' entries' links read
+    from ``--bmrb-dir`` and the name of that snapshot (both None with
+    ``--skip-xrefs``), and the dated ``--xref-sources`` (None without)."""
+    xrefs = xrefs_snapshot = None
+    if not args.skip_xrefs:
+        entry_ids = {clean_str(rec.get("entryID")) for _, rec in labelled.values()}
+        print(f"reading cross-references for {len(entry_ids)} entries ...")
+        xrefs = xr.load_xrefs(args.bmrb_dir, entry_ids)
+        xrefs_snapshot = snapshot_label(args.bmrb_dir)
+    external = None
+    if xrefs is not None and args.xref_sources is not None:
+        print(f"reading dated cross-reference sources from {args.xref_sources}")
+        external = xs.ExternalSources.load_for(args.xref_sources, xrefs, entry_ids)
+    return xrefs, xrefs_snapshot, external
+
+
+def _load_uniprot_mapping(args: argparse.Namespace) -> UniProtMapping | None:
+    """The UniProt mapping of ``--uniprot-source``, or None (with a warning)."""
+    uniprot = None
+    if args.uniprot_source is not None:
+        print(f"reading the UniProt sequences from {args.uniprot_source}")
+        uniprot = UniProtMapping.load(args.uniprot_source)
+        print(
+            f"  UniProt release {uniprot.seqs.manifest.get('release')}: "
+            f"{len(uniprot.seqs.entries)} accessions"
+        )
+    else:
+        print(
+            "  WARNING: no --uniprot-source -- uniprot_ids is not checked "
+            "against the sequences and the alignment columns are null"
+        )
+    return uniprot
+
+
+def _search_chezod_overlaps(
+    args: argparse.Namespace, labelled: dict[str, tuple[str, dict]]
+) -> dict[str, set[str]] | None:
+    """``{CheZOD set: chain IDs meeting the leakage criterion}``
+    (:func:`trizod.dataset.chezod_overlap.chezod_overlaps`), or None with
+    ``--skip-chezod-overlap``."""
+    overlaps = None
+    if args.skip_chezod_overlap:
+        print("  WARNING: --skip-chezod-overlap — the overlap flags will be null")
+    else:
+        chains = {rid: rec["seq"] for rid, (_, rec) in labelled.items()}
+        sets = co.load_chezod_sets(root=args.root)
+        print(
+            "searching CheZOD overlaps: "
+            + ", ".join(f"{k} {len(v)}" for k, v in sets.items())
+        )
+        with tempfile.TemporaryDirectory(prefix="trizod_chezod_") as td:
+            overlaps = co.chezod_overlaps(chains, sets, Path(td))
+        for name, ids in overlaps.items():
+            print(f"  {co.overlap_column(name)}: {len(ids)} chains")
+    return overlaps
+
+
+def _read_calibration(args: argparse.Namespace) -> dict | None:
+    """The ``calibration`` metadata of ``--calibration``
+    (:func:`trizod.dataset.release_info.read_calibration`), or None."""
+    calibration = None
+    if args.calibration is not None:
+        fw_commit = (
+            {"commit": args.calibration_commit, "dirty": None}
+            if args.calibration_commit
+            else None
+        )
+        calibration = ri.read_calibration(args.calibration, fw_commit)
+        print(
+            f"calibration: pi {calibration['prevalence']['value']} "
+            f"{calibration['prevalence']['ci95']}, results.json "
+            f"{calibration['results_json_sha256'][:12]}"
+        )
+    else:
+        print("  WARNING: no --calibration -- the calibration metadata is empty")
+    return calibration
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The command line; the module docstring is its description."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -2395,6 +2502,13 @@ def main(argv=None) -> None:
         help="write the column dictionary (Markdown) to PATH, e.g. "
         "docs/dataset/columns.md",
     )
+    return ap
+
+
+def main(argv=None) -> None:
+    """Write the column dictionary, restamp a shift table, and build the main
+    table and/or the shift table, as the command line asks."""
+    ap = _parser()
     args = ap.parse_args(argv)
     if args.write_column_dictionary is not None:
         args.write_column_dictionary.write_text(column_dictionary_markdown())
@@ -2435,39 +2549,7 @@ def main(argv=None) -> None:
         if not args.out:
             return
     if args.out:
-        # The composition cache lives in the build work dir, not in the bundle
-        # (package_release.py stages only the published artefacts). Missing it is
-        # an error rather than a silent all-null block: these annotations are the
-        # deliverable, and a Parquet that quietly lacks them looks identical.
-        composition_csv = args.composition_csv
-        if args.skip_composition:
-            composition_csv = None
-        elif composition_csv is None:
-            composition_csv = (
-                resolve_dataset_paths().final_dataset / COMPOSITION_CACHE_NAME
-            )
-        if composition_csv is not None and not composition_csv.is_file():
-            ap.error(
-                f"composition cache not found: {composition_csv}\n"
-                "run `trizod dataset build` first, pass --composition-csv, or "
-                "pass --skip-composition to accept null composition columns"
-            )
-        if not args.skip_xrefs and not args.bmrb_dir.is_dir():
-            ap.error(
-                f"BMRB snapshot not found: {args.bmrb_dir}\n"
-                "pass --bmrb-dir, or --skip-xrefs to accept null cross-references"
-            )
-        if args.uniprot_source is not None:
-            if args.skip_xrefs:
-                ap.error(
-                    "--uniprot-source maps the chains' cross-references: "
-                    "drop --skip-xrefs"
-                )
-            if not (args.uniprot_source / us.MANIFEST).is_file():
-                ap.error(
-                    f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
-                    "pass the dated folder of scripts/fetch_uniprot_sequences.py"
-                )
+        composition_csv = _main_table_inputs(ap, args)
         # its cross-references, sources and UniProt file are freed on return,
         # before the shift table is built
         build_main_table(args, labelled, composition_csv, snapshot, scoring, chain)
@@ -2480,6 +2562,45 @@ def main(argv=None) -> None:
             release=release_keys(args.version, snapshot, scoring=scoring, chain=chain),
             bmrb_dir=bmrb_dir,
         )
+
+
+def _main_table_inputs(
+    ap: argparse.ArgumentParser, args: argparse.Namespace
+) -> Path | None:
+    """The composition cache the main table joins (None with
+    ``--skip-composition``); stops with a usage error when it, the BMRB
+    snapshot or the UniProt source the command line asks for is missing."""
+    # The composition cache lives in the build work dir, not in the bundle
+    # (package_release.py stages only the published artefacts). Missing it is
+    # an error rather than a silent all-null block: these annotations are the
+    # deliverable, and a Parquet that quietly lacks them looks identical.
+    composition_csv = args.composition_csv
+    if args.skip_composition:
+        composition_csv = None
+    elif composition_csv is None:
+        composition_csv = resolve_dataset_paths().final_dataset / COMPOSITION_CACHE_NAME
+    if composition_csv is not None and not composition_csv.is_file():
+        ap.error(
+            f"composition cache not found: {composition_csv}\n"
+            "run `trizod dataset build` first, pass --composition-csv, or "
+            "pass --skip-composition to accept null composition columns"
+        )
+    if not args.skip_xrefs and not args.bmrb_dir.is_dir():
+        ap.error(
+            f"BMRB snapshot not found: {args.bmrb_dir}\n"
+            "pass --bmrb-dir, or --skip-xrefs to accept null cross-references"
+        )
+    if args.uniprot_source is not None:
+        if args.skip_xrefs:
+            ap.error(
+                "--uniprot-source maps the chains' cross-references: drop --skip-xrefs"
+            )
+        if not (args.uniprot_source / us.MANIFEST).is_file():
+            ap.error(
+                f"no UniProt source in {args.uniprot_source} (no {us.MANIFEST}): "
+                "pass the dated folder of scripts/fetch_uniprot_sequences.py"
+            )
+    return composition_csv
 
 
 if __name__ == "__main__":

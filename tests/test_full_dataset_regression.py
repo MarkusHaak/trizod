@@ -131,7 +131,7 @@ def _snapshot() -> Path:
 
 def _jsonl(path: Path) -> dict[str, dict]:
     out = {}
-    with open(path) as fh:
+    with path.open() as fh:
         for line in fh:
             if line.strip():
                 rec = json.loads(line)
@@ -170,6 +170,7 @@ def changed_since_baseline(source: str) -> bool:
         ["git", "diff", "--quiet", commit, "--", source],
         cwd=paths.ROOT,
         capture_output=True,
+        check=False,
     )
     return r.returncode == 1
 
@@ -269,7 +270,12 @@ def rescored(tmp_path_factory) -> dict[str, dict[str, dict]]:
         ]
         # single-threaded BLAS: the forked pandarallel workers deadlock on macOS
         r = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=7200, env=subprocess_env()
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=7200,
+            env=subprocess_env(),
+            check=False,
         )
         assert r.returncode == 0, f"{tier}: pipeline failed\n{r.stderr[-4000:]}"
         out[tier] = _jsonl(Path(f"{prefix}.json"))

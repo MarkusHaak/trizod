@@ -17,6 +17,7 @@
   missing one stops the build before anything runs.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -98,10 +99,11 @@ def _bare_run(tmp_path, data, *args, uniprot=True, earlier=True):
             "--data-root",
             str(data),
             *args,
-        ],  # fmt: skip
+        ],
         env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)},
         capture_output=True,
         text=True,
+        check=False,  # the callers assert the stop and its message
     )
 
 
@@ -205,3 +207,55 @@ def test_a_failing_table_of_step_2_stops_the_build(tmp_path, pattern, table):
     # both tables ran to their end; nothing after step 2 did
     assert sum("build_parquet_dataset.py" in c for c in calls) == 2
     assert not any("framework/compute.py" in c for c in calls)
+
+
+def _uv_run_commands(script: Path) -> list[tuple[list[str], str]]:
+    """(uv options, command word) of every ``uv run`` call in ``script``."""
+    calls = []
+    for line in script.read_text().splitlines():
+        words = line.split()
+        if words[:1] == ["#"] or "uv" not in words:
+            continue
+        i = words.index("uv")
+        if words[i + 1 : i + 2] != ["run"]:
+            continue
+        j, options = i + 2, []
+        while j < len(words) and words[j].startswith("-"):
+            takes_value = words[j] in ("--with", "--extra", "--group")
+            options += words[j : j + 1 + takes_value]
+            j += 1 + takes_value
+        calls.append((options, words[j] if j < len(words) else ""))
+    return calls
+
+
+def test_an_overlaid_package_reaches_the_command():
+    """``uv run --with pyarrow`` puts pyarrow in an overlay environment, but a
+    console script of the project (``trizod``) runs the project's own
+    interpreter, which does not see the overlay. So every command that needs
+    an overlay starts Python itself (``python -m …`` or ``python script.py``)."""
+    calls = _uv_run_commands(REPO / "scripts" / "build_dataset.sh")
+    overlaid = [(o, cmd) for o, cmd in calls if "--with" in o]
+    assert overlaid, "no uv run --with call found: the parser is out of date"
+    assert [cmd for _, cmd in overlaid if cmd != "python"] == []
+
+
+#: ``uv run --with <package> trizod …``: the console script under an overlay.
+_CONSOLE_SCRIPT_UNDER_OVERLAY = re.compile(r"uv run (?:--with \S+ )+trizod\b")
+
+
+def test_no_documented_command_runs_the_console_script_under_an_overlay():
+    """The same holds for the commands the modules, scripts and docs tell a
+    user to run, and for the hint an error message gives."""
+    files = [REPO / "README.md", REPO / "CLAUDE.md"] + [
+        p
+        for top in ("trizod", "scripts", "docs")
+        for p in sorted((REPO / top).rglob("*"))
+        if p.suffix in {".py", ".md", ".sh"}
+    ]
+    hits = [
+        f"{p.relative_to(REPO)}:{n}"
+        for p in files
+        for n, line in enumerate(p.read_text().splitlines(), 1)
+        if _CONSOLE_SCRIPT_UNDER_OVERLAY.search(line)
+    ]
+    assert hits == []

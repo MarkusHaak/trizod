@@ -18,11 +18,12 @@ the test chains clean of the predictor's own training data.
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from trizod.dataset import mmseqs as mm
 from trizod.dataset.paths import resolve_paths
-from trizod.io.fasta import read_fasta, write_fasta
+from trizod.io.fasta import fasta_ids, read_fasta, write_fasta
 
 CHEZOD_SETS = ("chezod117", "chezod1325", "chezod1174")
 
@@ -35,11 +36,34 @@ def overlap_column(name: str) -> str:
 def chezod1325_records(path: Path) -> dict[str, str]:
     """``allseqs1325.txt``: ``<BMRB ID> <sequence>`` per line."""
     recs: dict[str, str] = {}
-    for line in Path(path).open():
-        parts = line.split()
-        if len(parts) >= 2:
-            recs[parts[0]] = parts[1]
+    with Path(path).open() as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) >= 2:
+                recs[parts[0]] = parts[1]
     return recs
+
+
+def read_chezod117(released: Path, original: Path) -> dict[str, str]:
+    """CheZOD117 as a leakage target, ``{id: sequence}``: the released chains
+    plus the original SETH sequences. As in the combined leakage-target file
+    (``redundancy.build_combined_testset``), no ID may repeat, within a file or
+    across the two."""
+    for path in (released, original):
+        repeated = sorted(i for i, n in Counter(fasta_ids(Path(path))).items() if n > 1)
+        if repeated:
+            raise SystemExit(
+                f"test-set ID collision: {', '.join(repeated)} repeated in "
+                f"{Path(path).name}"
+            )
+    released_recs, original_recs = read_fasta(released), read_fasta(original)
+    shared = sorted(released_recs.keys() & original_recs.keys())
+    if shared:
+        raise SystemExit(
+            f"test-set ID collision: {', '.join(shared)} in both "
+            f"{Path(released).name} and {Path(original).name}"
+        )
+    return {**released_recs, **original_recs}
 
 
 def load_chezod_sets(root=None) -> dict[str, dict[str, str]]:
@@ -55,10 +79,7 @@ def load_chezod_sets(root=None) -> dict[str, dict[str, str]]:
     if missing:
         raise SystemExit(f"CheZOD sequence files not found: {missing}")
     return {
-        "chezod117": {
-            **read_fasta(paths.chezod117),
-            **read_fasta(paths.chezod117_original),
-        },
+        "chezod117": read_chezod117(paths.chezod117, paths.chezod117_original),
         "chezod1325": chezod1325_records(paths.chezod1325_txt),
         "chezod1174": read_fasta(paths.chezod1174),
     }

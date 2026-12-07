@@ -30,3 +30,20 @@ def test_cache_from_another_parser_is_refused(tmp_path):
     )
     with pytest.raises(SystemExit, match="pars"):
         scc.main(["--scored-dir", str(scored), "--cache", str(cache)])
+
+
+def test_a_saved_cache_is_reused_for_the_same_chains(tmp_path):
+    cache = tmp_path / "c.npz"
+    counters = {"n_sidechain": np.array([3, 0])}
+    scc.save_counters(cache, np.array(["1_1_1_1", "2_1_1_1"]), counters, ["2_1_1_1"])
+    ids, arrays = scc.load_counters(cache, ["2_1_1_1"])
+    assert ids.tolist() == ["1_1_1_1", "2_1_1_1"]
+    assert list(arrays) == ["n_sidechain"]
+    assert arrays["n_sidechain"].tolist() == [3, 0]
+
+
+def test_a_cache_of_another_scored_set_is_refused(tmp_path):
+    cache = tmp_path / "c.npz"
+    scc.save_counters(cache, np.array(["1_1_1_1"]), {}, ["1_1_1_1"])
+    with pytest.raises(SystemExit, match="different scored set"):
+        scc.load_counters(cache, ["1_1_1_1", "2_1_1_1"])

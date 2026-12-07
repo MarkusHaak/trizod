@@ -36,6 +36,9 @@ COLUMNS = (
 
 
 def table(release: Path, bundle: Path) -> pd.DataFrame:
+    """The test chains of ``release`` joined with their pin record of ``bundle``, in the
+    order of ``COLUMNS`` and sorted by chain ID (numeric parts numerically). Stops when the
+    two disagree on the test chains."""
     rows = pq.read_table(
         release / "trizod_dataset.parquet",
         columns=["id", "split", "sequence", "length", "test_component",
@@ -60,7 +63,8 @@ def table(release: Path, bundle: Path) -> pd.DataFrame:
     return out.loc[:, list(COLUMNS)].sort_values("test_id", key=lambda s: s.map(_key))
 
 
-def _key(chain_id: str):
+def _key(chain_id: str) -> tuple:
+    """Sort key of a chain ID such as ``6968_1_1_1``: its ``_`` parts, digits as integers."""
     return tuple(int(p) if p.isdigit() else p for p in str(chain_id).split("_"))
 
 

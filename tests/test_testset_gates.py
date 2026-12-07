@@ -1,8 +1,9 @@
 """The pinned TriZOD test set never shrinks silently (dataset release 0.4.1).
 
 TriZOD-test is a fixed list of chains. A pinned chain that no longer qualifies
-stops the test-set step with an error that says the test set needs a new
-change (a new pin, TEST_SET_SINCE, a CHANGELOG entry); nothing is set aside quietly. Three gates:
+stops the test-set step with an error that says the list changes only
+deliberately (a new pin, TEST_SET_SINCE, a CHANGELOG entry); nothing is set
+aside quietly. Three gates:
 
 * every pinned sequence resolves against the strict pool;
 * no pinned chain meets the leakage criterion (>= 30 % identity over >= 80 % of
@@ -223,10 +224,8 @@ def test_a_clean_pin_passes_and_is_written_whole(tmp_path):
 def test_the_labels_table_has_no_status_or_reason(tmp_path):
     root, wd, _ = _setup(tmp_path, CLEAN)
     _run(root, wd)
-    rows = [
-        ln.rstrip("\n").split("\t")
-        for ln in (wd / "testset" / "TriZOD_test_set_labels.tsv").open()
-    ]
+    labels = (wd / "testset" / "TriZOD_test_set_labels.tsv").read_text()
+    rows = [ln.split("\t") for ln in labels.splitlines()]
     assert rows[0] == ["test_id", "pinned_id", "substituted", "label_tier", "length"]
     assert {r[0] for r in rows[1:]} == set(CLEAN)
 
@@ -313,6 +312,18 @@ def test_every_problem_is_reported_at_once(tmp_path):
     msg = str(err.value)
     for chain in (DISTANT, OVERLAP_RELEASED, SHORT):
         assert chain in msg
+
+
+@requires_mmseqs
+def test_an_id_in_both_chezod117_files_stops_the_build(tmp_path):
+    """The released and the original CheZOD117 sequences share no ID; one would
+    replace the other in the checks without notice."""
+    root, wd, chains = _setup(tmp_path, CLEAN)
+    _, released, original = _chains()
+    write_chezod117(root, released, {**original, "19482_1_1_1": chains[KEPT]})
+    with pytest.raises(SystemExit, match="test-set ID collision: 19482_1_1_1"):
+        _run(root, wd)
+    assert not (wd / "testset" / "TriZOD_test_set.fasta").exists()
 
 
 @requires_mmseqs

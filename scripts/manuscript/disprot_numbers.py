@@ -23,9 +23,13 @@ from texmacros import F, I, write_macros
 TIERS = ("unfiltered+", "tolerant+", "moderate+", "strict")
 TIER_NAME = {"unfiltered+": "Unfiltered", "tolerant+": "Tolerant", "moderate+": "Moderate",
              "strict": "Strict"}  # fmt: skip
+#: Cluster-bootstrap resamples of the run: the --nboot default of disprot_tiers.py.
+N_BOOTSTRAP = 1000
 
 
 def rows(path: Path) -> dict:
+    """Rows of ``auc_by_tier.csv`` for the nested tiers fitted on the non-test chains,
+    keyed by tier (``set``); every value is the CSV's text."""
     with open(path / "auc_by_tier.csv") as fh:
         return {
             r["set"]: r
@@ -35,6 +39,7 @@ def rows(path: Path) -> dict:
 
 
 def paired(path: Path) -> list:
+    """Rows of ``auc_diff_vs_strict.csv``: each looser tier minus strict, paired bootstrap."""
     with open(path / "auc_diff_vs_strict.csv") as fh:
         return list(csv.DictReader(fh))
 
@@ -46,7 +51,11 @@ def main() -> None:
     a = ap.parse_args()
     R = rows(a.src)
     P = paired(a.src)
-    f = lambda t, c, nd=2: F(float(R[t][c]), nd)  # noqa: E731
+
+    def f(t, c, nd=2):
+        """Cell ``c`` of tier ``t`` with ``nd`` decimals."""
+        return F(float(R[t][c]), nd)
+
     src = f"src: {a.src.name}/auc_by_tier.csv (chains_in = fit)"
     loose = [float(R[t]["AUC_G"]) for t in TIERS[:3]]
     m = {
@@ -115,7 +124,7 @@ def main() -> None:
             "its 95 % CI, upper",
         ),
         "nDisProtBootstrap": (
-            I(1000),
+            I(N_BOOTSTRAP),
             "bootstrap resamples of sequence clusters",
         ),
     }

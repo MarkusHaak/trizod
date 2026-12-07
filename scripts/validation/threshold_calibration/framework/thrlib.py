@@ -56,10 +56,12 @@ def pt_ci(x, digits: int = 6) -> list:
 
 
 def expit(x):
+    """Logistic function 1 / (1 + exp(-x)), the inverse of :func:`logit`."""
     return 1.0 / (1.0 + np.exp(-x))
 
 
 def logit(p):
+    """Log odds log(p / (1 - p)) of a probability (scalar or array)."""
     p = np.asarray(p, float)
     return np.log(p / (1 - p))
 
@@ -277,6 +279,7 @@ def lr_edges(loglr: np.ndarray, grid_lo: np.ndarray, odds: float):
 
 
 def round_to(t, step: float = 0.05):
+    """``t`` rounded to the nearest multiple of ``step`` (then to 2 decimals)."""
     return np.round(np.round(np.asarray(t, float) / step) * step, 2)
 
 
@@ -308,12 +311,33 @@ def auc_hist(hp: np.ndarray, hn: np.ndarray) -> np.ndarray:
 
 
 def zone_slices(cuts) -> tuple:
+    """The 0.01 bins of the three zones (ordered, indeterminate, disordered) for
+    ``cuts`` = (ordered edge, ..., disordered edge): G < first cut, between, G >= last cut."""
     jo, jd = int(round(cuts[0] * NB)), int(round(cuts[-1] * NB))
     return (slice(0, jo), slice(jo, jd), slice(jd, NB))
 
 
+def binary_counts(Hp: np.ndarray, Hn: np.ndarray, P, N, cut: float) -> tuple:
+    """Confusion counts (tp, fp, fn, tn) per bootstrap row of the call G >= ``cut`` on the
+    0.01 bins. ``Hp``, ``Hn``: (rows, NB) class counts; ``P``, ``N``: their row sums."""
+    j = int(round(cut * NB))
+    tp, fp = Hp[:, j:].sum(1), Hn[:, j:].sum(1)
+    fn, tn = P - tp, N - fp
+    return tp, fp, fn, tn
+
+
+def mcc(tp, fp, fn, tn) -> np.ndarray:
+    """Matthews correlation coefficient of confusion counts (NaN where a margin is 0)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return (tp * tn - fp * fn) / np.sqrt(
+            (tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)
+        )
+
+
 # ----------------------------------------------------------------------------- replicate agreement
 def kappa(c: np.ndarray) -> float:
+    """Cohen's kappa of an agreement table ``c`` (counts); NaN for an empty table or when the
+    chance agreement is 1."""
     s = c.sum()
     if s <= 0:
         return np.nan
@@ -353,6 +377,10 @@ def replicate_stats_rows(groups, cuts) -> np.ndarray:
 
 
 def replicate_stats(v: np.ndarray) -> dict:
+    """Agreement statistics from one (summed) row of :func:`replicate_stats_rows`: per zone
+    the residue count, flip and crossing shares; the binary flip share; kappa of the binary
+    calls, of the three zones and of the confident zones only; the share of residue pairs
+    with both calls in a confident zone."""
     d = {}
     for zz, nm in enumerate(ZONE_NAMES):
         n_, f_, x_ = v[3 * zz : 3 * zz + 3]
@@ -370,6 +398,14 @@ def replicate_stats(v: np.ndarray) -> dict:
     return d
 
 
+def _group_multiplicities(n: int, nboot: int, rng: np.random.Generator) -> np.ndarray:
+    """(nboot, n) integer multiplicities of ``n`` replicate groups resampled with replacement
+    (no full-data row, unlike :func:`boot_weights`)."""
+    return np.stack(
+        [np.bincount(rng.integers(0, n, n), minlength=n) for _ in range(nboot)]
+    )
+
+
 def replicate_summary(groups, cuts, nboot: int, rng: np.random.Generator) -> dict:
     """Agreement of the calls between replicate entries, with a bootstrap over replicate groups."""
     S = replicate_stats_rows(groups, cuts)
@@ -381,12 +417,7 @@ def replicate_summary(groups, cuts, nboot: int, rng: np.random.Generator) -> dic
     if not len(S):
         return out
     pt = replicate_stats(S.sum(0))
-    W = np.stack(
-        [
-            np.bincount(rng.integers(0, len(S), len(S)), minlength=len(S))
-            for _ in range(nboot)
-        ]
-    ).astype(float)
+    W = _group_multiplicities(len(S), nboot, rng).astype(float)
     bs = [replicate_stats(w @ S) for w in W]
     for k, v in pt.items():
         if k.endswith("_n"):
@@ -419,14 +450,7 @@ def kappa_curve(groups, grid: np.ndarray, nboot: int, rng: np.random.Generator) 
             return (po - pe) / (1 - pe)
 
     flat = C.reshape(len(groups), -1)
-    W = np.stack(
-        [
-            np.bincount(
-                rng.integers(0, len(groups), len(groups)), minlength=len(groups)
-            )
-            for _ in range(nboot)
-        ]
-    )
+    W = _group_multiplicities(len(groups), nboot, rng)
     kb = kap((W.astype(float) @ flat).reshape(nboot, len(grid), 4))
     with np.errstate(invalid="ignore"):
         return {

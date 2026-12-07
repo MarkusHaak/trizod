@@ -59,10 +59,12 @@ OWN_ACCESSION_SOURCES = ("exact", "author", "sifts")
 
 
 def _scored(row) -> int:
+    """The number of scored residues of a release row (true ``mask`` values)."""
     return sum(1 for m in row["mask"] if m)
 
 
 def _require_mmseqs(what: str) -> None:
+    """Stop when mmseqs is not on PATH; ``what`` names the search that needs it."""
     if not shutil.which("mmseqs"):
         raise SystemExit(f"mmseqs not found in PATH ({what})")
 
@@ -90,6 +92,8 @@ def test_components(rows: list[dict]) -> dict:
 
 
 def components_text(result: dict, n_test: int) -> str:
+    """The ``VALIDATION_decisions.md`` sentence on the test components
+    (:func:`test_components` of ``n_test`` test chains)."""
     return (
         f"the {n_test:,} test chains form {result['n']:,} homology components "
         f"under the leakage rule ({mm.describe_rule('either')}): "
@@ -233,6 +237,8 @@ def write_table(table: list[dict], columns, path: Path) -> Path:
 
 
 def _own(rec: dict) -> bool:
+    """Whether both chains of a shared-accession pair hold the accession on
+    their own protein's evidence (``OWN_ACCESSION_SOURCES``)."""
     return (
         rec["test_source"] in OWN_ACCESSION_SOURCES
         and rec["training_source"] in OWN_ACCESSION_SOURCES
@@ -245,6 +251,7 @@ def shared_accession_summary(table: list[dict], reviewed=frozenset()) -> dict:
     (:func:`~trizod.dataset.shared_constructs.read_review`), so an overlapping
     pair is called reviewed only when it is in it."""
     overlapping = [r for r in table if r["identical_run"] >= OVERLAP_RUN]
+    reviewed = set(reviewed)
 
     def label(r):
         return f"{r['test_id']}~{r['training_id']} ({r['identical_run']} aa)"
@@ -260,13 +267,15 @@ def shared_accession_summary(table: list[dict], reviewed=frozenset()) -> dict:
         "overlapping_constructs_reviewed": [
             label(r)
             for r in overlapping
-            if (r["test_id"], r["training_id"]) in set(reviewed)
+            if (r["test_id"], r["training_id"]) in reviewed
         ],
         "decision": "kept, below the leakage rule",
     }
 
 
 def shared_accession_text(summary: dict) -> str:
+    """The ``VALIDATION_decisions.md`` sentence on the shared-accession pairs
+    (the ``summary`` of :func:`shared_accession_summary`)."""
     over = summary["overlapping_constructs"]
     return (
         f"{summary['pairs']:,} test x training pairs ({summary['test_chains']:,} "
@@ -293,6 +302,8 @@ def shared_accession_text(summary: dict) -> str:
 
 
 def _reviewed_text(over: list[str], summary: dict) -> str:
+    """Which of the overlapping constructs ``over`` the shared-construct
+    review holds and which it does not."""
     done = summary.get("overlapping_constructs_reviewed") or []
     rest = [o for o in over if o not in done]
     bits = []
@@ -307,6 +318,9 @@ def _reviewed_text(over: list[str], summary: dict) -> str:
 
 
 def shared_accession_rows(table: list[dict]) -> list[tuple[str, str, str]]:
+    """The ``known_issues.tsv`` rows (chain ID, issue, evidence) of the test
+    chains in the shared-accession ``table``, one per test chain, in natural
+    ID order."""
     per_test: dict[str, list[str]] = defaultdict(list)
     for r in table:
         per_test[r["test_id"]].append(
@@ -385,6 +399,8 @@ def parse_hits(path: Path) -> list[dict]:
 
 
 def is_profile_hit(hit: dict) -> bool:
+    """Whether a profile-search hit counts: > ``PROFILE_MIN_ID`` % identity over
+    >= ``PROFILE_MIN_COV`` of either chain."""
     return hit["pident"] > PROFILE_MIN_ID and (
         max(hit["test_cov"], hit["training_cov"]) >= PROFILE_MIN_COV
     )
@@ -426,6 +442,9 @@ def remote_homologs(rows: list[dict], hits: list[dict] | None = None) -> dict:
 
 
 def remote_homolog_rows(res: dict) -> list[tuple[str, str, str]]:
+    """The ``known_issues.tsv`` rows (chain ID, issue, evidence) of the test
+    chains with a profile hit (``res`` of :func:`remote_homologs`), in natural
+    ID order."""
     return [
         (
             cid,
@@ -530,6 +549,8 @@ SIMILARITY_COLUMNS = (
 
 
 def criterion_label(criterion: str) -> str:
+    """The significance level ``criterion`` (one of ``HIT_CRITERIA``) in words,
+    e.g. "E ≤ 0.001"."""
     return {
         "evalue": f"E ≤ {SIG_EVALUE:g}",
         "bits": f"≥ {SIG_BITS:g} bits",
@@ -583,6 +604,8 @@ def similarity_search_cmd(q_fa, t_fa, out_tsv, tmp) -> list[str]:
 
 
 def describe_similarity_search(n_db: int | None = None) -> str:
+    """The residual-similarity search (:func:`similarity_search_cmd`) in words,
+    against ``n_db`` training representatives when given."""
     db = f"the {n_db:,} " if n_db is not None else "the "
     return (
         f"mmseqs2 easy-search, test chains as queries against {db}tolerant "
@@ -616,6 +639,8 @@ def best_hits(hits: list[dict], criterion: str | None = None) -> dict[str, dict]
 
 
 def _round(obj, digits=4):
+    """``obj`` with every float, also inside dicts and lists, rounded to
+    ``digits`` decimals."""
     if isinstance(obj, float):
         return round(obj, digits)
     if isinstance(obj, dict):
@@ -640,6 +665,7 @@ def identity_histogram(values) -> dict[str, int]:
 
 
 def _median(values) -> float | None:
+    """The median of ``values``, None when there are none."""
     v = sorted(values)
     if not v:
         return None
@@ -648,6 +674,7 @@ def _median(values) -> float | None:
 
 
 def _tolerant_reps(rows: list[dict]) -> dict[str, dict]:
+    """``{id: row}`` of the tolerant training representatives among ``rows``."""
     return {r["id"]: r for r in training_representatives(rows, "tolerant")}
 
 
@@ -679,9 +706,10 @@ def closest_training_chains(
     """Each test chain's closest tolerant training representative
     (``SIMILARITY_COLUMNS``) and a summary: how many test chains align at all,
     the closest hit's identity, and for how many test chains the closest hit
-    reaches each significance level (``HIT_CRITERIA``). ``hits`` (parsed search hits) skips the search;
-    ``remote`` are the test chains with a remote-homology profile hit
-    (:func:`remote_homologs`), marked in the table."""
+    reaches each significance level (``HIT_CRITERIA``). ``hits`` (parsed search
+    hits) skips the search; ``remote`` are the test chains with a
+    remote-homology profile hit (:func:`remote_homologs`), marked in the
+    table."""
     remote = set(remote or ())
     test = [r for r in rows if r["split"] == TEST_SPLIT]
     test.sort(key=lambda r: natural_key(r["id"]))

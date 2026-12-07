@@ -67,11 +67,11 @@ import pandas as pd
 from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures" / "paper"))
-import fig3_replicates as fr  # noqa: E402
-import paper_config as pc  # noqa: E402
-import style_paper as sp  # noqa: E402
+import fig3_replicates as fr
+import paper_config as pc
+import style_paper as sp
 
-from trizod.provenance import file_sha256  # noqa: E402
+from trizod.provenance import file_sha256
 
 MODES = ["none", "potenci-only", "lacs", "both"]  # "both" = the release
 CONTRASTS = [
@@ -107,6 +107,7 @@ LOG: list[str] = []
 
 
 def log(*a) -> None:
+    """Print the arguments as one line and keep it for log.txt."""
     s = " ".join(str(x) for x in a)
     print(s, flush=True)
     LOG.append(s)
@@ -175,9 +176,11 @@ def scoring_runs(ablation: Path) -> dict:
 
 
 def git_state() -> dict:
+    """Commit, branch and local changes of the code checkout (``trizod/`` and this script)."""
+
     def run(*a):
         return subprocess.run(
-            ["git", *a], cwd=sp.REPO, capture_output=True, text=True
+            ["git", *a], cwd=sp.REPO, capture_output=True, text=True, check=False
         ).stdout.strip()
 
     return {
@@ -255,6 +258,8 @@ def fix_pairs(P: pd.DataFrame, G: dict, off: dict) -> tuple[pd.DataFrame, dict]:
 
 
 def _any(oa, ob, atoms, thr, kind="lacs") -> bool:
+    """Whether either chain's |offset| (``kind``: lacs or total) reaches ``thr`` ppm on one
+    of ``atoms``."""
     return any(max(oa[f"{kind}_{x}"], ob[f"{kind}_{x}"]) >= thr for x in atoms)
 
 
@@ -356,6 +361,7 @@ def interaction(T: pd.DataFrame, flag: np.ndarray) -> dict:
 
 
 def strip(B: dict) -> dict:
+    """A :func:`boot` result without its private bootstrap arrays (keys starting with _)."""
     return {k: v for k, v in B.items() if not k.startswith("_")}
 
 
@@ -390,6 +396,8 @@ def label_shift(G: dict, off: dict) -> list[dict]:
 
 # ------------------------------------------------------------------------------ tables
 def agreement_rows(name: str, label: str, B: dict) -> tuple[list, list]:
+    """Rows of agreement_by_mode.csv (per group and mode) and paired_differences.csv (per
+    group, contrast and metric) of one :func:`boot` result."""
     A, Dd = [], []
     for g, G_ in B["groups"].items():
         for m in MODES:
@@ -403,7 +411,149 @@ def agreement_rows(name: str, label: str, B: dict) -> tuple[list, list]:
     return A, Dd
 
 
+# ------------------------------------------------------------------------------ main steps
+def load_modes(paths: dict) -> tuple[dict, dict]:
+    """``{mode: {ID: G array}}`` of every mode, and the release LACS and total offsets per
+    chain (from "both")."""
+    G, off = {}, None
+    for m in MODES:
+        G[m], o = load_scores(paths[m], offsets=(m == "both"))
+        if m == "both":
+            off = o
+    return G, off
+
+
+def chain_accounting(G: dict, paths: dict, rel: set) -> list[dict]:
+    """Rows of chain_accounting.csv: per mode the chains scored, those in and missing from the
+    release (``rel``), and the SHA-256 of the scores; each mode is logged."""
+    chain_acc = []
+    for m in MODES:
+        ids = set(G[m])
+        chain_acc.append({"mode": m, "n_records": len(ids), "n_in_release": len(ids & rel),
+                          "n_not_in_release": len(ids - rel), "n_release_missing": len(rel - ids),
+                          "ids_not_in_release": " ".join(sorted(ids - rel)),
+                          "ids_release_missing": " ".join(sorted(rel - ids)),
+                          "sha256": file_sha256(paths[m])})  # fmt: skip
+        log(
+            f"[{m}] {len(ids)} chains; not in release {len(ids - rel)}; release chains missing {len(rel - ids)}"
+        )
+    return chain_acc
+
+
+def lacs_offset_mismatches(paths: dict, off: dict, rel: set) -> int:
+    """Release chains whose LACS offsets differ (by > 1e-9 ppm) between modes lacs and both.
+    The offsets are computed on the raw shifts, so the two modes must agree; the lacs run is
+    re-read with offsets to check."""
+    _, off_lacs = load_scores(paths["lacs"], offsets=True)
+    return sum(
+        1 for i in rel & set(off_lacs)
+        if any(abs(off_lacs[i][f"lacs_signed_{x}"] - off[i][f"lacs_signed_{x}"]) > 1e-9 for x in ATOMS)
+    )  # fmt: skip
+
+
+def check_against_boot_pooled(T: pd.DataFrame, B_all: dict) -> dict:
+    """Per mode, whether :func:`boot` on all pairs gives the r and interval of
+    ``fig3_replicates.boot_pooled`` (they share its random stream)."""
+    chk = {}
+    for m in MODES:
+        Tm = T[["sequence"]].copy()
+        for c in fr.STAT_COLS:
+            Tm[c] = T[f"{m}|{c}"]
+        r_ = fr.boot_pooled(Tm)
+        mine = B_all["groups"]["all"]["modes"][m]
+        chk[m] = bool(np.allclose([r_["r"], r_["r_lo"], r_["r_hi"]], [mine["r"], mine["r_lo"], mine["r_hi"]], rtol=0, atol=1e-12))  # fmt: skip
+    return chk
+
+
+def interaction_rows(name: str, inter: dict, inter_c13: dict) -> list[dict]:
+    """Rows of offset_interaction.csv: the large-offset and (post hoc) 13C splits, per
+    contrast and metric."""
+    I_rows = []
+    for split, I_ in (
+        ("large_minus_rest", inter),
+        ("c13_minus_rest (post hoc)", inter_c13),
+    ):
+        for c, v in I_.items():
+            for q in METRICS:
+                I_rows.append({"pair_set": name, "split": split, "contrast": c, "metric": q, **v[q]})  # fmt: skip
+    return I_rows
+
+
+def sensitivity_rows(name: str, T: pd.DataFrame) -> list[dict]:
+    """Rows of offset_split_sensitivity.csv: per flag of :data:`SENSITIVITY`, the flagged
+    pairs and the rest each with their own bootstrap (r per mode, dr against none)."""
+    S_rows = []
+    for key, desc in SENSITIVITY:
+        f_ = T[f"flag_{key}"].to_numpy(bool)
+        for sub, lab in ((f_, "flagged"), (~f_, "rest")):
+            if sub.sum() == 0:
+                continue
+            Bs = strip(
+                boot(
+                    T[sub].reset_index(drop=True),
+                    {lab: np.ones(int(sub.sum()), bool)},
+                )
+            )["groups"][lab]
+            row = {"pair_set": name, "flag": key, "flag_definition": desc, "subset": lab,
+                   "n_pairs": Bs["n_pairs"], "n_sequences": Bs["n_sequences"]}  # fmt: skip
+            for m in MODES:
+                row[f"r_{m}"] = Bs["modes"][m]["r"]
+            for c in ("both - none", "lacs - none", "potenci-only - none"):
+                v = Bs["contrasts"][c]["r"]
+                tag = c.replace(" - ", "_minus_").replace("-", "_")
+                row[f"dr_{tag}"], row[f"dr_{tag}_lo"], row[f"dr_{tag}_hi"] = (
+                    v["diff"],
+                    v["lo"],
+                    v["hi"],
+                )
+            S_rows.append(row)
+    return S_rows
+
+
+def anonymised_pairs(name: str, T: pd.DataFrame) -> pd.DataFrame:
+    """The fixed pair table of one pair set for pairs_fixed.csv, the sequence replaced by the
+    first 12 hex digits of its SHA-1."""
+    Tf = T.copy()
+    Tf.insert(0, "pair_set", name)
+    Tf["sequence"] = [hashlib.sha1(s.encode()).hexdigest()[:12] for s in Tf["sequence"]]
+    return Tf.rename(columns={"sequence": "sequence_sha1_12"})
+
+
+def log_main_table(A: pd.DataFrame, Dd: pd.DataFrame, I_rows: list[dict]) -> None:
+    """Log the agreement per pair set, group and mode with the paired differences of r and
+    the median |dG|, then the large-offset interactions."""
+    for (ps, g), sub in A.groupby(["pair_set", "group_label"], sort=False):
+        log(
+            f"\n== {ps} | {g} | {int(sub.n_pairs.iloc[0])} pairs, {int(sub.n_sequences.iloc[0])} sequences, {int(sub.n_residues.iloc[0])} residues"
+        )
+        for r in sub.itertuples():
+            log(f"  {r.mode:13s} r {r.r:.3f} [{r.r_lo:.3f}, {r.r_hi:.3f}]  median per-pair |dG| {r.median_absdg:.4f} "
+                f"[{r.median_absdg_lo:.4f}, {r.median_absdg_hi:.4f}]  MAE {r.mae:.4f}  flip {100 * r.flip:.1f} %")  # fmt: skip
+        dsub = Dd[
+            (Dd.pair_set == ps)
+            & (Dd.group_label == g)
+            & Dd.metric.isin(["r", "median_absdg"])
+        ]
+        for r in dsub.itertuples():
+            log(f"    {r.contrast:22s} d{r.metric:13s} {r.diff:+.4f} [{r.lo:+.4f}, {r.hi:+.4f}]  P(boot <= 0) {r.p_boot_le_0:.3f}")  # fmt: skip
+    for r in I_rows:
+        if r["metric"] in ("r", "median_absdg"):
+            log(f"[{r['pair_set']}] {r['split']} {r['contrast']:22s} d{r['metric']}: "
+                f"{r['large_minus_rest']:+.4f} [{r['lo']:+.4f}, {r['hi']:+.4f}]")  # fmt: skip
+
+
+def write_tables(out, counts: dict, results: dict) -> None:
+    """Write the CSV tables of the run to ``out``: ``{file name: frame}``, the
+    ``counts`` as they are and the ``results`` rounded to 6 decimals."""
+    for name, frame in counts.items():
+        frame.to_csv(out / name, index=False)
+    for name, frame in results.items():
+        frame.round(6).to_csv(out / name, index=False)
+
+
 def main(argv=None) -> None:
+    """Re-score comparison of the four modes on the paper's replicate pairs; see the module
+    docstring for the statistics and outputs."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--ablation",
@@ -423,32 +573,12 @@ def main(argv=None) -> None:
     log(f"ablation {a.ablation} | release bundle {sp.BUNDLE} | Parquet {sp.PQ_MAIN}")
 
     # --- labels per mode, chain accounting
-    G, off = {}, None
-    for m in MODES:
-        G[m], o = load_scores(paths[m], offsets=(m == "both"))
-        if m == "both":
-            off = o
+    G, off = load_modes(paths)
     rel = set(G["both"])
-    chain_acc = []
-    for m in MODES:
-        ids = set(G[m])
-        chain_acc.append({"mode": m, "n_records": len(ids), "n_in_release": len(ids & rel),
-                          "n_not_in_release": len(ids - rel), "n_release_missing": len(rel - ids),
-                          "ids_not_in_release": " ".join(sorted(ids - rel)),
-                          "ids_release_missing": " ".join(sorted(rel - ids)),
-                          "sha256": file_sha256(paths[m])})  # fmt: skip
-        log(
-            f"[{m}] {len(ids)} chains; not in release {len(ids - rel)}; release chains missing {len(rel - ids)}"
-        )
+    chain_acc = chain_accounting(G, paths, rel)
     in_all = set.intersection(*(set(G[m]) for m in MODES))
     log(f"chains scored in every mode: {len(in_all)} of {len(rel)} release chains")
-    # the LACS offsets are computed on the raw shifts, so modes lacs and both must agree on
-    # them; the lacs run is re-read with offsets to check
-    _, off_lacs = load_scores(paths["lacs"], offsets=True)
-    lacs_mismatch = sum(
-        1 for i in rel & set(off_lacs)
-        if any(abs(off_lacs[i][f"lacs_signed_{x}"] - off[i][f"lacs_signed_{x}"]) > 1e-9 for x in ATOMS)
-    )  # fmt: skip
+    lacs_mismatch = lacs_offset_mismatches(paths, off, rel)
     log(
         f"chains whose LACS offsets differ between modes lacs and both: {lacs_mismatch}"
     )
@@ -480,14 +610,7 @@ def main(argv=None) -> None:
             T[~flag].reset_index(drop=True), {"rest": np.ones(int((~flag).sum()), bool)}
         )
         # the paired bootstrap shares boot_pooled's random stream: identical intervals
-        chk = {}
-        for m in MODES:
-            Tm = T[["sequence"]].copy()
-            for c in fr.STAT_COLS:
-                Tm[c] = T[f"{m}|{c}"]
-            r_ = fr.boot_pooled(Tm)
-            mine = B_all["groups"]["all"]["modes"][m]
-            chk[m] = bool(np.allclose([r_["r"], r_["r_lo"], r_["r_hi"]], [mine["r"], mine["r_lo"], mine["r_hi"]], rtol=0, atol=1e-12))  # fmt: skip
+        chk = check_against_boot_pooled(T, B_all)
         log(f"[{name}] paired bootstrap == fig3_replicates.boot_pooled per mode: {chk}")
         inter = interaction(T, flag)
         # post hoc (after the pre-specified split above): the large-offset pairs split by
@@ -528,43 +651,9 @@ def main(argv=None) -> None:
             A_, D_ = agreement_rows(name, lab, strip(B))
             A_rows += A_
             D_rows += D_
-        for split, I_ in (
-            ("large_minus_rest", inter),
-            ("c13_minus_rest (post hoc)", inter_c13),
-        ):
-            for c, v in I_.items():
-                for q in METRICS:
-                    I_rows.append({"pair_set": name, "split": split, "contrast": c, "metric": q, **v[q]})  # fmt: skip
-        for key, desc in SENSITIVITY:
-            f_ = T[f"flag_{key}"].to_numpy(bool)
-            for sub, lab in ((f_, "flagged"), (~f_, "rest")):
-                if sub.sum() == 0:
-                    continue
-                Bs = strip(
-                    boot(
-                        T[sub].reset_index(drop=True),
-                        {lab: np.ones(int(sub.sum()), bool)},
-                    )
-                )["groups"][lab]
-                row = {"pair_set": name, "flag": key, "flag_definition": desc, "subset": lab,
-                       "n_pairs": Bs["n_pairs"], "n_sequences": Bs["n_sequences"]}  # fmt: skip
-                for m in MODES:
-                    row[f"r_{m}"] = Bs["modes"][m]["r"]
-                for c in ("both - none", "lacs - none", "potenci-only - none"):
-                    v = Bs["contrasts"][c]["r"]
-                    tag = c.replace(" - ", "_minus_").replace("-", "_")
-                    row[f"dr_{tag}"], row[f"dr_{tag}_lo"], row[f"dr_{tag}_hi"] = (
-                        v["diff"],
-                        v["lo"],
-                        v["hi"],
-                    )
-                S_rows.append(row)
-        Tf = T.copy()
-        Tf.insert(0, "pair_set", name)
-        Tf["sequence"] = [
-            hashlib.sha1(s.encode()).hexdigest()[:12] for s in Tf["sequence"]
-        ]
-        fixed.append(Tf.rename(columns={"sequence": "sequence_sha1_12"}))
+        I_rows += interaction_rows(name, inter, inter_c13)
+        S_rows += sensitivity_rows(name, T)
+        fixed.append(anonymised_pairs(name, T))
 
     LS = label_shift(G, off)
     for r in LS:
@@ -575,24 +664,7 @@ def main(argv=None) -> None:
     # --- print the main table
     A = pd.DataFrame(A_rows)
     Dd = pd.DataFrame(D_rows)
-    for (ps, g), sub in A.groupby(["pair_set", "group_label"], sort=False):
-        log(
-            f"\n== {ps} | {g} | {int(sub.n_pairs.iloc[0])} pairs, {int(sub.n_sequences.iloc[0])} sequences, {int(sub.n_residues.iloc[0])} residues"
-        )
-        for r in sub.itertuples():
-            log(f"  {r.mode:13s} r {r.r:.3f} [{r.r_lo:.3f}, {r.r_hi:.3f}]  median per-pair |dG| {r.median_absdg:.4f} "
-                f"[{r.median_absdg_lo:.4f}, {r.median_absdg_hi:.4f}]  MAE {r.mae:.4f}  flip {100 * r.flip:.1f} %")  # fmt: skip
-        dsub = Dd[
-            (Dd.pair_set == ps)
-            & (Dd.group_label == g)
-            & Dd.metric.isin(["r", "median_absdg"])
-        ]
-        for r in dsub.itertuples():
-            log(f"    {r.contrast:22s} d{r.metric:13s} {r.diff:+.4f} [{r.lo:+.4f}, {r.hi:+.4f}]  P(boot <= 0) {r.p_boot_le_0:.3f}")  # fmt: skip
-    for r in I_rows:
-        if r["metric"] in ("r", "median_absdg"):
-            log(f"[{r['pair_set']}] {r['split']} {r['contrast']:22s} d{r['metric']}: "
-                f"{r['large_minus_rest']:+.4f} [{r['lo']:+.4f}, {r['hi']:+.4f}]")  # fmt: skip
+    log_main_table(A, Dd, I_rows)
 
     # --- write
     inputs = {**{f"scores_{m}": paths[m] for m in MODES}, "parquet_main": sp.PQ_MAIN,
@@ -625,17 +697,20 @@ def main(argv=None) -> None:
     (out / "results.json").write_text(
         json.dumps(clean(results), indent=1, allow_nan=False)
     )
-    pd.DataFrame(chain_acc).to_csv(out / "chain_accounting.csv", index=False)
-    pd.DataFrame(acc_rows).to_csv(out / "pair_accounting.csv", index=False)
-    A.round(6).to_csv(out / "agreement_by_mode.csv", index=False)
-    Dd.round(6).to_csv(out / "paired_differences.csv", index=False)
-    pd.DataFrame(I_rows).round(6).to_csv(out / "offset_interaction.csv", index=False)
-    pd.DataFrame(S_rows).round(6).to_csv(
-        out / "offset_split_sensitivity.csv", index=False
-    )
-    pd.DataFrame(LS).round(6).to_csv(out / "label_shift_vs_release.csv", index=False)
-    pd.concat(fixed, ignore_index=True).round(6).to_csv(
-        out / "pairs_fixed.csv", index=False
+    write_tables(
+        out,
+        counts={
+            "chain_accounting.csv": pd.DataFrame(chain_acc),
+            "pair_accounting.csv": pd.DataFrame(acc_rows),
+        },
+        results={
+            "agreement_by_mode.csv": A,
+            "paired_differences.csv": Dd,
+            "offset_interaction.csv": pd.DataFrame(I_rows),
+            "offset_split_sensitivity.csv": pd.DataFrame(S_rows),
+            "label_shift_vs_release.csv": pd.DataFrame(LS),
+            "pairs_fixed.csv": pd.concat(fixed, ignore_index=True),
+        },
     )
     log(f"\ninputs (SHA-256): {json.dumps(results['input_sha256'], indent=1)}")
     log(f"code: {json.dumps(results['code'])}")

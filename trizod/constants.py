@@ -1,3 +1,12 @@
+"""Constants shared by the parser, the scorer and the dataset code.
+
+``provenance.scoring_cache_version()`` and ``provenance.bmrb_parser_version()``
+hash this file, so any edit here, a comment included, misses the ``tmp/wSCS/``
+and ``tmp/bmrb_entries/`` caches.
+"""
+
+#: The scored backbone atom types. Their order is the column order of every
+#: per-residue shift, difference and mask array (shape (n_residues, 7)).
 BACKBONE_ATOMS = ["C", "CA", "CB", "HA", "H", "N", "HB"]
 # Deprecated pre-2026-04 name, kept for PeptoneBench (trizod_gscores.py imports
 # it from here). The same list object, not a copy.
@@ -17,6 +26,8 @@ REFINED_WEIGHTS = {
     "N": 0.4722,
     "HB": 0.02154,
 }
+#: Three-letter residue code -> one-letter code, the 20 standard amino acids
+#: only. ``Entity.seq`` is built with it; any other code becomes X there.
 AA3TO1 = {
     "CYS": "C",
     "GLN": "Q",
@@ -40,4 +51,7 @@ AA3TO1 = {
     "TYR": "Y",
 }
 AA1TO3 = {v: k for k, v in AA3TO1.items()}
+#: ``str.translate`` table that turns the 20 standard one-letter codes and X
+#: into "#". The non-canonical filter counts the other letters with it; X has
+#: a filter of its own.
 CANONICAL_AA_MASK = str.maketrans("ARNDCQEGHILKMFPSTYWVX", "#####################")

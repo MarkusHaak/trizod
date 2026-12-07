@@ -1,19 +1,15 @@
 """Regression: --rereference-mode 'none' and 'both' produce different LACS
 offsets for a known mis-referenced BMRB entry (17665, alpha-synuclein)."""
 
-from pathlib import Path
-
 import pytest
 
 from tests.conftest import BMRB_DIR, requires_bmrb_data
 
-REPO = Path(__file__).resolve().parent.parent
-
 
 @requires_bmrb_data
 def test_lacs_correction_changes_alphasyn_offsets():
-    import trizod.bmrb.bmrb as bmrb
-    import trizod.potenci.potenci as potenci
+    from trizod.bmrb import bmrb
+    from trizod.potenci import potenci
     from trizod.scoring.scoring import get_offset_corrected_shifts
 
     asyn_dir = BMRB_DIR / "bmr17665"
@@ -22,7 +18,7 @@ def test_lacs_correction_changes_alphasyn_offsets():
 
     entry = bmrb.BmrbEntry("17665", asyn_dir)
     peptide_shifts = entry.get_peptide_shifts()
-    (st_id, ea_id, e_id), (shifts, cond_id, _, _) = next(iter(peptide_shifts.items()))
+    (_st_id, _ea_id, e_id), (shifts, cond_id, _, _) = next(iter(peptide_shifts.items()))
     seq = entry.entities[e_id].seq
 
     cond = entry.conditions[cond_id]

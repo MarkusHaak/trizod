@@ -71,6 +71,7 @@ class Entry:
 
     @property
     def active(self) -> bool:
+        """Is the accession in UniProtKB now (``ACTIVE``)?"""
         return self.status in ACTIVE
 
 
@@ -80,6 +81,7 @@ def status_counts(entries: Iterable[Entry]) -> dict[str, int]:
 
 
 def _int(value: str) -> int | None:
+    """An integer field; None when it is empty."""
     return int(value) if value.strip() else None
 
 
@@ -106,6 +108,8 @@ def write_table(path: Path, entries: Iterable[Entry]) -> None:
 
 
 def read_table(path: Path) -> dict[str, Entry]:
+    """``{accession: Entry}`` from a table :func:`write_table` wrote;
+    ValueError on another header."""
     out: dict[str, Entry] = {}
     with gzip.open(path, "rt", newline="") as fh:
         rows = csv.reader(fh, delimiter="\t")
@@ -153,6 +157,8 @@ class UniProtSequences:
 
     @classmethod
     def load(cls, directory: Path) -> UniProtSequences:
+        """The table of a dated source directory, after checking it against
+        its ``MANIFEST.json`` (``xref_sources.verify_manifest``)."""
         directory = Path(directory)
         manifest = verify_manifest(directory, [TABLE])
         return cls(read_table(directory / TABLE), manifest)
@@ -170,10 +176,12 @@ class UniProtSequences:
         ]
 
     def sequence(self, accession: str) -> str | None:
+        """The canonical sequence of an active accession, else None."""
         entry = self.entries.get(accession)
         return entry.sequence if entry is not None and entry.active else None
 
     def is_reviewed(self, accession: str) -> bool:
+        """Is the accession a Swiss-Prot (reviewed) entry?"""
         entry = self.entries.get(accession)
         return entry is not None and entry.status == "reviewed"
 
@@ -219,6 +227,8 @@ def _http_get(url: str, tries: int = 4) -> tuple[dict, bytes]:
 
 
 def _tsv_entries(text: str) -> list[Entry]:
+    """The entries of a UniProt REST TSV response with the columns
+    :data:`FIELDS`; ``reviewed`` is the status."""
     rows = csv.reader(io.StringIO(text), delimiter="\t")
     next(rows, None)  # header
     return [
@@ -257,6 +267,8 @@ def _lookup(acc: str, get: Get) -> Entry:
 
 
 def _add_batches(accessions: list[str], entries: dict[str, Entry], get: Get) -> None:
+    """Fetch ``accessions`` :data:`BATCH` at a time and add the entries the
+    service returns to ``entries``, keeping any already there."""
     for i in range(0, len(accessions), BATCH):
         batch = ",".join(accessions[i : i + BATCH])
         _, body = get(

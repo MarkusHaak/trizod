@@ -15,7 +15,7 @@ sys.path.insert(
     0,
     str(paths.ROOT / "scripts" / "validation" / "threshold_calibration" / "framework"),
 )
-import thrlib as tl  # noqa: E402
+import thrlib as tl
 
 
 def test_empty_bin_between_blocks_is_not_a_block():
@@ -97,3 +97,28 @@ def test_the_bootstrap_interpolates_over_occupied_bins_only():
     step = tl.iso_loglr(hp, hn)
     want = tl.interp_loglr(step, tl.FINE, hp + hn > 0)
     assert np.allclose(b.Lfine["A"][0], want)
+
+
+def test_binary_calls_count_g_at_or_above_the_cut_as_disordered():
+    # one replicate row: 2 positives and 1 negative in the bin of the cut itself (G = 0.35),
+    # 1 positive and 3 negatives at G = 0.10; the call is G >= 0.35
+    hp = np.zeros((1, tl.NB))
+    hn = np.zeros((1, tl.NB))
+    hp[0, 35], hn[0, 35] = 2, 1
+    hp[0, 10], hn[0, 10] = 1, 3
+    tp, fp, fn, tn = tl.binary_counts(hp, hn, hp.sum(1), hn.sum(1), 0.35)
+    assert (tp.tolist(), fp.tolist(), fn.tolist(), tn.tolist()) == (
+        [2.0],
+        [1.0],
+        [1.0],
+        [3.0],
+    )
+    want = (2 * 3 - 1 * 1) / np.sqrt(3 * 3 * 4 * 4)
+    assert tl.mcc(tp, fp, fn, tn).tolist() == [want]
+
+
+def test_mcc_is_nan_when_a_margin_is_empty():
+    # no negative calls at all: the MCC is undefined, not an error
+    one = np.array([1.0])
+    zero = np.array([0.0])
+    assert np.isnan(tl.mcc(one, one, zero, zero)).all()

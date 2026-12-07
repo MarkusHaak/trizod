@@ -36,7 +36,7 @@ WORDING_SCOPE = [
 OVERCLAIM = re.compile(
     r"leakage[- ]free|leak-free|no train/test leakage|with no (train/test )?leakage"
     r"|free of (test-set )?leakage",
-    re.I,
+    re.IGNORECASE,
 )
 
 

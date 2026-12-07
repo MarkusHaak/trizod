@@ -37,34 +37,27 @@ from pathlib import Path
 
 import pandas as pd
 
-from trizod.dataset.paths import resolve_paths
+from trizod.dataset.paths import add_path_arguments, resolve_paths
 from trizod.dataset.tiers import STRICT_TO_LOOSE
 
 
 def load_ranked(tier: str, final: Path) -> pd.DataFrame:
+    """``<final>/<tier>/<tier>_all_ranked.tsv``, the ranked chains of the tier
+    that ``trizod.dataset.build`` wrote."""
     p = final / tier / f"{tier}_all_ranked.tsv"
     return pd.read_csv(p, sep="\t")
 
 
 def load_clusters(tier: str, mmseqs: Path) -> pd.DataFrame:
+    """``<mmseqs>/train_<tier>_clu.tsv``, mmseqs' clusters of the tier, as the
+    columns ``cluster_repr`` and ``member`` (one row per member)."""
     p = mmseqs / f"train_{tier}_clu.tsv"
     return pd.read_csv(p, sep="\t", header=None, names=["cluster_repr", "member"])
 
 
-def main(argv=None):
+def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="dataset build dir (default: <root>/data/interim/build)",
-    )
-    ap.add_argument(
-        "--root",
-        type=Path,
-        default=None,
-        help="repository root (default: auto-detected)",
-    )
+    add_path_arguments(ap)
     args = ap.parse_args(argv)
     paths = resolve_paths(args.work_dir, args.root)
     mmseqs = paths.mmseqs
@@ -180,11 +173,9 @@ def main(argv=None):
             f"({(n_overrides / n_clu if n_clu else 0):.1%})"
         )
         if n_overrides:
-            top = overrides.sort_values("quality_diff_vs_mmseqs", ascending=False).head(
-                3
-            )
+            by_diff = overrides.sort_values("quality_diff_vs_mmseqs", ascending=False)
             print("  top quality_diff overrides:")
-            for _, r in top.iterrows():
+            for _, r in by_diff.head(3).iterrows():
                 print(
                     f"    {r['mmseqs_repr']} (q={r['mmseqs_repr_quality']:.1f}) "
                     f"→ {r['score_best_repr']} (q={r['score_best_quality']:.1f}), "

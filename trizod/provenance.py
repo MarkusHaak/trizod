@@ -25,7 +25,9 @@
 """
 
 import hashlib
+import os
 import subprocess
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,19 +43,19 @@ _MATH_FILES = ("constants.py",)
 _PKG_ROOT = Path(__file__).resolve().parent
 
 
-def file_sha256(path) -> str:
+def file_sha256(path: str | os.PathLike) -> str:
     """SHA-256 of a file, read in 1 MiB blocks (release and source manifests).
 
     Deliberately not cached: a file rewritten at the same path within one
     process must hash anew (release audit 2026-11-17, housekeeping)."""
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with Path(path).open("rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
 
 
-def hashed_files(directory):
+def hashed_files(directory: Path) -> list[Path]:
     """Every file under ``directory`` that can change a computed value: not
     bytecode, not documentation, not hidden files."""
     return [
@@ -66,7 +68,7 @@ def hashed_files(directory):
     ]
 
 
-def _digest(paths) -> str:
+def _digest(paths: Iterable[Path]) -> str:
     """Short digest of the names (relative to the package) and contents of
     ``paths``; ``"nover"`` if one cannot be read (e.g. a zipped install), as a
     stable-but-uninformative tag is safer than crashing the pipeline over a

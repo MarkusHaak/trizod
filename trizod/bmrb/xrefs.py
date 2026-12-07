@@ -149,6 +149,7 @@ class Xref:
     details: str | None = None
 
     def as_record(self) -> dict:
+        """The link as a ``{field: value}`` dict, in ``XREF_FIELDS`` order."""
         return dict(zip([name for name, _ in XREF_FIELDS], astuple(self)))
 
 
@@ -156,6 +157,7 @@ assert [f for f, _ in XREF_FIELDS] == list(Xref.__dataclass_fields__)
 
 
 def _clean(value) -> str | None:
+    """A deposited value, stripped; None for a null (``""``, ``.``, ``?``)."""
     if value is None:
         return None
     s = str(value).strip()
@@ -163,6 +165,7 @@ def _clean(value) -> str | None:
 
 
 def _float(value) -> float | None:
+    """A deposited number; None for a null or a value that is no number."""
     s = _clean(value)
     if s is None:
         return None
@@ -208,6 +211,8 @@ def normalize_uniprot(raw) -> str | None:
 
 
 def normalize_pdb(raw) -> str | None:
+    """The upper-case four-character PDB ID of a deposited value (``2fif``,
+    ``2FIF_E``, ``pdb_00002fif``); None when it holds none."""
     return _normalize(_PDB_RE, raw)
 
 
@@ -229,6 +234,7 @@ def _make(
 
 
 def _author_source(flag) -> str:
+    """The ``source`` of a db-link row by its ``Author_supplied`` tag."""
     s = (_clean(flag) or "").lower()
     if s == "yes":
         return "author"
@@ -238,12 +244,15 @@ def _author_source(flag) -> str:
 
 
 def _rows(loop: pynmrstar.Loop) -> Iterable[dict]:
+    """Each row of ``loop`` as ``{tag name, lower case: value}``."""
     tags = [t.lower() for t in loop.tags]
     for row in loop.data:
         yield dict(zip(tags, row))
 
 
 def _db_link(row: dict, loop_name: str, details_tag: str | None) -> Xref | None:
+    """The link of an ``_Entity_db_link`` or ``_Assembly_db_link`` row; None
+    when it is no UniProt or PDB link or names no accession."""
     raw_db = _clean(row.get("database_code"))
     db = normalize_db(raw_db)
     raw_acc = _clean(row.get("accession_code"))
@@ -269,6 +278,9 @@ def is_after_adit_cutoff(entry_id) -> bool:
 
 
 def _related_entry(row: dict, entry_id) -> Xref | None:
+    """The link of a ``_Related_entries`` row: ``exact`` or ``unspecified``
+    for the tracking row of the entry's own PDB entry (by the entry's age),
+    ``author`` for any other; None when it is no UniProt or PDB link."""
     raw_db = _clean(row.get("database_name"))
     db = normalize_db(raw_db)
     raw_acc = _clean(row.get("database_accession_code"))
@@ -299,10 +311,13 @@ def is_tracking_link(x: Xref) -> bool:
 
 
 def _sort_key(x: Xref) -> tuple[int, int]:
+    """UniProt before PDB, then by ``SOURCES``."""
     return DATABASES.index(x.db), SOURCES.index(x.source)
 
 
 def _dedup(links: Iterable[Xref]) -> list[Xref]:
+    """The first of the links that share database, accession (the raw one
+    when none was read), source and origin."""
     seen = set()
     out = []
     for x in links:
@@ -392,6 +407,7 @@ def entry_file(bmrb_dir: Path, entry_id: str) -> Path:
 
 
 def read_entry_xrefs(bmrb_dir: Path, entry_id: str) -> EntryXrefs:
+    """:func:`parse_xrefs` of the entry file under ``bmrb_dir``."""
     entry = pynmrstar.Entry.from_file(str(entry_file(bmrb_dir, entry_id)))
     return parse_xrefs(entry, entry_id)
 
@@ -419,6 +435,7 @@ def load_xrefs(bmrb_dir: Path, entry_ids: Iterable[str]) -> dict[str, EntryXrefs
 
 
 def _is_full_match(x: Xref) -> bool:
+    """A link 100 % identical over 100 % of the chain."""
     return (x.identity or 0) >= 100 and (x.coverage or 0) >= 100
 
 
@@ -548,6 +565,8 @@ CONFIDENT_PDB_SOURCES = ("exact", "author")
 
 
 def is_confident_pdb(x: Xref) -> bool:
+    """A PDB link whose ID goes into ``pdb_ids``: an ``exact`` or ``author``
+    one, or a tracking row of any age (``CONFIDENT_PDB_SOURCES``)."""
     return (
         x.db == PDB
         and bool(x.accession)
@@ -575,4 +594,5 @@ def _confident_sort_key(x: Xref) -> tuple[int, int]:
 
 
 def xref_records(links: Iterable[Xref]) -> list[dict]:
+    """:meth:`Xref.as_record` of every link."""
     return [x.as_record() for x in links]

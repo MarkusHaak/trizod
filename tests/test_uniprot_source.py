@@ -250,5 +250,5 @@ def test_a_dropped_connection_is_retried(monkeypatch):
 
 
 def test_fetch_never_overwrites_a_source(source):
-    with pytest.raises(FileExistsError):
+    with pytest.raises(FileExistsError, match="never overwritten"):
         us.fetch(source, "2026-12-02T10:00:00Z", get=FakeUniProt())

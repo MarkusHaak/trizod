@@ -59,6 +59,7 @@ referencing shift, and count-weighting over CA/CB/C measures worse
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -118,7 +119,7 @@ SIDECHAIN_MAX_ABS_LACS_PPM = 5.0
 SIDECHAIN_CORRECTED_NUCLEI = frozenset({"C"})
 
 
-def backbone_slot(comp_id, atom_id):
+def backbone_slot(comp_id: str, atom_id: str) -> str | None:
     """The ``BACKBONE_ATOMS`` slot ``get_valid_bbshifts`` reads ``atom_id`` into.
 
     Mirrors that function's mapping exactly, degeneracy included: ``HB2``/``HB3``
@@ -158,12 +159,12 @@ class ChainOffsets:
     ``None`` where the chain has no estimate for that atom.
     """
 
-    lacs_ppm: dict
-    sigma: dict
-    total_ppm: dict
+    lacs_ppm: dict[str, float | None]
+    sigma: dict[str, float | None]
+    total_ppm: dict[str, float | None]
 
     @property
-    def sidechain_carbon_ppm(self):
+    def sidechain_carbon_ppm(self) -> float | None:
         """The offset propagated to side-chain carbons, or ``None`` if withheld."""
         lacs = self.lacs_ppm.get(SIDECHAIN_CARBON_LACS_ATOM)
         if lacs is None or abs(lacs) > SIDECHAIN_MAX_ABS_LACS_PPM:
@@ -171,7 +172,7 @@ class ChainOffsets:
         return lacs
 
 
-def chain_offsets(record):
+def chain_offsets(record: Mapping | None) -> ChainOffsets:
     """Read one ``scores.json`` record's offset block into a :class:`ChainOffsets`.
 
     Accepts both the current column spelling (``off_CA_sigma`` /
@@ -197,7 +198,9 @@ def chain_offsets(record):
     return ChainOffsets(lacs_ppm=lacs, sigma=sigma, total_ppm=total)
 
 
-def largest_unit_error(sigmas):
+def largest_unit_error(
+    sigmas: Iterable[tuple[str, Mapping[str, float | None]]],
+) -> dict | None:
     """The largest error of the unit mistake, over ``sigmas``.
 
     Adding ``off_<atom>_sigma`` to a ppm offset as if it were ppm is off by
@@ -220,7 +223,7 @@ def largest_unit_error(sigmas):
     return best
 
 
-def unit_error_text(bound) -> str:
+def unit_error_text(bound: dict | None) -> str:
     """``bound`` (:func:`largest_unit_error`) in words, for the metadata."""
     if bound is None:
         return "a unit error"
@@ -263,7 +266,7 @@ def _sidechain_offset(offsets, lacs_fitted, atom_type):
     return ppm, ("lacs_only" if ppm != 0.0 else "none")
 
 
-def annotate_offsets(df, record):
+def annotate_offsets(df: pd.DataFrame, record: Mapping) -> pd.DataFrame:
     """Add ``val_corrected_ppm`` / ``offset_applied_ppm`` / ``offset_source``.
 
     Args:

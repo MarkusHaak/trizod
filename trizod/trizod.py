@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""TriZOD scoring run: the chain table, the filter tiers and the run itself.
+
+* ``filter_defaults`` -- the per-tier filter settings (``unfiltered``,
+  ``tolerant``, ``moderate``, ``strict``) that ``--filter-defaults`` selects;
+  ``docs/filtering.md`` documents every one.
+* ``create_peptide_dataframe`` / ``fill_row_data`` -- one row per chain
+  (shift table, entity assembly, entity) with its conditions, shift counts and
+  the keyword, cosolvent and sample-state flags the filters read, matched by
+  the token rules defined here (``COSOLVENT_TOKENS``, ``KEYWORD_NEGATIONS``, ...).
+* ``compute_scores_row`` -- scores one row through ``pipeline.compute_scores``.
+* ``output_dataset`` -- writes the rows that passed as CSV or JSON Lines.
+* ``run_scoring_pipeline`` -- the whole run behind the ``trizod`` command
+  (``docs/pipeline.md``).
+
+Also re-exports the ``trizod.pipeline`` and ``trizod.cache`` names that
+scripts import from here. ``python -m trizod.trizod`` runs the CLI.
+"""
+
 import logging
 import re
 import time
@@ -8,8 +26,7 @@ import pandas as pd
 from pandarallel import pandarallel
 from tqdm import tqdm
 
-import trizod.bmrb.bmrb as bmrb
-from trizod.bmrb import membrane
+from trizod.bmrb import bmrb, membrane
 from trizod.bmrb.sample_state import (
     COSOLVENT_PATTERNS,
     COSOLVENT_SPELLINGS,
@@ -48,6 +65,8 @@ from trizod.pipeline import (
     print_filter_losses,
 )
 from trizod.provenance import pipeline_version
+
+_LOG = logging.getLogger("trizod")
 
 #: Keywords that must match as whole words rather than as substrings.
 #: ``bound`` is the only one: 22 moderate rows match it exclusively through
@@ -269,6 +288,10 @@ COSOLVENT_TOKENS = (
 )
 
 
+#: The filter settings of each tier: one row per tier, one column per option
+#: (its CLI flag without the leading ``--``). ``--filter-defaults`` picks the
+#: row, and each flag given on the command line overrides its cell
+#: (``trizod.cli.main.score``). ``docs/filtering.md`` gives the reasons.
 filter_defaults = pd.DataFrame(
     {
         "temperature-range": [
@@ -406,10 +429,8 @@ def fill_row_data(
     ]
     row["citation_title"] = entry.citation_title
     row["citation_DOI"] = entry.citation_DOI
-    row["exp_method"] = entry.exp_method if entry.exp_method else pd.NA
-    row["exp_method_subtype"] = (
-        entry.exp_method_subtype if entry.exp_method_subtype else pd.NA
-    )
+    row["exp_method"] = entry.exp_method or pd.NA
+    row["exp_method_subtype"] = entry.exp_method_subtype or pd.NA
     row["entity_name"] = entry.entities[row["entityID"]].name
     conditions = entry.conditions[condID]
     row["ionic_strength"] = conditions.get_ionic_strength(
@@ -428,37 +449,9 @@ def fill_row_data(
     row["pressure_bar"] = conditions.get_pressure_bar()
     seq = entry.entities[row["entityID"]].seq
     row["seq"] = seq
-    # retrieve # backbone shifts (H,HA,HB,C,CA,CB,N)
     total_bbshifts, bbshift_types, bbshift_positions, bbshifts_arr = (
-        None,
-        None,
-        None,
-        None,
+        _backbone_shift_counts(shifts, seq, include_shifts, no_shift_averaging)
     )
-    if seq:
-        ret = bmrb.get_valid_bbshifts(shifts, seq)
-        if ret:
-            bbshifts_arr, bbshifts_mask = ret
-            if len(bbshifts_mask) >= 2:
-                # backbone shift of terminal amino acids are not counted
-                total_bbshifts = np.sum(bbshifts_mask[1:-1])  # total backbone shifts
-                bbshift_types = np.any(
-                    bbshifts_mask, axis=0
-                ).sum()  # different backbone shifts
-                bbshift_positions = np.any(
-                    bbshifts_mask, axis=1
-                ).sum()  # positions with backbone shifts
-                if include_shifts:
-                    if no_shift_averaging:
-                        bbshifts_arr, bbshifts_mask = bmrb.get_valid_bbshifts(
-                            shifts, seq, averaging=False
-                        )
-                    bbshifts_arr[~bbshifts_mask] = np.nan
-            else:
-                total_bbshifts = 0
-                bbshifts_arr = None
-                bbshift_types = 0
-                bbshift_positions = 0
     row["total_bbshifts"] = total_bbshifts
     row["bbshift_types"] = bbshift_types
     row["bbshift_positions"] = bbshift_positions
@@ -476,7 +469,7 @@ def fill_row_data(
     physical_state = resolve_physical_state(
         assembly, row["entity_assemID"], row["entityID"]
     )
-    row["physical_state"] = physical_state if physical_state else pd.NA
+    row["physical_state"] = physical_state or pd.NA
     # Multi-sample entries: the samples searched are the ones THIS row's shift
     # table references (_Chem_shift_experiment.Sample_ID, else the Sample_ID of
     # the experiments it lists -- see BmrbEntry.get_peptide_shifts), so a TFE
@@ -538,23 +531,7 @@ def fill_row_data(
     # data -- e.g. bmr51322, an Abeta(1-42) deposition whose own Physical_state
     # is 'intrinsically disordered', on a citation title about amyloid fibrils.
     sample_fields = base_fields + sample_texts + framecodes
-    topic_fields = [entry.citation_title]
-    # issue #23: these are lists of STRINGS. The former `fields.extend(el)` on a
-    # str exploded it into single characters, so no multi-character keyword could
-    # ever match _Citation_keyword.Keyword or _Struct_keywords.
-    for kw_field in (entry.citation_keywords, entry.struct_keywords):
-        if kw_field is None:
-            continue
-        if isinstance(kw_field, list):
-            topic_fields.extend(kw_field)
-        else:
-            topic_fields.append(kw_field)
-    fields = (
-        sample_fields
-        if keyword_search_scope == "sample"
-        else sample_fields + topic_fields
-    )
-    fields = [field.lower() for field in fields if field]  # field can be None
+    fields = _keyword_search_fields(entry, sample_fields, keyword_search_scope)
     for keyword in keywords:
         keyword_lower = keyword.lower()
         negation = KEYWORD_NEGATIONS.get(keyword_lower)
@@ -590,7 +567,83 @@ def fill_row_data(
     mimetic_labels, is_mimetic = membrane.classify_chain(entry, samples, chain_id)
     row["membrane_mimetic"] = ";".join(mimetic_labels) if mimetic_labels else pd.NA
     row["membrane_mimetic_sample"] = bool(is_mimetic)
-    # add columns that will be filled later
+    _add_score_placeholders(row)
+    return _without_entry(row)
+
+
+def _backbone_shift_counts(shifts, seq, include_shifts, no_shift_averaging):
+    """The backbone shifts of one chain: ``(total_bbshifts, bbshift_types,
+    bbshift_positions, bbshifts_arr)``.
+
+    ``bmrb.get_valid_bbshifts`` gives a residue x atom-type mask of the
+    ``BACKBONE_ATOMS`` shifts. ``total_bbshifts`` counts the shifts of every
+    residue but the two terminal ones, ``bbshift_types`` the atom types and
+    ``bbshift_positions`` the residues with at least one shift. With
+    ``include_shifts``, ``bbshifts_arr`` holds the shifts (ppm, NaN where none;
+    with ``no_shift_averaging`` the degenerate protons in extra columns).
+    All four are None when there is no sequence or no valid shift table, and
+    the counts 0 (``bbshifts_arr`` None) for a chain of fewer than 2 residues.
+    """
+    total_bbshifts, bbshift_types, bbshift_positions, bbshifts_arr = (
+        None,
+        None,
+        None,
+        None,
+    )
+    if seq:
+        ret = bmrb.get_valid_bbshifts(shifts, seq)
+        if ret:
+            bbshifts_arr, bbshifts_mask = ret
+            if len(bbshifts_mask) >= 2:
+                # backbone shift of terminal amino acids are not counted
+                total_bbshifts = np.sum(bbshifts_mask[1:-1])  # total backbone shifts
+                bbshift_types = np.any(
+                    bbshifts_mask, axis=0
+                ).sum()  # different backbone shifts
+                bbshift_positions = np.any(
+                    bbshifts_mask, axis=1
+                ).sum()  # positions with backbone shifts
+                if include_shifts:
+                    if no_shift_averaging:
+                        bbshifts_arr, bbshifts_mask = bmrb.get_valid_bbshifts(
+                            shifts, seq, averaging=False
+                        )
+                    bbshifts_arr[~bbshifts_mask] = np.nan
+            else:
+                total_bbshifts = 0
+                bbshifts_arr = None
+                bbshift_types = 0
+                bbshift_positions = 0
+    return total_bbshifts, bbshift_types, bbshift_positions, bbshifts_arr
+
+
+def _keyword_search_fields(entry, sample_fields, keyword_search_scope):
+    """The lower-cased texts ``--keywords-blacklist`` searches: the
+    sample-descriptive ``sample_fields``, and unless ``keyword_search_scope``
+    is ``"sample"`` also the paper-topic fields (citation title, citation and
+    struct keywords). Empty and None fields are dropped."""
+    topic_fields = [entry.citation_title]
+    # issue #23: these are lists of STRINGS. The former `fields.extend(el)` on a
+    # str exploded it into single characters, so no multi-character keyword could
+    # ever match _Citation_keyword.Keyword or _Struct_keywords.
+    for kw_field in (entry.citation_keywords, entry.struct_keywords):
+        if kw_field is None:
+            continue
+        if isinstance(kw_field, list):
+            topic_fields.extend(kw_field)
+        else:
+            topic_fields.append(kw_field)
+    fields = (
+        sample_fields
+        if keyword_search_scope == "sample"
+        else sample_fields + topic_fields
+    )
+    return [field.lower() for field in fields if field]  # field can be None
+
+
+def _add_score_placeholders(row):
+    """Add the columns ``compute_scores_row`` fills, empty, so that a row that
+    is never scored carries them too (``output_dataset`` selects them)."""
     row["scores"] = None
     row["k"] = None
     row["total_bbshifts_post"] = np.nan
@@ -600,7 +653,6 @@ def fill_row_data(
         row[column] = pd.NA
     row["bbshift_atoms"] = None
     row["lacs_fitted_atoms"] = None
-    return _without_entry(row)
 
 
 def _row_entry(row, bmrb_entries):
@@ -642,6 +694,16 @@ def create_peptide_dataframe(
     keyword_search_scope="all",
     progress=False,
 ):
+    """The chain table: one row per chain of ``bmrb_entries``, filled by
+    :func:`fill_row_data` in pandarallel workers.
+
+    A chain is a shift table, entity assembly and entity of an entry
+    (``entryID``, ``stID``, ``entity_assemID``, ``entityID``), in the order of
+    ``bmrb_entries`` and of each entry's ``get_peptide_shifts()``. The keyword
+    arguments are passed on to :func:`fill_row_data`; ``progress`` shows a
+    progress bar over the entries. Raises ``ValueError`` for an empty keyword
+    or cosolvent name, which would match every text.
+    """
     for kind, names in (("keyword", keywords), ("cosolvent", perturbing_cosolvents)):
         if any(not name for name in names):
             raise ValueError(f"empty {kind}: it would match every text")
@@ -656,9 +718,7 @@ def create_peptide_dataframe(
     for id_, row in row_iter:
         peptide_shifts = row.entry.get_peptide_shifts()
         for stID, entity_assemID, entityID in peptide_shifts:
-            data.append([])
-            data[-1].append(id_)
-            data[-1].extend([stID, entity_assemID, entityID])
+            data.append([id_, stID, entity_assemID, entityID])
     df = _with_entries(pd.DataFrame(data, columns=columns), bmrb_entries)
     df = df.parallel_apply(
         fill_row_data,
@@ -671,7 +731,7 @@ def create_peptide_dataframe(
         no_shift_averaging=no_shift_averaging,
         keyword_search_scope=keyword_search_scope,
     )
-    df = df.astype(
+    return df.astype(
         dict.fromkeys(
             [
                 "entryID",
@@ -688,7 +748,6 @@ def create_peptide_dataframe(
             "string",
         )
     )
-    return df
 
 
 def compute_scores_row(
@@ -701,6 +760,17 @@ def compute_scores_row(
     rereference_mode="both",
     bmrb_entries=None,
 ):
+    """Score one row of the chain table, if it passed the pre-filter.
+
+    Fills the ``score_types`` columns (per-residue arrays), ``k``, the offset
+    columns of ``trizod.offsets.OFFSET_COLUMNS`` (``off_<atom>_sigma`` as
+    scored, NaN where ``max_offset`` rejected it), ``bbshift_atoms``,
+    ``lacs_fitted_atoms``, the ``*_post`` shift counts and the timings. The
+    keyword arguments are those of :func:`trizod.pipeline.compute_scores`; the
+    entry is the row's ``entry``, else looked up in ``bmrb_entries``. A row
+    whose scoring fails (``ZscoreComputationError``) is returned unscored.
+    Returns the row without its ``entry``.
+    """
     if score_types is None:
         score_types = ["zscores"]
     if not row["pass_pre"]:
@@ -771,6 +841,19 @@ def output_dataset(
     include_shifts,
     no_shift_averaging,
 ):
+    """Write the rows of ``df`` that passed every filter (``pass_post``).
+
+    ``output_format`` ``"csv"`` writes ``<output_prefix>.csv``, one line per
+    residue; ``"json"`` writes ``<output_prefix>.json``, JSON Lines with one
+    record per chain, which the dataset build reads. The ``score_types``
+    columns (and with ``include_shifts`` one column per backbone atom, the
+    degenerate protons split with ``no_shift_averaging``) are rounded to
+    ``precision`` decimals. Raises ``ValueError`` for another format.
+
+    Modifies ``df``: adds ``ID`` (``<entryID>_<stID>_<entity_assemID>_<entityID>``)
+    and the shift columns, rounds the passing rows' scores and shifts, and for
+    CSV turns their ``seq`` into a list of residues.
+    """
     df["ID"] = (
         df["entryID"]
         + "_"
@@ -801,7 +884,7 @@ def output_dataset(
             )
     if output_format == "csv":
         df["seq"] = df["seq"].astype(object)
-        df.loc[df.pass_post, "seq"] = df[df.pass_post].seq.apply(lambda x: list(x))
+        df.loc[df.pass_post, "seq"] = df[df.pass_post].seq.apply(list)
         dout = df.loc[df.pass_post].reset_index()[
             [
                 "ID",
@@ -816,7 +899,7 @@ def output_dataset(
             + score_types
             + shifts
         ]
-        dout["seq"] = dout.seq.apply(lambda x: list(x))
+        dout["seq"] = dout.seq.apply(list)
         dout["seq_index"] = dout.seq.apply(lambda x: list(range(1, len(x) + 1)))
         dout = dout.explode(["seq_index", "seq", "k"] + score_types + shifts)
         dout[
@@ -884,6 +967,16 @@ def output_dataset(
 
 
 def run_scoring_pipeline(args):
+    """Run one scoring pass with the resolved CLI options ``args``.
+
+    ``args`` is the namespace ``trizod.cli.main.score`` builds, with the
+    attribute names of the former argparse interface. The stages are those of
+    ``docs/pipeline.md``: load the BMRB entries, build and pre-filter the chain
+    table, score it in pandarallel workers, post-filter, write re-referenced
+    NMR-STAR files (``--emit-str``), print the filter-loss report to stdout and
+    write the dataset. Raises ``SystemExit`` when no BMRB file is found or none
+    can be loaded.
+    """
     if args.processes is None:
         pandarallel.initialize(verbose=0, progress_bar=args.progress)
     else:
@@ -896,7 +989,7 @@ def run_scoring_pipeline(args):
     logging.getLogger("trizod.bmrb").setLevel(logging.CRITICAL)
     logging.getLogger("trizod.scoring").setLevel(logging.CRITICAL)
 
-    logging.getLogger("trizod").info("Loading BMRB files.")
+    _LOG.info("Loading BMRB files.")
     bmrb_files = find_bmrb_files(args.input_dir, args.BMRB_file_pattern)
     if not bmrb_files:
         raise SystemExit(
@@ -904,15 +997,18 @@ def run_scoring_pipeline(args):
             "or its subdirectories."
         )
     bmrb_entries, failed = load_bmrb_entries(bmrb_files, cache_dir=args.cache_dir)
-    print()
+    print()  # noqa: T201  stdout layout of the run, which build logs keep
     if failed:
-        logging.getLogger("trizod").warning(
-            f"Failed loading {len(failed)} of {len(bmrb_files)} BMRB files:\n  "
-            + "\n  ".join(failure_report(failed))
+        # scripts/manuscript/make_numbers.py reads the counts from build logs
+        _LOG.warning(
+            "Failed loading %d of %d BMRB files:\n  %s",
+            len(failed),
+            len(bmrb_files),
+            "\n  ".join(failure_report(failed)),
         )
     if bmrb_entries.empty:
         raise SystemExit("No BMRB file could be loaded.")
-    logging.getLogger("trizod").info("Parsing and filtering relevant information.")
+    _LOG.info("Parsing and filtering relevant information.")
     df = create_peptide_dataframe(
         bmrb_entries,
         perturbing_cosolvents=args.perturbing_cosolvents,
@@ -948,8 +1044,8 @@ def run_scoring_pipeline(args):
             exclude_membrane_mimetic=args.exclude_membrane_mimetic,
         )
     )
-    print()
-    logging.getLogger("trizod").info("Computing scores for each remaining entry.")
+    print()  # noqa: T201  stdout layout of the run, which build logs keep
+    _LOG.info("Computing scores for each remaining entry.")
     df = _with_entries(df, bmrb_entries, rows=df["pass_pre"]).parallel_apply(
         compute_scores_row,
         axis=1,
@@ -961,7 +1057,7 @@ def run_scoring_pipeline(args):
         rereference_mode=args.rereference_mode,
     )
     if args.progress:
-        print()  # prevents overwriting last line of progress bars
+        print()  # noqa: T201  keeps the last progress bar from being overwritten
     for score_type in args.score_types:
         if score_type not in df:
             # compute_scores_row only creates the score columns for rows that
@@ -969,7 +1065,7 @@ def run_scoring_pipeline(args):
             # postfilter_dataframe with no `zscores` column at all and die on a
             # KeyError instead of writing an empty dataset.
             df[score_type] = None
-    logging.getLogger("trizod").info("Filtering results.")
+    _LOG.info("Filtering results.")
     sels_post, sels_off, sels_all_post = postfilter_dataframe(
         df,
         min_backbone_shift_types=args.min_backbone_shift_types,
@@ -979,73 +1075,9 @@ def run_scoring_pipeline(args):
         score_types=args.score_types,
     )
     if args.emit_str is not None:
-        from trizod.io.str_writer import write_rereferenced_str
+        _emit_rereferenced_str(df, bmrb_entries, args)
 
-        logging.getLogger("trizod").info(
-            f"Emitting re-referenced .str files to {args.emit_str}"
-        )
-        passed = df[df["pass_post"]]
-        for _, row in tqdm(
-            passed.iterrows(), total=len(passed), disable=not args.progress
-        ):
-            entry = bmrb_entries.loc[row["entryID"], "entry"]
-            peptide_shifts = entry.get_peptide_shifts()
-            shifts, cond_id, _, _ = peptide_shifts[
-                (row["stID"], row["entity_assemID"], row["entityID"])
-            ]
-            seq = row["seq"]
-            # averaged also under --no-shift-averaging: the writer has one column
-            # per BACKBONE_ATOMS, and these are the shifts that were scored
-            ret = bmrb.get_valid_bbshifts(shifts, seq)
-            if ret is None:
-                continue
-            bbshifts_arr, bbshifts_mask = ret
-            # The corrected shifts emitted are post-LACS. Subtract per-atom
-            # LACS offsets so the file reflects the re-referenced state. The
-            # POTENCI residual offsets live on the weighted-diff side and are
-            # captured in the aux saveframe rather than subtracted from raw shifts.
-            # offset_value(), not `row.get(col) or 0.0`: an offset rejected by
-            # --max-offset arrives as NaN, and with --reject-shift-type-only the
-            # row still passes, so the zero default published "measured, and
-            # perfectly referenced" for an atom TriZOD had thrown out. None
-            # keeps the two apart all the way into the emitted file, where it
-            # becomes an NMR-STAR null.
-            lacs_offsets = {
-                atom: offset_value(row, lacs_off_ppm_col(atom))
-                for atom in BACKBONE_ATOMS
-            }
-            potenci_offsets = {
-                atom: offset_value(row, off_sigma_col(atom)) for atom in BACKBONE_ATOMS
-            }
-            for j, atom in enumerate(BACKBONE_ATOMS):
-                # Only the LACS term was ever subtracted from the raw array; a
-                # null one means nothing was, which is a subtraction of zero.
-                bbshifts_arr[bbshifts_mask[:, j], j] -= lacs_offsets[atom] or 0.0
-            out_path = args.emit_str / (
-                f"bmr{row['entryID']}_{row['stID']}_{row['entity_assemID']}"
-                f"_{row['entityID']}_rereferenced.str"
-            )
-            write_rereferenced_str(
-                out_path,
-                entry_id=row["entryID"],
-                seq=seq,
-                bbshifts_arr=bbshifts_arr,
-                bbshifts_mask=bbshifts_mask,
-                lacs_offsets_ppm=lacs_offsets,
-                potenci_residual_offsets_sigma=potenci_offsets,
-                rereference_mode=args.rereference_mode,
-                pipeline_version=pipeline_version(),
-                entity_assembly_id=row["entity_assemID"],
-                entity_id=row["entityID"],
-                shift_list_id=row["stID"],
-                sample_condition_list_id=cond_id,
-                chem_shift_reference_id=getattr(
-                    entry.shift_tables.get(row["stID"]), "chem_shift_reference", None
-                )
-                or None,
-            )
-
-    logging.getLogger("trizod").info("Output filtering results.")
+    _LOG.info("Output filtering results.")
     print_filter_losses(
         df,
         missing_vals,
@@ -1058,7 +1090,7 @@ def run_scoring_pipeline(args):
         sels_off,
         sels_all_post,
     )
-    logging.getLogger("trizod").info("Writing dataset to file.")
+    _LOG.info("Writing dataset to file.")
     output_dataset(
         df,
         args.output_prefix,
@@ -1068,6 +1100,74 @@ def run_scoring_pipeline(args):
         args.include_shifts,
         args.no_shift_averaging,
     )
+
+
+def _emit_rereferenced_str(df, bmrb_entries, args):
+    """Write one re-referenced NMR-STAR file per chain that passed
+    (``pass_post``) into ``args.emit_str``: its backbone shifts with the LACS
+    offsets subtracted, and the offsets in a ``trizod_rereferencing``
+    saveframe (``trizod.io.str_writer``). A chain without valid backbone
+    shifts is skipped."""
+    from trizod.io.str_writer import write_rereferenced_str
+
+    _LOG.info("Emitting re-referenced .str files to %s", args.emit_str)
+    passed = df[df["pass_post"]]
+    for _, row in tqdm(passed.iterrows(), total=len(passed), disable=not args.progress):
+        entry = bmrb_entries.loc[row["entryID"], "entry"]
+        peptide_shifts = entry.get_peptide_shifts()
+        shifts, cond_id, _, _ = peptide_shifts[
+            (row["stID"], row["entity_assemID"], row["entityID"])
+        ]
+        seq = row["seq"]
+        # averaged also under --no-shift-averaging: the writer has one column
+        # per BACKBONE_ATOMS, and these are the shifts that were scored
+        ret = bmrb.get_valid_bbshifts(shifts, seq)
+        if ret is None:
+            continue
+        bbshifts_arr, bbshifts_mask = ret
+        # The corrected shifts emitted are post-LACS. Subtract per-atom
+        # LACS offsets so the file reflects the re-referenced state. The
+        # POTENCI residual offsets live on the weighted-diff side and are
+        # captured in the aux saveframe rather than subtracted from raw shifts.
+        # offset_value(), not `row.get(col) or 0.0`: an offset rejected by
+        # --max-offset arrives as NaN, and with --reject-shift-type-only the
+        # row still passes, so the zero default published "measured, and
+        # perfectly referenced" for an atom TriZOD had thrown out. None
+        # keeps the two apart all the way into the emitted file, where it
+        # becomes an NMR-STAR null.
+        lacs_offsets = {
+            atom: offset_value(row, lacs_off_ppm_col(atom)) for atom in BACKBONE_ATOMS
+        }
+        potenci_offsets = {
+            atom: offset_value(row, off_sigma_col(atom)) for atom in BACKBONE_ATOMS
+        }
+        for j, atom in enumerate(BACKBONE_ATOMS):
+            # Only the LACS term was ever subtracted from the raw array; a
+            # null one means nothing was, which is a subtraction of zero.
+            bbshifts_arr[bbshifts_mask[:, j], j] -= lacs_offsets[atom] or 0.0
+        out_path = args.emit_str / (
+            f"bmr{row['entryID']}_{row['stID']}_{row['entity_assemID']}"
+            f"_{row['entityID']}_rereferenced.str"
+        )
+        write_rereferenced_str(
+            out_path,
+            entry_id=row["entryID"],
+            seq=seq,
+            bbshifts_arr=bbshifts_arr,
+            bbshifts_mask=bbshifts_mask,
+            lacs_offsets_ppm=lacs_offsets,
+            potenci_residual_offsets_sigma=potenci_offsets,
+            rereference_mode=args.rereference_mode,
+            pipeline_version=pipeline_version(),
+            entity_assembly_id=row["entity_assemID"],
+            entity_id=row["entityID"],
+            shift_list_id=row["stID"],
+            sample_condition_list_id=cond_id,
+            chem_shift_reference_id=getattr(
+                entry.shift_tables.get(row["stID"]), "chem_shift_reference", None
+            )
+            or None,
+        )
 
 
 if __name__ == "__main__":

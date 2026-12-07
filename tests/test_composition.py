@@ -28,7 +28,7 @@ from trizod.provenance import bmrb_parser_version
 
 def load_entry(entry_id):
     """Parse a raw BMRB entry, skipping if that entry is not on disk."""
-    import trizod.bmrb.bmrb as bmrb
+    from trizod.bmrb import bmrb
 
     entry_dir = BMRB_DIR / f"bmr{entry_id}"
     if not entry_dir.exists():
@@ -42,7 +42,7 @@ def load_entry(entry_id):
 
 
 @pytest.mark.parametrize(
-    "formula,elements",
+    ("formula", "elements"),
     [
         ("Zn", {"Zn"}),
         ("Zn 2", {"Zn"}),  # trailing charge token, bmr-observed for ZN
@@ -463,7 +463,7 @@ def test_water_only_extra_entity_is_not_a_bound_complex(entry_id):
 
 
 @requires_bmrb_data
-@pytest.mark.parametrize("entry_id,comp_id", [(6123, "CTO"), (7114, "BCD")])
+@pytest.mark.parametrize(("entry_id", "comp_id"), [(6123, "CTO"), (7114, "BCD")])
 def test_saccharide_typed_ligands_are_labelled(entry_id, comp_id):
     """bmr6123 (D-SACCHARIDE CTO) / bmr7114 (SACCHARIDE BCD) match neither
     ``polymer`` nor ``non-polymer``. They are still ``is_bound`` via the
@@ -530,6 +530,15 @@ def test_build_composition_cache_accepts_a_valid_entry(tmp_path):
     cache = build.build_composition_cache(tmp_path)
     assert cache["99999"]["is_bound"] is False
     assert cache["99999"]["n_copies"] == 1
+
+
+def test_non_unique_entity_ids_are_an_error():
+    """Two entity records with one ID would count as two entities: a real
+    exception, not an assert that ``python -O`` strips."""
+    entry = stub_entry()
+    entry.entities["1b"] = entry.entities["1"]
+    with pytest.raises(ValueError, match="non-unique entity IDs"):
+        comp.detect_bound(entry)
 
 
 def test_exclude_homo_oligomers_flag_is_opt_in():

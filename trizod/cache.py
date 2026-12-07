@@ -35,12 +35,19 @@ def _potenci_cache_key(seq, temperature, pH, ion, use_ph_corr=None):
 
 
 def _cache_path(cache_dir, seq, temperature, pH, ion, use_ph_corr):
+    """``<cache_dir>/potenci/<key>.json`` (:func:`_potenci_cache_key`)."""
     key = _potenci_cache_key(seq, temperature, pH, ion, use_ph_corr)
     return cache_dir / "potenci" / f"{key}.json"
 
 
 def load_potenci_cache(cache_dir, seq, temperature, pH, ion, use_ph_corr=None):
-    """Load cached POTENCI predictions if available."""
+    """The cached POTENCI predictions of ``seq`` at these conditions, or None.
+
+    Returns the ``get_pred_shifts`` dict -- ``(1-based residue number,
+    one-letter code)`` -> ``{atom: shift in ppm}`` -- when ``cache_dir`` is set
+    and holds a readable entry; a corrupt file is ignored (logged at debug
+    level), not deleted.
+    """
     if not cache_dir:
         return None
     cache_path = _cache_path(cache_dir, seq, temperature, pH, ion, use_ph_corr)
@@ -52,7 +59,7 @@ def load_potenci_cache(cache_dir, seq, temperature, pH, ion, use_ph_corr=None):
             return {(int(k.split(",")[0]), k.split(",")[1]): v for k, v in raw.items()}
         except Exception:
             logging.getLogger("trizod").debug(
-                f"POTENCI cache file {cache_path} corrupt, ignoring"
+                "POTENCI cache file %s corrupt, ignoring", cache_path
             )
     return None
 
@@ -60,7 +67,9 @@ def load_potenci_cache(cache_dir, seq, temperature, pH, ion, use_ph_corr=None):
 def save_potenci_cache(
     cache_dir, seq, temperature, pH, ion, predshiftdct, use_ph_corr=None
 ):
-    """Save POTENCI predictions to cache."""
+    """Write ``predshiftdct`` (``get_pred_shifts`` output) to the cache entry
+    :func:`load_potenci_cache` reads; a no-op without ``cache_dir``. The file
+    is written atomically, so a concurrent reader never sees half of it."""
     if not cache_dir:
         return
     cache_path = _cache_path(cache_dir, seq, temperature, pH, ion, use_ph_corr)

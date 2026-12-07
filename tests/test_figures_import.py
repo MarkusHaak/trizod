@@ -49,6 +49,13 @@ def test_stats_returns_the_aligned_residues():
     assert stats({"seq": "ACDE", "z": [1.0, 2.0, 3.0, 4.0]}, [rec]) is None
 
 
+def test_stats_returns_none_when_there_is_no_record_to_compare():
+    """No TriZOD record means nothing to compare, as for too few residues: None."""
+    from trizod.figures.chezod import stats
+
+    assert stats({"seq": "ACDEFGHIK", "z": [1.0] * 9}, []) is None
+
+
 def test_best_counts_identical_residues():
     """best() takes the record with the most identical aligned residues (not the
     longest unbroken stretch) and the offset most of them share."""

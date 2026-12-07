@@ -13,6 +13,7 @@ assert the builder carries it. A new annotation upstream now fails here instead
 of silently never shipping.
 """
 
+import itertools
 import json
 import re
 
@@ -742,7 +743,7 @@ def test_published_columns_still_populate(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "raw,expected",
+    ("raw", "expected"),
     [
         (True, True),
         (False, False),
@@ -755,13 +756,15 @@ def test_published_columns_still_populate(tmp_path):
         ("<NA>", None),
         ("maybe", None),
     ],
+    # repr keeps the bool True and the text "True" apart in the test IDs
+    ids=repr,
 )
 def test_as_bool_never_invents_false(raw, expected):
     assert builder.as_bool(raw) is expected
 
 
 @pytest.mark.parametrize(
-    "raw,expected",
+    ("raw", "expected"),
     [
         ("CA;ZN", ["CA", "ZN"]),
         ("ZN", ["ZN"]),
@@ -856,7 +859,7 @@ def test_row_groups_carry_statistics_that_prune_on_entry_id(sorted_parquet):
         stats = group.column(names.index("entry_id")).statistics
         ranges.append((stats.min, stats.max))
     # ascending and non-overlapping: a filter on entry_id reads one group
-    for (_, prev_max), (next_min, _) in zip(ranges, ranges[1:]):
+    for (_, prev_max), (next_min, _) in itertools.pairwise(ranges):
         assert prev_max <= next_min
 
 

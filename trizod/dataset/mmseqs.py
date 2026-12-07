@@ -180,7 +180,7 @@ def run(cmd: list[str], log: Path, append: bool = False) -> None:
     """Run an mmseqs command, teeing stdout+stderr to ``log``."""
     print("  $", " ".join(str(c) for c in cmd))
     mode = "ab" if append else "wb"
-    with open(log, mode) as h:
+    with Path(log).open(mode) as h:
         subprocess.run(cmd, check=True, stdout=h, stderr=subprocess.STDOUT)
 
 
@@ -375,6 +375,7 @@ def is_leak(
 
 
 def _fasta_lengths(path: Path) -> list[int]:
+    """The sequence length of every record of the FASTA ``path``, in order."""
     lengths, n = [], None
     with Path(path).open() as f:
         for line in f:

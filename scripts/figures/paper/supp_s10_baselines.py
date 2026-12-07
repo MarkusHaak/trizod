@@ -83,8 +83,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
-import supp_s7_replicates as s7  # noqa: E402
+import style_paper as sp
+import supp_s7_replicates as s7
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 W = 7
@@ -105,6 +105,10 @@ for _i, _a in enumerate(AA):
 
 
 def feats(seq: str):
+    """``(X, a)``: the one-hot window features of ``seq`` (one row per residue: 2 W + 1
+    positions x 21 classes, the 20 amino acids and any other letter, then an intercept
+    column of ones; window positions past either end of the chain stay all zero) and each
+    residue's class index (0-19, 20 for any other letter)."""
     a = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
     L = len(a)
     X = np.zeros((L, D))
@@ -119,16 +123,20 @@ def feats(seq: str):
 
 
 def rank(x: np.ndarray) -> np.ndarray:
+    """Average ranks of ``x`` (ties share their mean rank), 1-based."""
     return pd.Series(x).rank().to_numpy()
 
 
 def spearman(x, y) -> float:
+    """Spearman rho of ``x`` and ``y``; NaN for fewer than 3 values or a constant input."""
     if len(x) < 3 or np.ptp(x) == 0 or np.ptp(y) == 0:
         return np.nan
     return float(np.corrcoef(rank(x), rank(y))[0, 1])
 
 
 def auc(y, p) -> float:
+    """ROC AUC of the prediction ``p`` for the disordered labels (``y >= G_DIS``), from
+    the rank sum (ties count half); NaN when ``y`` holds only one class."""
     pos = y >= sp.G_DIS
     npos, nneg = pos.sum(), (~pos).sum()
     if npos == 0 or nneg == 0:
@@ -205,15 +213,16 @@ def predictions(df: pd.DataFrame) -> dict:
                 out[(t, model, name)] = {
                     "ids": [r[0] for r in recs],
                     "chains": [(y, pred(X, a)) for _, X, y, a, _ in recs],
-                    "scored": [
-                        r[4] for r in recs
-                    ],  # residue positions of each chain's arrays
+                    # residue positions of each chain's arrays
+                    "scored": [r[4] for r in recs],
                     "n_train_chains": len(tr),
                 }
     return out
 
 
 def baselines(df: pd.DataFrame, preds: dict | None = None) -> pd.DataFrame:
+    """:func:`metrics` of every (training tier, model, test set) of ``preds`` (by default
+    :func:`predictions` of ``df``), one row each."""
     preds = predictions(df) if preds is None else preds
     rows = []
     for (t, model, name), v in preds.items():
@@ -239,6 +248,8 @@ def pair_metrics(pairs: list[tuple[np.ndarray, np.ndarray]]) -> dict:
 
 
 def tier_ceilings(df: pd.DataFrame) -> pd.DataFrame:
+    """Replicate agreement (:func:`pair_metrics`) per cumulative tier over the
+    residue-level replicate pairs of ``supp_s7_replicates.replicate_pairs``."""
     tier_ids = sp.load_tier_ids()
     strictest = sp.strictest_tier(tier_ids)
     d = df.copy()
@@ -251,7 +262,7 @@ def tier_ceilings(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
+def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:  # noqa: PT028  not a test
     """The pairs behind :func:`test_ceilings`, grouped by test chain.
 
     Returns ``{test_set: [(test_id, replicate_id, y, p, pos), ...]}``: the test chain's
@@ -288,7 +299,9 @@ def test_ceiling_pairs(df: pd.DataFrame, cap: int = 20) -> dict:
 
 
 def test_ceilings(
-    df: pd.DataFrame, cap: int = 20, pairs: dict | None = None
+    df: pd.DataFrame,
+    cap: int = 20,  # noqa: PT028  not a test: "test" names the test set
+    pairs: dict | None = None,  # noqa: PT028  not a test
 ) -> pd.DataFrame:
     """Replicate agreement of the test chains themselves: each test chain's label
     against non-bound identical-sequence chains from other entries (outside the test sets)."""
@@ -367,6 +380,8 @@ def unit_groups(ids: list, items: list, units: dict | None) -> list[list]:
 
 
 def _pooled_rho(ys: list, ps: list) -> float:
+    """Spearman rho of the concatenated label and prediction arrays (NaN for fewer than
+    3 residues or a constant input)."""
     from scipy.stats import rankdata
 
     y, p = np.concatenate(ys), np.concatenate(ps)
@@ -419,6 +434,7 @@ def _ridge_groups(v: dict, pairs: list, units: dict | None) -> list:
 
 
 def _pooled(groups: list) -> float:
+    """:func:`_pooled_rho` over every ``(y, p)`` of every group."""
     return _pooled_rho([y for g in groups for y, _ in g], [p for g in groups for _, p in g])  # fmt: skip
 
 
@@ -623,12 +639,9 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
             ("auc_chain", f"AUC, G ≥ {sp.G_DIS:.2f}\nmean per chain", "AUC")]  # fmt: skip
     band, rep = "#E3E3E3", "#7a7a7a"
     chance = "#9A9A9A"  # AUC 0.5: thin solid line, labelled in the panel
-    left0, gap, pw, ph = (
-        25.0,
-        6.5,
-        39.5,
-        22.0,
-    )  # the last tick label stays on the canvas
+    # left edge, gap, width and height of the axes (mm): the last tick label stays on
+    # the canvas
+    left0, gap, pw, ph = 25.0, 6.5, 39.5, 22.0
     tops = (19.0, 58.0)
     y = np.arange(len(sp.TIERS))
     for i, name in enumerate(TESTS.values()):
@@ -692,7 +705,15 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
     return fig
 
 
+def _pearson_range(B: pd.DataFrame, name: str, model: str) -> list:
+    """Smallest and largest residue-level Pearson r of ``model`` on test set ``name``
+    over the training tiers, to 3 decimals."""
+    r = B[(B.test_set == name) & (B.model == model)].pearson_res
+    return [round(r.min(), 3), round(r.max(), 3)]
+
+
 def main():
+    """Score the baselines and ceilings, write their tables, draw S10 and Fig. 5c."""
     ap = sp.cli(__doc__)
     ap.add_argument(
         "--n-boot", type=int, default=N_BOOT, help="bootstrap resamples (Fig. 5c)"
@@ -712,13 +733,13 @@ def main():
     summ = {
         "ridge_lambda": LAMBDA,
         "window": 2 * W + 1,
-        "ridge_pearson_range": {n: [round(B[(B.test_set == n) & (B.model == "one-hot ridge")].pearson_res.min(), 3),
-                                    round(B[(B.test_set == n) & (B.model == "one-hot ridge")].pearson_res.max(), 3)]
-                                for n in TESTS.values()},
-        "aamean_pearson_range": {n: [round(B[(B.test_set == n) & (B.model == "per-amino-acid mean")].pearson_res.min(), 3),
-                                     round(B[(B.test_set == n) & (B.model == "per-amino-acid mean")].pearson_res.max(), 3)]
-                                 for n in TESTS.values()},
-    }  # fmt: skip
+        "ridge_pearson_range": {
+            n: _pearson_range(B, n, "one-hot ridge") for n in TESTS.values()
+        },
+        "aamean_pearson_range": {
+            n: _pearson_range(B, n, "per-amino-acid mean") for n in TESTS.values()
+        },
+    }
     (DATA_DIR / "S10_summary.json").write_text(json.dumps(summ, indent=2))
     out = sp.save(plot(B, C, TC), "S10")
     # Fig. 5c and its source data

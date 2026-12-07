@@ -72,6 +72,7 @@ def strip_cmd(t: str, cmd: str) -> str:
 
 
 def clean(t: str) -> str:
+    """``t`` without comments, ``\\authornote{}`` and ``\\needsnumber{}``."""
     t = "\n".join(re.sub(r"(?<!\\)%.*", "", line) for line in t.splitlines())
     for c in ("authornote", "needsnumber"):
         t = strip_cmd(t, c)
@@ -128,6 +129,7 @@ def si_files(draft: Path) -> list[str]:
 
 
 def current_orders(draft: Path) -> dict:
+    """The order lines of ``supp_order.tex`` per item kind (None when one is missing)."""
     text = (draft / "supp_order.tex").read_text()
     out = {}
     for k, cmd in ORDER_CMD.items():
@@ -136,27 +138,30 @@ def current_orders(draft: Path) -> dict:
     return out
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--draft", type=Path, required=True, help="the manuscript-draft directory")  # fmt: skip
-    ap.add_argument("--legends", choices=("skip", "inline", "after"), default="skip",
-                    help="where figure and table legends count (default: skip)")  # fmt: skip
-    a = ap.parse_args()
-    D = a.draft
-    art = clean((D / "Article.tex").read_text())
-    inputs = [f"{f}.tex" for f in re.findall(r"\\input\{(sections/[^}]+?)(?:\.tex)?\}", art)]  # fmt: skip
-    is_legend = lambda f: Path(f).name.startswith(("fig", "table"))  # noqa: E731
+def main_text_files(article: str) -> tuple[list[str], list[str], dict]:
+    """``(inputs, body, legends)`` of the cleaned ``Article.tex``: the section files it
+    inputs, those that are main text, and the display-item legends keyed by
+    ``("fig" | "tab", number)``."""
+    inputs = [f"{f}.tex" for f in re.findall(r"\\input\{(sections/[^}]+?)(?:\.tex)?\}", article)]  # fmt: skip
+
+    def is_legend(f):
+        return Path(f).name.startswith(("fig", "table"))
+
     body = [f for f in inputs if not is_legend(f)]
     legends = {}
     for f in inputs:
         m = re.match(r"(fig|table)(\d+)\.tex$", Path(f).name)
         if m:
             legends[("fig" if m.group(1) == "fig" else "tab", m.group(2))] = f
-    text = {f: clean((D / f).read_text()) for f in set(inputs) if (D / f).exists()}
+    return inputs, body, legends
 
-    # reading order of the main text
+
+def reading_order(body: list[str], legends: dict, text: dict, mode: str) -> list[str]:
+    """The main-text files in reading order, with the legends placed as ``--legends``
+    (``mode``) says: ``inline`` after the file that first cites the display item,
+    ``after`` behind the main text, ``skip`` not at all."""
     seq = []
-    if a.legends == "inline":
+    if mode == "inline":
         placed = set()
         for f in body:
             seq.append(f)
@@ -166,10 +171,23 @@ def main() -> None:
                     seq.append(lf)
                     placed.add(lf)
         seq += [lf for lf in legends.values() if lf not in placed]
-    elif a.legends == "after":
+    elif mode == "after":
         seq = body + list(legends.values())
     else:
         seq = body
+    return seq
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--draft", type=Path, required=True, help="the manuscript-draft directory")  # fmt: skip
+    ap.add_argument("--legends", choices=("skip", "inline", "after"), default="skip",
+                    help="where figure and table legends count (default: skip)")  # fmt: skip
+    a = ap.parse_args()
+    D = a.draft
+    inputs, body, legends = main_text_files(clean((D / "Article.tex").read_text()))
+    text = {f: clean((D / f).read_text()) for f in set(inputs) if (D / f).exists()}
+    seq = reading_order(body, legends, text, a.legends)
 
     have = items(D)
     known = {f"{k}{n}" for k, ns in have.items() for n in ns}

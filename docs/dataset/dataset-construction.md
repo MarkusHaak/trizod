@@ -113,8 +113,9 @@ sequence keeps one name across tiers (`global_repr_ID`), which `clusterupdate`
 in step 4 needs.
 
 Output: `final_dataset/<tier>/<tier>.fasta` (one record per sequence),
-`<tier>_all_ranked.tsv` (every kept chain with its quality score),
-`<tier>_summary.json`, and `final_dataset/_composition_cache.csv`.
+`<tier>_all_ranked.tsv` (every kept chain with its quality score) and
+`<tier>_summary.json`; and in `final_dataset/` the `_composition_cache.csv`,
+`declared_partners.tsv` and `final_dataset_summary.json`.
 
 ## 3. The TriZOD test set: `trizod dataset test-set`
 
@@ -507,7 +508,7 @@ uv run --with pyarrow python scripts/build_parquet_dataset.py \
     --pkl-dir <the build's tmp/bmrb_entries> --root <the build's data root> \
     --bmrb-dir <snapshot> --xref-sources <xref dir> \
     --uniprot-source data/external/uniprot/<date> --calibration <framework dir>
-uv run --with pyarrow trizod dataset finalize --parquet <trizod_dataset.parquet> \
+uv run --with pyarrow python -m trizod.dataset.finalize --parquet <trizod_dataset.parquet> \
     --shifts <trizod_shifts.parquet> --bundle <bundle> --bmrb-dir <snapshot> \
     --out <release dir> --crosswalk-root <checkout holding data/> \
     --pkl-dir <the build's tmp/bmrb_entries> \

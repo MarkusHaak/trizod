@@ -14,7 +14,7 @@ Inputs (read-only)
 ------------------
 * ``$RBMRB_OUT/match/lists.parquet`` (build_match.py): one row
   per rBMRB key ``<entry>_<k>`` with its snapshot ``st_id`` and the matched TriZOD chain.
-* ``trizod_dataset.parquet`` of the release (``rbmrb_common.REL``; v0.4.1: 17,403 chains).
+* ``trizod_dataset.parquet`` of the release (``rbmrb_common.REL``).
 * ``$RBMRB_OUT/match/residues.parquet`` (overlap residue counts).
 * The 2026-11-11 BMRB snapshot (``data/raw/bmrb_entries_2026-11-11``), parsed with pynmrstar.
 
@@ -185,17 +185,37 @@ README_COUNTS = {
 }
 TIERS = ["unfiltered", "tolerant", "moderate", "strict"]  # nested, strict is strictest
 G_DIS, G_ORD, G_CONF = 0.35, 0.15, 0.70
+# Screening_2 keeps a list whose pH is in [4.5, 8.5] and temperature in [293, 313] K
+PH_MIN, PH_MAX = 4.5, 8.5
+TEMP_MIN_K, TEMP_MAX_K = 293, 313
+RBMRB_ENTRIES_WITHDRAWN = 5  # rBMRB entries no longer in the 2026-11-11 snapshot
+BOOTSTRAP_SEED = 20261127  # disorder_stats' bootstrap over sequence groups
+# the coverage categories in reporting order: in rBMRB, released after the dump, then the
+# first rBMRB filter (coverage_reason)
+COVERAGE_ORDER = (
+    [
+        "in_rbmrb_v2",
+        "in_rbmrb_noref_lacs_dropped",
+        "in_rbmrb_noref_panav_dropped",
+        "in_rbmrb_noref_both_dropped",
+        "after_dump",
+    ]
+    + ALL_FILTERS
+    + ["unexplained_pred_pass"]
+)
 
 
 # --------------------------------------------------------------------------------------
 # 1. snapshot features (pynmrstar)
 # --------------------------------------------------------------------------------------
 def _first(sf, tag):
+    """The first value of ``tag`` in saveframe ``sf``, None if absent."""
     v = sf.get_tag(tag)
     return v[0] if v else None
 
 
 def _isnull(v) -> bool:
+    """True for None and the NMR-STAR null markers (NULL_MARKERS, quotes stripped)."""
     return v is None or str(v).strip().strip("'\"").lower() in NULL_MARKERS
 
 
@@ -211,6 +231,7 @@ def _num(v):
 
 
 def _parse_ph(raw):
+    """Screening_2's pH reading: a float, None when missing or not a number."""
     if raw is None:
         return None
     s = str(raw).strip()
@@ -223,6 +244,8 @@ def _parse_ph(raw):
 
 
 def _parse_temp(raw):
+    """Screening_2's temperature reading: a float with any 'K' removed (units are
+    otherwise ignored), None when missing or not a number."""
     if raw is None:
         return None
     s = str(raw).strip()
@@ -237,6 +260,7 @@ def _parse_temp(raw):
 
 
 def _loop(sf, cat):
+    """The first loop of category ``cat`` in saveframe ``sf``, None if absent."""
     for lp in sf.loops:
         if lp.category == cat:
             return lp
@@ -244,6 +268,8 @@ def _loop(sf, cat):
 
 
 def _rows(lp, tags):
+    """The loop's rows restricted to ``tags`` (case-insensitive), None for a missing
+    tag."""
     have = {t.lower(): t for t in lp.tags}
     idx = [lp.tags.index(have[t.lower()]) if t.lower() in have else None for t in tags]
     out = []
@@ -253,6 +279,12 @@ def _rows(lp, tags):
 
 
 def entry_features(entry_id: str):
+    """One snapshot entry through the rBMRB filters (step 1 of the module docstring).
+
+    Returns the entry's record (release dates, entity and sequence features, every
+    entry-level filter flag, ``parse_error``) and one record per assigned-shift list
+    (``k``, ``st_id``, row counts, the list's pH and temperature as rBMRB reads them).
+    """
     import pynmrstar
 
     path = SNAP / f"bmr{entry_id}" / f"bmr{entry_id}_3.str"
@@ -260,7 +292,7 @@ def entry_features(entry_id: str):
     lists = []
     try:
         e = pynmrstar.Entry.from_file(str(path))
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:  # any parse failure is recorded in parse_error
         rec["parse_error"] = f"{type(ex).__name__}: {ex}"[:200]
         return rec, lists
 
@@ -427,7 +459,9 @@ def entry_features(entry_id: str):
     return rec, lists
 
 
-def build_features(refresh: bool):
+def build_features(refresh: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """entry_features of every snapshot entry as two tables (entries, lists), cached in
+    OUT and re-parsed when the snapshot or the parsing code changed, or on ``refresh``."""
     ef, lf = (
         OUT / "snapshot_entry_features.parquet",
         OUT / "snapshot_list_features.parquet",
@@ -444,7 +478,7 @@ def build_features(refresh: bool):
         return pd.read_parquet(ef), pd.read_parquet(lf)
     ids = sorted(
         (p.name[3:] for p in SNAP.iterdir() if p.is_dir() and p.name.startswith("bmr")),
-        key=lambda s: int(s),
+        key=int,
     )
     log(f"parsing {len(ids)} snapshot entries (serial)")
     erecs, lrecs, t0 = [], [], time.time()
@@ -467,6 +501,9 @@ def build_features(refresh: bool):
 # 2. reproduction of the rBMRB pipeline on the snapshot
 # --------------------------------------------------------------------------------------
 def list_flags(E: pd.DataFrame, L: pd.DataFrame) -> pd.DataFrame:
+    """Every snapshot list with its entry's filter flags and the list-level ones, the
+    predicted outcome of each stage and ``first_fail`` (the first filter in ALL_FILTERS
+    order that drops it, else ``pass``)."""
     X = L.merge(
         E[["entry_id", "parse_error", "first_release_date", *ENTRY_FILTERS]],
         on="entry_id",
@@ -474,9 +511,11 @@ def list_flags(E: pd.DataFrame, L: pd.DataFrame) -> pd.DataFrame:
     )
     X["key"] = X.entry_id + "_" + X.k.astype(str)
     X["ph_missing"] = X.rb_ph.isna()
-    X["ph_out"] = X.rb_ph.notna() & ((X.rb_ph < 4.5) | (X.rb_ph > 8.5))
+    X["ph_out"] = X.rb_ph.notna() & ((X.rb_ph < PH_MIN) | (X.rb_ph > PH_MAX))
     X["temp_missing"] = X.rb_temp.isna()
-    X["temp_out"] = X.rb_temp.notna() & ((X.rb_temp < 293) | (X.rb_temp > 313))
+    X["temp_out"] = X.rb_temp.notna() & (
+        (X.rb_temp < TEMP_MIN_K) | (X.rb_temp > TEMP_MAX_K)
+    )
     X["noref_empty"] = X.n_bb5 == 0
     X["noref_mismatch"] = X.key.isin(NOREF_MISMATCH)
     for c in ENTRY_FILTERS:
@@ -493,6 +532,7 @@ def list_flags(E: pd.DataFrame, L: pd.DataFrame) -> pd.DataFrame:
 
 
 def waterfall_entries(E: pd.DataFrame) -> dict:
+    """Entries dropped by each entry-level filter in turn, and those left."""
     left = E[E.parse_error.isna()].copy()
     out = {"start": int(len(left))}
     for c in ENTRY_FILTERS:
@@ -507,6 +547,7 @@ def waterfall_entries(E: pd.DataFrame) -> dict:
 # helpers
 # --------------------------------------------------------------------------------------
 def vc(s: pd.Series) -> dict:
+    """value_counts (nulls included) as ``{str: int}``."""
     return {str(k): int(v) for k, v in s.value_counts(dropna=False).items()}
 
 
@@ -547,39 +588,25 @@ def disorder_stats(
     return res
 
 
-def tier_rank(t):
+def tier_rank(t) -> int:
+    """Index of tier ``t`` in TIERS (stricter is higher), -1 for no tier."""
     return TIERS.index(t) if isinstance(t, str) and t in TIERS else -1
 
 
+def _head(d: dict, n: int) -> dict:
+    """The first ``n`` items of ``d``."""
+    return dict(list(d.items())[:n])
+
+
 # --------------------------------------------------------------------------------------
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--refresh", action="store_true")
-    args = ap.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    R: dict = {}
-    rng = np.random.default_rng(20261127)
-
-    E, L = build_features(args.refresh)
-    R["snapshot"] = {
-        "entries": int(len(E)),
-        "parse_errors": int(E.parse_error.notna().sum()),
-        "lists": int(len(L)),
-    }
-    log(json.dumps(R["snapshot"]))
-
-    lists = pd.read_parquet(MATCH / "lists.parquet")
-    rb_keys = set(lists.key)
-    v2_keys = set(lists.key[lists.in_lacs_v2])
-    rb_entries = set(lists.entry_id)
-
-    X = list_flags(E, L)
-    X["in_noref"] = X.key.isin(rb_keys)
-    X["in_v2"] = X.key.isin(v2_keys)
-    X["in_panav_v1"] = X.key.isin(set(lists.key[lists.in_panav_v1]))
-    X["in_lacs_v1"] = X.key.isin(set(lists.key[lists.in_lacs_v1]))
-
-    # ---- dump date ------------------------------------------------------------------
+# 2. dump date and the validation of the reproduction
+# --------------------------------------------------------------------------------------
+def dump_date(
+    E: pd.DataFrame, X: pd.DataFrame, rb_entries: set, R: dict
+) -> pd.DataFrame:
+    """R["dump_date"]: the dump's lower bound (latest first release of an rBMRB entry).
+    Adds ``in_rbmrb_entry``, ``release`` and ``after_dump`` to ``E`` and returns ``X``
+    with ``after_dump``."""
     E["in_rbmrb_entry"] = E.entry_id.isin(rb_entries)
     rd = pd.to_datetime(E.first_release_date, errors="coerce")
     E["release"] = rd
@@ -594,7 +621,7 @@ def main() -> int:
         "snapshot_entries_released_after_bound": int(len(after)),
         "snapshot_entries_no_release_date": int(rd.isna().sum()),
         "readme_dump_entries": README_COUNTS["dump_entries"],
-        "rbmrb_entries_missing_from_snapshot": 5,
+        "rbmrb_entries_missing_from_snapshot": RBMRB_ENTRIES_WITHDRAWN,
         "note": "snapshot entries released <= bound + 5 withdrawn rBMRB entries ~ dump size",
     }
     # entries after the bound by month
@@ -609,8 +636,13 @@ def main() -> int:
     E["after_dump"] = rd > d_low
     X = X.merge(E[["entry_id", "after_dump"]], on="entry_id", how="left")
     X["after_dump"] = X.after_dump.fillna(False).astype(bool)
+    return X
 
-    # ---- validation of the reproduction on pre-dump entries ---------------------------
+
+def reproduction(E: pd.DataFrame, X: pd.DataFrame, rb_keys: set, R: dict) -> None:
+    """R["reproduction"]: the reproduced filters on the pre-dump snapshot against the
+    README counts (entry and list waterfalls) and against the real noref_v1 key set
+    (confusion matrix, examples)."""
     Xb = X[~X.after_dump & X.parse_error.isna()]
     Eb = E[~E.after_dump & E.parse_error.isna()]
     R["reproduction"] = {
@@ -664,7 +696,34 @@ def main() -> int:
     R["reproduction"]["rbmrb_keys_after_bound"] = int((X.in_noref & X.after_dump).sum())
     log(json.dumps(R["reproduction"], indent=1, default=str)[:4000])
 
-    # ---- TriZOD chains ---------------------------------------------------------------
+
+# --------------------------------------------------------------------------------------
+# 3. TriZOD chains
+# --------------------------------------------------------------------------------------
+def coverage_reason(r) -> str:
+    """A chain's coverage category: where it sits in rBMRB, else ``after_dump``, else
+    the first rBMRB filter that drops its list."""
+    if r.in_rbmrb:
+        if r.in_lacs_v2:
+            return "in_rbmrb_v2"
+        if r.in_panav_v1 and not r.in_lacs_v1:
+            return "in_rbmrb_noref_lacs_dropped"
+        if r.in_lacs_v1 and not r.in_panav_v1:
+            return "in_rbmrb_noref_panav_dropped"
+        if not r.in_lacs_v1 and not r.in_panav_v1:
+            return "in_rbmrb_noref_both_dropped"
+        return "in_rbmrb_noref_other"
+    if r.after_dump:
+        return "after_dump"
+    if r.first_fail != "pass":
+        return r.first_fail
+    return "unexplained_pred_pass"
+
+
+def trizod_chains(lists: pd.DataFrame, X: pd.DataFrame) -> pd.DataFrame:
+    """The release's chains with their G counts (``n_sc``, ``n_dis``, ``n_ord``,
+    ``n_conf``), the matched rBMRB key of their list (``rep_id`` = the representative
+    chain), the snapshot list's filter flags and ``coverage`` (coverage_reason)."""
     cols = [
         "id",
         "entry_id",
@@ -745,36 +804,13 @@ def main() -> int:
         suffixes=("", "_snap"),
     )
     assert T.first_fail.notna().all(), "every TriZOD list must be in the snapshot"
+    T["coverage"] = T.apply(coverage_reason, axis=1)
+    return T
 
-    def reason(r):
-        if r.in_rbmrb:
-            if r.in_lacs_v2:
-                return "in_rbmrb_v2"
-            if r.in_panav_v1 and not r.in_lacs_v1:
-                return "in_rbmrb_noref_lacs_dropped"
-            if r.in_lacs_v1 and not r.in_panav_v1:
-                return "in_rbmrb_noref_panav_dropped"
-            if not r.in_lacs_v1 and not r.in_panav_v1:
-                return "in_rbmrb_noref_both_dropped"
-            return "in_rbmrb_noref_other"
-        if r.after_dump:
-            return "after_dump"
-        if r.first_fail != "pass":
-            return r.first_fail
-        return "unexplained_pred_pass"
 
-    T["coverage"] = T.apply(reason, axis=1)
-    order = (
-        [
-            "in_rbmrb_v2",
-            "in_rbmrb_noref_lacs_dropped",
-            "in_rbmrb_noref_panav_dropped",
-            "in_rbmrb_noref_both_dropped",
-            "after_dump",
-        ]
-        + ALL_FILTERS
-        + ["unexplained_pred_pass"]
-    )
+def chain_waterfall(T: pd.DataFrame, R: dict) -> None:
+    """R["trizod_chains"] counts and the first-reason waterfalls (chains, filters before
+    the dump date) and R["trizod_lists_waterfall_first_reason"] (lists)."""
     cov = T.coverage.value_counts()
     R["trizod_chains"] = {
         "n_chains": int(len(T)),
@@ -786,7 +822,7 @@ def main() -> int:
             T[T.in_rbmrb][["entry_id", "st_id"]].drop_duplicates().shape[0]
         ),
         "chains_in_rbmrb_non_representative": int((T.in_rbmrb & ~T.is_rep).sum()),
-        "waterfall_first_reason": {k: int(cov.get(k, 0)) for k in order},
+        "waterfall_first_reason": {k: int(cov.get(k, 0)) for k in COVERAGE_ORDER},
     }
     wf = R["trizod_chains"]["waterfall_first_reason"]
     assert sum(wf.values()) == len(T)
@@ -798,7 +834,7 @@ def main() -> int:
     )
     cff = ff.value_counts()
     R["trizod_chains"]["waterfall_first_reason_filters_first"] = {
-        k: int(cff.get(k, 0)) for k in order
+        k: int(cff.get(k, 0)) for k in COVERAGE_ORDER
     }
     R["trizod_chains"]["after_dump_chains_pass_all_filters"] = int(
         (T.after_dump & ~T.in_rbmrb & (T.first_fail == "pass")).sum()
@@ -806,8 +842,14 @@ def main() -> int:
     # the same at list level
     TL = T.drop_duplicates(["entry_id", "st_id"])
     cl = TL.coverage.value_counts()
-    R["trizod_lists_waterfall_first_reason"] = {k: int(cl.get(k, 0)) for k in order}
+    R["trizod_lists_waterfall_first_reason"] = {
+        k: int(cl.get(k, 0)) for k in COVERAGE_ORDER
+    }
 
+
+def chain_filter_details(T: pd.DataFrame, E: pd.DataFrame, R: dict) -> None:
+    """More of R["trizod_chains"]: non-exclusive filter flags and their combinations,
+    condition values and agreement, and a breakdown of each main filter reason."""
     # non-exclusive filter flags among chains not in rBMRB and released before the bound
     out_pre = T[~T.in_rbmrb & ~T.after_dump]
     R["trizod_chains"]["not_in_rbmrb_pre_dump"] = int(len(out_pre))
@@ -833,14 +875,12 @@ def main() -> int:
     # condition-imputation effect: TriZOD chains whose list lacks a deposited pH / temperature
     R["trizod_chains"]["ph_missing_rbmrb_style"] = {
         "chains": int(T.ph_missing.sum()),
-        "trizod_ph_value_counts_top": vc(T.ph[T.ph_missing].round(2)).__class__(
-            list(vc(T.ph[T.ph_missing].round(2)).items())[:5]
-        ),
+        "trizod_ph_value_counts_top": _head(vc(T.ph[T.ph_missing].round(2)), 5),
     }
     R["trizod_chains"]["temp_missing_rbmrb_style"] = {
         "chains": int(T.temp_missing.sum()),
-        "trizod_temperature_value_counts_top": dict(
-            list(vc(T.temperature[T.temp_missing].round(1)).items())[:5]
+        "trizod_temperature_value_counts_top": _head(
+            vc(T.temperature[T.temp_missing].round(1)), 5
         ),
     }
     both = T.rb_ph.notna() & T.ph.notna()
@@ -870,14 +910,14 @@ def main() -> int:
     R["trizod_chains"]["length_gt500_chains"] = int((T.length > 500).sum())
     # temperature / pH: how far outside, and is it a unit reading (rBMRB ignores units)?
     to = T[T.coverage == "temp_out"]
-    win_t = to.temperature.between(293, 313)
+    win_t = to.temperature.between(TEMP_MIN_K, TEMP_MAX_K)
     R["trizod_chains"]["temp_out_first_reason"] = {
         "chains": int(len(to)),
-        "rb_temp_lt293": int((to.rb_temp < 293).sum()),
-        "rb_temp_gt313": int((to.rb_temp > 313).sum()),
+        "rb_temp_lt293": int((to.rb_temp < TEMP_MIN_K).sum()),
+        "rb_temp_gt313": int((to.rb_temp > TEMP_MAX_K).sum()),
         "rb_temp_le_100_probably_celsius": int((to.rb_temp <= 100).sum()),
         "trizod_temperature_in_293_313": int(win_t.sum()),
-        "rb_temp_of_those_top": dict(list(vc(to.rb_temp[win_t]).items())[:8]),
+        "rb_temp_of_those_top": _head(vc(to.rb_temp[win_t]), 8),
         "trizod_temperature_bins": vc(
             pd.cut(to.temperature, [0, 273, 283, 293, 313, 323, 400]).astype(str)
         ),
@@ -885,18 +925,16 @@ def main() -> int:
     po = T[T.coverage == "ph_out"]
     R["trizod_chains"]["ph_out_first_reason"] = {
         "chains": int(len(po)),
-        "rb_ph_lt4.5": int((po.rb_ph < 4.5).sum()),
-        "rb_ph_gt8.5": int((po.rb_ph > 8.5).sum()),
-        "trizod_ph_in_4.5_8.5": int(po.ph.between(4.5, 8.5).sum()),
+        "rb_ph_lt4.5": int((po.rb_ph < PH_MIN).sum()),
+        "rb_ph_gt8.5": int((po.rb_ph > PH_MAX).sum()),
+        "trizod_ph_in_4.5_8.5": int(po.ph.between(PH_MIN, PH_MAX).sum()),
         "rb_ph_bins": vc(pd.cut(po.rb_ph, [-1, 3, 4, 4.5, 8.5, 9, 10, 15]).astype(str)),
     }
     tm = T[T.coverage.isin(["ph_missing", "temp_missing"])]
     R["trizod_chains"]["cond_missing_first_reason_trizod_values"] = {
-        "ph_missing_trizod_ph": dict(
-            list(vc(T.ph[T.coverage == "ph_missing"].round(2)).items())[:5]
-        ),
-        "temp_missing_trizod_temperature": dict(
-            list(vc(T.temperature[T.coverage == "temp_missing"].round(1)).items())[:5]
+        "ph_missing_trizod_ph": _head(vc(T.ph[T.coverage == "ph_missing"].round(2)), 5),
+        "temp_missing_trizod_temperature": _head(
+            vc(T.temperature[T.coverage == "temp_missing"].round(1)), 5
         ),
         "n": int(len(tm)),
     }
@@ -936,7 +974,10 @@ def main() -> int:
         (T.pred_noref & T.in_rbmrb).sum()
     )
 
-    # ---- by split and tier -------------------------------------------------------------
+
+def by_group(T: pd.DataFrame, R: dict) -> None:
+    """R["by_group"]: coverage of every split, of the train representatives and of the
+    pool per tier."""
     groups = {"all": T}
     for s_ in ["train", "redundant", "test_trizod", "test_chezod117", "excluded"]:
         groups[f"split={s_}"] = T[T.split == s_]
@@ -955,11 +996,16 @@ def main() -> int:
             "in_rbmrb_v2": int(df.in_lacs_v2.sum()),
             "frac_in_noref": float(df.in_rbmrb.mean()) if len(df) else None,
             "frac_in_v2": float(df.in_lacs_v2.mean()) if len(df) else None,
-            "reasons": {k: int(cc.get(k, 0)) for k in order if cc.get(k, 0)},
+            "reasons": {k: int(cc.get(k, 0)) for k in COVERAGE_ORDER if cc.get(k, 0)},
         }
     R["by_group"] = bys
 
-    # ---- rBMRB side --------------------------------------------------------------------
+
+def rbmrb_side(
+    lists: pd.DataFrame, T: pd.DataFrame, X: pd.DataFrame, E: pd.DataFrame, R: dict
+) -> None:
+    """R["rbmrb_side"]: each rBMRB variant's lists by match status and TriZOD split and
+    tier; writes rbmrb_unmatched_lists.tsv (the unmatched lists' snapshot features)."""
     rbm = lists.copy()
     tzs = T[["id", "split", "train_tier", "pool_tier"]].rename(
         columns={"id": "trizod_id"}
@@ -1043,7 +1089,10 @@ def main() -> int:
         "trizod_excluded_lists_reproduced_pass": int((u.first_fail == "pass").sum()),
     }
 
-    # ---- disorder content ----------------------------------------------------------------
+
+def disorder(T: pd.DataFrame, rng: np.random.Generator, R: dict) -> None:
+    """R["disorder"]: disorder_stats of the chain groups, in a fixed order (the
+    bootstrap draws from ``rng`` one group after the other)."""
     dis = {}
     dgroups = {
         "trizod_all": T,
@@ -1089,7 +1138,10 @@ def main() -> int:
     R["disorder"] = dis
     R["disorder"]["cuts"] = {"disordered": G_DIS, "ordered": G_ORD, "confident": G_CONF}
 
-    # ---- like-for-like overlap at residue level -------------------------------------------
+
+def overlap(T: pd.DataFrame, matched: pd.DataFrame, v2_keys: set, R: dict) -> None:
+    """R["overlap"]: the like-for-like overlap, lists, chains and residues with both an
+    rBMRB raw value and a TriZOD G-score."""
     res = pq.read_table(
         MATCH / "residues.parquet",
         columns=[
@@ -1134,7 +1186,9 @@ def main() -> int:
     }
     log(json.dumps(R["overlap"], indent=1))
 
-    # ---- outputs -------------------------------------------------------------------------
+
+def write_tables(T: pd.DataFrame, X: pd.DataFrame, R: dict) -> None:
+    """chain_coverage.parquet, snapshot_list_flags.parquet and results.json."""
     keep = [
         "id",
         "entry_id",
@@ -1170,7 +1224,7 @@ def main() -> int:
         "n_conf",
     ]
     T[keep].to_parquet(OUT / "chain_coverage.parquet", index=False)
-    X.drop(columns=[]).to_parquet(OUT / "snapshot_list_flags.parquet", index=False)
+    X.to_parquet(OUT / "snapshot_list_flags.parquet", index=False)
 
     with open(OUT / "results.json", "w") as fh:
         json.dump(
@@ -1179,6 +1233,48 @@ def main() -> int:
             indent=1,
             default=lambda o: o.item() if hasattr(o, "item") else str(o),
         )
+
+
+# --------------------------------------------------------------------------------------
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--refresh", action="store_true")
+    args = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    R: dict = {}
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+
+    E, L = build_features(args.refresh)
+    R["snapshot"] = {
+        "entries": int(len(E)),
+        "parse_errors": int(E.parse_error.notna().sum()),
+        "lists": int(len(L)),
+    }
+    log(json.dumps(R["snapshot"]))
+
+    lists = pd.read_parquet(MATCH / "lists.parquet")
+    rb_keys = set(lists.key)
+    v2_keys = set(lists.key[lists.in_lacs_v2])
+    rb_entries = set(lists.entry_id)
+
+    X = list_flags(E, L)
+    X["in_noref"] = X.key.isin(rb_keys)
+    X["in_v2"] = X.key.isin(v2_keys)
+    X["in_panav_v1"] = X.key.isin(set(lists.key[lists.in_panav_v1]))
+    X["in_lacs_v1"] = X.key.isin(set(lists.key[lists.in_lacs_v1]))
+
+    X = dump_date(E, X, rb_entries, R)
+    reproduction(E, X, rb_keys, R)
+
+    T = trizod_chains(lists, X)
+    chain_waterfall(T, R)
+    chain_filter_details(T, E, R)
+    by_group(T, R)
+    rbmrb_side(lists, T, X, E, R)
+    disorder(T, rng, R)
+    overlap(T, lists[lists.match_status == "matched"], v2_keys, R)
+
+    write_tables(T, X, R)
     plots(T, E, X, R)
     write_md(R)
     log("done")
@@ -1186,9 +1282,10 @@ def main() -> int:
 
 
 def plots(T, E, X, R):
-    import matplotlib
+    """PNG diagnostics: the chain waterfall, release dates and G-score distributions."""
+    import matplotlib as mpl
 
-    matplotlib.use("Agg")
+    mpl.use("Agg")
     import matplotlib.pyplot as plt
 
     # 1 waterfall bar
@@ -1276,10 +1373,12 @@ def plots(T, E, X, R):
 
 
 def _p(x):
+    """A share as a percentage with one decimal, ``n/a`` for None."""
     return "n/a" if x is None else f"{100 * x:.1f} %"
 
 
 def write_md(R):
+    """results.md: the main numbers of ``R`` as Markdown tables."""
     tc = R["trizod_chains"]
     rp = R["reproduction"]
     lines = [
@@ -1294,7 +1393,8 @@ def write_md(R):
         "",
         f"- latest first-release date of any rBMRB entry: **{dd['lower_bound_max_release_of_rbmrb_entries']}**",
         f"- snapshot entries released on or before it: {dd['snapshot_entries_released_le_bound']:,}"
-        f" (+5 since withdrawn = {dd['snapshot_entries_released_le_bound'] + 5:,}; README dump: 16,991); after it: "
+        f" (+{RBMRB_ENTRIES_WITHDRAWN} since withdrawn = {dd['snapshot_entries_released_le_bound'] + RBMRB_ENTRIES_WITHDRAWN:,}; "
+        f"README dump: {README_COUNTS['dump_entries']:,}); after it: "
         f"{dd['snapshot_entries_released_after_bound']:,}",
         "",
     ]
@@ -1310,17 +1410,19 @@ def write_md(R):
         "|---|--:|--:|",
     ]
     w = rp["entry_waterfall_pre_dump_snapshot"]
-    lines.append(f"| entries | {w['start']:,} | 16,991 |")
+    lines.append(f"| entries | {w['start']:,} | {README_COUNTS['dump_entries']:,} |")
     for k in ENTRY_FILTERS:
         lines.append(f"| {k} | {w[k]:,} | {README_COUNTS[k]:,} |")
-    lines.append(f"| entries left | {w['entries_left']:,} | 10,048 |")
+    lines.append(
+        f"| entries left | {w['entries_left']:,} | {README_COUNTS['entries_left']:,} |"
+    )
     lw = rp["list_waterfall_pre_dump"]
     lines += [
-        f"| lists | {lw['lists']:,} | 10,542 |",
-        f"| pH | {lw['ph']:,} | 1,162 |",
-        f"| temperature | {lw['temp']:,} | 1,542 |",
-        f"| stage 2 | {lw['stage2']:,} | 7,838 |",
-        f"| noref | {lw['noref']:,} | 7,758 |",
+        f"| lists | {lw['lists']:,} | {README_COUNTS['lists']:,} |",
+        f"| pH | {lw['ph']:,} | {README_COUNTS['ph']:,} |",
+        f"| temperature | {lw['temp']:,} | {README_COUNTS['temp']:,} |",
+        f"| stage 2 | {lw['stage2']:,} | {README_COUNTS['stage2']:,} |",
+        f"| noref | {lw['noref']:,} | {README_COUNTS['noref']:,} |",
         "",
     ]
     lines += [

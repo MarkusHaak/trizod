@@ -56,10 +56,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 sys.path.insert(0, str(sp.REPO))
-from trizod.dataset.mmseqs import COMMON  # noqa: E402
+from trizod.dataset.mmseqs import COMMON
 
 CZ1325_SEQS = sp.CHEZOD_1325 / "allseqs1325.txt"
 CZ1325_SCORES = sp.CHEZOD_1325 / "allscores1325newest.txt"
@@ -108,16 +108,18 @@ def read_macros(path: Path) -> dict:
 def read_chezod1325() -> tuple[list[str], int]:
     """CheZOD1325 sequences (one per protein, duplicates kept) and scored residues."""
     seqs = []
-    for line in open(CZ1325_SEQS):
-        f = line.split()
-        if len(f) >= 2:
-            seqs.append(f[1])
+    with open(CZ1325_SEQS) as fh:
+        for line in fh:
+            f = line.split()
+            if len(f) >= 2:
+                seqs.append(f[1])
     n_res = 0
-    for line in open(CZ1325_SCORES):
-        line = line.strip()
-        if line.startswith("["):
-            vals = [float(x) for x in line.strip("[]").split(",") if x.strip()]
-            n_res += sum(1 for v in vals if v != 999)
+    with open(CZ1325_SCORES) as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith("["):
+                vals = [float(x) for x in line.strip("[]").split(",") if x.strip()]
+                n_res += sum(1 for v in vals if v != 999)
     return seqs, n_res
 
 
@@ -136,12 +138,12 @@ def mmseqs_clusters(name: str, seqs: list[str], work: Path) -> dict:
     wd.mkdir(parents=True, exist_ok=True)
     fa = wd / "in.fasta"
     with open(fa, "w") as fh:
-        for i, s in enumerate(seqs):
-            fh.write(f">s{i}\n{s}\n")
+        fh.writelines(f">s{i}\n{s}\n" for i, s in enumerate(seqs))
     sp.pc.run_mmseqs(
         ["easy-cluster", fa, wd / "res", wd / "tmp", *cmd_tail], wd / "mmseqs.log", exe
     )
-    reps = {ln.split("\t")[0] for ln in open(wd / "res_cluster.tsv") if ln.strip()}
+    with open(wd / "res_cluster.tsv") as fh:
+        reps = {ln.split("\t")[0] for ln in fh if ln.strip()}
     out = {
         "name": name,
         "n_seqs": len(seqs),
@@ -155,6 +157,11 @@ def mmseqs_clusters(name: str, seqs: list[str], work: Path) -> dict:
 
 
 def compute(work: Path) -> pd.DataFrame:
+    """The panel's counts: one row per ``quantity`` (chains, residues, clusters) and
+    ``set`` (TriZOD, CheZOD1325, CheZOD117 and, for clusters, TriZOD over all sequences),
+    with its definition, the MMseqs2 command and version, and the ratio to CheZOD1325.
+    ``attrs`` holds the numbers of clustered TriZOD sequences. ``work``: the MMseqs2 cache
+    directory."""
     df = sp.load_main(columns=["id", "sequence", "is_bound", "length", "mask"])
     tz_chains = len(df)
     tz_res = int(sum(np.asarray(m, bool).sum() for m in df["mask"]))
@@ -247,6 +254,7 @@ MS = 5.0  # marker diameter (pt)
 
 
 def plot(d: pd.DataFrame, out_name: str) -> None:
+    """Fig. 1c: one dumbbell per row of ``ROWS`` from the :func:`compute` table ``d``."""
     from matplotlib import ticker as mticker
 
     fig = sp.figure(FIG_W, FIG_H)
@@ -304,6 +312,7 @@ def plot(d: pd.DataFrame, out_name: str) -> None:
 
 # ----------------------------------------------------------------------------------
 def _check(name, got, ref, tol=0):
+    """Print whether ``got`` lies within ``tol`` of the numbers.tex value ``ref``."""
     if ref is None:
         print(f"  ---- {name}: data {got:,}  (no macro to compare)")
         return True

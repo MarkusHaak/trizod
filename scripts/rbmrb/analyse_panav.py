@@ -39,12 +39,11 @@ three offsets), PNG diagnostics; the loop scan is cached in ../panav_loop_map.js
 from __future__ import annotations
 
 import json
-import sys
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from rbmrb_common import BASE, JAR, MATCH, REL, log, panav_loop_map
+from rbmrb_common import BASE, JAR, MATCH, REL, log, panav_loop_map, parse_args
 from scipy import stats
 
 from trizod.offsets import lacs_off_ppm_col, total_off_ppm_col
@@ -67,6 +66,7 @@ R: dict = {}  # every number, -> results.json
 # statistics
 # ----------------------------------------------------------------------------------
 def pear(x, y):
+    """Pearson r over the finite pairs; NaN below 3 pairs."""
     m = np.isfinite(x) & np.isfinite(y)
     if m.sum() < 3:
         return float("nan")
@@ -74,6 +74,7 @@ def pear(x, y):
 
 
 def spear(x, y):
+    """Spearman rho over the finite pairs; NaN below 3 pairs."""
     m = np.isfinite(x) & np.isfinite(y)
     if m.sum() < 3:
         return float("nan")
@@ -132,6 +133,8 @@ def agreement_metrics(x, y, L) -> dict:
 
 
 def contingency(a: np.ndarray, b: np.ndarray) -> dict:
+    """2x2 table of two boolean flags with conditional rates, Jaccard, odds ratio and
+    Fisher's exact p (the last two only without an empty cell)."""
     a, b = a.astype(bool), b.astype(bool)
     n11 = int((a & b).sum())
     n10 = int((a & ~b).sum())
@@ -158,22 +161,9 @@ def contingency(a: np.ndarray, b: np.ndarray) -> dict:
     return out
 
 
-# ----------------------------------------------------------------------------------
-# main
-# ----------------------------------------------------------------------------------
-def main() -> int:
-    refresh = "--refresh" in sys.argv
-    OUT.mkdir(parents=True, exist_ok=True)
-
-    L = pd.read_parquet(MATCH / "lists.parquet")
-    jar = json.loads(JAR.read_text())
-    R["inputs"] = {
-        "lists_parquet_rows": len(L),
-        "jar_entries": len(jar),
-        "jar_entries_with_result": sum(1 for v in jar.values() if v),
-        "jar_lists": sum(len(v["shift_lists"]) for v in jar.values() if v),
-        "jar_offset_key_sets": {},
-    }
+def jar_offset_key_sets(jar: dict) -> dict:
+    """How often each set of offset keys occurs over the jar's lists, and ``has_null``:
+    the number of null offsets."""
     ks = {}
     for v in jar.values():
         if v:
@@ -183,16 +173,16 @@ def main() -> int:
                 for a in s["offsets"].values():
                     if a is None:
                         ks["has_null"] = ks.get("has_null", 0) + 1
-    R["inputs"]["jar_offset_key_sets"] = ks
+    return ks
 
-    # ---- loop maps: every jar entry (for the manuscript replication) + rBMRB entries
-    want = sorted({e for e, v in jar.items() if v} | set(L.entry_id.astype(str)))
-    log(f"loop map for {len(want):,} entries ...")
-    LM = panav_loop_map(want, refresh)
 
-    # ======================================================================
-    # (i) rBMRB makeshift-PANAV vs jar, per rBMRB panav_v1 list
-    # ======================================================================
+# ======================================================================
+# (i) rBMRB makeshift-PANAV vs jar, per rBMRB panav_v1 list
+# ======================================================================
+def match_jar(L: pd.DataFrame, jar: dict, LM: dict) -> pd.DataFrame:
+    """The rBMRB panav_v1 lists with their jar loop (``jar_status``, ``jar_loop``) and,
+    where the jar fitted the list, its offsets (``jar_add_<A>``, the jar's sign) and
+    flag counts."""
     P = L[L.in_panav_v1].copy()
     P["entry_id"] = P.entry_id.astype(str)
     P["st_id"] = P.st_id.astype("string")
@@ -229,7 +219,13 @@ def main() -> int:
                     row["jar_n_suspicious"] = sl["n_suspicious"]
         rows.append(row)
     J = pd.DataFrame(rows)
-    P = P.merge(J, on="key", how="left")
+    return P.merge(J, on="key", how="left")
+
+
+def jar_vs_makeshift(L: pd.DataFrame, P: pd.DataFrame, jar: dict, LM: dict) -> None:
+    """R["i_jar_vs_makeshift"]: makeshift's PANAV against the jar on the same lists
+    (``P``, match_jar): jar status, offset agreement and fitted status per atom, the
+    jar's default on lists without data, and the flag counts."""
     st_counts = P.jar_status.value_counts().to_dict()
     R["i_jar_vs_makeshift"] = {
         "rbmrb_panav_v1_lists": int(len(P)),
@@ -339,7 +335,12 @@ def main() -> int:
         "median_jar_per_list": float(np.median(njar)),
     }
 
-    # sign checks: same sign expected for makeshift add vs jar p; opposite vs TriZOD
+
+def sign_checks(L: pd.DataFrame, P: pd.DataFrame) -> pd.DataFrame:
+    """R["sign_checks"]: makeshift add vs jar p (same sign expected) and vs TriZOD
+    (opposite), sub == -add, and per residue panav - noref == add. Returns the residue
+    table, reused by the flag analysis."""
+    M = P[P.jar_status.eq("jar_matched")]
     sc = {}
     for a in ATOMS:
         sc[a] = {
@@ -410,10 +411,15 @@ def main() -> int:
         np.abs(rr.rb_panav[both] - rr.rb_noref[both] - rr["add"][both]).max()
     )
     R["sign_checks"]["residue_pairs_checked"] = int(both.sum())
+    return res
 
-    # ======================================================================
-    # (ii) offsets vs TriZOD, side by side with TriZOD vs jar
-    # ======================================================================
+
+# ======================================================================
+# (ii) offsets vs TriZOD, side by side with TriZOD vs jar
+# ======================================================================
+def vs_trizod(P: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """makeshift's PANAV, the jar and rBMRB's LACS against TriZOD's offsets on the
+    matched panav_v1 lists (returned, with the results of R["ii_vs_trizod"])."""
     T = P[P.match_status.eq("matched")].copy()
     ii = {
         "n_lists_matched_panav_v1": int(len(T)),
@@ -464,7 +470,12 @@ def main() -> int:
         }
         for a in ATOMS
     }
+    return T, ii
 
+
+def trizod_vs_jar_all(jar: dict, LM: dict) -> dict:
+    """The manuscript's TriZOD-vs-jar numbers replicated on the release over every jar
+    list (fig2b match_st logic); writes trizod_vs_jar_all_lists.parquet."""
     # per-chain shift counts of the four atoms (to drop jar "no data" defaults)
     sh = pq.read_table(
         MAIN.parent / "trizod_shifts.parquet",
@@ -483,6 +494,7 @@ def main() -> int:
     ).to_pandas()
     D["entry_id"] = D.entry_id.astype(str)
     D["st_id"] = D.st_id.astype(str)
+    # dict(groupby) would fail: dict() takes GroupBy.keys (an attribute) for a mapping
     by = {k: g for k, g in D.groupby(["entry_id", "st_id"])}  # noqa: C416
     # one loop map: that of the snapshot the jar ran on
     rows, stt = (
@@ -546,13 +558,15 @@ def main() -> int:
         }
     rep = {"match_stats": stt, "n_matched": int(len(MM)), "per_atom": pa}
     MM.to_parquet(OUT / "trizod_vs_jar_all_lists.parquet", index=False)
-    ii["trizod_vs_jar_all_jar_lists"] = rep
-    ii["manuscript_quoted_trizod_vs_jar"] = MANUSCRIPT
-    R["ii_vs_trizod"] = ii
+    return rep
 
-    # ======================================================================
-    # (iii) flags vs TriZOD far-outlier flag and masking
-    # ======================================================================
+
+# ======================================================================
+# (iii) flags vs TriZOD far-outlier flag and masking
+# ======================================================================
+def flags(res: pd.DataFrame, T: pd.DataFrame) -> None:
+    """R["iii_flags"]: rBMRB's PANAV deviant/suspicious flags on the matched lists
+    against TriZOD's far-outlier flag, its |MAD z| and what TriZOD scores."""
     iii = {}
     rm = res[res.key.isin(T.key)].copy()  # matched panav_v1 lists, all 6 atoms
     flag = rm.rb_panav_flag.fillna(False).astype(bool)
@@ -671,6 +685,42 @@ def main() -> int:
     }
     R["iii_flags"] = iii
 
+
+# ----------------------------------------------------------------------------------
+# main
+# ----------------------------------------------------------------------------------
+def main() -> int:
+    refresh = parse_args(
+        __doc__,
+        refresh="rescan the snapshot's loop order instead of reading panav_loop_map.json",
+    ).refresh
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    L = pd.read_parquet(MATCH / "lists.parquet")
+    jar = json.loads(JAR.read_text())
+    R["inputs"] = {
+        "lists_parquet_rows": len(L),
+        "jar_entries": len(jar),
+        "jar_entries_with_result": sum(1 for v in jar.values() if v),
+        "jar_lists": sum(len(v["shift_lists"]) for v in jar.values() if v),
+        "jar_offset_key_sets": {},
+    }
+    R["inputs"]["jar_offset_key_sets"] = jar_offset_key_sets(jar)
+
+    # ---- loop maps: every jar entry (for the manuscript replication) + rBMRB entries
+    want = sorted({e for e, v in jar.items() if v} | set(L.entry_id.astype(str)))
+    log(f"loop map for {len(want):,} entries ...")
+    LM = panav_loop_map(want, refresh)
+
+    P = match_jar(L, jar, LM)
+    jar_vs_makeshift(L, P, jar, LM)
+    res = sign_checks(L, P)
+    T, ii = vs_trizod(P)
+    ii["trizod_vs_jar_all_jar_lists"] = trizod_vs_jar_all(jar, LM)
+    ii["manuscript_quoted_trizod_vs_jar"] = MANUSCRIPT
+    R["ii_vs_trizod"] = ii
+    flags(res, T)
+
     # ---- write
     keep = (
         [
@@ -705,9 +755,11 @@ def main() -> int:
 
 
 def plots(P, T) -> None:
-    import matplotlib
+    """scatter_offsets.png (makeshift vs jar, makeshift vs TriZOD) and
+    hist_makeshift_minus_jar.png."""
+    import matplotlib as mpl
 
-    matplotlib.use("Agg")
+    mpl.use("Agg")
     import matplotlib.pyplot as plt
 
     M = P[P.jar_status.eq("jar_matched")]
@@ -766,6 +818,7 @@ def plots(P, T) -> None:
 
 
 def f2(v):
+    """A number with 3 decimals, ``nan`` for None or a non-finite float."""
     return (
         "nan"
         if v is None or (isinstance(v, float) and not np.isfinite(v))
@@ -774,6 +827,7 @@ def f2(v):
 
 
 def write_md() -> None:
+    """results.md: the main tables of (i), (ii) and (iii), from R."""
     i = R["i_jar_vs_makeshift"]
     ii = R["ii_vs_trizod"]
     iii = R["iii_flags"]

@@ -60,7 +60,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import style_paper as sp  # noqa: E402
+import style_paper as sp
 
 # ----------------------------------------------------------------------------------
 # the selection rule (blueprint 6.1)
@@ -301,10 +301,12 @@ UNSCORED_Y = -0.085  # centre of the strip
 
 
 def _fx(x_mm: float) -> float:
+    """Figure fraction of ``x_mm`` mm from the left edge."""
     return x_mm / FIG_W
 
 
 def _fy(y_mm_from_top: float) -> float:
+    """Figure fraction of ``y_mm_from_top`` mm below the top edge."""
     return 1 - y_mm_from_top / FIG_H
 
 
@@ -316,10 +318,12 @@ def _text(fig, x_mm, y_mm, s, color=sp.INK, **kw):
 
 
 def _axes(fig, top_mm: float, h_mm: float):
+    """Axes over the track area (``X0`` to ``X1``), ``h_mm`` high from ``top_mm``."""
     return fig.add_axes([_fx(X0), _fy(top_mm + h_mm), (X1 - X0) / FIG_W, h_mm / FIG_H])
 
 
 def _residue_axis(ax, L: int, labels: bool) -> None:
+    """The shared residue axis of a track (ticks and labels only on the last track)."""
     ax.set_xlim(0.5, L + 0.5)
     ax.set_xticks([t for t in (1, 20, 40, 60, 80, 100, 120, 140) if t <= L])
     if not labels:
@@ -327,14 +331,22 @@ def _residue_axis(ax, L: int, labels: bool) -> None:
 
 
 def draw_tracks(fig, res: pd.DataFrame) -> None:
-    from matplotlib.patches import Rectangle
-
+    """The four residue tracks of the record (headers, then tracks 1-4, top to bottom)."""
     L = len(res)
     x = res.residue.to_numpy()
     for key, (top, _) in TRACKS.items():
         _text(fig, X0, top - 0.9, HEADERS[key])
+    _backbone_track(fig, res, x, L)
+    _sidechain_track(fig, res, x, L)
+    _k_track(fig, res, x, L)
+    _g_track(fig, res, x, L)
 
-    # 1. backbone shifts: one row per atom type, a dark cell where a shift is deposited
+
+def _backbone_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
+    """Track 1, backbone shifts: one row per atom type, a dark cell where a shift is
+    deposited."""
+    from matplotlib.patches import Rectangle
+
     top, h = TRACKS["bb"]
     ax = _axes(fig, top, h)
     n = len(BB_ROWS)
@@ -356,7 +368,9 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
         ax.spines[s].set_visible(False)
     _residue_axis(ax, L, labels=False)
 
-    # 2. side-chain shifts per residue (bars from zero)
+
+def _sidechain_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
+    """Track 2: side-chain shifts per residue (bars from zero)."""
     top, h = TRACKS["sc"]
     ax = _axes(fig, top, h)
     v = res.n_sidechain_shifts.to_numpy()
@@ -365,7 +379,9 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
     ax.set_yticks([0, 10])
     _residue_axis(ax, L, labels=False)
 
-    # 3. shift count k: bar height and the shared k scale (sp.K_CMAP)
+
+def _k_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
+    """Track 3, shift count k: bar height and the shared k scale (sp.K_CMAP)."""
     top, h = TRACKS["k"]
     ax = _axes(fig, top, h)
     kk = res.k.to_numpy()
@@ -374,7 +390,10 @@ def draw_tracks(fig, res: pd.DataFrame) -> None:
     ax.set_yticks([0, sp.K_RANGE[1]])
     _residue_axis(ax, L, labels=False)
 
-    # 4. G-score with the binary cut G_DIS; the line breaks at unscored residues, marked x
+
+def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
+    """Track 4, G-score with the binary cut G_DIS; the line breaks at unscored residues,
+    marked x; "disordered" / "ordered" written on the two sides of the cut."""
     top, h = TRACKS["g"]
     ax = _axes(fig, top, h)
     g = res.gscore.to_numpy()
@@ -512,6 +531,7 @@ def draw_card(
 
 
 def _table_glyph(fig, x_mm: float, top_mm: float, w: float, h: float) -> None:
+    """A small table icon (header row, two rules, one column rule), ``w`` x ``h`` mm."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
 
@@ -583,6 +603,7 @@ def draw_tables(fig, x_mm: float, top_mm: float) -> None:
 
 
 def plot(row: pd.Series, res: pd.DataFrame, out_name: str = "fig1b") -> None:
+    """Fig. 1b: the tracks, the card and the panel letter, saved as ``<out_name>.pdf``."""
     fig = sp.figure(FIG_W, FIG_H)
     draw_tracks(fig, res)
     draw_card(fig, row)

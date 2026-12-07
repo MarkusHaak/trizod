@@ -2,11 +2,14 @@
 and (where the BMRB mirror is present) real entries."""
 
 import math
+import os
+import subprocess
+import sys
 
 import pytest
 
-import trizod.bmrb.bmrb as bmrb
 from tests.conftest import BMRB_DIR, requires_bmrb_data
+from trizod.bmrb import bmrb
 
 # --------------------------------------------------------------------------- #
 # a synthetic entry, assembled from saveframes
@@ -342,6 +345,28 @@ def test_backbone_and_deposited_reads_share_the_sequence_guards():
     rows = [_row("CA", "55.1", pos="0")]  # 1-based index
     assert bmrb.get_valid_bbshifts(rows, "L") is None
     assert bmrb.get_deposited_shifts(rows, "L") is None
+
+
+def test_the_one_based_seq_id_guard_holds_under_python_optimize(tmp_path):
+    """The Seq_ID >= 1 guard is no ``assert``: ``python -O`` strips asserts,
+    which let Seq_ID 0 through to read the residue from the sequence's end."""
+    code = (
+        "from trizod.bmrb import bmrb\n"
+        "rows = [('1', '1', '0', 'LEU', 'CA', 'C', '55.1', '', '1')]\n"
+        "print(bmrb.get_valid_bbshifts(rows, 'L') is None,"
+        " bmrb.get_deposited_shifts(rows, 'L') is None)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-O", "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONHASHSEED": "0"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.split() == ["True", "True"]
 
 
 def test_backbone_read_ignores_non_canonical_residues():

@@ -56,7 +56,9 @@ def training_representatives(rows, tier: str) -> list[dict]:
 
 
 def strictest_tier(chain_id: str, membership) -> str | None:
-    """The strictest tier whose ``membership[tier]`` contains ``chain_id``."""
+    """The strictest tier whose ``membership[tier]`` (the tier's members: a
+    set, list or ID-keyed dict) contains ``chain_id``; None when no tier does.
+    Any key works: the test-set step passes sequences."""
     found = None
     for tier in TIER_ORDER:
         if chain_id in membership.get(tier, ()):

@@ -29,6 +29,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+from trizod.align import STANDARD
 from trizod.dataset import release_info as ri
 from trizod.dataset.ids import natural_key
 
@@ -47,6 +48,10 @@ INPUTS_DIR = "provenance/known_issues_inputs"
 TEMPERATURE_PLACEHOLDER_EVIDENCE = (
     "deposited 273 K read as not deposited; scored at the 298 K default"
 )
+#: A deposited "kelvin" temperature below this value was read as °C, one from
+#: it up to 100 as °F (``SampleConditions.get_temperature`` in
+#: :mod:`trizod.bmrb.bmrb`).
+CELSIUS_BELOW = 50
 
 
 # --------------------------------------------------------------------------- #
@@ -70,6 +75,8 @@ def temperature_placeholder_rows(rows: list[dict]) -> list[tuple[str, str, str]]
 
 
 def _condition_of(entry, row):
+    """The sample conditions of a release row's shift table in its parsed
+    ``BmrbEntry``; None when the entry has no such shift table."""
     key = (str(row["st_id"]), str(row["entity_assem_id"]), str(row["entity_id"]))
     hit = entry.get_peptide_shifts().get(key)
     if hit is None:
@@ -119,7 +126,7 @@ def classify_conditions(cond) -> list[tuple[str, str]]:
             and np.isnan(unfixed)
         )
         if not same and not np.isnan(num):
-            kind = "celsius" if num < 50 else "fahrenheit"
+            kind = "celsius" if num < CELSIUS_BELOW else "fahrenheit"
             out.append(
                 (
                     f"temperature_{kind}_as_kelvin",
@@ -181,7 +188,7 @@ def condition_issues(
             entry = load_entry(
                 eid, Path(pkl_dir), bmrb_dir, (source_sha256 or {}).get(eid)
             )
-        except Exception as exc:  # noqa: BLE001 - recorded, never fatal
+        except Exception as exc:  # any failure: recorded per chain, never fatal
             for r in by_entry[eid]:
                 out.append((r["id"], "conditions_unread", f"{type(exc).__name__}"))
             continue
@@ -201,7 +208,8 @@ def condition_issues(
 
 
 def _read_tsv(path) -> list[dict]:
-    with open(path, newline="") as fh:
+    """The rows of a headed tab-separated table, as dicts."""
+    with Path(path).open(newline="") as fh:
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
@@ -223,8 +231,9 @@ CONSTRUCT_INPUT = f"{INPUTS_DIR}/construct_caveats.tsv"
 
 
 def _nonstandard_positions(row) -> tuple[list[int], int]:
-    std = set("ACDEFGHIKLMNPQRSTVWY")
-    pos = [i + 1 for i, ch in enumerate(row["sequence"]) if ch not in std]
+    """The 1-based positions of the non-standard letters of a row's sequence,
+    and how many of them are scored (``mask`` true)."""
+    pos = [i + 1 for i, ch in enumerate(row["sequence"]) if ch not in STANDARD]
     mask = row.get("mask") or []
     scored = sum(1 for p in pos if p - 1 < len(mask) and mask[p - 1])
     return pos, scored
@@ -394,6 +403,8 @@ def excluded_chains(path, rows_by_id: dict) -> list[tuple[str, str, str]]:
 
 
 def few_scored_training(rows: list[dict]) -> list[tuple[str, str, str]]:
+    """Training representatives with fewer than ``K_MIN_RELIABLE`` scored
+    residues (``mask`` true)."""
     return [
         (
             r["id"],

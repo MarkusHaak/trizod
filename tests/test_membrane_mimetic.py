@@ -176,6 +176,11 @@ def test_class_kinds(label, kind):
     assert membrane.MIMETIC_CLASSES_BY_LABEL[label].kind == kind
 
 
+def test_a_class_of_unknown_kind_is_refused():
+    with pytest.raises(ValueError, match="kind 'lipid' is not"):
+        membrane.MimeticClass("x", "lipid", None, None, r"x")
+
+
 def test_additive_cmcs_in_water():
     cmc = {
         label: cls.cmc_millimolar

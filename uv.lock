@@ -1185,7 +1185,7 @@ provides-extras = ["figures"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=8.4.2" },
+    { name = "pytest", specifier = ">=9.0" },
     { name = "ruff", specifier = ">=0.15.5" },
     { name = "trizod", extras = ["figures"] },
 ]

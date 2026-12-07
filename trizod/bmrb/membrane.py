@@ -128,7 +128,11 @@ class MimeticClass:
     pattern: str
 
     def __post_init__(self):
-        assert self.kind in (BILAYER, MICELLE, ADDITIVE), self.kind
+        if self.kind not in (BILAYER, MICELLE, ADDITIVE):
+            raise ValueError(
+                f"mimetic class {self.label!r}: kind {self.kind!r} is not "
+                f"{BILAYER!r}, {MICELLE!r} or {ADDITIVE!r}"
+            )
 
 
 # Shared fragments. Names are matched lower-cased; "not preceded/followed by a
@@ -620,6 +624,7 @@ def sample_level_classes(sample) -> list[MimeticClass]:
 
 
 def _sample_id(sample) -> str:
+    """A sample's ``_Sample.ID``, stripped; ``""`` when it has none."""
     return str(getattr(sample, "id", None) or "").strip()
 
 
@@ -706,6 +711,7 @@ class MembraneOverride:
 
 @functools.cache
 def _load_overrides(path: Path) -> dict[str, MembraneOverride]:
+    """:func:`load_overrides`, read once per path."""
     overrides = load_curated(
         path,
         MembraneOverride,

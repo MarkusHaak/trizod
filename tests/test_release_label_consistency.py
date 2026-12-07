@@ -62,7 +62,7 @@ builder = load_builder()
 
 def _jsonl(path: Path) -> dict[str, dict]:
     out = {}
-    with open(path) as fh:
+    with path.open() as fh:
         for line in fh:
             line = line.strip()
             if line:
@@ -72,7 +72,7 @@ def _jsonl(path: Path) -> dict[str, dict]:
 
 
 def _fasta_ids(path: Path) -> set[str]:
-    with open(path) as fh:
+    with path.open() as fh:
         return {ln[1:].split()[0] for ln in fh if ln.startswith(">")}
 
 
