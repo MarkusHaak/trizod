@@ -217,3 +217,99 @@ def test_replacing_the_readme_sets_it_as_the_preview_again(tmp_path, monkeypatch
     monkeypatch.setattr(zd, "set_default_preview", lambda s, d: previews.append(d))
     zd.replace_files(zen, DRAFT, [readme], dry=False)
     assert previews == [DRAFT]
+
+
+# A record of its own (the code's software record), not a version of another.
+
+DEPOSITIONS = f"{zd.API}/deposit/depositions"
+TAG_URL = "https://github.com/MarkusHaak/trizod/tree/v9.9.9"
+
+
+def _software(tmp_path):
+    """A source archive and the metadata of its record."""
+    archive = tmp_path / "trizod-v9.9.9.zip"
+    archive.write_bytes(b"PK source")
+    meta = tmp_path / "software.json"
+    meta.write_text(
+        json.dumps(
+            {"title": "TriZOD code", "version": "9.9.9", "upload_type": "software"}
+        )
+    )
+    return archive, meta
+
+
+def test_new_record_creates_a_record_uploads_the_files_and_reserves_a_doi(tmp_path):
+    archive, meta = _software(tmp_path)
+    created = {}
+
+    def create(kw):
+        created.update(kw["json"])
+        return _deposition()
+
+    md5 = hashlib.md5(archive.read_bytes()).hexdigest()
+    zen = FakeZenodo(
+        {
+            ("POST", DEPOSITIONS): create,
+            ("PUT", f"https://bucket/{archive.name}"): {"checksum": f"md5:{md5}"},
+            ("GET", RECORD_DRAFT): {"pids": {}},
+            ("POST", f"{RECORD_DRAFT}/pids/doi"): {
+                "pids": {"doi": {"identifier": "10.5281/zenodo.42"}}
+            },
+            ("GET", DEPOSITION): _deposition(archive.name),
+        }
+    )
+
+    doi = zd.new_record(zen, [archive], meta, TAG_URL, dry=False)
+
+    assert doi == "10.5281/zenodo.42"
+    md = created["metadata"]
+    assert md["upload_type"] == "software"
+    assert md["version"] == "9.9.9"
+    assert md["prereserve_doi"] is True
+    assert {"identifier": TAG_URL, "relation": "isSupplementTo"}.items() <= (
+        md["related_identifiers"][0].items()
+    )
+    # a record of its own: no other record is versioned
+    assert not any("/versions" in url for _, url, _ in zen.calls)
+
+
+def test_new_record_with_a_missing_path_changes_nothing(tmp_path):
+    archive, meta = _software(tmp_path)
+    zen = FakeZenodo({})
+    with pytest.raises(SystemExit, match="each path as its own argument"):
+        zd.new_record(zen, [archive, tmp_path / "missing.zip"], meta, None, dry=False)
+    assert zen.calls == []
+
+
+def test_a_dry_run_new_record_checks_the_files_and_sends_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    archive, meta = _software(tmp_path)
+    monkeypatch.setattr(zd, "_session", lambda: pytest.fail("a dry run connected"))
+    zd.main(["new-record", "--metadata", str(meta), "--dry-run", str(archive)])
+    out = capsys.readouterr().out
+    assert "new record: 1 file" in out
+    assert "dry run: nothing sent" in out
+
+
+def test_new_record_needs_its_own_metadata_file(tmp_path, monkeypatch, capsys):
+    """The default, .zenodo.json, describes the dataset: a new record from it
+    would start a second dataset concept, so new-record has no default."""
+    archive, _ = _software(tmp_path)
+    monkeypatch.setattr(zd, "_session", lambda: pytest.fail("connected"))
+    with pytest.raises(SystemExit):
+        zd.main(["new-record", str(archive)])
+    assert "the following arguments are required: --metadata" in capsys.readouterr().err
+
+
+def test_the_software_metadata_states_the_code_version_and_mit():
+    import tomllib
+
+    data = json.loads(
+        (ROOT / "scripts" / "release" / "zenodo_software.json").read_text()
+    )
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert data["upload_type"] == "software"
+    assert data["license"] == "mit"
+    assert data["version"] == pyproject["project"]["version"]
+    assert [c["name"] for c in data["creators"]] == ["Haak, Markus", "Senoner, Tobias"]

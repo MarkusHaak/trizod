@@ -22,6 +22,11 @@ write it into ``CITATION.cff`` (in place of ``RESERVE-AT-DRAFT``) and set
 ``date-released`` there on publication; re-run ``trizod dataset finalize``;
 then ``fill`` the draft with the new folder.
 
+The code has a record of its own, a software record, made by ``new-record`` from
+``zenodo_software.json`` next to this script and a source archive of the code tag
+(``git archive``). ``new-record`` has no default metadata: ``.zenodo.json``
+describes the dataset, whose records are versions of one concept.
+
 Usage:
     # new version of the latest published record: metadata, then all files
     uv run --with requests python scripts/release/zenodo_draft.py new-version \\
@@ -32,6 +37,12 @@ Usage:
     # replace some files in an existing draft
     uv run --with requests python scripts/release/zenodo_draft.py replace-files \\
         --draft <deposition id> <release folder>/README.md ...
+    # a record of its own (the code's software record): metadata, then the files
+    git archive --format=zip --prefix=trizod-<version>/ -o trizod-v<version>.zip v<version>
+    uv run --with requests python scripts/release/zenodo_draft.py new-record \\
+        --metadata scripts/release/zenodo_software.json \\
+        --tag-url https://github.com/MarkusHaak/trizod/tree/v<version> \\
+        trizod-v<version>.zip --dry-run
     # show a draft's state (metadata summary, files, reserved DOI)
     uv run --with requests python scripts/release/zenodo_draft.py show --draft <deposition id>
 """
@@ -283,6 +294,38 @@ def upload(s, draft: dict, paths: list[Path], dry: bool) -> None:
             )
 
 
+def _summary(md: dict) -> str:
+    """One line on the deposit metadata ``md``."""
+    return (
+        f"  metadata: {md['title']!r}, version {md.get('version')}, "
+        f"{len(md.get('creators', []))} creators, licence {md.get('license')}"
+    )
+
+
+def new_record(
+    s, paths: list[Path], meta: Path, tag_url: str | None, dry: bool
+) -> str | None:
+    """Create a record of its own (its own concept DOI, not a version of another)
+    from ``meta`` with ``paths`` as its files, as a draft; return its DOI."""
+    _require_files(paths)
+    md = load_metadata(meta, tag_url)
+    print(f"new record: {len(paths)} file{'' if len(paths) == 1 else 's'}")
+    print(f"{_summary(md)}, type {md.get('upload_type')}")
+    if dry:
+        upload(s, {"links": {"bucket": "<bucket>"}}, paths, dry=True)
+        print("dry run: nothing sent")
+        return None
+    draft = _call(
+        lambda: s.post(f"{API}/deposit/depositions", json={"metadata": md}),
+        "new record",
+    )
+    upload(s, draft, paths, False)
+    doi = reserve_doi(s, draft["id"])
+    show(s, draft["id"])
+    print("Draft saved, NOT published. Review it on the edit page, then publish there.")
+    return doi
+
+
 def new_version(
     s, record: int, files_dir: Path, tag_url: str | None, dry: bool, meta: Path
 ):
@@ -290,10 +333,7 @@ def new_version(
     md = load_metadata(meta, tag_url)
     paths = release_files(files_dir, md.get("version"))
     print(f"new version of record {record}: {len(paths)} files from {files_dir}")
-    print(
-        f"  metadata: {md['title']!r}, version {md.get('version')}, "
-        f"{len(md.get('creators', []))} creators, licence {md.get('license')}"
-    )
+    print(_summary(md))
     if dry:
         upload(s, {"links": {"bucket": "<bucket>"}}, paths, dry=True)
         print("dry run: nothing sent")
@@ -391,6 +431,12 @@ def main(argv=None):
     new_cmd.add_argument("--tag-url", default=None)
     new_cmd.add_argument("--dry-run", action="store_true")
     new_cmd.add_argument("--metadata", type=Path, default=METADATA)
+    # no default metadata: .zenodo.json describes the dataset, whose records are versions
+    record_cmd = sub.add_parser("new-record")
+    record_cmd.add_argument("--metadata", type=Path, required=True)
+    record_cmd.add_argument("paths", type=Path, nargs="+")
+    record_cmd.add_argument("--tag-url", default=None)
+    record_cmd.add_argument("--dry-run", action="store_true")
     replace_cmd = sub.add_parser("replace-files")
     replace_cmd.add_argument("--draft", type=int, required=True)
     replace_cmd.add_argument("paths", type=Path, nargs="+")
@@ -409,8 +455,13 @@ def main(argv=None):
             None, args.record, args.files, args.tag_url, dry=True, meta=args.metadata
         )
         return
+    if args.cmd == "new-record" and args.dry_run:
+        new_record(None, args.paths, args.metadata, args.tag_url, dry=True)
+        return
     s = _session()
-    if args.cmd == "new-version":
+    if args.cmd == "new-record":
+        new_record(s, args.paths, args.metadata, args.tag_url, dry=False)
+    elif args.cmd == "new-version":
         new_version(
             s, args.record, args.files, args.tag_url, dry=False, meta=args.metadata
         )
