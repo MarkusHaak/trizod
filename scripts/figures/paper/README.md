@@ -103,12 +103,12 @@ variable below is optional; unset, the build of record is read.
 | `TRIZOD_REBUILD_LOG` | build log with the four `print_filter_losses()` reports | `<RECORD_DIR>/build.log` |
 | `TRIZOD_PKL_DIR` | the build's BmrbEntry pickles (`make_numbers.py`, S3) | `<root>/tmp/bmrb_entries` |
 | `TRIZOD_DRAW_DIR` | the test-set draw: `_tmp/`, `TriZOD_test_set_clu.tsv` (`make_numbers.py` only; a rebuild re-resolves the pinned set without redrawing it) | the first of `<build>/testset` and `<root>/data/interim/build/testset` that holds `_tmp/`, else `<checkout>/data/interim/build/testset` |
-| `TRIZOD_CHEZOD_VER` | CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (Fig. 3c, S17, `make_numbers.py`) | `<checkout>/data/<RECORD_CHEZOD>` on the record's root, else `<root>/data/interim/chezod_verification` |
+| `TRIZOD_CHEZOD_VER` | CheZOD1325 reproduction run, LACS off: `trizod_potenci_only.json`, `reproduce_summary.json`, `summary.json`, `per_entry.csv` (S24, S17, `make_numbers.py`) | `<checkout>/data/<RECORD_CHEZOD>` on the record's root, else `<root>/data/interim/chezod_verification` |
 | `TRIZOD_REREF_ABLATION` | re-referencing ablation of `scripts/validation/rereferencing_ablation.py` (S6d) | `<checkout>/data/<RECORD_ABLATION>` |
 | `TRIZOD_THRESHOLD_FRAMEWORK_DIR` | threshold framework run (S20; `threshold_numbers.py --framework-dir`) | `<checkout>/data/<RECORD_FRAMEWORK>`; `threshold_numbers.py` has none |
 | `TRIZOD_MMSEQS` | the MMseqs2 binary (`paper_config.mmseqs_exe`) | `tools/mmseqs-18-8cc5c/mmseqs/bin/mmseqs` of the root or the checkout, else `mmseqs` on `PATH` |
 | `TRIZOD_CACHE_DIR` | the caches (and `make_numbers.py --work-dir`) | `tmp/` of the code checkout |
-| `TRIZOD_RAW_BMRB` | raw snapshot of Fig. 4d, S23 and `bound_numbers.py` | `<root>/data/raw/bmrb_entries_2026-11-11` if present, else `<root>/data/raw/bmrb_entries` |
+| `TRIZOD_RAW_BMRB` | raw snapshot of Fig. 4c, S23 and `bound_numbers.py` | `<root>/data/raw/bmrb_entries_2026-11-11` if present, else `<root>/data/raw/bmrb_entries` |
 | `TRIZOD_KNOWN_ISSUES` | the release's `known_issues.tsv` (`bound_numbers.py`) | the one next to a Parquet identical to the release's |
 
 Rules that keep one build:
@@ -155,19 +155,21 @@ NMR-STAR files (`paper_raw_scan.py`).
 
 | Figure | Script | Writes | Main inputs |
 |---|---|---|---|
-| Fig. 1a, pipeline overview | none: TikZ `fig1a_overview.tex` in the draft | | macros from `numbers.tex` |
-| Fig. 1b, one chain record | `fig1b_record.py` | `fig1b.pdf`; `source_data/fig1b.csv`, `fig1b_rule.csv` | Parquet, shifts, raw scan; the chain is chosen by a fixed rule (`select_example`) |
-| Fig. 1c, scale against CheZOD1325 | `fig1c_scale.py` | `fig1c.pdf`; `source_data/fig1c.csv` | Parquet, CheZOD1325 and CheZOD117 sequences, MMseqs2 |
-| Fig. 2a-d, conditions, annotations, shifts, repeats | `fig2_composition.py` | `fig2_composition.pdf`; `source_data/fig2*.csv`, `fig2_summary.json` | Parquet, shifts, tiers, raw scan, `filter_defaults` |
-| Fig. 3a, ubiquitin | `fig1a_ubiquitin.py` | `fig3a_ubiquitin.pdf`; `source_data/fig3a_ubiquitin*.csv` | Parquet, tiers, raw BMRB (ubiquitin entries) |
-| Fig. 3b, same residue, different shift count | `fig2a_kpaired.py` | `fig3b_kpaired.pdf`; `source_data/fig3b_kpaired.csv` | Parquet (`--replot` redraws from the CSV) |
-| Fig. 3c, CheZOD reproduction | `fig2c_chezod.py` | `fig3c_chezod.pdf`; `source_data/fig3c_chezod.csv` | CheZOD1325, the LACS-off run (`$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, or `--potenci-only PATH`), unfiltered tier |
-| Fig. 4a, same vs different conditions | `fig3b_conditions.py` | `fig4a.pdf`; `source_data/fig4a.csv`, `fig3_data/fig3b*` | Parquet, tiers, raw scan |
-| Fig. 4b, size against replicate agreement | `fig3a_reliability.py` | `fig4b.pdf`; `source_data/fig4b.csv`, `fig3_data/fig3a*` | Parquet, tiers, bundle train FASTAs |
-| Fig. 4c, one single-study pair | `fig4b_pair.py` | `fig4c.pdf`; `source_data/fig4c_profiles.csv`, `fig4c_pairs.csv` (Suppl. Table 14 data), `fig4c_numbers.json` | Parquet, unfiltered tier, raw scan |
-| Fig. 4d, bound chains | `fig4d_bound.py` | `fig4d_bound.pdf`; `fig4_data/fig4d_*.csv`, `fig4d_numbers.json` | Parquet, shifts, raw BMRB (`TRIZOD_RAW_BMRB`), MMseqs2 |
-| Fig. 5a, 5b, held-out sets vs training | `fig3c_split.py` | `fig5a_split.pdf`, `fig5b_disorder.pdf`; `fig5_data/fig5a_points.csv`, `fig5b_disorder_classes.csv`, `fig5ab_numbers.json` | Parquet, bundle train and test FASTAs, tiers, MMseqs2 |
-| Fig. 5c, baselines against the replicate ceiling | `supp_s10_baselines.py` (`draw_main`) | `fig5c_baselines.pdf`; `fig5_data/fig5c_*` | Parquet, tiers, MMseqs2; intervals resample homology components (`test_component`) |
+| Fig. 1a, dataset overview | none: TikZ `fig1a_overview.tex` in the draft | | macros from `numbers.tex` |
+| Fig. 1b, deposited pH and temperature | `fig2_composition.py` | `fig1b_conditions.pdf` (78 x 55 mm); `source_data/fig2a_conditions.csv` | Parquet, tiers, raw scan, `filter_defaults` |
+| Fig. 1c, size against replicate agreement | `fig3a_reliability.py` | `fig1c_replicates.pdf` (78 x 55 mm); `source_data/fig4b.csv`, `fig3_data/fig3a*` | Parquet, tiers, bundle train FASTAs |
+| Fig. 1d, held-out sets vs training | `fig3c_split.py` | `fig1d_split.pdf` (78 x 58 mm); `fig5_data/fig5a_points.csv`, `fig5ab_numbers.json` | Parquet, bundle train and test FASTAs, tiers, MMseqs2 |
+| Fig. 1e, scale against CheZOD1325 | `fig1c_scale.py` | `fig1e_scale.pdf` (78 x 58 mm); `source_data/fig1c.csv` | Parquet, CheZOD1325 and CheZOD117 sequences, MMseqs2 |
+| Fig. 2a, one chain record | `fig1b_record.py` | `fig2a_record.pdf` (105 x 73 mm); `source_data/fig1b.csv`, `fig1b_rule.csv` | Parquet, shifts, raw scan; the chain is chosen by a fixed rule (`select_example`) |
+| Fig. 2b, repeated measurements | `fig2_composition.py` | `fig2b_repeats.pdf` (52 x 73 mm); `source_data/fig2d_*.csv` | Parquet |
+| Fig. 2c, sample properties per tier | `fig2_composition.py` | `fig2c_properties.pdf` (80 x 52 mm); `source_data/fig2b_annotations.csv` | Parquet, tiers, raw scan |
+| Fig. 2d, shifts by atom type | `fig2_composition.py` | `fig2d_shifts.pdf` (78 x 52 mm); `source_data/fig2c_*.csv` | shifts |
+| Fig. 3a, same residue, different shift count | `fig2a_kpaired.py` | `fig3a_kpaired.pdf` (106 x 52 mm); `source_data/fig3b_kpaired.csv` | Parquet (`--replot` redraws from the CSV) |
+| Fig. 3b, probability of disorder against G | `supp_s20_threshold.py` (`draw_calibration`) | `fig3b_calibration.pdf` (52 x 52 mm); data as S20 | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
+| Fig. 3c, baselines against the replicate ceiling | `supp_s10_baselines.py` (`draw_main`) | `fig3c_baselines.pdf` (160 x 36 mm); `fig5_data/fig5c_*` | Parquet, tiers, MMseqs2; intervals resample homology components (`test_component`) |
+| Fig. 4a, same vs different conditions | `fig3b_conditions.py` | `fig4a_conditions.pdf` (160 x 50 mm; `A_LAYOUT`); `source_data/fig4a.csv`, `fig3_data/fig3b*` | Parquet, tiers, raw scan |
+| Fig. 4b, one single-study pair | `fig4b_pair.py` | `fig4b_pair.pdf` (160 x 55 mm); `source_data/fig4c_profiles.csv`, `fig4c_pairs.csv` (Suppl. Table 14 data), `fig4c_numbers.json` | Parquet, unfiltered tier, raw scan |
+| Fig. 4c, bound chains | `fig4d_bound.py` | `fig4c_bound.pdf` (160 x 41 mm); `fig4_data/fig4d_*.csv`, `fig4d_numbers.json` | Parquet, shifts, raw BMRB (`TRIZOD_RAW_BMRB`), MMseqs2 |
 | S1, training and test sets | none: TikZ `S1.tex` in the draft | | |
 | S2, G-score theory | `supp_s2_gscore_theory.py` | `S2.pdf`; `suppfigs_b_data/S2_summary.json` | Parquet, `trizod.scoring` |
 | S3, filter losses per tier | `supp_s3_filter_losses.py` | `S3.pdf`; `suppfigs_a_data/S3_filter_losses.csv`, `S3_cosolvent_groups.csv` | build log, the build's pickles (`TRIZOD_PKL_DIR`; stale ones re-parsed from the raw snapshot), `filter_defaults` |
@@ -176,7 +178,7 @@ NMR-STAR files (`paper_raw_scan.py`).
 | S6, re-referencing | `supp_s6_rereferencing.py` | `S6.pdf`; `suppfigs_c_data/S6*` | Parquet, shifts, unfiltered tier, `external/bmrb_lacs/`, the ablation (`TRIZOD_REREF_ABLATION`; without it panel d is left out) |
 | S7, replicate analyses | `supp_s7_replicates.py` | `S7.pdf`; `suppfigs_b_data/S7_*` | Parquet, tiers |
 | S8, ubiquitin and replicate gallery | `supp_s8_replicate_gallery.py` | `S8.pdf`; `suppfigs_c_data/S8_*` | Parquet, raw BMRB (ubiquitin entries), MMseqs2 |
-| S10, baselines and headroom | `supp_s10_baselines.py` | `S10.pdf`; `suppfigs_b_data/S10_*` | as Fig. 5c |
+| S10, baselines and headroom | `supp_s10_baselines.py` | `S10.pdf`; `suppfigs_b_data/S10_*` | as Fig. 3c |
 | S12, failure cases | `supp_s12_failure_cases.py` | `S12.pdf`; `suppfigs_b_data/S12_*` | Parquet, shifts, tiers |
 | S15, shift companion table | `supp_s15_shift_companion.py` | `S15.pdf`; `suppfigs_a_data/S15*` | shifts, Parquet, tiers |
 | S16, MAD far-outlier flag | `supp_s16_mad_flag.py` | `S16.pdf`; `suppfigs_a_data/S16*` | shifts, Parquet, tiers |
@@ -185,10 +187,20 @@ NMR-STAR files (`paper_raw_scan.py`).
 | S20, G-score cuts | `supp_s20_threshold.py` | `S20.pdf`; `suppfigs_d_data/S20*.csv` | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
 | S21, what strict filtering removes | `fig3b_conditions.py` | `fig4d.pdf`; `source_data/fig4d.csv` | as Fig. 4a |
 | S22, TriZOD against rBMRB | `scripts/rbmrb/fig_rbmrb_comparison.py` | `fig_rbmrb_comparison.pdf` in `$RBMRB_OUT`, not `--out-dir`; the draft holds it as `S22.pdf` | the rBMRB comparison runs (settings and run order in `scripts/rbmrb/rbmrb_common.py`) |
-| S23, binding shifts G towards order | `supp_s23_bound_trend.py` | `S23.pdf`; `fig4_data/S23_bins.csv`, `S23_sequences.csv` | as Fig. 4d |
+| S23, binding shifts G towards order | `supp_s23_bound_trend.py` | `S23.pdf`; `fig4_data/S23_bins.csv`, `S23_sequences.csv` | as Fig. 4c |
+| S24, CheZOD1325 reproduction | `fig2c_chezod.py` | `S24.pdf` (78 x 58 mm, no letter); `source_data/fig3c_chezod.csv` | CheZOD1325, the LACS-off run (`$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, or `--potenci-only PATH`), unfiltered tier |
+| S25, disorder shares per set | `fig3c_split.py` | `S25.pdf` (78 x 58 mm, no letter); `fig5_data/fig5b_disorder_classes.csv`, `fig5ab_numbers.json` | as Fig. 1d |
 
 The draft does not place S4, S10, S17 and S18 at present; their scripts still run, and
 `make_numbers.py` uses the S10 and S17 analyses.
+
+Figure numbers follow the dataset-first layout of 8 Dec 2026. Source-data files keep the
+names of the old figure numbers (for example `source_data/fig4b.csv` is Fig. 1c), and
+`fig2_composition.py` still writes the old 2 x 2 figure, `fig2_composition.pdf` (letters
+a-d). Outputs the draft no longer places, still written: `fig3c_chezod.pdf` (the old
+Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 3a,
+`fig1a_ubiquitin.py`, retired: Supplementary Fig. S8a shows the ubiquitin profiles;
+`make_numbers.py` and S8 still use its analysis).
 
 ### Modules that are not generators
 
@@ -199,11 +211,11 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
   at its final size and placed at 1:1: 160 mm full width (`W_DOUBLE`), 78 mm half width
   (`W_SINGLE`). All text is 7 pt, nothing is below 6 pt, and panel letters are 8 pt bold.
   Each entity keeps one colour in every figure (`ENTITY`, `CAT`, `COND`, the tier ramp).
-- `fig3_replicates.py`: the replicate analyses behind Figs. 3b and 4a-c, S7, S10 and the
+- `fig3_replicates.py`: the replicate analyses behind Figs. 1c, 3a, 4a and 4b, S7, S10 and the
   single-study pairs (`one_factor_pairs`). Run alone, it writes
   `fig3_data/one_factor_pairs.csv`.
-- `release_stats.py`: repeated measurements of exact sequences (Fig. 2d) and the check
-  behind the ubiquitin example of Fig. 3a.
+- `release_stats.py`: repeated measurements of exact sequences (Fig. 2b) and the check
+  behind the ubiquitin example of `fig1a_ubiquitin.py`.
 - `paper_raw_scan.py`: the raw NMR-STAR scan (submission dates, sample conditions,
   organisms) and the "deposited condition" rule. Run it alone with `--refresh` to rebuild
   its cache.
@@ -212,7 +224,7 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
 
 - **Re-scoring.** Three steps run scoring or filtering code, each in a subprocess without
   pyarrow, and only when their cache misses or on `--recompute` / `--refresh`: S6c
-  re-scores 150 sampled chains with `get_offset_corrected_shifts()`; Fig. 4d re-scores its
+  re-scores 150 sampled chains with `get_offset_corrected_shifts()`; Fig. 4c re-scores its
   case chains; S3 rebuilds the pre-filter frames from the build's pickles (about 10 min),
   re-parsing in memory those written by other parsing code from the build's raw snapshot
   (`trizod.figures.build_entries`), after checking each file against the hash its pickle
@@ -221,14 +233,14 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
   `$TRIZOD_CACHE_DIR`): `manuscript_numbers/`, `paper_figures/` (raw scan, deposited
   conditions, entry authors, S3 cosolvent groups), `paper_figs/` (PANAV loop map, S6c
   recovery, S8 case search, CheZOD117 components), `fig1c_mmseqs/`, `fig3c_split/` and
-  `bound_numbers/` (Fig. 4d, S23, `bound_numbers.py`). Each cache is keyed by its inputs:
+  `bound_numbers/` (Fig. 4c, S23, `bound_numbers.py`). Each cache is keyed by its inputs:
   the snapshot's `BMRB_SNAPSHOT.json`, the bundle's `MANIFEST.json` or the release
   Parquets, the code that computes it, and the MMseqs2 inputs, options and version. A cache
   written for other inputs is recomputed, never reused, so one cache folder serves every
   build. To force a recompute, pass `--refresh` (`make_numbers.py`, `bound_numbers.py`,
   `fig2_composition.py`, `fig3c_split.py`, `fig4d_bound.py`, S8, S23) or `--recompute`
   (S6), or delete the cache.
-- **MMseqs2 version.** Fig. 1c, Fig. 4d, Fig. 5a/b, S8, S10, S23, `make_numbers.py` and
+- **MMseqs2 version.** Figs. 1d, 1e, 3c and 4c, S8, S10, S23, S25, `make_numbers.py` and
   `bound_numbers.py` stop unless the binary is the version the bundle's `MANIFEST.json`
   records. Versions differ on alignments near the thresholds.
 - **G-score cuts.** The cuts are set in `paper_config.py` only: `G_ORD` = 0.15 (ordered
@@ -252,8 +264,8 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
   `RUN_INFO.json` records the current `scoring_cache_version`, `bmrb_parser_version` and
   the SHA-256 of `trizod_potenci_only.json` (`potenci_only_sha256`). Otherwise they are
   PREVIEW. `scripts/validation/reproduce_chezod.py --score` writes the stamp.
-- **Two files named `fig4d`.** `fig4d.pdf` (from `fig3b_conditions.py`) is Suppl. Fig. S21;
-  main Fig. 4d is `fig4d_bound.pdf`.
+- **`fig4d.pdf` is not Fig. 4d.** `fig4d.pdf` (from `fig3b_conditions.py`) is Suppl.
+  Fig. S21; main Fig. 4 has panels a-c.
 
 ## Manuscript utilities (`scripts/manuscript/`)
 

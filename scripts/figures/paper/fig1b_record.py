@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fig. 1b -- anatomy of one chain record: four residue tracks and a key-value card.
+"""Fig. 2a -- anatomy of one chain record: four residue tracks and a key-value card.
+
+Fig. 2a (``fig2a_record.pdf``) since the dataset-first layout of 8 Dec 2026; until then
+Fig. 1b (``fig1b.pdf``). The size is unchanged (105 x 73 mm).
 
 One chain of the release, drawn the way a model sees it. Four tracks share one residue
 axis:
@@ -44,10 +47,11 @@ the chosen ``id``; the raw-scan cache of ``paper_raw_scan.py`` (optional check).
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig1b_record.py \
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig1b.pdf`` (vector, ``FIG_W`` x ``FIG_H`` mm, placed at 1:1 in the
-second row of Fig. 1 beside ``fig1c.pdf``); ``<out-dir>/source_data/fig1b.csv`` (one row
-per residue of the chosen chain, with its ``id``); ``<out-dir>/source_data/fig1b_rule.csv``
-(every chain that meets the rule, ranked, the chosen one flagged). The chosen ``id`` and
+Outputs: ``<out-dir>/fig2a_record.pdf`` (vector, ``FIG_W`` x ``FIG_H`` mm, placed at 1:1
+in the first row of Fig. 2 beside ``fig2b_repeats.pdf`` from ``fig2_composition.py``);
+``<out-dir>/source_data/fig1b.csv`` (one row per residue of the chosen chain, with its
+``id``) and ``<out-dir>/source_data/fig1b_rule.csv`` (every chain that meets the rule,
+ranked, the chosen one flagged), named by the old figure number. The chosen ``id`` and
 the number of qualifying chains are printed.
 """
 
@@ -123,7 +127,7 @@ def longest_run(g: np.ndarray, m: np.ndarray, cut: float = sp.G_DIS) -> tuple[in
 
 
 def select_example(df: pd.DataFrame | None = None) -> tuple[str, pd.DataFrame]:
-    """Apply the Fig. 1b rule; return the chosen ``id`` and every qualifying chain, ranked.
+    """Apply the Fig. 2a rule; return the chosen ``id`` and every qualifying chain, ranked.
 
     ``make_numbers.py`` can import this to quote the chosen chain and the number of
     qualifying chains (``len(table)``).
@@ -172,7 +176,7 @@ def select_example(df: pd.DataFrame | None = None) -> tuple[str, pd.DataFrame]:
         ascending=[False, False, True],
     ).reset_index(drop=True)
     if t.empty:
-        raise SystemExit("no chain meets the Fig. 1b rule")
+        raise SystemExit("no chain meets the Fig. 2a rule")
     t.insert(0, "rank", np.arange(1, len(t) + 1))
     t["chosen"] = t["rank"] == 1
     return str(t.id.iloc[0]), t
@@ -266,8 +270,11 @@ def card_rows(row: pd.Series) -> list[tuple]:
 # ----------------------------------------------------------------------------------
 # plot
 # ----------------------------------------------------------------------------------
-# Fig. 1 layout (story blueprint 10.1): a 160-mm-wide flow (panel a, TikZ) above, and in
-# the second row this panel beside panel c (fig1c.pdf), 3 mm apart, both placed at 1:1.
+# Fig. 2 layout (dataset-first, 8 Dec 2026): this panel beside panel b (fig2b_repeats.pdf,
+# 52 x 73 mm, fig2_composition.py), 3 mm apart, both placed at 1:1. (Fig. 1b, beside the
+# scale panel fig1c.pdf, until then.)
+OUT_NAME, LETTER = "fig2a_record", "a"  # fig1b.pdf, letter b, until 8 Dec 2026
+DATA_NAME = "fig1b"  # its source data, source_data/fig1b.csv and fig1b_rule.csv
 FIG_W, FIG_H = 105.0, 73.0
 X0, X1 = 7.0, 61.0  # track area, mm from the left edge
 CARD_X0, CARD_X1 = 64.0, 105.0  # the card
@@ -279,9 +286,10 @@ TRACKS = {
     "k": (39.5, 6.5),
     "g": (51.0, 14.0),
 }
-# the residue axis, 65.0 mm from the top; panel c puts its count axis on the same line
+# the residue axis, 65.0 mm from the top; panel b (fig2b_repeats) puts its x axis on the
+# same line
 AXIS_BOTTOM = TRACKS["g"][0] + TRACKS["g"][1]
-LETTER_BASELINE = 2.5  # mm from the top, as the letters of panels a and c
+LETTER_BASELINE = 2.5  # mm from the top
 HEADERS = {
     "bb": "Scoring-atom shifts",  # the seven atom types the G-score uses (Cβ, Hβ too)
     "sc": "Side-chain shifts",
@@ -602,12 +610,12 @@ def draw_tables(fig, x_mm: float, top_mm: float) -> None:
     _text(fig, x_mm + (w + dx) / 2, ym - 0.7, "id", ha="center")
 
 
-def plot(row: pd.Series, res: pd.DataFrame, out_name: str = "fig1b") -> None:
-    """Fig. 1b: the tracks, the card and the panel letter, saved as ``<out_name>.pdf``."""
+def plot(row: pd.Series, res: pd.DataFrame, out_name: str = OUT_NAME) -> None:
+    """Fig. 2a: the tracks, the card and the panel letter, saved as ``<out_name>.pdf``."""
     fig = sp.figure(FIG_W, FIG_H)
     draw_tracks(fig, res)
     draw_card(fig, row)
-    _text(fig, 0.0, LETTER_BASELINE, "b", fontsize=sp.FS_PANEL, fontweight="bold")
+    _text(fig, 0.0, LETTER_BASELINE, LETTER, fontsize=sp.FS_PANEL, fontweight="bold")
     sp.save(fig, out_name)
 
 
@@ -617,7 +625,7 @@ def main() -> None:
     args = sp.parse_args(ap)
 
     cid, table = select_example()
-    print(f"Fig. 1b rule: {len(table)} chains qualify; chosen {cid}")
+    print(f"Fig. 2a rule: {len(table)} chains qualify; chosen {cid}")
     print(table.head(8).to_string(index=False))
     row, res = load_record(cid)
     print("deposited conditions:", deposited_check(row))
@@ -627,11 +635,12 @@ def main() -> None:
 
     sd = args.out_dir / "source_data"
     sd.mkdir(parents=True, exist_ok=True)
-    res.to_csv(sd / "fig1b.csv", index=False)
-    table.to_csv(sd / "fig1b_rule.csv", index=False)
-    plot(row, res, "fig1b")
+    res.to_csv(sd / f"{DATA_NAME}.csv", index=False)
+    table.to_csv(sd / f"{DATA_NAME}_rule.csv", index=False)
+    plot(row, res, OUT_NAME)
     print(
-        f"wrote {args.out_dir / 'fig1b.pdf'}, {sd / 'fig1b.csv'}, {sd / 'fig1b_rule.csv'}"
+        f"wrote {args.out_dir / (OUT_NAME + '.pdf')}, {sd / (DATA_NAME + '.csv')}, "
+        f"{sd / (DATA_NAME + '_rule.csv')}"
     )
 
 

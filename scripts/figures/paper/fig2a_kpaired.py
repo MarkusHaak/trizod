@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fig. 3b (Fig. 2b on 11 Nov 2026, Fig. 2a before) -- same residue, different shift count.
+"""Fig. 3a (Fig. 3b until 8 Dec 2026, Fig. 2b on 11 Nov, Fig. 2a before) -- same residue,
+different shift count.
 
 For every sequence carried by non-bound chains from at least two BMRB entries,
 draw up to 30 chain pairs (seeded), drop same-entry pairs and identical-data
@@ -28,16 +29,19 @@ axes, not in a legend. The per-bin pair counts are in the Source Data, not in th
 artwork.
 
 Story-blueprint redesign (12 Nov 2026): the panel is 106 mm wide (was 100 mm), so
-that Fig. 3c (52 mm, ``fig2c_chezod.py``) and this panel fill the 160 mm text
-width with a 2 mm gap; the shared y title now sits clear of the tick labels.
+that a 52 mm panel and this one fill the 160 mm text width with a 2 mm gap; the shared y
+title now sits clear of the tick labels. Since the dataset-first layout (8 Dec 2026) that
+panel is Fig. 3b, the calibration panel of ``supp_s20_threshold.py`` (the CheZOD1325
+reproduction of ``fig2c_chezod.py`` held the place until then).
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig2a_kpaired.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig3b_kpaired.pdf (106 x 52 mm, placed at 1:1) and
-<out-dir>/source_data/fig3b_kpaired.csv; prints the plotted numbers.
-``fig2c_chezod.py`` imports the row layout (height, axes top and height, x-label
-baseline) from here, so the two panels of the row align.
+Outputs: <out-dir>/fig3a_kpaired.pdf (106 x 52 mm, placed at 1:1) and
+<out-dir>/source_data/fig3b_kpaired.csv (named by the old figure number); prints the
+plotted numbers. ``supp_s20_threshold.py`` (Fig. 3b) and ``fig2c_chezod.py`` import the
+row layout (height, axes top and height, x-label baseline) from here, so the panels of the
+row align.
 """
 
 from __future__ import annotations
@@ -61,7 +65,9 @@ ORDERED_MAX = sp.G_ORD  # replicate-consensus G below this: ordered
 DISORDERED_MIN = sp.G_CONF  # replicate-consensus G at or above this: disordered
 BIN_EDGES = [-0.5, 0.5, 3, 6, 9, 21]
 BIN_LABELS = ["0", "1–3", "4–6", "7–9", "≥10"]
-OUT_NAME = "fig3b_kpaired"  # Fig. 3b (fig2b_kpaired.pdf on 11 Nov, fig2a.pdf before)
+# Fig. 3a (fig3b_kpaired.pdf until 8 Dec 2026, fig2b_kpaired.pdf on 11 Nov, fig2a.pdf before)
+PDF_NAME, LETTER = "fig3a_kpaired", "a"
+DATA_NAME = "fig3b_kpaired"  # source_data/fig3b_kpaired.csv (the old number)
 
 
 def residue_pairs(parquet: Path) -> pd.DataFrame:
@@ -125,13 +131,13 @@ def summarise(R: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# Fig. 3, second row: b (this file) and c (fig2c_chezod.py) side by side, together the
-# 160 mm text width (W_DOUBLE), placed at 1:1 (b at FIG_W, c at A_W of the 160 mm
-# \textwidth).
-A_W = 52.0  # width of Fig. 3c (fig2c_chezod.py)
-ROW_GAP = 2.0  # between b and c
+# Fig. 3, first row: a (this file) and b (supp_s20_threshold.py, the calibration panel)
+# side by side, together the 160 mm text width (W_DOUBLE), placed at 1:1 (a at FIG_W, b at
+# A_W of the 160 mm \textwidth).
+A_W = 52.0  # width of Fig. 3b (supp_s20_threshold.py)
+ROW_GAP = 2.0  # between a and b
 FIG_W, FIG_H = sp.W_DOUBLE - A_W - ROW_GAP, 52.0  # 106 x 52 mm
-AX_TOP, AX_H = 6.0, 36.5  # shared by b and c, so the axes of the row align
+AX_TOP, AX_H = 6.0, 36.5  # shared by a and b, so the axes of the row align
 XLABEL_Y_MM = 1.4  # x-label baseline above the bottom edge; same in fig2c_chezod.py
 # left edge of the shared, two-line y title (clear of the tick labels)
 YLABEL_X_MM = 2.2
@@ -188,7 +194,7 @@ def _label_series(ax, S: pd.DataFrame, x: np.ndarray, gap: float) -> None:
 
 
 def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
-    """Fig. 3b from the :func:`summarise` table ``S``: dZ (left) and dG (right) by dk bin,
+    """Fig. 3a from the :func:`summarise` table ``S``: dZ (left) and dG (right) by dk bin,
     each y axis scaled to its score's ordered-to-disordered gap (``gaps``)."""
     fig = sp.figure(FIG_W, FIG_H)
     x = np.arange(len(BIN_LABELS))
@@ -250,7 +256,7 @@ def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
         va="bottom",
         fontsize=sp.FS_BODY,
     )
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    sp.fig_label(fig, LETTER, 0.0, 0.0)
     sp.save(fig, out_pdf.stem)
 
 
@@ -265,12 +271,12 @@ def main() -> None:
     args = sp.parse_args(ap)
     if args.replot:
         S = pd.read_csv(
-            args.out_dir / "source_data" / f"{OUT_NAME}.csv", dtype={"dk_bin": str}
+            args.out_dir / "source_data" / f"{DATA_NAME}.csv", dtype={"dk_bin": str}
         )
         plot(
             S,
             {"Z": S.gap_Z.iloc[0], "G": S.gap_G.iloc[0]},
-            args.out_dir / f"{OUT_NAME}.pdf",
+            args.out_dir / f"{PDF_NAME}.pdf",
         )
         return
 
@@ -301,10 +307,10 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "source_data").mkdir(exist_ok=True)
     S.assign(gap_Z=gaps["Z"], gap_G=gaps["G"]).to_csv(
-        args.out_dir / "source_data" / f"{OUT_NAME}.csv", index=False
+        args.out_dir / "source_data" / f"{DATA_NAME}.csv", index=False
     )
-    plot(S, gaps, args.out_dir / f"{OUT_NAME}.pdf")
-    print(f"wrote {args.out_dir / (OUT_NAME + '.pdf')}")
+    plot(S, gaps, args.out_dir / f"{PDF_NAME}.pdf")
+    print(f"wrote {args.out_dir / (PDF_NAME + '.pdf')}")
 
 
 if __name__ == "__main__":

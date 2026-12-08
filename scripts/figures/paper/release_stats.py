@@ -2,17 +2,17 @@
 
 The BMRB holds many entries of the same protein. Counted over ALL chains of the release
 (bound ones included, one row per chain of ``trizod_dataset.parquet``), an *exact
-sequence* is measured in ``n_entries`` distinct BMRB entries. These counts feed Fig. 2d
+sequence* is measured in ``n_entries`` distinct BMRB entries. These counts feed Fig. 2b
 (the repeat histogram), R2 (\\nSeqsMultiEntry, \\nChainsMultiEntry, \\nEntriesMaxPerSeq) and
 R7 (\\nChainsASynExact, \\nEntriesASynExact), all computed by
 ``scripts/manuscript/make_numbers.py`` with the functions below.
 
 * :func:`sequence_table` -- one row per exact sequence: entries, chains, non-bound chains
   and entries, a readable name.
-* :func:`repeat_histogram` -- the Fig. 2d data: a tidy histogram (entries per sequence ->
+* :func:`repeat_histogram` -- the Fig. 2b data: a tidy histogram (entries per sequence ->
   number of sequences and their chains) and the most-measured sequences with names.
 * :func:`repeat_stats` -- the scalar numbers the text quotes.
-* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example of Fig. 3a:
+* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example (fig1a_ubiquitin.py):
   among sequences whose non-bound chains are mostly ordered (median chain-mean G below
   ``style_paper.G_ORD``; 0.2 until 17 Nov 2026), ubiquitin has the most non-bound entries.
 
@@ -108,7 +108,7 @@ def sequence_table(df: pd.DataFrame | None = None) -> pd.DataFrame:
 
 
 def repeat_histogram(df: pd.DataFrame | None = None, n_top: int = 5) -> RepeatHistogram:
-    """Fig. 2d data: sequences (and their chains) by the number of entries that measured
+    """Fig. 2b data: sequences (and their chains) by the number of entries that measured
     them, over all chains, plus the ``n_top`` most-measured sequences with names."""
     t = sequence_table(df)
     hist = (

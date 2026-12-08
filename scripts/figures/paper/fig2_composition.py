@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Fig. 2 -- Beyond labels, the release keeps shifts, conditions, states and repeated measurements.
+"""Figs. 1b, 2b, 2c and 2d -- conditions, repeated measurements, sample properties, shifts.
 
-One 160 mm figure, 2 x 2 panels (each about 78 x 52 mm), placed at 1:1. Every count is a
-chain of the release (``trizod_dataset.parquet``, all 17,403 chains = the unfiltered tier)
-unless a panel says otherwise; tier membership comes from the bundle's per-tier
-``scores.json`` (cumulative: unfiltered > tolerant > moderate > strict).
+The four panels of the old Fig. 2 (one 160 mm figure, 2 x 2 panels of about 78 x 52 mm,
+``fig2_composition.pdf``, still written with its letters a-d). Since the dataset-first
+layout (8 Dec 2026) each panel is also written alone, placed at 1:1 (``PANELS``):
 
-Panels
+  old a  ->  Fig. 1b, ``fig1b_conditions.pdf``  (78 x 55 mm)
+  old d  ->  Fig. 2b, ``fig2b_repeats.pdf``     (52 x 73 mm, beside Fig. 2a, fig1b_record.py)
+  old b  ->  Fig. 2c, ``fig2c_properties.pdf``  (80 x 52 mm)
+  old c  ->  Fig. 2d, ``fig2d_shifts.pdf``      (78 x 52 mm, beside Fig. 2c)
+
+Every count is a chain of the release (``trizod_dataset.parquet``, all 17,403 chains = the
+unfiltered tier) unless a panel says otherwise; tier membership comes from the bundle's
+per-tier ``scores.json`` (cumulative: unfiltered > tolerant > moderate > strict).
+
+Panels (letters of the old figure)
   a  pH against temperature of every chain whose own condition list deposits both, as a
      grey hexagon density (log colour scale, chains per hexagon), with the condition
      windows of the tolerant, moderate and strict tiers (``filter_defaults``; the
@@ -38,15 +46,17 @@ same definition feeds Supplementary Fig. S4, the condition comparison of Fig. 4a
 
 Run:  uv run --extra figures --with pyarrow python scripts/figures/paper/fig2_composition.py \
           --out-dir <draft>/Figures/paper [--refresh]
-Outputs: <out-dir>/fig2_composition.pdf and <out-dir>/source_data/fig2{a,b,c,d}*.csv
-(panel c: fig2c_atom_types.csv, plotted; fig2c_shifts.csv, totals per nucleus),
-fig2_summary.json.
+Outputs: <out-dir>/fig1b_conditions.pdf, fig2b_repeats.pdf, fig2c_properties.pdf,
+fig2d_shifts.pdf and the old fig2_composition.pdf; <out-dir>/source_data/fig2{a,b,c,d}*.csv,
+named by the old panel letters (panel c: fig2c_atom_types.csv, plotted; fig2c_shifts.csv,
+totals per nucleus), fig2_summary.json.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,6 +111,51 @@ FRAME_INSET = {"tolerant": 0.0, "moderate": 0.0, "strict": 0.55}  # mm
 ROW_H, ROW_GAP, AX_BOTTOM = 52.0, 2.0, 42.0
 HALO = [pe.withStroke(linewidth=1.8, foreground="white")]
 UBQ_LABEL = rst.LABELS[rst.UBQ]  # "ubiquitin"
+# panel a: the density's plot area (width, height in mm) and its left edge in the panel.
+# Fig. 1b keeps the aspect (3:4), so the hexagon grid, and the chains per hexagon, are the
+# same in both outputs.
+A_MAIN, A_LEFT = (44.0, 33.0), 10.0
+# panel d: axes (left, top, width, height in mm from the panel's top-left corner), x title,
+# and the heights (sequences) of the two name labels
+D_AX = (12.0, AX_BOTTOM - 37.0, sp.W_SINGLE - 14.0, 37.0)
+D_XLABEL = "BMRB entries that measured the sequence"
+D_LABEL_Y = (14.0, 4.0)  # the sequences at the maximum; ubiquitin
+
+
+@dataclass(frozen=True)
+class Panel:
+    """One panel written alone: file name, letter, size (width, height in mm) and the
+    keyword arguments of its ``draw_*`` function (``layout``)."""
+
+    name: str
+    letter: str
+    size: tuple[float, float]
+    layout: dict = field(default_factory=dict)
+
+
+# The dataset-first layout (8 Dec 2026): each old panel as its own PDF (``PANELS``, keyed by
+# the old letter).
+# Fig. 1b shares its row with Fig. 1c (fig3a_reliability.py, 78 x 55 mm, whose axes end
+# 9.5 mm above the lower edge), so the density ends there too; it is 47 mm wide at A_MAIN's
+# aspect.
+F1B_H = 55.0
+F1B_MAIN = (47.0, 47.0 * A_MAIN[1] / A_MAIN[0])
+F1B_AX_BOTTOM = F1B_H - 9.5  # mm from the top
+# Fig. 2b sits beside the 105 x 73 mm record of Fig. 2a (fig1b_record.py), its axes from
+# the record's first track (3.4 mm from the top) to its residue axis
+# (fig1b_record.AXIS_BOTTOM, 65 mm); the x title is shortened to fit 52 mm.
+F2B_W, F2B_H = 52.0, 73.0
+F2B_AX = (12.5, 3.4, F2B_W - 12.5 - 1.5, 65.0 - 3.4)
+F2B_XLABEL = "BMRB entries per sequence"
+# Figs. 2c and 2d share a row: 80 + 78 mm.
+PANELS = {
+    "a": Panel("fig1b_conditions", "b", (sp.W_SINGLE, F1B_H),
+               {"main": F1B_MAIN, "ax_bottom": F1B_AX_BOTTOM}),
+    "b": Panel("fig2c_properties", "c", (80.0, ROW_H)),
+    "c": Panel("fig2d_shifts", "d", (sp.W_SINGLE, ROW_H)),
+    "d": Panel("fig2b_repeats", "b", (F2B_W, F2B_H),
+               {"ax_box": F2B_AX, "xlabel": F2B_XLABEL}),
+}  # fmt: skip
 
 
 # ----------------------------------------------------------------------------------
@@ -173,14 +228,17 @@ def shift_table() -> pd.DataFrame:
 # ----------------------------------------------------------------------------------
 # panels
 # ----------------------------------------------------------------------------------
-def draw_a(fig, box, df, summ):
-    """pH x temperature density with tier windows; imputed values apart."""
+def draw_a(fig, box, df, summ, letter="a", main=A_MAIN, ax_bottom=AX_BOTTOM):
+    """pH x temperature density with tier windows; imputed values apart.
+
+    ``main``: width and height of the density (mm); ``ax_bottom``: its bottom edge, mm
+    below the panel's top. The hexagon grid follows the aspect of ``main``."""
     x0, y0, _w, _h = box  # mm, top-left origin of the panel
 
     strip = 3.6  # mm, the "none" row / column
     gap = 0.8
-    main_w, main_h = 44.0, 33.0
-    left, top = x0 + 10.0, y0 + AX_BOTTOM - main_h - gap - strip
+    main_w, main_h = main
+    left, top = x0 + A_LEFT, y0 + ax_bottom - main_h - gap - strip
     ax = sp.axes_mm(fig, left, top + strip + gap, main_w, main_h)
     # the "none" strips: pH not deposited, temperature known (top row); temperature not
     # deposited (right column); both not deposited (corner)
@@ -296,7 +354,7 @@ def draw_a(fig, box, df, summ):
     cb.set_ticks([t for t in (1, 10, 100, 1000) if t <= vmax])
     cb.ax.yaxis.set_minor_locator(ticker.NullLocator())
     cb.ax.set_title("Chains", fontsize=sp.FS_BODY, loc="left", pad=3)
-    sp.fig_label(fig, "a", x0, y0)
+    sp.fig_label(fig, letter, x0, y0)
     return ax
 
 
@@ -329,10 +387,10 @@ def share_color(v: float) -> str:
     return mcolors.to_hex(sp.plt.get_cmap("Greys")(0.04 + 0.44 * min(t, 1.0)))
 
 
-def draw_b(fig, box, tab):
+def draw_b(fig, box, tab, letter="b"):
     """Annotation shares per tier as a table: one row per annotation, one column per
     tier (a strip of the tier colour above each column), the share printed in every cell
-    and shaded by it; the chain count of the release at the right."""
+    and shaded by it; the chain count of the release at the right edge of ``box``."""
     x0, y0, W_, _h = box
     ax = _panel_mm_axes(fig, box)
     lab_x = 22.6  # right edge of the row labels
@@ -365,7 +423,7 @@ def draw_b(fig, box, tab):
                     fontsize=sp.FS_BODY, color=sp.INK if v else sp.INK_SOFT)  # fmt: skip
         n_rel = int(sub.loc["unfiltered", "chains"])
         ax.text(n_x, yc, f"{n_rel:,}", ha="right", va="center", fontsize=sp.FS_BODY)
-    sp.fig_label(fig, "b", x0, y0)
+    sp.fig_label(fig, letter, x0, y0)
     return ax
 
 
@@ -418,7 +476,7 @@ def _isotope_label(ax, y: float, nucleus: str, x: float = -0.02) -> None:
                                   units="inches"))  # fmt: skip
 
 
-def draw_c(fig, box, at):
+def draw_c(fig, box, at, letter="c"):
     """Shifts per atom type: the seven scoring atom types filled, other atoms open."""
     x0, y0, W_, _h = box
     FW, FH = fig.get_size_inches() / sp.MM
@@ -470,16 +528,28 @@ def draw_c(fig, box, at):
                bbox_to_anchor=((x0 + 5.0) / FW, 1 - (y0 + 0.2) / FH), ncol=2,
                handlelength=1.2, handleheight=0.8, handletextpad=0.4, columnspacing=1.2,
                borderaxespad=0, borderpad=0, frameon=False)  # fmt: skip
-    sp.fig_label(fig, "c", x0, y0)
+    sp.fig_label(fig, letter, x0, y0)
     return ax
 
 
-def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
-    """Exact sequences by the number of entries that measured them (log-log)."""
-    x0, y0, W_, _h = box
-    h = 37.0
-    left, top, w = x0 + 12.0, y0 + AX_BOTTOM - h, W_ - 12.0 - 2.0
-    ax = sp.axes_mm(fig, left, top, w, h)
+def draw_d(
+    fig,
+    box,
+    rh: rst.RepeatHistogram,
+    stats: dict,
+    letter="d",
+    ax_box=D_AX,
+    xlabel=D_XLABEL,
+    label_y=D_LABEL_Y,
+):
+    """Exact sequences by the number of entries that measured them (log-log).
+
+    ``ax_box``: the axes (left, top, width, height in mm from the top-left of ``box``);
+    ``label_y``: the heights (sequences) of the labels of the most-measured sequences and
+    of ubiquitin."""
+    x0, y0, _w, _h = box
+    left, top, w, h = ax_box
+    ax = sp.axes_mm(fig, x0 + left, y0 + top, w, h)
     hist = rh.hist
     xlo, xhi = 0.75, 62
     ax.plot(hist.n_entries, hist.n_sequences, **sp.marker_kw("release", ms=3.2),
@@ -494,7 +564,7 @@ def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     ax.yaxis.set_major_locator(ticker.FixedLocator([1, 10, 100, 1000, 10000]))
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
     ax.yaxis.set_minor_formatter(ticker.NullFormatter())
-    ax.set_xlabel("BMRB entries that measured the sequence")
+    ax.set_xlabel(xlabel)
     ax.set_ylabel("Sequences")
     # the repeated sequences: one bracket over every dot at 2 or more entries, with
     # their count (the legend gives the chains and the uses; no prose in the panel)
@@ -510,8 +580,8 @@ def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     at_max = [lab.lower() if lab[1:].islower() else lab
               for lab in stats["labels_at_max"]]  # fmt: skip
     for n_e, text, y_txt in (
-        (nmax, ",\n".join(at_max), 14.0),
-        (int(stats["n_entries_ubq_exact"]), UBQ_LABEL, 4.0),
+        (nmax, ",\n".join(at_max), label_y[0]),
+        (int(stats["n_entries_ubq_exact"]), UBQ_LABEL, label_y[1]),
     ):
         y = int(hist.loc[hist.n_entries == n_e, "n_sequences"].iloc[0])
         ax.plot([n_e, n_e], [y * 1.35, y_txt * 0.9], color=sp.INK_SOFT, lw=0.4,
@@ -522,7 +592,7 @@ def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict):
     y1 = int(hist.loc[hist.n_entries == 1, "n_sequences"].iloc[0])
     ax.text(1.12, y1, f"measured once: {y1:,}", ha="left", va="center",
             fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, "d", x0, y0)
+    sp.fig_label(fig, letter, x0, y0)
     return ax
 
 
@@ -540,6 +610,27 @@ def _write_source_data(data_out: Path, df, tab, st, at, rh, summ: dict) -> None:
     rh.hist.to_csv(data_out / "fig2d_repeats.csv", index=False)
     rh.top.to_csv(data_out / "fig2d_top_sequences.csv", index=False)
     (data_out / "fig2_summary.json").write_text(json.dumps(summ, indent=1, default=int))
+
+
+def draw_panels(df, tab, at, rh, stats, summ: dict) -> list[Path]:
+    """Each panel alone (``PANELS``), saved as ``<name>.pdf``. Panel a must count the same
+    chains per hexagon as in ``summ`` (the 2 x 2 figure's), or this stops."""
+    check: dict = {}  # panel a's summary numbers
+    draw = {
+        "a": lambda fig, box, kw: draw_a(fig, box, df, check, **kw),
+        "b": lambda fig, box, kw: draw_b(fig, box, tab, **kw),
+        "c": lambda fig, box, kw: draw_c(fig, box, at, **kw),
+        "d": lambda fig, box, kw: draw_d(fig, box, rh, stats, **kw),
+    }
+    out = []
+    for key, p in PANELS.items():
+        fig = sp.figure(*p.size)
+        draw[key](fig, (0.0, 0.0, *p.size), {"letter": p.letter, **p.layout})
+        out.append(sp.save(fig, p.name))
+    for k in ("a_hexagon_max", "a_imputed"):
+        if check[k] != summ[k]:
+            raise SystemExit(f"{PANELS['a'].name}: {k} {check[k]} != {summ[k]}")
+    return out
 
 
 def main():
@@ -576,6 +667,8 @@ def main():
     draw_d(fig, (col2, row2, sp.W_SINGLE, ROW_H), rh, stats)
     out = sp.save(fig, NAME)
     print("wrote", out)
+    for out in draw_panels(df, tab, at, rh, stats, summ):
+        print("wrote", out)
 
     _write_source_data(data_out, df, tab, st, at, rh, summ)
     print(json.dumps({k: v for k, v in summ.items() if k != "repeat_stats"}, indent=1,

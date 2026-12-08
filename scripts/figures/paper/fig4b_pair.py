@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fig. 4c -- one protein measured at two temperatures, chosen by rule, and its denominator.
+"""Fig. 4b -- one protein measured at two temperatures, chosen by rule, and its denominator.
+
+Fig. 4b (``fig4b_pair.pdf``) since the dataset-first layout of 8 Dec 2026; Fig. 4c
+(``fig4c.pdf``) until then. The size is unchanged (160 x 55 mm).
 
 The example is the top-ranked pair of ``fig3_replicates.one_factor_pairs()`` (rule in that
 function's docstring and in blueprint 6.5): two non-bound chains of one sequence from one
@@ -29,10 +32,10 @@ distribution.
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig4b_pair.py \\
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig4c.pdf`` (160 x 55 mm, the full-width second row of Fig. 4, placed
-at 1:1); ``<out-dir>/source_data/fig4c_profiles.csv`` (one row per residue) and
-``fig4c_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data); prints the
-plotted numbers.
+Outputs: ``<out-dir>/fig4b_pair.pdf`` (160 x 55 mm, the full-width second row of Fig. 4,
+placed at 1:1); ``<out-dir>/source_data/fig4c_profiles.csv`` (one row per residue),
+``fig4c_pairs.csv`` (every qualifying pair; the Supplementary Table 14 data) and
+``fig4c_numbers.json``, named by the old figure number; prints the plotted numbers.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ import style_paper as sp
 
 # 24 Nov 2026 (author review): the panel moved from a 78 mm cell (Fig. 4b) to the full-width
 # second row (Fig. 4c); the extra width goes to the profile, the right-hand parts keep their size.
+OUT_NAME, LETTER = "fig4b_pair", "b"  # fig4c.pdf, letter c, until 8 Dec 2026
 W, H = sp.W_DOUBLE, 55.0  # mm
 WIDEN = W - sp.W_SINGLE  # width added to the profile over the old 78 mm cell
 # profile + k strips (left), denominator strip (right); all in mm from the bottom-left.
@@ -166,7 +170,7 @@ def _line_key(fig, top) -> None:
 
 
 def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
-    """Fig. 4c: the profiles of the ``top`` pair (``Pr``, from :func:`profiles`) with their
+    """Fig. 4b: the profiles of the ``top`` pair (``Pr``, from :func:`profiles`) with their
     k tracks, and the denominator strip of every qualifying pair ``P``."""
     fig = sp.figure(W, H)
     x = Pr["residue"].to_numpy()
@@ -176,7 +180,7 @@ def draw(Pr: pd.DataFrame, P: pd.DataFrame, top):
     ax = _draw_profiles(fig, x, ga, gb, cross, n, top)
     _draw_k_tracks(fig, ax, Pr, x, n, top)
     _draw_denominator(fig, P, top)
-    sp.fig_label(fig, "c", 0.0, 0.0)
+    sp.fig_label(fig, LETTER, 0.0, 0.0)
     return fig
 
 
@@ -288,7 +292,7 @@ def main(argv=None) -> None:
     P.drop(columns=["sequence"]).to_csv(
         out / "fig4c_pairs.csv", index=False, float_format="%.4f"
     )
-    pdf = sp.save(draw(Pr, P, top), "fig4c")
+    pdf = sp.save(draw(Pr, P, top), OUT_NAME)
     nums = {
         "rule": "fig3_replicates.one_factor_pairs (blueprint 6.5); top = rank 1",
         "n_pairs": int(len(P)),

@@ -1,4 +1,5 @@
-"""Supplementary Fig. S20 -- three G-score cuts from one rule (ordered edge, binary cut, disordered edge).
+"""Supplementary Fig. S20 and Fig. 3b -- three G-score cuts from one rule (ordered edge,
+binary cut, disordered edge).
 
 Every panel has G (or the cut-off t on G) on its x axis, scaled 0-1 alike, and the same
 background: four zones bounded by the published cuts G_ORD / G_DIS / G_CONF of paper_config
@@ -25,6 +26,13 @@ Curves: primary estimator (log LR interpolated between isotonic block midpoints)
 intervals: 95 %, from 1,000 bootstrap resamples -- in a and b of sequence clusters, jointly
 across references; in c of sequences (the replicate groups).
 
+Fig. 3b (``fig3b_calibration.pdf``, :func:`draw_calibration`; since the dataset-first layout
+of 8 Dec 2026): panel a alone, 52 x 52 mm, in the row of Fig. 3a (``fig2a_kpaired.py``, whose
+height, axes top and height and x-title baseline it takes). To fit 52 mm it drops the zone
+names and the in-axes key: the B letter sits inside the axes, a one-line key above the
+axes names the consensus and the estimated cuts, and each estimated cut carries its 95 %
+interval (the interval of panel b) as a horizontal bar. S20 itself is unchanged.
+
 Panels dropped on 17 Nov 2026 (figure review): the likelihood-ratio panel -- at the stated
 prevalence the posterior is a monotone transform of the LR (odds = pi / (1 - pi) * LR), so it
 repeated panel a on another scale; its curves stay in the source data (S20a_*.csv).
@@ -39,7 +47,7 @@ other cuts than the text.
 
 Run: uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s20_threshold.py \
          --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/S20.pdf and <out-dir>/suppfigs_d_data/S20*.csv.
+Outputs: <out-dir>/S20.pdf, fig3b_calibration.pdf and <out-dir>/suppfigs_d_data/S20*.csv.
 """
 
 from __future__ import annotations
@@ -55,6 +63,13 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc
 import style_paper as sp
+from fig2a_kpaired import (  # the row layout of Fig. 3a, beside Fig. 3b
+    A_W,
+    AX_H,
+    AX_TOP,
+    FIG_H,
+    XLABEL_Y_MM,
+)
 
 W, H = sp.W_DOUBLE, 92.0  # mm
 # References: one dark grey, told apart by line style and by the letter next to each curve.
@@ -82,6 +97,11 @@ ZONES = (
 )
 LEVELS = ("0.10", "0.50", "0.90")
 EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
+# Fig. 3b: panel a alone, a 52-mm cell beside Fig. 3a (fig2a_kpaired.py), placed at 1:1
+CAL_NAME, CAL_LETTER = "fig3b_calibration", "b"
+CAL_W, CAL_H = A_W, FIG_H  # 52 x 52 mm
+CAL_BOX = (12.0, AX_TOP, CAL_W - 12.0 - 2.0, AX_H)  # axes left, top, width, height (mm)
+CAL_KEY_Y = 2.6  # mm from the top: the one-line key, beside the panel letter
 
 
 def zone_edges(cuts) -> list:
@@ -108,8 +128,14 @@ def fmt2(v: float) -> str:
     return f"{v:.2f}"
 
 
-def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
-    """Panel a: posterior at the stated prevalence; the rule's levels are the y ticks."""
+def _panel_posterior(
+    axa, fine: pd.DataFrame, cons: dict, pi: float, compact: bool = False
+) -> None:
+    """Panel a: posterior at the stated prevalence; the rule's levels are the y ticks.
+
+    ``compact`` (Fig. 3b): no key in the axes (:func:`draw_calibration` draws one above),
+    the B letter inside the axes, each estimated cut with its 95 % interval as a
+    horizontal bar, and x tick labels (S20 shares its x axis with panel b)."""
     x = fine.G
     for lev in LEVELS:
         axa.axhline(float(lev), color=GRID, lw=0.5, zorder=1)
@@ -121,19 +147,32 @@ def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
     axa.plot(x, fine.post, color=CONS, lw=1.6, zorder=4)
     for lev in LEVELS:
         t = cons["cuts"][lev]["t"]
+        if compact:  # the cut's 95 % interval (panel b of S20)
+            lo, hi = cons["cuts"][lev]["CI"]
+            axa.plot([lo, hi], [float(lev)] * 2, color=CONS, lw=0.9, zorder=5,
+                     solid_capstyle="butt")  # fmt: skip
         axa.plot(t, float(lev), "o", ms=4.2, mfc="white", mec=CONS, mew=1.0, zorder=6)
 
     # letters on the curves where they part (B: its plateau; C: highest; A: lowest)
     def post_at(col: str, g: float) -> float:
         return float(np.interp(g, x, fine[col]))
 
-    sp.direct_label(axa, 1.0, post_at("post_B", 0.995), "B", dx_mm=0.8)
-    sp.direct_label(
-        axa, 0.43, post_at("post_C", 0.43), "C", dx_mm=-1.0, dy_mm=1.4, ha="right"
-    )
+    if compact:  # B under the end of its plateau, C above its own (clear of the cut)
+        sp.direct_label(axa, 0.985, post_at("post_B", 0.985), "B", dx_mm=0,
+                        dy_mm=-1.0, ha="right", va="top")  # fmt: skip
+        sp.direct_label(axa, 0.385, post_at("post_C", 0.385), "C", dx_mm=0,
+                        dy_mm=1.0, ha="left", va="bottom")  # fmt: skip
+    else:
+        sp.direct_label(axa, 1.0, post_at("post_B", 0.995), "B", dx_mm=0.8)
+        sp.direct_label(
+            axa, 0.43, post_at("post_C", 0.43), "C", dx_mm=-1.0, dy_mm=1.4, ha="right"
+        )
     sp.direct_label(
         axa, 0.47, post_at("post_A", 0.47), "A", dx_mm=0.8, dy_mm=-1.6, va="top"
     )
+    if compact:
+        _posterior_axes(axa, pi)
+        return
     # key in the empty top-left corner (no curve rises above P = 0.6 below G = 0.33), on a
     # white ground so the cut line at G_ORD does not run through its text
     from matplotlib.legend_handler import HandlerTuple
@@ -167,6 +206,12 @@ def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
         framealpha=1.0,
     )
     leg.set_zorder(7)
+    _posterior_axes(axa, pi)
+    axa.tick_params(axis="x", labelbottom=False)
+
+
+def _posterior_axes(axa, pi: float) -> None:
+    """Panel a: the prevalence note and the y axis (the rule's levels as ticks)."""
     sp.direct_label(
         axa,
         0.985,
@@ -180,7 +225,45 @@ def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
     axa.set_yticks([0, 0.1, 0.5, 0.9, 1.0])
     axa.set_yticklabels(["0", "0.10", "0.50", "0.90", "1"])
     axa.set_ylabel("P(disordered | G)")
-    axa.tick_params(axis="x", labelbottom=False)
+
+
+def draw_calibration(fine: pd.DataFrame, cons: dict, pi: float, cuts):
+    """Fig. 3b: panel a alone (52 x 52 mm), in the row of Fig. 3a: the zones and cut
+    lines, the posterior curves (:func:`_panel_posterior`, ``compact``), the x title on
+    Fig. 3a's baseline and a one-line key above the axes."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
+
+    fig = sp.figure(CAL_W, CAL_H)
+    left, top, w, h = CAL_BOX
+    ax = sp.axes_mm(fig, left, top, w, h)
+    shade(ax, cuts)
+    _panel_posterior(ax, fine, cons, pi, compact=True)
+    fig.text((left + w / 2) / CAL_W, XLABEL_Y_MM / CAL_H, "G-score", ha="center",
+             va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
+    # key: the consensus (band and line) and an estimated cut with its interval
+    y = 1 - CAL_KEY_Y / CAL_H
+    x = 5.0  # mm, after the panel letter
+    rnd = fig.canvas.get_renderer()
+    for kind, label in (("cons", "consensus"), ("cut", "estimated cut")):
+        if kind == "cons":
+            fig.add_artist(Rectangle((x / CAL_W, y - 0.9 / CAL_H), 3.6 / CAL_W,
+                                     1.8 / CAL_H, transform=fig.transFigure,
+                                     facecolor=CONS, alpha=0.12, lw=0))  # fmt: skip
+            fig.add_artist(Line2D([x / CAL_W, (x + 3.6) / CAL_W], [y, y], color=CONS,
+                                  lw=1.6, transform=fig.transFigure))  # fmt: skip
+        else:
+            fig.add_artist(Line2D([x / CAL_W, (x + 3.6) / CAL_W], [y, y], color=CONS,
+                                  lw=0.9, transform=fig.transFigure))  # fmt: skip
+            fig.add_artist(Line2D([(x + 1.8) / CAL_W], [y], ls="", marker="o", ms=4.2,
+                                  mfc="white", mec=CONS, mew=1.0,
+                                  transform=fig.transFigure))  # fmt: skip
+        t = fig.text((x + 4.6) / CAL_W, y, label, ha="left", va="center",
+                     fontsize=sp.FS_BODY)  # fmt: skip
+        fig.canvas.draw()
+        x = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.6
+    sp.fig_label(fig, CAL_LETTER, 0.0, 0.0)
+    return fig
 
 
 def _panel_bootstrap(
@@ -393,6 +476,7 @@ def main() -> None:
     sp.fig_label(fig, "d", RX - 13.0, TOP + 44.0 - 3.0)
 
     out = sp.save(fig, "S20")
+    out_cal = sp.save(draw_calibration(fine, cons, pi, cuts), CAL_NAME)
     data_dir = sp.out_dir("suppfigs_d_data")
     data_dir.mkdir(parents=True, exist_ok=True)
     for src, name in (
@@ -404,6 +488,7 @@ def main() -> None:
     ):
         shutil.copyfile(FW / src, data_dir / name)
     print(out)
+    print(out_cal)
 
 
 if __name__ == "__main__":

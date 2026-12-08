@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Fig. 4b -- quality tiers trade size for agreement between replicates.
+"""Fig. 1c -- quality tiers trade size for agreement between replicates.
 
-Fig. 4b (``fig4b.pdf``, :func:`draw_plane`; Fig. 4c until 24 Nov 2026, the right half of Fig. 3a until 12 Nov 2026): one
+Fig. 1c (``fig1c_replicates.pdf``, :func:`draw_plane`; Fig. 4b, ``fig4b.pdf``, until the
+dataset-first layout of 8 Dec 2026; Fig. 4c until 24 Nov 2026, the right half of Fig. 3a
+until 12 Nov 2026): one
 point per CUMULATIVE tier (a chain belongs to every tier at which it is scored) on a size x
 agreement plane. x, the replicate pairs behind the tier's r (log axis; the chains scored at
 the tier until 23 Nov 2026, author review); y, the residue-level Pearson r of G between two
@@ -24,8 +26,9 @@ r re-weighted to the unfiltered G distribution, the training set sizes) are stil
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3a_reliability.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4b.pdf (78 x 55 mm, placed at 1:1); <out-dir>/source_data/fig4b.csv;
-<out-dir>/fig3_data/fig3a_*.csv and fig3a_numbers.json.
+Outputs: <out-dir>/fig1c_replicates.pdf (78 x 55 mm, placed at 1:1); <out-dir>/source_data/
+fig4b.csv (named by the old figure number); <out-dir>/fig3_data/fig3a_*.csv and
+fig3a_numbers.json.
 """
 
 from __future__ import annotations
@@ -80,9 +83,11 @@ def compute():
     return D, L, S, P, R
 
 
-# --- Fig. 4b: size x agreement plane ------------------------------------------------
-W_C, H_C = sp.W_SINGLE, 55.0  # mm, the right half of Fig. 4's first row (a | b)
-AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 4a
+# --- Fig. 1c: size x agreement plane ------------------------------------------------
+OUT_NAME, LETTER = "fig1c_replicates", "c"  # fig4b.pdf, letter b, until 8 Dec 2026
+DATA_NAME = "fig4b"  # its source data, source_data/fig4b.csv (the old figure number)
+W_C, H_C = sp.W_SINGLE, 55.0  # mm, the right half of Fig. 1's second row (b | c)
+AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 1b
 # x: the replicate pairs behind each tier's r (author review 23 Nov 2026: "number of pairs";
 # chains in the tier until then). Log axis: on a linear one the strict label would run into
 # the moderate point. The upper limit leaves room for the unfiltered label right of its point.
@@ -107,7 +112,7 @@ def tier_sizes(D) -> dict:
 
 
 def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
-    """Fig. 4b: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
+    """Fig. 1c: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
 
     x is the number of replicate pairs behind each tier's r (``n_pairs``; author review 23
     Nov 2026), each point labelled with its tier name, right of the marker. ``sizes`` (chains
@@ -137,7 +142,7 @@ def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
     # no grid: the dots carry their own CIs (figure review item 15)
     ax.set_xlabel(XLABEL_C)
     ax.set_ylabel("Agreement between replicates, $\\mathit{r}$")
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    sp.fig_label(fig, LETTER, 0.0, 0.0)
     return fig
 
 
@@ -248,8 +253,8 @@ def main(argv=None) -> None:
             "sqrt_r",
             "r_gmatched",
         ]
-    ].to_csv(src / "fig4b.csv", index=False, float_format="%.4f")
-    pdf = sp.save(draw_plane(R.copy(), sizes), "fig4b")
+    ].to_csv(src / f"{DATA_NAME}.csv", index=False, float_format="%.4f")
+    pdf = sp.save(draw_plane(R.copy(), sizes), OUT_NAME)
 
     nums = _numbers(reps, sizes, D, S, R)
     (out / "fig3a_numbers.json").write_text(

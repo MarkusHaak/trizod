@@ -2,7 +2,9 @@
 """Fig. 4a and Supplementary Fig. 21 -- replicates differ more across pH and temperature; what
 strict filtering removes.
 
-Fig. 4a (``fig4a.pdf``; was the left half of Fig. 3b until 12 Nov 2026): the median over
+Fig. 4a (``fig4a_conditions.pdf``; ``fig4a.pdf``, the left half of Fig. 4's first row, until
+the dataset-first layout of 8 Dec 2026, which moved its neighbour to Fig. 1c and gives it
+the whole row, ``A_LAYOUT``; the left half of Fig. 3b until 12 Nov 2026): the median over
 replicate pairs of the per-pair mean |dG|, in three blocks. Replicate pairs are two non-bound
 chains of identical sequence from different BMRB entries (unfiltered labels, >= 10
 co-scored residues, chains that deposit both pH and temperature;
@@ -49,9 +51,10 @@ the tolerant range (pH 2-12, 263-333 K). ``make_numbers.py`` imports :func:`flag
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3b_conditions.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4a.pdf (78 x 55 mm) and fig4d.pdf (Supplementary Fig. 21, 100 x 52 mm),
-placed at 1:1; <out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted values); <out-dir>/fig3_data/
-fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json (pair and chain tables).
+Outputs: <out-dir>/fig4a_conditions.pdf (``A_LAYOUT``) and fig4d.pdf (Supplementary Fig. 21,
+100 x 52 mm), placed at 1:1; <out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted
+values); <out-dir>/fig3_data/fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json
+(pair and chain tables).
 """
 
 from __future__ import annotations
@@ -101,7 +104,7 @@ W_FLAGS, H_FLAGS = 100.0, 52.0
 FLAGS_AX = (38.0, 9.5, 58.0, 31.0)  # x0, y0, w, h (mm); the two-line key above
 
 # --- Fig. 4a ---------------------------------------------------------------------------
-W, H = sp.W_SINGLE, 55.0  # mm, the left half of Fig. 4's first row (a | b)
+W, H = sp.W_SINGLE, 55.0  # mm, Fig. 4a as a half-width cell (A_LAYOUTS["cell"])
 CI_COLOR = sp.INK_SOFT
 GRID = "#E6E6E6"  # light grid along the compared axis
 MS = 5.0  # marker size, pt
@@ -136,6 +139,18 @@ A_N_Y = 0.004
 A_BRACKET_Y, A_BRACKET_STUB = 0.026, 0.004
 A_KEY = ("Same pH and temperature", "Different pH or temperature")
 JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
+# Fig. 4a outputs. Since 8 Dec 2026 the panel has Fig. 4's first row to itself ("wide": 160
+# mm, the key right of the axes); "cell" is the 78 x 55 mm layout of before (the key above
+# the axes). Per layout: figure size (mm), axes (x0, y0 from the bottom, w, h; mm) and the
+# key's first marker (x, y from the top; mm). Alone in its row, the wide layout no longer
+# needs the shared x-label line of AX_Y0.
+A_NAME, A_LETTER = "fig4a_conditions", "a"  # fig4a.pdf until 8 Dec 2026
+A_LAYOUT = "wide"
+A_LAYOUTS = {
+    "wide": {"size": (sp.W_DOUBLE, 50.0), "ax": (14.5, 7.0, 100.0, 39.0),
+             "key": (14.5 + 100.0 + 6.0, 6.0)},
+    "cell": {"size": (W, H), "ax": A_AX, "key": (6.0, 2.2)},
+}  # fmt: skip
 
 
 def _strict_denied(physical_state: pd.Series, corroborated: np.ndarray):
@@ -214,7 +229,7 @@ def condition_rows(
     return pd.DataFrame(rows), ratios
 
 
-def draw_conditions(R: pd.DataFrame, ratios: dict):
+def draw_conditions(R: pd.DataFrame, ratios: dict, layout: str = A_LAYOUT):
     """Fig. 4a: median per-pair |dG| at the same vs a different pH or temperature.
 
     A grouped dot plot (author review 23 Nov 2026: the three-column version with pair
@@ -223,11 +238,14 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     one study and from different studies), in each the same-condition median (black, left)
     and the different-condition median (open, right) with their 95 % CIs, joined by a light
     line. Above each group, how many times larger the open median is ("×1.61"); the CIs of
-    these ratios and the pair counts are in the caption. Key above the axes."""
+    these ratios and the pair counts are in the caption. ``layout``: a key of
+    ``A_LAYOUTS`` (size, axes and key position)."""
     from matplotlib.lines import Line2D
 
+    L = A_LAYOUTS[layout]
+    W, H = L["size"]
     fig = sp.figure(W, H)
-    x0, y0, w, h = A_AX  # axes, mm
+    x0, y0, w, h = L["ax"]  # axes, mm
     ax = fig.add_axes([x0 / W, y0 / H, w / W, h / H])
     R = R.set_index(["block", "cond"])
     for bk, _, st_same, st_diff in BLOCKS:
@@ -273,13 +291,15 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     # light separator between all pairs and the two study groups
     xm = (BLOCK_X["all"] + BLOCK_X["within"]) / 2
     ax.axvline(xm, ymax=A_YT[-1] / A_YLIM[1], color=sp.CAT["light"], lw=0.5, zorder=1)
-    # key above the axes, after the panel letter: one line per condition class
+    # key (above the axes after the panel letter, or right of them): one line per class
+    kx, ky = L["key"]
     for i, (st, lab) in enumerate(zip((sp.COND["same"], sp.COND["different"]), A_KEY)):
-        y_key = 1 - (2.2 + 3.3 * i) / H
-        fig.add_artist(Line2D([6.0 / W], [y_key], transform=fig.transFigure,
+        y_key = 1 - (ky + 3.3 * i) / H
+        fig.add_artist(Line2D([kx / W], [y_key], transform=fig.transFigure,
                               ms=MS - 0.6, **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        fig.text(7.6 / W, y_key, lab, ha="left", va="center", fontsize=sp.FS_BODY)
-    sp.fig_label(fig, "a", 0.0, 0.0)
+        fig.text((kx + 1.6) / W, y_key, lab, ha="left", va="center",
+                 fontsize=sp.FS_BODY)  # fmt: skip
+    sp.fig_label(fig, A_LETTER, 0.0, 0.0)
     return fig
 
 
@@ -495,7 +515,7 @@ def main(argv=None) -> None:
     B.assign(_o=B["flag"].map({k: i for i, k in enumerate(flag_order(B))})).sort_values(
         ["_o", "group"], ascending=[True, False], kind="stable"
     ).drop(columns="_o").to_csv(src / "fig4d.csv", index=False, float_format="%.4f")
-    pdf_a = sp.save(draw_conditions(R, ratios), "fig4a")
+    pdf_a = sp.save(draw_conditions(R, ratios), A_NAME)
     pdf_d = sp.save(draw_flags(B), "fig4d")
 
     nums = _numbers(R, ratios, n_unclassified, cond_raw, cond_m, F, B)

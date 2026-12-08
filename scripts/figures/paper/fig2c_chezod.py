@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fig. 3a (Fig. 2c on 11 Nov 2026) -- run like CheZOD, TriZOD reproduces its scores.
+"""Supplementary Fig. S24 (Fig. 3c until 8 Dec 2026, Fig. 2c on 11 Nov) -- run like CheZOD,
+TriZOD reproduces its scores.
 
 ECDF of the per-entry mean absolute error (MAE) between TriZOD Z-scores and the
 published CheZOD1325 Z-scores, for two re-referencing modes:
@@ -30,7 +31,7 @@ counted on stdout and flagged in the Source Data (no longer drawn as a rug).
 Colours follow the paper's fixed meanings (style_paper.ENTITY): grey dashed = the
 CheZOD method (without LACS; the CheZOD1325 entity), black = the released labels
 (with LACS). The two curves are labelled directly (no legend): "Run like CheZOD
-(without LACS)" and "As released (with LACS)", the wording of the Fig. 3 caption and
+(without LACS)" and "As released (with LACS)", the wording of the caption and
 of the R3 heading. The median of each curve is marked where it crosses 0.5 (open grey
 circle, filled black circle) and printed beside the mark with two decimals, the
 precision of ``\\maeCheZODPotenciOnlyShort`` and ``\\maeCheZODBothShort``.
@@ -39,13 +40,16 @@ Story-blueprint redesign (12 Nov 2026): 52 x 52 mm (was 58 mm), direct labels in
 of the legend, medians marked, x axis ending at 6 (the largest per-entry error is 4.7),
 so the last tick is 1 and the decade ticks keep apart at 7 pt.
 
+Since the dataset-first layout (8 Dec 2026) the panel is Supplementary Fig. S24, a
+single panel without a letter, 78 x 58 mm (``S24.pdf``). The old Fig. 3c (52 x 52 mm,
+letter c, its row layout imported from ``fig2a_kpaired.py``) is still written
+(``OUTPUTS``).
+
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig2c_chezod.py \\
         --out-dir <draft>/Figures/paper [--potenci-only PATH]
-Outputs: <out-dir>/fig3c_chezod.pdf (52 x 52 mm, placed at 1:1 beside Fig. 3b, below Fig. 3a; the row
-layout is imported from ``fig2a_kpaired.py``) and <out-dir>/source_data/fig3c_chezod.csv.
-The panel is Fig. 3c (``OUT_NAME``); the first line above, also the command-line
-description, keeps an older number.
+Outputs: <out-dir>/S24.pdf and the old fig3c_chezod.pdf, placed at 1:1, and
+<out-dir>/source_data/fig3c_chezod.csv (named by the old figure number).
 """
 
 from __future__ import annotations
@@ -58,7 +62,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import style_paper as sp
-from fig2a_kpaired import (  # the row layout of Fig. 3b and 3c
+from fig2a_kpaired import (  # the row layout of the old Fig. 3b and 3c
     A_W,
     AX_H,
     AX_TOP,
@@ -74,7 +78,9 @@ BOTH = sp.BUNDLE / "scores" / "unfiltered" / "scores.json"  # the released label
 WITHIN = 0.1  # "within 0.1 Z at every residue"
 FLOOR = 1e-3  # errors below this are drawn at the floor (log axis)
 X_MAX = 6.0  # right end of the x axis (largest per-entry error: 4.7)
-OUT_NAME = "fig3c_chezod"  # Fig. 3c (fig3a_chezod.pdf on 16 Nov, fig2c_chezod.pdf on 11 Nov, fig2c.pdf before)
+# the source data and the old Fig. 3c (fig3a_chezod.pdf on 16 Nov, fig2c_chezod.pdf on 11 Nov,
+# fig2c.pdf before)
+OUT_NAME = "fig3c_chezod"
 
 
 def per_entry(chezod: dict, trizod: dict) -> dict:
@@ -96,11 +102,20 @@ def ecdf(v):
     return x, np.arange(1, len(x) + 1) / len(x)
 
 
-FIG_W = A_W  # 52 mm; with Fig. 3b and the row gap, the 160 mm text width
-LEFT, RIGHT = 12.0, 2.0  # axes left edge (as Fig. 3a) and right margin, mm
-YLABEL_X_MM = 4.6  # right edge of the y title, mm from the left edge (as Fig. 3a)
-# axes (left, top, width, height) in mm; top, height and x-label height as in Fig. 3b
+FIG_W = A_W  # 52 mm; with the old Fig. 3b and the row gap, the 160 mm text width
+LEFT, RIGHT = 12.0, 2.0  # axes left edge (as the old Fig. 3a) and right margin, mm
+YLABEL_X_MM = 4.6  # right edge of the y title, mm from the left (as the old Fig. 3a)
+# axes (left, top, width, height) in mm; top, height and x-label height as in the old Fig. 3b
 BOX = (LEFT, AX_TOP, FIG_W - LEFT - RIGHT, AX_H)
+# Supplementary Fig. S24 (since 8 Dec 2026): a half-width cell, 58 mm high, no letter; the
+# axes end 9.5 mm above the lower edge, as in Fig. 1d and Supplementary Fig. S25
+S24_W, S24_H = sp.W_SINGLE, 58.0
+S24_BOX = (LEFT, 3.0, S24_W - LEFT - RIGHT, S24_H - 3.0 - 9.5)
+# file name -> (letter or None, figure size (mm), axes box (mm))
+OUTPUTS = {
+    "S24": (None, (S24_W, S24_H), S24_BOX),
+    OUT_NAME: ("c", (FIG_W, FIG_H), BOX),  # the old Fig. 3c, still written
+}
 MODES = {
     # colour by meaning: grey dashed = the CheZOD method, black = the released labels
     "potenci-only": {
@@ -116,8 +131,16 @@ MODES = {
 }
 
 
-def plot(res: dict) -> None:
+def plot(
+    res: dict,
+    name: str = "S24",
+    letter: str | None = None,
+    size: tuple = (S24_W, S24_H),
+    box: tuple = S24_BOX,
+) -> None:
     """ECDF of the per-entry MAE on a log axis; errors below ``FLOOR`` sit at the floor.
+    Saved as ``<name>.pdf`` at ``size`` (mm) with the axes at ``box`` (left, top, width,
+    height in mm) and the panel letter ``letter`` (None: none).
 
     About 180 potenci-only entries agree with CheZOD to rounding (MAE < 0.001), so the
     left tick reads "<=0.001" and the curve starts from zero. The light line at 0.5 reads
@@ -125,8 +148,9 @@ def plot(res: dict) -> None:
     empty upper left, above its own curve; the as-released curve in the empty lower
     right, beside its own curve.
     """
-    fig = sp.figure(FIG_W, FIG_H)
-    left, top, w, h = BOX
+    fig_w, fig_h = size
+    fig = sp.figure(fig_w, fig_h)
+    left, top, w, h = box
     ax = sp.axes_mm(fig, left, top, w, h)
     ax.axhline(0.5, color=sp.CAT["light"], lw=0.5, zorder=0)
     med = {}
@@ -167,10 +191,10 @@ def plot(res: dict) -> None:
     ax.xaxis.set_minor_locator(mticker.NullLocator())
     ax.xaxis.set_minor_formatter(mticker.NullFormatter())
     ax.set_yticks([0, 0.5, 1.0], ["0", "0.5", "1"])
-    # x title at the same height as Fig. 3b's, so the two panels align in the row
+    # x title at the same height as the old Fig. 3b's, so the two panels align in the row
     fig.text(
-        (left + w / 2) / FIG_W,
-        XLABEL_Y_MM / FIG_H,
+        (left + w / 2) / fig_w,
+        XLABEL_Y_MM / fig_h,
         # |dZ| against the published CheZOD1325 Z-score, not an "error": CheZOD is the
         # reference here, not the truth; the axis is logarithmic (figure review item 9)
         "Mean |ΔZ| per entry (log scale)",
@@ -180,8 +204,9 @@ def plot(res: dict) -> None:
     )
     ax.set_ylabel("Cumulative fraction of entries")
     ax.yaxis.set_label_coords((YLABEL_X_MM - left) / w, 0.5)
-    sp.fig_label(fig, "c", 0.0, 0.0)
-    sp.save(fig, OUT_NAME)
+    if letter:
+        sp.fig_label(fig, letter, 0.0, 0.0)
+    sp.save(fig, name)
 
 
 def main() -> None:
@@ -217,8 +242,9 @@ def main() -> None:
         for mode, r in res.items():
             for e, (m, mx, n) in sorted(r.items()):
                 fh.write(f"{e},{mode},{m:.6f},{mx:.6f},{n},{int(mx <= WITHIN)}\n")
-    plot(res)
-    print(f"wrote {sp.out_dir() / (OUT_NAME + '.pdf')}")
+    for name, (letter, size, box) in OUTPUTS.items():
+        plot(res, name, letter, size, box)
+        print(f"wrote {sp.out_dir() / (name + '.pdf')}")
 
 
 if __name__ == "__main__":

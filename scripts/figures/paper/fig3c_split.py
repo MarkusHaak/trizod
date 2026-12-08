@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Fig. 5a and 5b -- the held-out sets against training: similarity (a) and disorder (b).
+"""Fig. 1d and Supplementary Fig. S25 -- the held-out sets against training: similarity
+and disorder.
 
-(The file keeps its old name until the scripts are renumbered at layout freeze; it made
-Fig. 3c and 3d of the 11 Nov draft.)
+Since the dataset-first layout (8 Dec 2026) the similarity panel (a below) is Fig. 1d
+(``fig1d_split.pdf``, letter d) and the disorder panel (b below) is Supplementary Fig. S25
+(``S25.pdf``, a single panel without a letter); they were Fig. 5a and 5b
+(``fig5a_split.pdf``, ``fig5b_disorder.pdf``) until then. (The file keeps its old name; it
+made Fig. 3c and 3d of the 11 Nov draft.)
 
 a. For each held-out chain (TriZOD test + CheZOD117), its nearest training
 representative, i.e. its alignment with the highest bit score: identity against
@@ -44,7 +48,7 @@ for the TriZOD test set, CheZOD117 and the training representatives of every tie
 with its own tier's labels (``scores/<tier>/scores.json``). The test sets use their
 released Parquet labels: the unfiltered labels, except for the CheZOD117 chains whose
 release label is the tolerant one (\nTolerantLabelDiffTestCheZOD); these are also the
-labels Fig. 5c evaluates.
+labels Fig. 3c evaluates.
 
 Encodings (``style_paper`` entities): TriZOD test = blue circles, CheZOD117 = vermillion
 triangles (row markers in b too); training tiers
@@ -59,9 +63,10 @@ near-redundant-representative macros, so it stays unchanged.
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3c_split.py \
         --out-dir <draft>/Figures/paper [--work-dir <scratch>/fig3]
-Outputs: <out-dir>/fig5a_split.pdf and fig5b_disorder.pdf (each W_SINGLE x 58 mm, set
-side by side at 1:1 in Fig. 5, sections/fig5.tex); <out-dir>/fig5_data/fig5a_points.csv,
-fig5b_disorder_classes.csv and fig5ab_numbers.json. The mmseqs hits are cached in ``--work-dir``
+Outputs: <out-dir>/fig1d_split.pdf and S25.pdf (each W_SINGLE x 58 mm, placed at 1:1;
+Fig. 1d beside Fig. 1e, fig1c_scale.py); <out-dir>/fig5_data/fig5a_points.csv,
+fig5b_disorder_classes.csv and fig5ab_numbers.json (named by the old figure numbers). The
+mmseqs hits are cached in ``--work-dir``
 (default ``fig3c_split`` in the cache directory), keyed by the inputs, the options and the
 MMseqs2 version; MMseqs2 is ``paper_config.mmseqs_exe`` and must be the version the
 bundle's ``MANIFEST.json`` records (the build's), or the script stops.
@@ -229,7 +234,7 @@ def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: 
 
 
 def disorder_strip(test_ids: dict, reps: dict):
-    """Rows of Fig. 5b: the test sets with their released labels (the Parquet's), the
+    """Rows of Supplementary Fig. S25: the test sets with their released labels (the Parquet's), the
     training representatives of each tier with that tier's labels (``scores.json``)."""
     df = sp.load_main(["id", "gscores"])
     g_rel = dict(zip(df["id"], df["gscores"]))
@@ -245,7 +250,7 @@ def disorder_strip(test_ids: dict, reps: dict):
         a = a[np.isfinite(a)]
         return float(100 * (a >= sp.G_DIS).mean())
 
-    sets = [  # the order of the rows in Fig. 5b
+    sets = [  # the order of the rows in Supplementary Fig. S25
         ("TriZOD test", [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
         (
             "CheZOD117",
@@ -278,27 +283,31 @@ def disorder_strip(test_ids: dict, reps: dict):
     return strip
 
 
-# Fig. 5a and 5b are half-width cells (W_SINGLE) set side by side at 1:1, above Fig. 5c
-# (supp_s10_baselines.draw_main). Both share the axes' bottom and top, so they align.
+# Both panels are half-width cells (W_SINGLE) placed at 1:1 and share the axes' bottom and
+# top. Since 8 Dec 2026 panel a is Fig. 1d, beside Fig. 1e (fig1c_scale.py, its x axis on
+# the same line), and panel b is Supplementary Fig. S25, alone. (file name, letter or None)
+OUT_A = ("fig1d_split", "d")  # fig5a_split.pdf, letter a, until 8 Dec 2026
+OUT_B = ("S25", None)  # fig5b_disorder.pdf, letter b, until 8 Dec 2026
 H_AB = 58.0  # mm, height of both
 AX_Y0_AB, AX_H_AB = 9.5, 40.5  # bottom and height of both axes, mm
 Y_LIM_A = (17.5, 102.0)  # identity (%): no marker on an axis
 X_LIM_A = (-2.0, 102.0)  # coverage (%)
 EDGE = "white"  # thin white edge separates overlapping markers
-# Fig. 5a: identity (%) of the top of the rule label, below the 100 % row
+# Fig. 1d: identity (%) of the top of the rule label, below the 100 % row
 RULE_Y_A = 91.0
-MARK_X, LABEL_X = 1.8, 3.6  # Fig. 5b row labels: marker centre and text start, mm
+MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 
-def draw_a(P: pd.DataFrame, rule: str):
-    """Fig. 5a: each held-out chain at its nearest training representative (highest bit score).
+def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
+    """Fig. 1d: each held-out chain at its nearest training representative (highest bit score).
 
     Hatched, the identity and coverage part of the leakage rule; the label beside it gives
     the full rule, bit floor included (19 Nov 2026, author review: test chains seemed to sit
     in the removed region). Only alignments at or above the bit floor are drawn (23 Nov
     2026): one in the region would be a leak. Two key lines above the axes: the sets with
     the chains drawn of all chains (top) and what is drawn, with the count in the region
-    (on the key baseline shared with Fig. 5b)."""
+    (on the key baseline of the disorder panel). ``letter``: the panel letter (None: no
+    letter)."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -353,18 +362,20 @@ def draw_a(P: pd.DataFrame, rule: str):
         fig.canvas.draw()
         bb = t.get_window_extent(fig.canvas.get_renderer())
         xk = bb.x1 / fig.dpi / sp.MM + 3.5
-    # second line, on the key baseline shared with Fig. 5b: what "shown" means
+    # second line, on the key baseline of the disorder panel: what "shown" means
     y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
     fig.text(5.0 / W, y_key,
              f"test chains with a training hit of ≥ {BITS_MIN:g} bits "
              f"({int((pts.in_region).sum())} in the hatched region)",
              ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, "a", 0.0, 0.0)
+    if letter:
+        sp.fig_label(fig, letter, 0.0, 0.0)
     return fig
 
 
-def draw_b(strip: list):
-    """Fig. 5b: chains of each set by their share of disordered residues."""
+def draw_b(strip: list, letter: str | None = OUT_B[1]):
+    """Supplementary Fig. S25: chains of each set by their share of disordered residues
+    (``letter``: the panel letter, None for none)."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -405,7 +416,7 @@ def draw_b(strip: list):
             mk = sp.marker_kw(keys[k], ms=3.6)
         else:
             # tier rows: a square swatch in the tier colour, not the tier marker, so that in
-            # Fig. 5 circles and triangles mean only the two test sets (figure review item 5)
+            # Figs. 1d and S25 circles and triangles mean only the two test sets (review item 5)
             mk = {"ls": "", "marker": "s", "color": sp.TIER_COLORS[name],
                   "mfc": sp.TIER_COLORS[name], "mec": sp.TIER_COLORS[name], "ms": 3.4}  # fmt: skip
         fig.add_artist(Line2D([MARK_X / W], [fy], transform=fig.transFigure, **mk))
@@ -414,8 +425,9 @@ def draw_b(strip: list):
              va="center", fontsize=sp.FS_BODY)  # fmt: skip
     # class key above the axes, one row, preceded by its title
     y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    t = fig.text(5.0 / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:", ha="left", va="center",
-                 fontsize=sp.FS_BODY)  # fmt: skip
+    # after the panel letter; without one, flush with the "Training tier" header
+    t = fig.text((5.0 if letter else 0.6) / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:",
+                 ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
     fig.canvas.draw()
     rnd = fig.canvas.get_renderer()
     xk = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.0
@@ -428,12 +440,13 @@ def draw_b(strip: list):
         )
         fig.canvas.draw()
         xk = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.4
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    if letter:
+        sp.fig_label(fig, letter, 0.0, 0.0)
     return fig
 
 
 def _plotted_points(P: pd.DataFrame) -> dict:
-    """Per held-out set: the chains, those drawn in Fig. 5a, with and without a hit, in
+    """Per held-out set: the chains, those drawn in Fig. 1d, with and without a hit, in
     the hatched region (below and at or above the bit floor) and the drawn bits and
     identity."""
     return {
@@ -472,7 +485,8 @@ def _numbers(
     strip: list,
 ) -> dict:
     """``fig5ab_numbers.json``: the definitions, the counts by tier and rule, the drawn
-    points, the alignments in the region and the disorder classes of Fig. 5b."""
+    points, the alignments in the region and the disorder classes of Supplementary Fig.
+    S25."""
     return {
         "definition": {
             "release": sp.RELEASE,
@@ -558,10 +572,10 @@ def main(argv=None) -> None:
         )
     strip = disorder_strip(test_ids, reps)
 
-    pdf = sp.save(draw_a(P, rule), "fig5a_split")
-    pdf_d = sp.save(draw_b(strip), "fig5b_disorder")
+    pdf = sp.save(draw_a(P, rule), OUT_A[0])
+    pdf_d = sp.save(draw_b(strip), OUT_B[0])
 
-    # drawn = what Fig. 5a shows: a chain's best alignment at or above the bit floor (draw_a)
+    # drawn = what Fig. 1d shows: a chain's best alignment at or above the bit floor (draw_a)
     P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
     plotted = _plotted_points(P)
     out = _numbers(rule, mm_version, counts, plotted, H, P, strip)

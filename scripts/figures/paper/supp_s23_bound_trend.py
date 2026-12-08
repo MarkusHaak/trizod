@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S23 -- binding shifts G towards order by any amount, not only by full switches.
 
-The pairs, controls and residues of Fig. 4d, right (``fig4d_bound.direction_pairs``: one
+The pairs, controls and residues of Fig. 4c, right (``fig4d_bound.direction_pairs``: one
 sequence, different entries, no re-deposition, both samples native, a non-trivial partner,
 |dpH| <= 0.5 and |dT| <= 5 K; residues whose shift counts differ by at most two). Pairs keep at
 least ten such residues. Delta G = G_free - G_bound per residue, so positive = more ordered
@@ -69,7 +69,7 @@ def _boot_mean(v: np.ndarray, clu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def analysis(refresh: bool = False) -> dict:
     """Shares of residues per size and direction of the change in G, per sequence and
     with cluster-bootstrap intervals, for bound pairs (``bf``) and unbound replicates
-    (``ff``) of Fig. 4d; ``n_more`` / ``n_less`` count the bound sequences whose mean
+    (``ff``) of Fig. 4c; ``n_more`` / ``n_less`` count the bound sequences whose mean
     drops / rises by at least ``CLEAR``."""
     pr, res = fb.direction_pairs(refresh)
     seqs = fb.load_chains(["sequence_group", "sequence"]).drop_duplicates(

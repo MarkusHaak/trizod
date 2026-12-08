@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fig. 4d -- labels of bound chains follow the bound state.
+"""Fig. 4c -- labels of bound chains follow the bound state.
+
+Fig. 4c (``fig4c_bound.pdf``) since the dataset-first layout of 8 Dec 2026; Fig. 4d
+(``fig4d_bound.pdf``) until then. The size is unchanged (160 x 41 mm).
 
 Left, per-residue G of one construct deposited free (solid) and bound (dashed), in UniProt
 numbering, for two systems known to fold on binding and a fuzzy control (``Case.panel``;
@@ -57,9 +60,8 @@ Run (code worktree root; another build than the build of record: README.md, "Sel
 build"):
     uv run --extra figures --with pyarrow python \
         scripts/figures/paper/fig4d_bound.py --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4d_bound.pdf (named so it does not replace the draft's fig4d.pdf, the
-Supplementary flags figure until that include points at S19.pdf); <out-dir>/fig4_data/
-fig4d_*.csv and fig4d_numbers.json. A PNG preview only with TRIZOD_FIG_PREVIEW_DIR.
+Outputs: <out-dir>/fig4c_bound.pdf; <out-dir>/fig4_data/fig4d_*.csv and fig4d_numbers.json
+(named by the old figure number). A PNG preview only with TRIZOD_FIG_PREVIEW_DIR.
 """
 
 from __future__ import annotations
@@ -115,6 +117,7 @@ REGION = "#DADADA"  # the area between the free and the bound profile
 # line style, not colour, tells free from bound
 BAR = sp.INK
 LINE = {"free": {"ls": "-", "lw": 0.9}, "bound": {"ls": (0, (2.6, 1.3)), "lw": 0.9}}
+OUT_NAME, LETTER = "fig4c_bound", "c"  # fig4d_bound.pdf, letter d, until 8 Dec 2026
 W, H = sp.W_DOUBLE, 41.0  # mm
 
 
@@ -132,7 +135,7 @@ class Case:
     span: tuple  # (first, last) UniProt numbers matching UniProt in both chains
     regions: tuple  # ((first, last), ...) UniProt numbers ordered in the complex
     region_src: str
-    panel: bool  # drawn in Fig. 4d
+    panel: bool  # drawn in Fig. 4c
 
 
 # UniProt numbering: placement of the chain on the UniProt sequence by the local alignment
@@ -1181,13 +1184,13 @@ def _fmt(x: float, nd: int = 2) -> str:
 
 
 def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
-    """Fig. 4d: the drawn case profiles (``T`` and ``Pr`` of :func:`case_analysis`), their
+    """Fig. 4c: the drawn case profiles (``T`` and ``Pr`` of :func:`case_analysis`), their
     key, and the direction counts (``direc`` of :func:`direction_analysis`)."""
     fig = sp.figure(W, H)
     _draw_profiles(fig, T, Pr)
     _draw_key(fig)
     _draw_direction(fig, direc)
-    sp.fig_label(fig, "d", 0.0, 0.0)
+    sp.fig_label(fig, LETTER, 0.0, 0.0)
     return fig
 
 
@@ -1226,7 +1229,7 @@ def _draw_profiles(fig, T: pd.DataFrame, Pr: pd.DataFrame) -> None:
 
 
 def _draw_key(fig) -> None:
-    """The one-row key above the profiles, as in Fig. 4c."""
+    """The one-row key above the profiles, as in Fig. 4b (fig4b_pair.py)."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
 
@@ -1270,7 +1273,7 @@ def _draw_direction(fig, direc: dict) -> None:
 
 
 def compute(refresh: bool = False) -> dict:
-    """Everything Fig. 4d draws (``bound_numbers.py`` calls this too)."""
+    """Everything Fig. 4c draws (``bound_numbers.py`` calls this too)."""
     T, Pr = case_analysis(refresh)
     direc, seqtab = direction_analysis(refresh)
     return {"cases": T, "profiles": Pr, "fus": fus_analysis(), "direction": direc,
@@ -1278,7 +1281,7 @@ def compute(refresh: bool = False) -> dict:
 
 
 def main(argv=None) -> None:
-    """Run the Fig. 4d analyses, write their tables and numbers and draw the panel."""
+    """Run the Fig. 4c analyses, write their tables and numbers and draw the panel."""
     ap = sp.cli(__doc__)
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = sp.parse_args(ap, argv)
@@ -1292,8 +1295,7 @@ def main(argv=None) -> None:
             "cases": R["cases"].to_dict(orient="records"), "fus": R["fus"],
             "direction": R["direction"]}  # fmt: skip
     (out / "fig4d_numbers.json").write_text(json.dumps(info, indent=1, default=float))
-    # fig4d_bound, not fig4d: the draft's Figures/paper/fig4d.pdf is still the flags figure
-    pdf = sp.save(draw(R["cases"], R["profiles"], R["direction"]), "fig4d_bound")
+    pdf = sp.save(draw(R["cases"], R["profiles"], R["direction"]), OUT_NAME)
     print(f"wrote {pdf} and {out}")
 
 
