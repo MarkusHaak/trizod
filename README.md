@@ -72,7 +72,7 @@ releases is on figshare: [10.6084/m9.figshare.25792035](https://www.doi.org/10.6
 The release has two Parquet tables: `trizod_dataset.parquet` (one row per chain: G-scores,
 sample conditions, tiers, split) and `trizod_shifts.parquet` (every assigned shift, raw and
 re-referenced). The four tiers are nested. The test sets, the TriZOD test
-set and CheZOD117, are rows of the chain table (column `split`). Training chains are
+set (TriZOD397) and CheZOD117, are rows of the chain table (column `split`). Training chains are
 separated from the test sets at 30 % identity over 80 % of either chain, searched in both
 directions. Each release also carries a column dictionary, a datasheet, a `CHANGELOG.md`
 (rendered from [docs/dataset/CHANGELOG.md](docs/dataset/CHANGELOG.md)),

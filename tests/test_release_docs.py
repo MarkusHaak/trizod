@@ -99,6 +99,17 @@ def test_a_change_to_the_test_set_list_is_stated_in_the_changelog():
         assert f"`{chain}`" in changelog, chain
 
 
+def test_record_metadata_names_the_test_set_by_its_pinned_size():
+    """``.zenodo.json``, ``CITATION.cff`` and the README type the test set's
+    short name (``TriZOD397``); it must count the chains of the pin."""
+    pin = ROOT / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
+    n = sum(line.startswith(">") for line in pin.read_text().splitlines())
+    label = ri.testset_label(n)
+    assert label in json.loads((ROOT / ".zenodo.json").read_text())["description"]
+    for name in ("CITATION.cff", "README.md"):
+        assert label in " ".join((ROOT / name).read_text().split()), name
+
+
 def test_construction_note_states_version_licence_and_test_set():
     text = (DOCS / "dataset-construction.md").read_text()
     assert f"v{ri.DATASET_VERSION}" in text

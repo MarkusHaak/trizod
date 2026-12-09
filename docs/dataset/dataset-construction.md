@@ -126,7 +126,10 @@ version identifies it, and `TEST_SET_SINCE` (0.4.3) names the version since
 which the list is unchanged. Releases v0.4.0 to v0.4.2 used 400 chains; v0.4.3
 dropped `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`, which now exceed the
 strict tier's 2.0 σ offset limit. The provenance file records every change to
-the list since it was drawn.
+the list since it was drawn. Like CheZOD117, the set is named after its size:
+TriZOD397 (`testset_short_name()`); from the version after 0.4.3 the deposit
+calls it "the TriZOD test set (TriZOD397)" (`testset_label()`), and the paper
+figures take the same name.
 
 The step matches each pinned sequence against the current strict pool
 (`--resolve-tier`, default `strict`). When the pinned entry no longer

@@ -2729,7 +2729,7 @@ def sec_baselines(C):
     preds = s10_preds(C)
     out = {}
     for t_ in TIERS:
-        for n, test in (("TriZOD", "TriZOD test"), ("CheZOD", "CheZOD117")):
+        for n, test in zip(("TriZOD", "CheZOD"), s10.TESTS.values()):
             aa = preds[(t_, "per-amino-acid mean", test)]["chains"]
             ri = preds[(t_, "one-hot ridge", test)]["chains"]
             yt = np.concatenate([y for y, _ in ri])
@@ -3549,7 +3549,7 @@ def sec_review_supp_text(C):
     s10 = paper("supp_s10_baselines")
     preds = s10_preds(C)
     src_f = "scripts/figures/paper/supp_s10_baselines.py predictions: per-amino-acid mean G of the training representatives of each cumulative tier (test chains held out), pooled Spearman rho over the scored test residues"
-    for n, test in (("TriZOD", "TriZOD test"), ("CheZOD", "CheZOD117")):
+    for n, test in zip(("TriZOD", "CheZOD"), s10.TESTS.values()):
         v = []
         for t_ in TIERS:
             ch = preds[(t_, "per-amino-acid mean", test)]["chains"]
@@ -3700,7 +3700,7 @@ def sec_results_b_revision(C):
     s10 = paper("supp_s10_baselines")
     TC = s10.test_ceilings(s10_frame(C), pairs=test_pairs(C)).set_index("test_set")
     src10 = "scripts/figures/paper/supp_s10_baselines.py test_ceilings (test chain vs non-bound identical-sequence chains of other entries outside the test sets, <= 20 per test chain, seed 0)"
-    for name, T in (("TriZOD test", "TriZOD"), ("CheZOD117", "CheZOD")):
+    for name, T in zip(s10.TESTS.values(), ("TriZOD", "CheZOD")):
         r_ = TC.loc[name]
         R.add(f"rhoRepTest{T}", F(r_.rho_res, 3), f"residue-level Spearman rho between {name} chains and their own replicates (Supplementary Fig. S10)", src10, "r5")  # fmt: skip
         R.add(f"rhoSqrtRepTest{T}", F(math.sqrt(r_.rho_res), 3), f"square root of \\rhoRepTest{T}: the approximate ceiling of a predictor's Spearman rho with one measurement, {name} (Fig. 5c)", src10, "r5")  # fmt: skip
@@ -3929,7 +3929,7 @@ def sec_review_science(C):
     src4 = ("scripts/figures/paper/supp_s10_baselines.py predictions + test_ceiling_pairs; ridge rho on the residue pairs behind the ceiling "
             "(replicate_rows, unrounded); 95 % bound: homology components of the test sets resampled with all their test chains' "
             "pairs (resample_units, boot_rho; the ceiling's seed and draws)")  # fmt: skip
-    for name, T in (("TriZOD test", "TriZOD"), ("CheZOD117", "CheZOD")):
+    for name, T in zip(s10.TESTS.values(), ("TriZOD", "CheZOD")):
         rep = rows[(rows.test_set == name) & (rows.kind == s10.REP_KIND)]
         gap = rows[(rows.test_set == name) & (rows.kind == s10.GAP_KIND)]
         assert len(rep) == len(gap) == len(TIERS), (name, len(rep), len(gap))

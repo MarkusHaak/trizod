@@ -313,7 +313,8 @@ def test_rendered_docs_carry_this_builds_identity(release):
         text = (out / name).read_text()
         assert "{{" not in text and "<!-- Template" not in text, name
         assert ri.DATASET_VERSION in text, name
-        assert "TriZOD test set" in text and "TriZOD-test" not in text, name
+        assert "TriZOD test set (TriZOD2)" in text, name
+        assert "TriZOD-test" not in text, name
         assert "CC BY 4.0" in text, name
         assert "UdonPred view" not in text and "999" not in text, name
         assert not re.search(
@@ -321,7 +322,7 @@ def test_rendered_docs_carry_this_builds_identity(release):
         ), name
     readme = (out / "README.md").read_text()
     flat = " ".join(readme.split())
-    assert "(`test_trizod`, n = 2)" in flat
+    assert "split `test_trizod` (n = 2)" in flat
     assert (
         "scored by `cccccc`, split by `cccccc` (the dataset chain), built by `" in flat
     )
@@ -340,6 +341,7 @@ def test_rendered_docs_carry_this_builds_identity(release):
     assert "retrain models trained on v" + ri.PREVIOUS_VERSION in flat
     assert "float64" in flat and "Markley" not in flat
     assert "drops `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`" in flat
+    assert "**TriZOD test set (TriZOD2)** drops" in flat
 
 
 def test_the_documents_are_short():
@@ -914,7 +916,7 @@ def test_nothing_of_the_retirement_scheme_is_left():
     for name in ("RETIRED_REASONS", "retired_semantics", "describe_retired_reason"):
         assert not hasattr(ri, name), name
     assert not hasattr(finalize, "_retired_explained")
-    assert ri.testset_label(400) == "TriZOD test set (n = 400)"
+    assert ri.testset_label(400) == "TriZOD test set (TriZOD400)"
 
 
 # --------------------------------------------------------------------------- #
@@ -928,7 +930,7 @@ def test_the_validation_decisions_ship_beside_the_results(release):
     assert "{{" not in text and "<!-- Template" not in text
     for check in ("A3", "E21", "E20 / E22", "E26", "C8", "C12", "G37"):
         assert f"## {check}" in text, check
-    assert "Pending" in text and "TriZOD test set" in text
+    assert "Pending" in text and "the TriZOD test set (TriZOD2)" in text
     assert manifest["validation"]["decisions"] == "provenance/VALIDATION.md"
     assert "provenance/VALIDATION.md" in manifest["files"]
 

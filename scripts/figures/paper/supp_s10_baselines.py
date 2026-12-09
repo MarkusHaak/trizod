@@ -92,7 +92,8 @@ W = 7
 D = (2 * W + 1) * 21 + 1
 LAMBDA = 10.0
 MIN_CHAIN_RES = 10
-TESTS = {"test_trizod": "TriZOD test", "test_chezod117": "CheZOD117"}
+# split -> test-set name: the key of every result and the label drawn (TriZOD397)
+TESTS = {"test_trizod": sp.TRIZOD_TEST, "test_chezod117": "CheZOD117"}
 assert tuple(TESTS) == sp.TEST_SPLITS
 DATA_SUBDIR = "suppfigs_b_data"  # under --out-dir
 FIG5_SUBDIR = "fig5_data"  # Fig. 3c source data (the old number), under --out-dir
@@ -596,7 +597,7 @@ def draw_main(M: pd.DataFrame):
         n_all, n_rep = int(r_all.n_chains), int(ceil.n_chains)
         fig.add_artist(Line2D([2.0 / W], [y_fig(y_all)], transform=fig.transFigure,
                               **sp.marker_kw(key, ms=MS)))  # fmt: skip
-        fig.text(3.6 / W, y_fig(y_all), "TriZOD test" if key == "test" else "CheZOD117",
+        fig.text(3.6 / W, y_fig(y_all), name,
                  ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
         for y, lab in (
             (y_all, f"all {n_all} chains"),
@@ -698,7 +699,7 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
                borderaxespad=0.2, handlelength=1.8, columnspacing=1.6)  # fmt: skip
     # row headers at the far left, rotated: which test set the row evaluates; the tier
     # labels of the first column carry the training tier
-    for letter, i, name in (("a", 0, "TriZOD test set"), ("b", 1, "CheZOD117")):
+    for letter, i, name in zip("ab", (0, 1), TESTS.values(), strict=True):
         sp.fig_label(fig, letter, 0.0, tops[i] - (9.0 if i == 0 else 4.0))
         fig.text(4.2 / W, 1 - (tops[i] + ph / 2) / H, name, fontsize=sp.FS_BODY,
                  rotation=90, va="center", ha="center")  # fmt: skip
@@ -754,7 +755,7 @@ def main():
         "metric": "pooled residue-level Spearman rho between prediction and the test chains' "
                   "released G-scores; ceiling = sqrt(rho) of test chain vs its replicates",
         "ci": f"95 % percentile bootstrap over homology components of the test sets "
-              f"({args.n_boot} resamples, seed {BOOT_SEED}; TriZOD test set: test_component, "
+              f"({args.n_boot} resamples, seed {BOOT_SEED}; {TESTS['test_trizod']}: test_component, "
               "CheZOD117: the same leakage-rule components); a component is resampled with all "
               "its chains, for the ceiling with all their replicate pairs",
         "n_units": {n: len({units[i] for i in df.loc[df.split == s, "id"]}) for s, n in TESTS.items()},

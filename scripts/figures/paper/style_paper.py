@@ -73,6 +73,7 @@ from matplotlib import ticker as mticker
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc
 
+from trizod.dataset import release_info
 from trizod.io.fasta import read_fasta  # noqa: F401 (re-exported: sp.read_fasta)
 
 REPO = pc.REPO  # the code checkout: scripts/, docs/, trizod/
@@ -93,6 +94,16 @@ PKL_DIR = B.pkl
 _MANIFEST = pc.read_manifest(B)
 RELEASE = _MANIFEST.get("version", "2026-11")  # release label, e.g. "2026-11"
 PIPELINE = _MANIFEST.get("pipeline_version", pc.BUILD_OF_RECORD)
+# The TriZOD test set's name in every figure: its short name, "TriZOD397", built from the
+# bundle's count of test chains, as the draft's \TriZODTest is from \nTestTriZOD
+# (make_numbers.py counts the same test/TriZOD_test_set.fasta). Without a readable
+# MANIFEST (a test run with no build) it is the plain "TriZOD test set".
+_N_TEST_TRIZOD = _MANIFEST.get("test_sets", {}).get("TriZOD_test")
+TRIZOD_TEST = (
+    release_info.testset_short_name(_N_TEST_TRIZOD)
+    if _N_TEST_TRIZOD
+    else release_info.TEST_SET_NAME
+)
 CHEZOD_VER = B.chezod_ver  # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
 CHEZOD = _L.ext_chezod
 CHEZOD_1325 = _L.ext_chezod_1325
@@ -289,7 +300,7 @@ ENTITY = {
         "marker": "o",
         "mfc": CAT["test"],
         "ls": "-",
-        "label": "TriZOD test set",
+        "label": TRIZOD_TEST,
     },
     "train": {
         "color": CAT["train"],

@@ -211,6 +211,8 @@ Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 
   at its final size and placed at 1:1: 160 mm full width (`W_DOUBLE`), 78 mm half width
   (`W_SINGLE`). All text is 7 pt, nothing is below 6 pt, and panel letters are 8 pt bold.
   Each entity keeps one colour in every figure (`ENTITY`, `CAT`, `COND`, the tier ramp).
+  Every figure names the TriZOD test set `TRIZOD_TEST` ("TriZOD397", after its size, as
+  the draft's `\TriZODTest`), built from the bundle's count of test chains.
 - `fig3_replicates.py`: the replicate analyses behind Figs. 1c, 3a, 4a and 4b, S7, S10 and the
   single-study pairs (`one_factor_pairs`). Run alone, it writes
   `fig3_data/one_factor_pairs.csv`.

@@ -88,7 +88,8 @@ def test_test_set_is_named_with_its_size(release):
     ts = _json(release["meta"], "test_set")
     assert ts["name"] == ri.TEST_SET_NAME == "TriZOD test set"
     assert ts["n_chains"] == 2
-    assert ts["label"] == "TriZOD test set (n = 2)"
+    assert ts["short_name"] == ri.testset_short_name(2) == "TriZOD2"
+    assert ts["label"] == "TriZOD test set (TriZOD2)"
     assert ts["unchanged_since"] == ri.TEST_SET_SINCE
     assert ts["resampling_unit"] == "test_component"
     assert ts["n_chezod117"] == 1

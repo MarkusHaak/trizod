@@ -105,7 +105,7 @@ TEST_FASTAS = {
 # marker areas 30 % smaller than on 11 Nov (figure review item 11: about 250 points
 # overplot at 30-45 % identity and 70-80 % coverage); drawn with alpha 0.8
 SET_STYLE = {  # label, colour, marker, marker area (pt^2)
-    "test_trizod": ("TriZOD test", sp.CAT["test"], "o", 6.3),
+    "test_trizod": (sp.TRIZOD_TEST, sp.CAT["test"], "o", 6.3),
     "test_chezod117": ("CheZOD117", sp.CAT["chezod117"], "^", 7.7),
 }
 SCATTER_ALPHA = 0.8
@@ -251,7 +251,7 @@ def disorder_strip(test_ids: dict, reps: dict):
         return float(100 * (a >= sp.G_DIS).mean())
 
     sets = [  # the order of the rows in Supplementary Fig. S25
-        ("TriZOD test", [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
+        (sp.TRIZOD_TEST, [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
         (
             "CheZOD117",
             [g_rel[i] for i in test_ids["test_chezod117"]],
