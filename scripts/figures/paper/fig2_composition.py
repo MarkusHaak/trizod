@@ -96,11 +96,13 @@ MISSING_ROWS = [("no_ionic", "No ionic strength")]
 # superscript of a 7-pt label is 4.9 pt and the 6-pt floor would blow the label up
 MASS_NUMBER = {"H": "1", "C": "13", "N": "15"}
 
-# grey density: Greys sampled from light to mid-dark, so the darkest strict outline stays
-# visible on the densest hexagon
-DENSITY_CMAP = mcolors.LinearSegmentedColormap.from_list(
-    "density", [mcolors.to_hex(sp.plt.get_cmap("Greys")(v)) for v in (0.40, 0.62, 0.85)]
-)  # light end #b5b5b5, 2.05:1 on white: a one-chain hexagon stays visible (was #f1f1f1)
+# grey density in four steps of ~15 L* (10 Dec 2026, author review ME-108: the continuous
+# log scale made 10 and 100 chains look alike); the lightest, #b5b5b5, is 2.05:1 on white,
+# so a one-chain hexagon stays visible, and the darkest still shows the strict outline
+DENSITY_STEPS = (1, 10, 100, 1000)  # lower bounds of the classes
+DENSITY_COLORS = ("#B5B5B5", "#8C8C8C", "#686868", "#444444")
+DENSITY_LABELS = ("1–9", "10–99", "100–999", "≥1,000")
+DENSITY_CMAP = mcolors.ListedColormap(DENSITY_COLORS, name="density")
 # tier windows of panel a: thin outlines (they hid the hexagons along their edges at 1.7 pt
 # with a white halo), the strict window inset so it no longer covers moderate's left edge
 # (both start at 273 K)
@@ -138,9 +140,15 @@ class Panel:
 # Fig. 1b shares its row with Fig. 1c (fig3a_reliability.py, 78 x 55 mm, whose axes end
 # 9.5 mm above the lower edge), so the density ends there too; it is 47 mm wide at A_MAIN's
 # aspect.
-F1B_H = 55.0
-F1B_MAIN = (47.0, 47.0 * A_MAIN[1] / A_MAIN[0])
-F1B_AX_BOTTOM = F1B_H - 9.5  # mm from the top
+F1B_H = sp.FIG1_ROW_H  # 55 mm until 9 Dec 2026 (Fig. 1 then had two panels per row)
+# the density keeps A_MAIN's aspect, so the hexagons bin the chains as in the 2 x 2 figure
+# 47 mm wide until 9 Dec 2026, 36 mm until 10 Dec 2026 (its colour bar then took 12 mm)
+# now as tall as the plots of c and d, at A_MAIN's aspect
+F1B_MAIN = (
+    (sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP) * A_MAIN[0] / A_MAIN[1],
+    sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP,
+)
+F1B_AX_BOTTOM = sp.FIG1_AX_BOTTOM  # mm from the top
 # Fig. 2b sits beside the 105 x 73 mm record of Fig. 2a (fig1b_record.py), its axes from
 # the record's first track (3.4 mm from the top) to its residue axis
 # (fig1b_record.AXIS_BOTTOM, 65 mm); the x title is shortened to fit 52 mm.
@@ -149,8 +157,9 @@ F2B_AX = (12.5, 3.4, F2B_W - 12.5 - 1.5, 65.0 - 3.4)
 F2B_XLABEL = "BMRB entries per sequence"
 # Figs. 2c and 2d share a row: 80 + 78 mm.
 PANELS = {
-    "a": Panel("fig1b_conditions", "b", (sp.W_SINGLE, F1B_H),
-               {"main": F1B_MAIN, "ax_bottom": F1B_AX_BOTTOM}),
+    "a": Panel("fig1b_conditions", "b", (sp.FIG1_W["b"], F1B_H),
+               {"main": F1B_MAIN, "ax_bottom": F1B_AX_BOTTOM,
+                "title": "Tiers narrow the deposited conditions"}),
     "b": Panel("fig2c_properties", "c", (80.0, ROW_H)),
     "c": Panel("fig2d_shifts", "d", (sp.W_SINGLE, ROW_H)),
     "d": Panel("fig2b_repeats", "b", (F2B_W, F2B_H),
@@ -228,31 +237,23 @@ def shift_table() -> pd.DataFrame:
 # ----------------------------------------------------------------------------------
 # panels
 # ----------------------------------------------------------------------------------
-def draw_a(fig, box, df, summ, letter="a", main=A_MAIN, ax_bottom=AX_BOTTOM):
+def draw_a(
+    fig, box, df, summ, letter="a", main=A_MAIN, ax_bottom=AX_BOTTOM, title=None
+):
     """pH x temperature density with tier windows; imputed values apart.
 
     ``main``: width and height of the density (mm); ``ax_bottom``: its bottom edge, mm
     below the panel's top. The hexagon grid follows the aspect of ``main``."""
     x0, y0, _w, _h = box  # mm, top-left origin of the panel
 
-    strip = 3.6  # mm, the "none" row / column
-    gap = 0.8
     main_w, main_h = main
-    left, top = x0 + A_LEFT, y0 + ax_bottom - main_h - gap - strip
-    ax = sp.axes_mm(fig, left, top + strip + gap, main_w, main_h)
-    # the "none" strips: pH not deposited, temperature known (top row); temperature not
-    # deposited (right column); both not deposited (corner)
-    ax_top = sp.axes_mm(fig, left, top, main_w, strip)
-    ax_rt = sp.axes_mm(fig, left + main_w + gap, top + strip + gap, strip, main_h)
-    ax_cn = sp.axes_mm(fig, left + main_w + gap, top, strip, strip)
-    cax = sp.axes_mm(
-        fig, left + main_w + gap + strip + 3.2, top + strip + gap + 6, 1.6, main_h - 12
-    )
+    left, top = x0 + A_LEFT, y0 + ax_bottom - main_h
+    ax = sp.axes_mm(fig, left, top, main_w, main_h)
 
     both = ~df.ph_imputed & ~df.temperature_imputed
     d = df[both]
     gx = 34  # hexagons across the temperature axis
-    norm = mcolors.LogNorm(vmin=1, vmax=None)
+    norm = mcolors.BoundaryNorm([*DENSITY_STEPS, 1e9], DENSITY_CMAP.N)
     hb = ax.hexbin(
         d.temperature,
         d.ph,
@@ -271,7 +272,6 @@ def draw_a(fig, box, df, summ, letter="a", main=A_MAIN, ax_bottom=AX_BOTTOM):
     ax.set_ylim(*PH_LIM)
     ax.set_xlabel("Temperature (K)")
     ax.set_ylabel("pH")
-    # no tick at 375 K: its label would run into the "none" of the right column
     ax.xaxis.set_major_locator(ticker.FixedLocator([250, 275, 300, 325, 350]))
     ax.yaxis.set_major_locator(ticker.FixedLocator([2, 4, 6, 8, 10, 12]))
 
@@ -304,58 +304,51 @@ def draw_a(fig, box, df, summ, letter="a", main=A_MAIN, ax_bottom=AX_BOTTOM):
         )
         txt.set_path_effects(HALO)
 
-    # chains whose pH (top row) or temperature (right column) is a default
-    bins_t = np.linspace(*T_LIM, gx + 1)
-    bins_p = np.linspace(*PH_LIM, int(round((gx + 1) * main_h / main_w)))
+    # chains without a deposited pH or temperature: counted in the caption since 10 Dec 2026
+    # (author review ME-103: the note pushed the plot far below the title); the "none" row and
+    # column (until 9 Dec 2026) drew them as a third encoding beside the density.
     only_ph = df[df.ph_imputed & ~df.temperature_imputed]
     only_t = df[~df.ph_imputed & df.temperature_imputed]
     n_both = int((df.ph_imputed & df.temperature_imputed).sum())
-    h1, _ = np.histogram(only_ph.temperature, bins=bins_t)
-    h2, _ = np.histogram(only_t.ph, bins=bins_p)
-    m1 = np.ma.masked_less(h1[None, :].astype(float), 1)
-    m2 = np.ma.masked_less(h2[:, None].astype(float), 1)
-    ax_top.pcolormesh(bins_t, [0, 1], m1, cmap=DENSITY_CMAP, norm=norm, rasterized=True)
-    ax_rt.pcolormesh([0, 1], bins_p, m2, cmap=DENSITY_CMAP, norm=norm, rasterized=True)
-    if n_both:
-        ax_cn.pcolormesh(
-            [0, 1], [0, 1], np.array([[n_both]], float), cmap=DENSITY_CMAP, norm=norm
-        )
-    for a in (ax_top, ax_rt, ax_cn):
-        for s_ in a.spines.values():
-            s_.set_visible(True)
-            s_.set_linewidth(0.5)
-            s_.set_color(sp.INK_SOFT)
-        a.set_xticks([])
-        a.set_yticks([])
-    ax_top.set_xlim(*T_LIM)
-    ax_top.set_ylim(0, 1)
-    ax_rt.set_ylim(*PH_LIM)
-    ax_rt.set_xlim(0, 1)
-    # the strips are an extra "none" category on each axis
-    ax_top.text(
-        -0.012, 0.5, "none", transform=ax_top.transAxes, ha="right", va="center",
-        fontsize=sp.FS_TICK,
-    )  # fmt: skip
-    ax_rt.text(
-        0.5, -0.012, "none", transform=ax_rt.transAxes, ha="center", va="top",
-        fontsize=sp.FS_TICK,
-    )  # fmt: skip
+    n_ph, n_t = int(df.ph_imputed.sum()), int(df.temperature_imputed.sum())
     summ["a_imputed"] = {
         "ph_only": len(only_ph),
         "temperature_only": len(only_t),
         "both": n_both,
-        "ph_any": int(df.ph_imputed.sum()),
-        "temperature_any": int(df.temperature_imputed.sum()),
+        "ph_any": n_ph,
+        "temperature_any": n_t,
     }
 
-    cb = fig.colorbar(hb, cax=cax)
-    cb.outline.set_linewidth(0.4)
-    cb.ax.tick_params(length=1.5, width=0.4)
-    cb.set_ticks([t for t in (1, 10, 100, 1000) if t <= vmax])
-    cb.ax.yaxis.set_minor_locator(ticker.NullLocator())
-    cb.ax.set_title("Chains", fontsize=sp.FS_BODY, loc="left", pad=3)
+    # the four steps as one key row above the plot (a colour bar until 10 Dec 2026)
+    _density_key(fig, x0 + 3.4, top - 3.0)
     sp.fig_label(fig, letter, x0, y0)
+    if title:
+        sp.panel_title(fig, title, x0 + 3.4, y0)
     return ax
+
+
+def _density_key(fig, x_mm: float, y_mm: float) -> None:
+    """One key row for the density steps, starting at ``x_mm`` (its text centred on
+    ``y_mm``, both from the figure's top-left corner): a title, then a square and the range
+    of each step."""
+    import matplotlib.patches as mpatches
+
+    W_, H_ = fig.get_size_inches() / sp.MM
+    fig.canvas.draw()
+    rnd = fig.canvas.get_renderer()
+
+    def put(x, text):
+        t = fig.text(x / W_, 1 - y_mm / H_, text, ha="left", va="center",
+                     fontsize=sp.FS_BODY, color=sp.INK)  # fmt: skip
+        return t.get_window_extent(rnd).x1 / fig.dpi / sp.MM
+
+    x = put(x_mm, "Chains") + 2.0
+    side = 2.0  # mm, the square
+    for col, lab in zip(DENSITY_COLORS, DENSITY_LABELS):
+        fig.add_artist(mpatches.Rectangle((x / W_, 1 - (y_mm + side / 2) / H_), side / W_,
+                                          side / H_, transform=fig.transFigure,
+                                          facecolor=col, edgecolor="none"))  # fmt: skip
+        x = put(x + side + 0.7, lab) + 2.0
 
 
 def _panel_mm_axes(fig, box):

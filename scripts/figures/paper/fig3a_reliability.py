@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Fig. 1c -- quality tiers trade size for agreement between replicates.
 
-Fig. 1c (``fig1c_replicates.pdf``, :func:`draw_plane`; Fig. 4b, ``fig4b.pdf``, until the
+Fig. 1c (``fig1c_replicates.pdf``, :func:`draw_tiers`; Fig. 4b, ``fig4b.pdf``, until the
 dataset-first layout of 8 Dec 2026; Fig. 4c until 24 Nov 2026, the right half of Fig. 3a
-until 12 Nov 2026): one
-point per CUMULATIVE tier (a chain belongs to every tier at which it is scored) on a size x
-agreement plane. x, the replicate pairs behind the tier's r (log axis; the chains scored at
-the tier until 23 Nov 2026, author review); y, the residue-level Pearson r of G between two
-non-bound chains of identical
+until 12 Nov 2026): one row per CUMULATIVE tier (a chain belongs to every tier at which it
+is scored), from unfiltered (top) to strict, with the replicate pairs behind its r under its
+name; x, the residue-level Pearson r of G between two non-bound chains of identical
 sequence from different entries, pooled over residues, with its 95 % interval from 1,000
-bootstrap resamples of sequences. Only non-bound chains are used, every chain carries its own
-tier's labels (``scores/<tier>/scores.json``), <= 20 seeded pairs per sequence and tier, and a
-pair needs >= 10 co-scored residues. Definitions are in ``fig3_replicates.py``. Each point is
-labelled with its tier name, right of the marker (18, 19 and 23 Nov 2026, figure reviews:
-larger markers, labels clear of every marker and CI bar, no joining line, uniform placement).
+bootstrap resamples of sequences, the value written above each marker. Only non-bound
+chains are used, every chain carries its own tier's labels (``scores/<tier>/scores.json``),
+<= 20 seeded pairs per sequence and tier, and a pair needs >= 10 co-scored residues.
+Definitions are in ``fig3_replicates.py``. Until 9 Dec 2026 (author review ME-97) the panel
+was a plane of replicate pairs (log x) against r, one point per tier labelled with its name.
 The chains per tier stay in the source data (``chains_in_tier``).
 
 The leave-one-entry-out deviation (the left half of the old Fig. 3a) moves to Supplementary
@@ -26,7 +24,8 @@ r re-weighted to the unfiltered G distribution, the training set sizes) are stil
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3a_reliability.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig1c_replicates.pdf (78 x 55 mm, placed at 1:1); <out-dir>/source_data/
+Outputs: <out-dir>/fig1c_replicates.pdf (``FIG1_W['c']`` x ``FIG1_ROW_H`` mm, placed at
+1:1); <out-dir>/source_data/
 fig4b.csv (named by the old figure number); <out-dir>/fig3_data/fig3a_*.csv and
 fig3a_numbers.json.
 """
@@ -83,27 +82,13 @@ def compute():
     return D, L, S, P, R
 
 
-# --- Fig. 1c: size x agreement plane ------------------------------------------------
+# --- Fig. 1c: replicate agreement per tier -------------------------------------------
 OUT_NAME, LETTER = "fig1c_replicates", "c"  # fig4b.pdf, letter b, until 8 Dec 2026
 DATA_NAME = "fig4b"  # its source data, source_data/fig4b.csv (the old figure number)
-W_C, H_C = sp.W_SINGLE, 55.0  # mm, the right half of Fig. 1's second row (b | c)
-AX_C = (13.0, 9.5, 61.0, 41.5)  # x0, y0, w, h (mm); y0 shared with Fig. 1b
-# x: the replicate pairs behind each tier's r (author review 23 Nov 2026: "number of pairs";
-# chains in the tier until then). Log axis: on a linear one the strict label would run into
-# the moderate point. The upper limit leaves room for the unfiltered label right of its point.
-XLIM_C = (50, 6000)
-XT_C = [100, 200, 500, 1000, 2000, 5000]
-# y starts at 0.6, not 0: a dot plot with intervals (position, not length, encodes r)
-YLIM_C, YT_C = (0.6, 1.0), [0.6, 0.7, 0.8, 0.9, 1.0]
+# r starts at 0.6, not 0: a dot plot with intervals (position, not length, encodes r)
+XLIM_R = (0.6, 1.0)
 MS_C = 7.5  # marker size, pt (5.5 until 18 Nov 2026; figure review: larger markers)
 CI_LW = 1.0
-# One-line direct label per tier, its name, every label to the right of its marker (19 and
-# 23 Nov 2026, author review: uniform placement). (dx_mm, dy_mm, ha, va) from the point. Each
-# label clears the CI bar of the next tier to its right (tolerant above the unfiltered bar).
-# The pair counts that the labels gave until 23 Nov 2026 are now the x axis. No line joins
-# the points since 18 Nov 2026: it ran through the labels.
-LABEL_AT = dict.fromkeys(sp.TIERS, (2.6, 0.0, "left", "center"))
-XLABEL_C = "Replicate pairs in the tier (log scale)"
 
 
 def tier_sizes(D) -> dict:
@@ -111,38 +96,56 @@ def tier_sizes(D) -> dict:
     return {t: len(D.tier_ids[t]) for t in sp.TIERS}
 
 
-def draw_plane(R: pd.DataFrame, sizes: dict | None = None):
-    """Fig. 1c: replicate pairs per tier (log x) against replicate r with its 95 % CI (y).
+TITLE_X = (
+    3.4  # mm: the panel title, and the tier labels under it (sp.panel_title's default)
+)
 
-    x is the number of replicate pairs behind each tier's r (``n_pairs``; author review 23
-    Nov 2026), each point labelled with its tier name, right of the marker. ``sizes`` (chains
-    per tier, the x axis until 23 Nov 2026) is no longer drawn; it stays in the source data."""
+
+def draw_tiers(R: pd.DataFrame):
+    """Fig. 1c since 9 Dec 2026 (author review ME-97: "are all the plots easy to understand?"):
+    one row per tier, from the most permissive (top) to the strictest, each with its
+    replicate pairs under its name; replicate r with its 95 % CI on a linear axis, the value
+    written above each marker. It replaces the plane of replicate pairs (log x) against r
+    (23 Nov to 9 Dec 2026), which read right to left; readers misread log axes (Menge et al.
+    2018; Romano et al. 2020). Rows, not columns, so the tier names fit the narrow panel of
+    Fig. 1's second row."""
     from matplotlib import ticker as mticker
+    from matplotlib import transforms as mtransforms
 
-    fig = sp.figure(W_C, H_C)
-    x0, y0, w, h = AX_C
-    ax = fig.add_axes([x0 / W_C, y0 / H_C, w / W_C, h / H_C])
+    W, H = sp.FIG1_W["c"], sp.FIG1_ROW_H
+    fig = sp.figure(W, H)
+    left = 18.5  # the tier labels start under the title (TITLE_X), left-aligned
+    ax = sp.axes_mm(
+        fig, left, sp.FIG1_AX_TOP, W - left - 2.0, sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP
+    )
     R = R.set_index("tier").loc[sp.TIERS]
-    for t in sp.TIERS:
+    ys = range(len(sp.TIERS))
+    for y, t in zip(ys, sp.TIERS):
         r = R.loc[t]
-        x = float(r.n_pairs)
-        ax.plot([x, x], [r.r_lo, r.r_hi], color=CI_COLOR, lw=CI_LW, solid_capstyle="butt", zorder=2)  # fmt: skip
-        ax.plot(x, r.r, ls="", marker=sp.TIER_MARKERS[t], ms=MS_C, mfc=sp.TIER_COLORS[t],
+        ax.plot([r.r_lo, r.r_hi], [y, y], color=CI_COLOR, lw=CI_LW, solid_capstyle="butt", zorder=2)  # fmt: skip
+        ax.plot(r.r, y, ls="", marker=sp.TIER_MARKERS[t], ms=MS_C - 1.0, mfc=sp.TIER_COLORS[t],
                 mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
-        dx, dy, ha, va = LABEL_AT[t]
-        sp.direct_label(ax, x, r.r, t, dx_mm=dx, dy_mm=dy, ha=ha, va=va)
-    ax.set_xscale("log")
-    ax.set_xlim(*XLIM_C)
-    ax.xaxis.set_major_locator(mticker.FixedLocator(XT_C))
-    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    ax.xaxis.set_minor_locator(mticker.NullLocator())
-    ax.set_ylim(*YLIM_C)
-    ax.set_yticks(YT_C)
-    ax.set_yticklabels([f"{v:g}" for v in YT_C])
-    # no grid: the dots carry their own CIs (figure review item 15)
-    ax.set_xlabel(XLABEL_C)
-    ax.set_ylabel("Agreement between replicates, $\\mathit{r}$")
+        sp.direct_label(
+            ax, r.r, y, f"{r.r:.2f}", dx_mm=0.0, dy_mm=2.0, ha="center", va="bottom"
+        )
+    ax.set_ylim(len(sp.TIERS) - 0.45, -0.75)
+    ax.set_yticks(list(ys))
+    ax.set_yticklabels([])
+    ax.tick_params(axis="y", length=0)
+    # tier labels left-aligned at the title's x (author review ME-115, 10 Dec 2026): as
+    # right-aligned tick labels they left a gap under the title, which then did not read
+    # as part of the panel
+    lab = mtransforms.blended_transform_factory(fig.transFigure, ax.transData)
+    for y, t in zip(ys, sp.TIERS):
+        ax.text(TITLE_X / W, y, f"{t}\n{int(R.loc[t].n_pairs):,} pairs", transform=lab,
+                ha="left", va="center", fontsize=sp.FS_BODY, linespacing=1.1)  # fmt: skip
+    ax.set_xlim(*XLIM_R)
+    ax.xaxis.set_major_locator(mticker.FixedLocator([0.6, 0.8, 1.0]))
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_locator(mticker.FixedLocator([0.7, 0.9]))
+    ax.set_xlabel("Agreement between\nreplicates, $\\mathit{r}$")
     sp.fig_label(fig, LETTER, 0.0, 0.0)
+    sp.panel_title(fig, "Stricter tiers agree better", x_mm=TITLE_X)
     return fig
 
 
@@ -254,7 +257,7 @@ def main(argv=None) -> None:
             "r_gmatched",
         ]
     ].to_csv(src / f"{DATA_NAME}.csv", index=False, float_format="%.4f")
-    pdf = sp.save(draw_plane(R.copy(), sizes), OUT_NAME)
+    pdf = sp.save(draw_tiers(R.copy()), OUT_NAME)
 
     nums = _numbers(reps, sizes, D, S, R)
     (out / "fig3a_numbers.json").write_text(

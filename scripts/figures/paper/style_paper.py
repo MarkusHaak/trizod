@@ -451,6 +451,19 @@ MM = 1 / 25.4
 # drawn at that width and placed at 1:1 (half width: 78 mm, placed at 0.4875\textwidth).
 # Both fit Nature's 180 mm / 88 mm limits.
 W_SINGLE = 78.0
+# Fig. 1 since 9 Dec 2026 (author review ME-97): panel a across the full width, then b, c
+# and d in one row of this height and these widths (mm; 158 mm in all, inside the 160-mm
+# text width)
+FIG1_ROW_H = 54.0
+FIG1_W = {
+    "b": 60.0,
+    "c": 44.0,
+    "d": 54.0,
+}  # b 57, d 57 until 10 Dec 2026 (b's density grew)
+# plot areas of Fig. 1's second row, mm below each panel's top: the same top edge, close under
+# the title (10 Dec 2026, author review ME-103: titles of b and c sat far above their plots)
+FIG1_AX_TOP = 7.75
+FIG1_AX_BOTTOM = 43.5
 W_DOUBLE = 160.0
 
 # Text sizes. Nature sets figure text at 5-7 pt at final size; the paper uses the top of
@@ -562,6 +575,15 @@ def fig_label(fig, letter: str, x_mm: float, y_mm_from_top: float) -> None:
         va="top",
         ha="left",
     )
+
+
+def panel_title(fig, text: str, x_mm: float = 3.4, y_mm_from_top: float = 0.0) -> None:
+    """A one-line statement title beside the panel letter of :func:`fig_label` (same top
+    edge; 7 pt, ink). Fig. 1 since 9 Dec 2026 (author review ME-97): readers look at and
+    remember a title that states the take-away (Borkin et al. 2015)."""
+    w, h = fig.get_size_inches() / MM
+    fig.text(x_mm / w, 1 - (y_mm_from_top + 0.45) / h, text, fontsize=FS_BODY,
+             va="top", ha="left", color=INK)  # fmt: skip
 
 
 def direct_label(

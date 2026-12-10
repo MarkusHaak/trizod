@@ -109,9 +109,12 @@ SET_STYLE = {  # label, colour, marker, marker area (pt^2)
     "test_chezod117": ("CheZOD117", sp.CAT["chezod117"], "^", 7.7),
 }
 SCATTER_ALPHA = 0.8
+# Fig. 1d since 10 Dec 2026: both test sets in one mark (colour, area in pt^2)
+ONE_STYLE = ("#4D4D4D", 6.3)
 # the excluded region is a removed item: light grey hatching (style_paper.ENTITY)
 REGION_FILL = sp.patch_kw("removed")
 REGION_LINE = "#7F7F7F"
+REGION_TINT = "#EDEDED"  # Fig. 1d removed region, solid (hatched until 9 Dec 2026)
 # ordered -> disordered; lightest 2.1:1 on white, white text on the middle one 5.0:1 (dataviz
 # review 2026-12: #DADADA was 1.4:1 and white on #969696 3.0:1)
 CLASS_COLORS = ["#B4B4B4", "#707070", "#333333"]
@@ -299,77 +302,74 @@ MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 
 def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
-    """Fig. 1d: each held-out chain at its nearest training representative (highest bit score).
+    """Fig. 1d: each held-out chain at its nearest training representative (highest bit
+    score), and, in a column of its own, every held-out chain without a training hit of at
+    least the bit floor.
 
-    Hatched, the identity and coverage part of the leakage rule; the label beside it gives
-    the full rule, bit floor included (19 Nov 2026, author review: test chains seemed to sit
-    in the removed region). Only alignments at or above the bit floor are drawn (23 Nov
-    2026): one in the region would be a leak. Two key lines above the axes: the sets with
-    the chains drawn of all chains (top) and what is drawn, with the count in the region
-    (on the key baseline of the disorder panel). ``letter``: the panel letter (None: no
-    letter)."""
+    Since 9 Dec 2026 (author review ME-92, "can't we make a no hit section?", and ME-97) every
+    held-out chain is drawn: those without a hit of >= the floor sit in the "no hit" column,
+    one mark per chain (missing items drawn apart, as naniar does; Song & Szafir 2019). Since
+    10 Dec 2026 (author review ME-112, ME-113: simpler to parse) both test sets share one
+    mark, so the panel needs no key (the message holds for every test chain), the column is
+    labelled in words instead of by the bit floor, and the axis titles are short (the caption
+    defines them). The excluded region is a solid tint (Nature: solid colours, not patterns),
+    labelled inside, and the column has no frame (ME-116, ME-117).
+    Only alignments at or above the bit floor are placed (23 Nov 2026): one in the region
+    would be a leak. ``letter``: the panel letter (None: no letter)."""
     import matplotlib.patches as mpatches
 
-    W, H = sp.W_SINGLE, H_AB
+    W, H = sp.FIG1_W["d"], sp.FIG1_ROW_H
     fig = sp.figure(W, H)
-    ax = fig.add_axes([13.0 / W, AX_Y0_AB / H, 63.0 / W, AX_H_AB / H])
+    left, col_w, gap = 10.0, 7.0, 2.5
+    top, ax_h = sp.FIG1_AX_TOP, sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP
+    ax_w = W - left - gap - col_w - 1.0
+    ax = sp.axes_mm(fig, left, top, ax_w, ax_h)
     hi = Y_LIM_A[1]
     x0, y0 = 100 * COV_MIN, 100 * ID_MIN
     ax.add_patch(mpatches.Rectangle((x0, y0), X_LIM_A[1] - x0, hi - y0,
-                                    **REGION_FILL, zorder=0))  # fmt: skip
-    ax.plot(
-        [x0, x0, X_LIM_A[1]], [hi, y0, y0], **sp.line_kw("removed", lw=0.7), zorder=1
-    )
-    # the full rule, right-aligned against the region's left edge, in the gap between the
-    # chains at 100 % identity and the cloud below
-    ax.text(x0 - 1.5, RULE_Y_A,
-            f"Removed from training:\n≥{100 * ID_MIN:.0f}% identity over ≥{100 * COV_MIN:.0f}% of\n"
-            f"{'either chain' if rule == 'either' else 'the test chain'} and ≥{BITS_MIN:g} bits",
-            ha="right", va="top", color=sp.INK, fontsize=sp.FS_BODY,
-            linespacing=1.15)  # fmt: skip
-    # only alignments at or above the bit floor (23 Nov 2026, author review: open sub-floor
-    # markers inside the hatched region read as leaks); chains without one are not drawn
+                                    facecolor=REGION_TINT, edgecolor="none", zorder=0))  # fmt: skip
+    ax.plot([x0, x0, X_LIM_A[1]], [hi, y0, y0], color=REGION_LINE, lw=0.6, zorder=1)
+    # the label inside the region it names, along its height (author review ME-116, 10 Dec
+    # 2026: beside the region it read as a label of the points)
+    ax.text((x0 + X_LIM_A[1]) / 2, (y0 + hi) / 2, "excluded from training", rotation=90,
+            ha="center", va="center", color=sp.INK, fontsize=sp.FS_BODY)  # fmt: skip
     shown = P.has_hit & (P.bits >= BITS_MIN)
-    pts = P[shown]
-    for s in ("test_trizod", "test_chezod117"):
-        lab, col, marker, size = SET_STYLE[s]
-        sub = pts[pts.set == s]
-        ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker,
-                   facecolor=col, edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
-                   zorder=3)  # fmt: skip
+    test = P.set.isin(list(SET_STYLE))
+    pts = P[shown & test]
+    ax.scatter(100 * pts.xcov, 100 * pts.ident, s=ONE_STYLE[1], marker="o",
+               facecolor=ONE_STYLE[0], edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
+               zorder=3)  # fmt: skip
     ax.set_xlim(*X_LIM_A)
     ax.set_ylim(*Y_LIM_A)
-    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticks([0, 50, 100])
     ax.set_yticks([20, 40, 60, 80, 100])
-    ax.set_xlabel("Coverage of the better-covered chain (%)" if rule == "either"
-                  else "Coverage of the held-out chain (%)")  # fmt: skip
-    ax.set_ylabel("Identity to the closest\ntraining representative (%)")
-    # key above the axes, top line: marker, set, chains drawn of all chains
-    y_key = (AX_Y0_AB + AX_H_AB + 5.8) / H
-    t = fig.text(5.0 / W, y_key, "Shown:", ha="left", va="center", fontsize=sp.FS_BODY)
-    fig.canvas.draw()
-    xk = t.get_window_extent(fig.canvas.get_renderer()).x1 / fig.dpi / sp.MM + 1.6
-    for s in ("test_trizod", "test_chezod117"):
-        lab, col, marker, size = SET_STYLE[s]
-        n_all = int((P.set == s).sum())
-        n_drawn = int(((P.set == s) & shown).sum())
-        mk = sp.marker_kw("test" if s == "test_trizod" else "chezod117", ms=3.6)
-        fig.add_artist(
-            Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure, **mk)
-        )
-        t = fig.text((xk + 2.4) / W, y_key, f"{lab} ({n_drawn} of {n_all})", ha="left",
-                     va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        bb = t.get_window_extent(fig.canvas.get_renderer())
-        xk = bb.x1 / fig.dpi / sp.MM + 3.5
-    # second line, on the key baseline of the disorder panel: what "shown" means
-    y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    fig.text(5.0 / W, y_key,
-             f"test chains with a training hit of ≥ {BITS_MIN:g} bits "
-             f"({int((pts.in_region).sum())} in the hatched region)",
-             ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
+    ax.set_xlabel("Coverage (%)")
+    ax.set_ylabel("Sequence identity (%)")
+    # the "no hit" column: one mark per held-out chain without a hit >= the bit floor,
+    # packed in rows from the bottom
+    col_top = 6.0  # mm below the scatter's top: room for the column's label
+    cx = sp.axes_mm(fig, left + ax_w + gap, top + col_top, col_w, ax_h - col_top)
+    ncol = 5
+    n = int((test & ~shown).sum())
+    idx = np.arange(n)
+    cx.scatter(idx % ncol, idx // ncol, s=ONE_STYLE[1], marker="o", facecolor=ONE_STYLE[0],
+               edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA, clip_on=False)  # fmt: skip
+    rows = max(1, int(np.ceil(n / ncol)))
+    cx.set_xlim(-0.7, ncol - 0.3)
+    cx.set_ylim(-0.8, max(rows, (ax_h - col_top) / (col_w / ncol)) - 0.2)
+    cx.set_xticks([])
+    cx.set_yticks([])
+    # its label above the column: below it, it would run into the 100 % tick of the x axis
+    cx.text(0.5, 1.03, "no hit in\ntraining", transform=cx.transAxes, ha="center",
+            va="bottom", fontsize=sp.FS_BODY, linespacing=1.1)  # fmt: skip
+    # no frame (author review ME-117, 10 Dec 2026): a framed column looked like a second
+    # copy of the excluded region beside it; the gap, the grid of marks and the label set
+    # the column apart from the identity axis
+    for side in ("left", "top", "right", "bottom"):
+        cx.spines[side].set_visible(False)
     if letter:
         sp.fig_label(fig, letter, 0.0, 0.0)
+        sp.panel_title(fig, "No test chain has a similar training chain")
     return fig
 
 

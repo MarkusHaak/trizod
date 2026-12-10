@@ -156,10 +156,10 @@ NMR-STAR files (`paper_raw_scan.py`).
 | Figure | Script | Writes | Main inputs |
 |---|---|---|---|
 | Fig. 1a, dataset overview | none: TikZ `fig1a_overview.tex` in the draft | | macros from `numbers.tex` |
-| Fig. 1b, deposited pH and temperature | `fig2_composition.py` | `fig1b_conditions.pdf` (78 x 55 mm); `source_data/fig2a_conditions.csv` | Parquet, tiers, raw scan, `filter_defaults` |
-| Fig. 1c, size against replicate agreement | `fig3a_reliability.py` | `fig1c_replicates.pdf` (78 x 55 mm); `source_data/fig4b.csv`, `fig3_data/fig3a*` | Parquet, tiers, bundle train FASTAs |
-| Fig. 1d, held-out sets vs training | `fig3c_split.py` | `fig1d_split.pdf` (78 x 58 mm); `fig5_data/fig5a_points.csv`, `fig5ab_numbers.json` | Parquet, bundle train and test FASTAs, tiers, MMseqs2 |
-| Fig. 1e, scale against CheZOD1325 | `fig1c_scale.py` | `fig1e_scale.pdf` (78 x 58 mm); `source_data/fig1c.csv` | Parquet, CheZOD1325 and CheZOD117 sequences, MMseqs2 |
+| Fig. 1b, deposited pH and temperature | `fig2_composition.py` | `fig1b_conditions.pdf` (60 x 54 mm); `source_data/fig2a_conditions.csv` | Parquet, tiers, raw scan, `filter_defaults` |
+| Fig. 1c, replicate agreement per tier | `fig3a_reliability.py` | `fig1c_replicates.pdf` (44 x 54 mm); `source_data/fig4b.csv`, `fig3_data/fig3a*` | Parquet, tiers, bundle train FASTAs |
+| Fig. 1d, held-out sets vs training | `fig3c_split.py` | `fig1d_split.pdf` (54 x 54 mm); `fig5_data/fig5a_points.csv`, `fig5ab_numbers.json` | Parquet, bundle train and test FASTAs, tiers, MMseqs2 |
+| scale against CheZOD1325 (Fig. 1e until 9 Dec 2026; no longer in the paper) | `fig1c_scale.py` | `fig1e_scale.pdf` (78 x 58 mm); `source_data/fig1c.csv` | Parquet, CheZOD1325 and CheZOD117 sequences, MMseqs2 |
 | Fig. 2a, one chain record | `fig1b_record.py` | `fig2a_record.pdf` (105 x 73 mm); `source_data/fig1b.csv`, `fig1b_rule.csv` | Parquet, shifts, raw scan; the chain is chosen by a fixed rule (`select_example`) |
 | Fig. 2b, repeated measurements | `fig2_composition.py` | `fig2b_repeats.pdf` (52 x 73 mm); `source_data/fig2d_*.csv` | Parquet |
 | Fig. 2c, sample properties per tier | `fig2_composition.py` | `fig2c_properties.pdf` (80 x 52 mm); `source_data/fig2b_annotations.csv` | Parquet, tiers, raw scan |
