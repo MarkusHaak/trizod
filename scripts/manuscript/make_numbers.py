@@ -2028,6 +2028,21 @@ def sec_replicates(C):
             srcK,
             "r2",
         )
+    # Fig. 3a since 10 Dec 2026 (results-story redesign): both scores on one axis, each as a
+    # percentage of its own gap between ordered and confidently disordered residues
+    f2a = paper("fig2a_kpaired")
+    gap = f2a.gaps(KP)
+    srcP = f"{srcK}; fig2a_kpaired.gaps / pct_of_gap (Fig. 3a axis)"
+    R.add("kpairGapZ", F(gap["Z"], 2), "Z gap: median Z of ordered minus confidently disordered residue pairs (pair mean at each residue; the 100 % of Fig. 3a)", srcP, "r2")  # fmt: skip
+    R.add("kpairGapG", F(gap["G"], 3), "G gap: median G of confidently disordered minus ordered residue pairs (the 100 % of Fig. 3a)", srcP, "r2")  # fmt: skip
+    pct = f2a.pct_of_gap(f2a.summarise(KP), gap)
+    pct = pct[pct.state == "ordered"].set_index("dk_bin")
+    for b_ in o.index:
+        B, row = KBIN[b_], pct.loc[b_]
+        for unit in ("Z", "G"):
+            R.add(f"kpairPct{unit}Ordered{B}", F(row[f"d{unit}_median_pct"], 0), f"median d{unit} as % of the {unit} gap, ordered consensus, dk bin {B} (Fig. 3a)", srcP, "r2")  # fmt: skip
+            R.add(f"kpairPct{unit}Ordered{B}Lo", F(row[f"d{unit}_q1_pct"], 0), "first quartile of that percentage (Fig. 3a bar)", srcP, "r2")  # fmt: skip
+            R.add(f"kpairPct{unit}Ordered{B}Hi", F(row[f"d{unit}_q3_pct"], 0), "third quartile of that percentage (Fig. 3a bar)", srcP, "r2")  # fmt: skip
     # consensus split of the within-residue pairs (Fig. 2a legend: intermediate pairs not plotted)
     R.add(
         "nKPairsOrderedAll",
@@ -3355,7 +3370,7 @@ def main(argv=None):
              sec_panav, sec_shifts, sec_chezod, sec_clusters_and_leakage, sec_ubiquitin, sec_replicates,
              sec_fig3_replicates, sec_failures, sec_discussion_revision, sec_conditions_chain, sec_results_b_revision,
              sec_front_revision, sec_methods_b_revision, sec_review_supp_text, sec_supp_figs_revision,
-             sec_baselines, sec_params, sec_rev_results_a, sec_methods_a_revision, sec_story_blueprint, sec_review_science]  # fmt: skip
+             sec_baselines, sec_params, sec_rev_results_a, sec_methods_a_revision, sec_story_blueprint, sec_review_science, sec_results_story]  # fmt: skip
     for fn in steps:
         t = time.time()
         fn(C)
@@ -3936,6 +3951,68 @@ def sec_review_science(C):
         R.add(f"baseRidgeRhoOnRepMin{T}", F(rep.rho.min(), 3), f"{name}: lowest Spearman rho of the ridge baseline across the four training tiers, on exactly the residue pairs behind the replicate ceiling \\rhoSqrtRepTest{T} (like-for-like)", src4, "r5")  # fmt: skip
         R.add(f"baseRidgeRhoOnRepMax{T}", F(rep.rho.max(), 3), f"{name}: highest such rho across the four training tiers", src4, "r5")  # fmt: skip
         R.add(f"ceilGapOnRepLo{T}", F(gap.lo.min(), 3), f"{name}: lowest (over tiers) lower 95 % bound of ceiling minus ridge rho on the same residue pairs and bootstrap draws, homology components resampled (> 0: the ceiling lies above the baseline)", src4, "r5")  # fmt: skip
+        # the bracket of Fig. 3c since 10 Dec 2026 (results-story redesign): the gap of the
+        # drawn training tier, with its own interval (the macros above span all four tiers)
+        gm = gap[gap.train_tier == s10.DRAWN_TIER]
+        assert len(gm) == 1, (name, len(gm))
+        gm = gm.iloc[0]
+        tier = s10.DRAWN_TIER
+        R.add(f"ceilGapModerate{T}", F(gm.rho, 2), f"{name}: ceiling minus ridge rho on the ceiling's residue pairs, ridge trained on the {tier} tier (the bracket of Fig. 3c)", src4, "r5")  # fmt: skip
+        R.add(f"ceilGapModerateLo{T}", F(gm.lo, 2), f"{name}: lower 95 % bound of that {tier}-tier gap (homology components resampled)", src4, "r5")  # fmt: skip
+        R.add(f"ceilGapModerateHi{T}", F(gm.hi, 2), f"{name}: upper 95 % bound of that {tier}-tier gap", src4, "r5")  # fmt: skip
+
+
+def sec_results_story(C):
+    """Numbers of the Results and figure redesign of 10 Dec 2026 (results-story review,
+    publication/notes/results-story-2026-12-10/REPORT.md; author decisions 1a-9a).
+
+    (1) Fig. 2d: chains whose exact sequence was measured in two or more BMRB entries
+        (release_stats.repeat_stats, all chains, bound included; the bracket of the panel).
+    (2) R6 and Fig. 4a: the condition tolerances of the replicate comparison
+        (fig3_replicates.SAME, DIFF), so the text defines "same" and "different"
+        conditions with the code's values.
+    (3) Fig. 4d: the alpha-synuclein pair, free and on lipid bicelles in one study
+        (fig4_membrane.py; its checks fail loudly if the pair stops qualifying)."""
+    rs_ = paper("release_stats")
+    st = rs_.repeat_stats(C.df)
+    src1 = "Parquet sequence, entry_id (all chains); scripts/figures/paper/release_stats.py repeat_stats (Fig. 2d bracket)"
+    R.add("nChainsMultiEntry", I(st["n_chains_multi_entry"]), "chains whose exact sequence was measured in two or more BMRB entries (all chains of the release, bound included)", src1, "r1")  # fmt: skip
+    R.add("pctChainsMultiEntry", P(100 * st["n_chains_multi_entry"] / st["n_chains"], 0), "share of all chains whose exact sequence was measured in two or more BMRB entries", src1, "r1")  # fmt: skip
+
+    fr = paper("fig3_replicates")
+    src2 = "scripts/figures/paper/fig3_replicates.py SAME / DIFF (condition_pairs)"
+    R.add("thrSameCondDpH", F(fr.SAME["dph"], 1), "replicate pairs at the same conditions: deposited pH within this many units", src2, "r4")  # fmt: skip
+    R.add("thrSameCondDT", _num_or_int(fr.SAME["dT"]), "replicate pairs at the same conditions: deposited temperature within this many K", src2, "r4")  # fmt: skip
+    R.add("thrDiffCondDpH", _num_or_int(fr.DIFF["dph"]), "replicate pairs at different conditions: deposited pH at least this many units apart (or the temperature below)", src2, "r4")  # fmt: skip
+    R.add("thrDiffCondDT", _num_or_int(fr.DIFF["dT"]), "replicate pairs at different conditions: deposited temperature at least this many K apart (or the pH above)", src2, "r4")  # fmt: skip
+
+    # (3) Fig. 4d: alpha-synuclein free and on lipid bicelles in one study, at one pH and
+    # temperature (fig4_membrane: the checks and the selection rule are the panel's own)
+    fm = paper("fig4_membrane")
+    A = fm.load()
+    fm.check_pair(A)
+    nm = fm.numbers(A, fm.profiles(A), fm.selection(A))
+    src3 = "Parquet via scripts/figures/paper/fig4_membrane.py (numbers; rule in selection); Figures/paper/fig4_data/fig4d_membrane_numbers.json"
+    f, m = nm["free"], nm["membrane"]
+    assert (f["ph"], f["temperature"]) == (m["ph"], m["temperature"]), (f, m)
+    lo, hi = fm.N_REGION
+    nreg, tail = f"res_{lo}_{hi}", f"res_{fm.TAIL[0]}_{fm.TAIL[1]}"
+    R.add("asynPairFreeEntry", S(f["bmrb"]), "BMRB entry of the free alpha-synuclein chain of Fig. 4d", src3, "r4")  # fmt: skip
+    R.add("asynPairBicelleEntry", S(m["bmrb"]), "BMRB entry of the alpha-synuclein chain on DHPC/DMPG/PIP2 bicelles of Fig. 4d (same study)", src3, "r4")  # fmt: skip
+    R.add("asynPairPH", F(f["ph"], 1), "deposited pH of both Fig. 4d chains", src3, "r4")  # fmt: skip
+    R.add("asynPairT", _num_or_int(f["temperature"]), "deposited temperature (K) of both Fig. 4d chains", src3, "r4")  # fmt: skip
+    R.add("asynRegionEnd", I(hi), "last residue of the N-terminal region summarised for Fig. 4d (residues 1 to this)", src3, "r4")  # fmt: skip
+    R.add("asynTailStart", I(fm.TAIL[0]), "first residue of the C-terminal tail summarised for Fig. 4d", src3, "r4")  # fmt: skip
+    for tag, c in (("Free", f), ("Bicelle", m)):
+        R.add(f"asynMeanGRegion{tag}", F(c[nreg]["mean_G"], 2), f"mean G over residues {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynOrderedRegion{tag}", I(c[nreg]["n_ordered"]), f"residues {lo}-{hi} with G < {G_ORD_TXT}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynLabelledRegion{tag}", I(c[nreg]["n_labelled"]), f"labelled residues among {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynMeanGTail{tag}", F(c[tail]["mean_G"], 2), f"mean G over the tail (residues {fm.TAIL[0]}-{fm.TAIL[1]}), {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+    ex = nm["exact_sequence_chains"]
+    R.add("nChainsASynMembrane", I(ex["all"]["true"]), "exact-sequence alpha-synuclein chains from membrane-mimetic samples (all chains)", src3, "r4")  # fmt: skip
+    R.add("nChainsASynMembraneTolerant", I(ex["by_tier"]["tolerant"]["true"]), "of these, chains in the tolerant tier (none in moderate or strict)", src3, "r4")  # fmt: skip
+    assert ex["by_tier"]["moderate"]["true"] == ex["by_tier"]["strict"]["true"] == 0, ex
+    R.add("nChainsASynExcluded", I(ex["split"].get("excluded", 0)), "exact-sequence alpha-synuclein chains in split excluded (all but the CheZOD117 test chain)", src3, "r4")  # fmt: skip
 
 
 if __name__ == "__main__":
