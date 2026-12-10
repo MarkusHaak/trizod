@@ -369,7 +369,14 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
         cx.spines[side].set_visible(False)
     if letter:
         sp.fig_label(fig, letter, 0.0, 0.0)
-        sp.panel_title(fig, "No test chain has a similar training chain")
+        # 10 Dec 2026 (results-story review, author decision 9a): the title says what was
+        # done; "No test chain has a similar training chain" (9-10 Dec) read as no shared
+        # sequence at all, while shorter shared segments remain (R4). Two lines: one would
+        # need 80 mm.
+        sp.panel_title(
+            fig,
+            "Training chains that meet the criterion\nagainst a test chain were removed",
+        )
     return fig
 
 

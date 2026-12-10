@@ -45,7 +45,7 @@ $RUN scripts/manuscript/threshold_numbers.py --framework-dir "$TRIZOD_THRESHOLD_
 
 # 2. figures (any order)
 for g in fig1b_record fig1c_scale fig2_composition fig1a_ubiquitin fig2a_kpaired \
-         fig2c_chezod fig3b_conditions fig3a_reliability fig4b_pair fig4d_bound \
+         fig2c_chezod fig3b_conditions fig3a_reliability fig4b_pair fig4d_bound fig4_membrane \
          fig3c_split supp_s10_baselines supp_s2_gscore_theory supp_s3_filter_losses \
          supp_s4_conditions supp_s5_composition supp_s6_rereferencing supp_s7_replicates \
          supp_s8_replicate_gallery supp_s12_failure_cases supp_s15_shift_companion \
@@ -160,16 +160,17 @@ NMR-STAR files (`paper_raw_scan.py`).
 | Fig. 1c, replicate agreement per tier | `fig3a_reliability.py` | `fig1c_replicates.pdf` (44 x 54 mm); `source_data/fig4b.csv`, `fig3_data/fig3a*` | Parquet, tiers, bundle train FASTAs |
 | Fig. 1d, held-out sets vs training | `fig3c_split.py` | `fig1d_split.pdf` (54 x 54 mm); `fig5_data/fig5a_points.csv`, `fig5ab_numbers.json` | Parquet, bundle train and test FASTAs, tiers, MMseqs2 |
 | scale against CheZOD1325 (Fig. 1e until 9 Dec 2026; no longer in the paper) | `fig1c_scale.py` | `fig1e_scale.pdf` (78 x 58 mm); `source_data/fig1c.csv` | Parquet, CheZOD1325 and CheZOD117 sequences, MMseqs2 |
-| Fig. 2a, one chain record | `fig1b_record.py` | `fig2a_record.pdf` (105 x 73 mm); `source_data/fig1b.csv`, `fig1b_rule.csv` | Parquet, shifts, raw scan; the chain is chosen by a fixed rule (`select_example`) |
-| Fig. 2b, repeated measurements | `fig2_composition.py` | `fig2b_repeats.pdf` (52 x 73 mm); `source_data/fig2d_*.csv` | Parquet |
-| Fig. 2c, sample properties per tier | `fig2_composition.py` | `fig2c_properties.pdf` (80 x 52 mm); `source_data/fig2b_annotations.csv` | Parquet, tiers, raw scan |
-| Fig. 2d, shifts by atom type | `fig2_composition.py` | `fig2d_shifts.pdf` (78 x 52 mm); `source_data/fig2c_*.csv` | shifts |
-| Fig. 3a, same residue, different shift count | `fig2a_kpaired.py` | `fig3a_kpaired.pdf` (106 x 52 mm); `source_data/fig3b_kpaired.csv` | Parquet (`--replot` redraws from the CSV) |
-| Fig. 3b, probability of disorder against G | `supp_s20_threshold.py` (`draw_calibration`) | `fig3b_calibration.pdf` (52 x 52 mm); data as S20 | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
+| Fig. 2a, one chain record | `fig1b_record.py` | `fig2a_record.pdf` (112 x 57 mm); `source_data/fig1b.csv`, `fig1b_rule.csv` | Parquet, shifts, raw scan; the chain is chosen by a fixed rule (`select_example`) |
+| Fig. 2b, shifts by atom type | `fig2_composition.py` | `fig2b_shifts.pdf` (45 x 57 mm); `source_data/fig2c_*.csv` | shifts |
+| Fig. 2c, sample properties per tier | `fig2_composition.py` | `fig2c_properties.pdf` (80 x 45 mm); `source_data/fig2b_annotations.csv` | Parquet, tiers, raw scan |
+| Fig. 2d, repeated measurements | `fig2_composition.py` | `fig2d_repeats.pdf` (78 x 45 mm); `source_data/fig2d_*.csv`, bins in `fig2_summary.json` | Parquet |
+| Fig. 3a, same residue, different shift count | `fig2a_kpaired.py` | `fig3a_kpaired.pdf` (72 x 53 mm); `source_data/fig3b_kpaired.csv` (with each score's gap and the plotted percentages) | Parquet (`--replot` redraws from the CSV) |
+| Fig. 3b, probability of disorder against G | `supp_s20_threshold.py` (`draw_calibration`) | `fig3b_calibration.pdf` (86 x 53 mm); data as S20 | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
 | Fig. 3c, baselines against the replicate ceiling | `supp_s10_baselines.py` (`draw_main`) | `fig3c_baselines.pdf` (160 x 36 mm); `fig5_data/fig5c_*` | Parquet, tiers, MMseqs2; intervals resample homology components (`test_component`) |
-| Fig. 4a, same vs different conditions | `fig3b_conditions.py` | `fig4a_conditions.pdf` (160 x 50 mm; `A_LAYOUT`); `source_data/fig4a.csv`, `fig3_data/fig3b*` | Parquet, tiers, raw scan |
-| Fig. 4b, one single-study pair | `fig4b_pair.py` | `fig4b_pair.pdf` (160 x 55 mm); `source_data/fig4c_profiles.csv`, `fig4c_pairs.csv` (Suppl. Table 14 data), `fig4c_numbers.json` | Parquet, unfiltered tier, raw scan |
-| Fig. 4c, bound chains | `fig4d_bound.py` | `fig4c_bound.pdf` (160 x 41 mm); `fig4_data/fig4d_*.csv`, `fig4d_numbers.json` | Parquet, shifts, raw BMRB (`TRIZOD_RAW_BMRB`), MMseqs2 |
+| Fig. 4a, same vs different conditions | `fig3b_conditions.py` | `fig4a_conditions.pdf` (71 x 47 mm; two groups drawn, all three in the CSV); `source_data/fig4a.csv`, `fig3_data/fig3b*` | Parquet, tiers, raw scan |
+| Fig. 4b, temperature: one single-study pair | `fig4b_pair.py` (also the profile look of Fig. 4b-d, `profile_panel`) | `fig4b_pair.pdf` (89 x 47 mm); `source_data/fig4c_profiles.csv`, `fig4c_pairs.csv` (Suppl. Table 14 data), `fig4c_numbers.json` | Parquet, unfiltered tier, raw scan |
+| Fig. 4c, binding: 4E-BP1 | `fig4d_bound.py` | `fig4c_bound.pdf` (80 x 47 mm); `fig4_data/fig4d_*.csv`, `fig4d_numbers.json` (every case and the direction counts) | Parquet, shifts, raw BMRB (`TRIZOD_RAW_BMRB`), MMseqs2 |
+| Fig. 4d, membrane mimetic: α-synuclein | `fig4_membrane.py` | `fig4d_membrane.pdf` (80 x 47 mm); `source_data/fig4d_membrane.csv`, `fig4_data/fig4d_membrane_numbers.json` | Parquet, tiers |
 | S1, training and test sets | none: TikZ `S1.tex` in the draft | | |
 | S2, G-score theory | `supp_s2_gscore_theory.py` | `S2.pdf`; `suppfigs_b_data/S2_summary.json` | Parquet, `trizod.scoring` |
 | S3, filter losses per tier | `supp_s3_filter_losses.py` | `S3.pdf`; `suppfigs_a_data/S3_filter_losses.csv`, `S3_cosolvent_groups.csv` | build log, the build's pickles (`TRIZOD_PKL_DIR`; stale ones re-parsed from the raw snapshot), `filter_defaults` |
@@ -195,9 +196,9 @@ The draft does not place S4, S10, S17 and S18 at present; their scripts still ru
 `make_numbers.py` uses the S10 and S17 analyses.
 
 Figure numbers follow the dataset-first layout of 8 Dec 2026. Source-data files keep the
-names of the old figure numbers (for example `source_data/fig4b.csv` is Fig. 1c), and
-`fig2_composition.py` still writes the old 2 x 2 figure, `fig2_composition.pdf` (letters
-a-d). Outputs the draft no longer places, still written: `fig3c_chezod.pdf` (the old
+names of the old figure numbers (for example `source_data/fig4b.csv` is Fig. 1c).
+`fig2_composition.py` no longer writes the old 2 x 2 figure, `fig2_composition.pdf`
+(10 Dec 2026). Outputs the draft no longer places, still written: `fig3c_chezod.pdf` (the old
 Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 3a,
 `fig1a_ubiquitin.py`, retired: Supplementary Fig. S8a shows the ubiquitin profiles;
 `make_numbers.py` and S8 still use its analysis).
@@ -216,7 +217,7 @@ Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 
 - `fig3_replicates.py`: the replicate analyses behind Figs. 1c, 3a, 4a and 4b, S7, S10 and the
   single-study pairs (`one_factor_pairs`). Run alone, it writes
   `fig3_data/one_factor_pairs.csv`.
-- `release_stats.py`: repeated measurements of exact sequences (Fig. 2b) and the check
+- `release_stats.py`: repeated measurements of exact sequences (Fig. 2d) and the check
   behind the ubiquitin example of `fig1a_ubiquitin.py`.
 - `paper_raw_scan.py`: the raw NMR-STAR scan (submission dates, sample conditions,
   organisms) and the "deposited condition" rule. Run it alone with `--refresh` to rebuild
@@ -267,7 +268,7 @@ Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 
   the SHA-256 of `trizod_potenci_only.json` (`potenci_only_sha256`). Otherwise they are
   PREVIEW. `scripts/validation/reproduce_chezod.py --score` writes the stamp.
 - **`fig4d.pdf` is not Fig. 4d.** `fig4d.pdf` (from `fig3b_conditions.py`) is Suppl.
-  Fig. S21; main Fig. 4 has panels a-c.
+  Fig. S21. Main Fig. 4d is `fig4d_membrane.pdf`, from `fig4_membrane.py` (since 10 Dec 2026).
 
 ## Manuscript utilities (`scripts/manuscript/`)
 

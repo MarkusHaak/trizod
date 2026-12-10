@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Figs. 1b, 2b, 2c and 2d -- conditions, repeated measurements, sample properties, shifts.
+"""Figs. 1b, 2b, 2c and 2d -- conditions, shifts, sample properties, repeated measurements.
 
-The four panels of the old Fig. 2 (one 160 mm figure, 2 x 2 panels of about 78 x 52 mm,
-``fig2_composition.pdf``, still written with its letters a-d). Since the dataset-first
-layout (8 Dec 2026) each panel is also written alone, placed at 1:1 (``PANELS``):
+The four panels of the old Fig. 2 (until 8 Dec 2026 one 160 mm figure of 2 x 2 panels,
+letters a-d). Each panel is written alone and placed at 1:1 (``PANELS``, keyed by the old
+letter):
 
-  old a  ->  Fig. 1b, ``fig1b_conditions.pdf``  (78 x 55 mm)
-  old d  ->  Fig. 2b, ``fig2b_repeats.pdf``     (52 x 73 mm, beside Fig. 2a, fig1b_record.py)
-  old b  ->  Fig. 2c, ``fig2c_properties.pdf``  (80 x 52 mm)
-  old c  ->  Fig. 2d, ``fig2d_shifts.pdf``      (78 x 52 mm, beside Fig. 2c)
+  old a  ->  Fig. 1b, ``fig1b_conditions.pdf``  (60 x 54 mm)
+  old c  ->  Fig. 2b, ``fig2b_shifts.pdf``      (45 x 57 mm, beside Fig. 2a, fig1b_record.py)
+  old b  ->  Fig. 2c, ``fig2c_properties.pdf``  (80 x 45 mm)
+  old d  ->  Fig. 2d, ``fig2d_repeats.pdf``     (78 x 45 mm, beside Fig. 2c)
 
-Every count is a chain of the release (``trizod_dataset.parquet``, all 17,403 chains = the
+10 Dec 2026 (results-story redesign, author decision): Fig. 2 runs a record (Fig. 2a),
+b shifts, c sample properties, d repeats, the order in which R1 cites them; every Fig. 2
+panel has a statement title beside its letter (``style_paper.panel_title``); the widths
+follow the approved mock (row 1: 112 + 45 mm, row 2: 80 + 78 mm; about 106 mm tall in
+all). Fig. 2b was ``fig2d_shifts.pdf`` (78 x 52 mm) and Fig. 2d ``fig2b_repeats.pdf``
+(52 x 73 mm) from 8 to 10 Dec 2026; the old 2 x 2 figure ``fig2_composition.pdf`` is no
+longer written (no draft placed it, and its panels b-d are gone). Fig. 1b is unchanged.
+
+Every count is a chain of the release (``trizod_dataset.parquet``, all 17,466 chains = the
 unfiltered tier) unless a panel says otherwise; tier membership comes from the bundle's
 per-tier ``scores.json`` (cumulative: unfiltered > tolerant > moderate > strict).
 
@@ -19,21 +27,29 @@ Panels (letters of the old figure)
      grey hexagon density (log colour scale, chains per hexagon), with the condition
      windows of the tolerant, moderate and strict tiers (``filter_defaults``; the
      unfiltered tier has none) as nested outlines. Chains without a deposited pH or
-     temperature hold a default in the release (pH 7.0, 298 K); they are drawn apart, in
-     the row and column marked "none", never inside the density.
-  b  Share of each tier's chains with each annotation, as a table: one row per
-     annotation, one column per tier (a strip of the tier colour above each column), the
-     share printed in every cell and shaded by it (grey, log scale); the chain count of
-     the release at the right. Since 13 Nov 2026 (TS: which marker belongs to which
-     annotation was hard to see in the dot plot).
-  c  The released shifts (``trizod_shifts.parquet``) per atom type: the seven scoring
-     atom types (``is_backbone`` rows: H, Hα (HA, HA2, HA3), Hβ (HB, HB1-3), Cα, Cβ, C′,
-     N; filled) and all other atoms of each nucleus (open), in millions. Since 13 Nov 2026
-     (TS: the caption named seven types, the old bars showed three nuclei).
-  d  Repeated measurements: exact sequences by the number of BMRB entries that measured
-     them (all chains, bound ones included; ``release_stats.repeat_histogram``), log-log
-     dots, with the count of sequences measured in two or more entries and their two
-     uses written in the empty corner (no shading since 13 Nov 2026).
+     temperature hold a default in the release (pH 7.0, 298 K); the caption counts them.
+  b  (Fig. 2c) Share of each tier's chains with each sample property, as a table: one row
+     per property, one column per tier (a strip of the tier colour above each column),
+     the share printed in every cell and shaded by it (grey, log scale). Since 13 Nov 2026
+     (TS: which marker belongs to which annotation was hard to see in the dot plot).
+     10 Dec 2026: rows in the order in which the zero cells form a staircase toward
+     strict (``ANNOT_ROWS``; the script warns when the data break it), "Second molecule"
+     renamed "Bound", the release's count column and the "No ionic strength" row dropped
+     (a missing value, not a sample property; R1 gives its counts; still in the Source
+     Data).
+  c  (Fig. 2b) The released shifts (``trizod_shifts.parquet``) per atom type, as
+     horizontal bars in millions: the seven atom types the G-score uses (``is_backbone``
+     rows: H, Hα (HA, HA2, HA3), Hβ (HB, HB1-3), Cα, Cβ, C′, N; filled), in the row order
+     of Fig. 2a, and all other atoms of each nucleus ("other H", "other C", "other N";
+     open). The title gives the total from the data. Since 13 Nov 2026 (TS: the caption
+     named seven types, the old bars showed three nuclei); 10 Dec 2026: no value labels,
+     no isotope group labels, no key.
+  d  (Fig. 2d) Repeated measurements: chains by the number of BMRB entries that measured
+     their exact sequence (all chains, bound ones included; ``release_stats``), as plain
+     bars in the bins of ``REPEAT_BINS`` (1, 2, 3-5, 6-10, 11 to the maximum), with one
+     bracket over the bins of two or more entries and their chain count and share
+     (``repeat_stats()['n_chains_multi_entry']``). 10 Dec 2026: replaces the log-log dots
+     of sequences, the protein names and the counts written beside them.
 
 "Deposited" follows the pipeline: the paper's one definition,
 ``paper_raw_scan.chain_deposited`` (the chain's own condition rows read with
@@ -46,10 +62,12 @@ same definition feeds Supplementary Fig. S4, the condition comparison of Fig. 4a
 
 Run:  uv run --extra figures --with pyarrow python scripts/figures/paper/fig2_composition.py \
           --out-dir <draft>/Figures/paper [--refresh]
-Outputs: <out-dir>/fig1b_conditions.pdf, fig2b_repeats.pdf, fig2c_properties.pdf,
-fig2d_shifts.pdf and the old fig2_composition.pdf; <out-dir>/source_data/fig2{a,b,c,d}*.csv,
-named by the old panel letters (panel c: fig2c_atom_types.csv, plotted; fig2c_shifts.csv,
-totals per nucleus), fig2_summary.json.
+Outputs: <out-dir>/fig1b_conditions.pdf, fig2b_shifts.pdf, fig2c_properties.pdf,
+fig2d_repeats.pdf; <out-dir>/source_data/fig2{a,b,c,d}*.csv, which keep the names of the
+old panel letters (fig2b_annotations.csv: Fig. 2c; fig2c_atom_types.csv, plotted, and
+fig2c_shifts.csv, totals per nucleus: Fig. 2b; fig2d_repeats.csv, the histogram per number
+of entries, and fig2d_top_sequences.csv: Fig. 2d), fig2_summary.json (with the chains per
+bin of Fig. 2d, ``d_repeat_bins``).
 """
 
 from __future__ import annotations
@@ -74,27 +92,26 @@ from matplotlib.patches import Rectangle  # noqa: E402
 
 TIERS = sp.TIERS
 DATA_SUBDIR = "source_data"  # under --out-dir
-NAME = "fig2_composition"
 COND = ("ph", "temperature", "ionic_strength")
 
 # panel a: axis ranges (cover every deposited value: pH 1.0-11.1, 252-373 K)
 T_LIM = (248.0, 377.0)
 PH_LIM = (0.3, 13.4)  # head-room above pH 12 for the window labels
 
-# panel b rows: (key, label); value order by the release share, the missing condition last
+# panel b rows (Fig. 2c): (key, label), in the order in which the zero cells form a
+# staircase toward strict (10 Dec 2026, results-story redesign; by the release share until
+# then); "Bound" was "Second molecule" until 10 Dec 2026, as the text calls it
 ANNOT_ROWS = [
-    ("is_bound", "Second molecule"),
-    ("cosolvent_evidence", "Cosolvent"),  # as Fig. 4d and the Fig. 2 legend
+    ("is_bound", "Bound"),
     ("homo", "Homo-oligomer"),
+    ("nonnative", "Non-native state"),
+    ("cosolvent_evidence", "Cosolvent"),  # as Fig. 4d
     ("membrane", "Membrane mimetic"),
     ("solid", "Solid sample"),
-    ("nonnative", "Non-native state"),
 ]
+# a missing value, not a sample property: in the Source Data, not in the panel since
+# 10 Dec 2026 (R1 gives its counts)
 MISSING_ROWS = [("no_ionic", "No ionic strength")]
-# panel c row labels: the measured isotope of each nucleus, as the legend writes them
-# (1H, 13C, 15N); the mass number is set as its own 6-pt text, because a mathtext
-# superscript of a 7-pt label is 4.9 pt and the 6-pt floor would blow the label up
-MASS_NUMBER = {"H": "1", "C": "13", "N": "15"}
 
 # grey density in four steps of ~15 L* (10 Dec 2026, author review ME-108: the continuous
 # log scale made 10 and 100 chains look alike); the lightest, #b5b5b5, is 2.05:1 on white,
@@ -108,20 +125,14 @@ DENSITY_CMAP = mcolors.ListedColormap(DENSITY_COLORS, name="density")
 # (both start at 273 K)
 FRAME_LW = 0.8
 FRAME_INSET = {"tolerant": 0.0, "moderate": 0.0, "strict": 0.55}  # mm
-# layout (mm): two rows of 52 mm; in every panel the plot's bottom edge sits AX_BOTTOM
-# below the row top, so the x axes of a and b (and of c and d) line up
-ROW_H, ROW_GAP, AX_BOTTOM = 52.0, 2.0, 42.0
+# panel a's default plot bottom (mm below the panel top), from the 2 x 2 figure of 52-mm
+# rows (written until 10 Dec 2026)
+AX_BOTTOM = 42.0
 HALO = [pe.withStroke(linewidth=1.8, foreground="white")]
-UBQ_LABEL = rst.LABELS[rst.UBQ]  # "ubiquitin"
 # panel a: the density's plot area (width, height in mm) and its left edge in the panel.
 # Fig. 1b keeps the aspect (3:4), so the hexagon grid, and the chains per hexagon, are the
-# same in both outputs.
+# same as in the 2 x 2 figure.
 A_MAIN, A_LEFT = (44.0, 33.0), 10.0
-# panel d: axes (left, top, width, height in mm from the panel's top-left corner), x title,
-# and the heights (sequences) of the two name labels
-D_AX = (12.0, AX_BOTTOM - 37.0, sp.W_SINGLE - 14.0, 37.0)
-D_XLABEL = "BMRB entries that measured the sequence"
-D_LABEL_Y = (14.0, 4.0)  # the sequences at the maximum; ubiquitin
 
 
 @dataclass(frozen=True)
@@ -149,21 +160,30 @@ F1B_MAIN = (
     sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP,
 )
 F1B_AX_BOTTOM = sp.FIG1_AX_BOTTOM  # mm from the top
-# Fig. 2b sits beside the 105 x 73 mm record of Fig. 2a (fig1b_record.py), its axes from
-# the record's first track (3.4 mm from the top) to its residue axis
-# (fig1b_record.AXIS_BOTTOM, 65 mm); the x title is shortened to fit 52 mm.
-F2B_W, F2B_H = 52.0, 73.0
-F2B_AX = (12.5, 3.4, F2B_W - 12.5 - 1.5, 65.0 - 3.4)
-F2B_XLABEL = "BMRB entries per sequence"
-# Figs. 2c and 2d share a row: 80 + 78 mm.
+# Fig. 2 (results-story redesign, 10 Dec 2026; widths from the approved mock): row 1 holds
+# Fig. 2a (fig1b_record.py, 112 x 57 mm) and 2b, row 2 holds 2c (80 mm) and 2d (78 mm).
+# Axes are (left, top, width, height) in mm from the panel's top-left corner.
+F2_ROW1_H, F2_ROW2_H = 57.0, 45.0
+# Fig. 2b: its x axis on the residue axis of Fig. 2a (fig1b_record.AXIS_BOTTOM, 50 mm)
+F2B_W = 45.0
+F2B_AX = (11.5, 7.5, F2B_W - 11.5 - 2.5, 50.0 - 7.5)
+# Fig. 2b's title, filled with the total in millions
+F2B_TITLE = "The release holds {:.1f} million shifts"
+F2C_W = 80.0
+F2C_TITLE = "Stricter tiers keep almost no solid, membrane or cosolvent samples"
+F2D_W = sp.W_SINGLE
+F2D_AX = (14.0, 7.0, F2D_W - 14.0 - 2.0, 28.5)
+F2D_XLABEL = "BMRB entries that measured the sequence"
+F2D_TITLE = "A third of the chains share their sequence with another entry"
+# Fig. 2d: the bins of BMRB entries per exact sequence, (first, last); None: the maximum
+REPEAT_BINS = ((1, 1), (2, 2), (3, 5), (6, 10), (11, None))
 PANELS = {
     "a": Panel("fig1b_conditions", "b", (sp.FIG1_W["b"], F1B_H),
                {"main": F1B_MAIN, "ax_bottom": F1B_AX_BOTTOM,
                 "title": "Tiers narrow the deposited conditions"}),
-    "b": Panel("fig2c_properties", "c", (80.0, ROW_H)),
-    "c": Panel("fig2d_shifts", "d", (sp.W_SINGLE, ROW_H)),
-    "d": Panel("fig2b_repeats", "b", (F2B_W, F2B_H),
-               {"ax_box": F2B_AX, "xlabel": F2B_XLABEL}),
+    "b": Panel("fig2c_properties", "c", (F2C_W, F2_ROW2_H), {"title": F2C_TITLE}),
+    "c": Panel("fig2b_shifts", "b", (F2B_W, F2_ROW1_H), {"title": F2B_TITLE}),
+    "d": Panel("fig2d_repeats", "d", (F2D_W, F2_ROW2_H), {"title": F2D_TITLE}),
 }  # fmt: skip
 
 
@@ -380,48 +400,49 @@ def share_color(v: float) -> str:
     return mcolors.to_hex(sp.plt.get_cmap("Greys")(0.04 + 0.44 * min(t, 1.0)))
 
 
-def draw_b(fig, box, tab, letter="b"):
-    """Annotation shares per tier as a table: one row per annotation, one column per
-    tier (a strip of the tier colour above each column), the share printed in every cell
-    and shaded by it; the chain count of the release at the right edge of ``box``."""
-    x0, y0, W_, _h = box
+def draw_b(fig, box, tab, letter="b", title=None):
+    """Fig. 2c: sample-property shares per tier as a table: one row per property
+    (``ANNOT_ROWS``), one column per tier (a strip of the tier colour above each column),
+    the share printed in every cell and shaded by it. Text sits on baselines, so the
+    digits are centred in their cells (layout of the approved mock, 10 Dec 2026)."""
+    x0, y0, _w, _h = box
     ax = _panel_mm_axes(fig, box)
-    lab_x = 22.6  # right edge of the row labels
-    c0, cw, cg = 23.6, 11.3, 0.4  # first cell, cell width, gap
-    n_x = W_ - 0.3  # right edge of the count column
-    top, rh = 11.4, 4.3  # first row top, row height
+    lab_x = 23.0  # right edge of the row labels
+    c0, cw, cg = 24.0, 12.6, 0.5  # first cell, cell width, gap
+    top, rh = 14.2, 4.4  # first row top, row height
     cx = [c0 + j * (cw + cg) + cw / 2 for j in range(len(TIERS))]
     # header: what the cells hold, then the tier names on a strip of their colour
-    ax.text((c0 + cx[-1] + cw / 2) / 2, 4.2, "Share of the tier's chains (%)",
+    ax.text((cx[0] + cx[-1]) / 2, 7.0, "Share of the tier's chains (%)",
             ha="center", va="baseline", fontsize=sp.FS_BODY)  # fmt: skip
     for j, t in enumerate(TIERS):
-        ax.text(cx[j], 8.2, t, ha="center", va="baseline", fontsize=sp.FS_BODY)
-        ax.add_patch(Rectangle((cx[j] - cw / 2, 9.2), cw, 1.2, color=sp.TIER_COLORS[t],
+        ax.text(cx[j], 10.9, t, ha="center", va="baseline", fontsize=sp.FS_BODY)
+        ax.add_patch(Rectangle((cx[j] - cw / 2, 11.9), cw, 1.2, color=sp.TIER_COLORS[t],
                                lw=0))  # fmt: skip
-    ax.text(n_x, 8.2, "Chains", ha="right", va="baseline", fontsize=sp.FS_BODY)
-    # one list, no rule or gap before "No ionic strength": a separated last row reads as a
-    # total of the rows above (author, 28 Nov 2026)
-    rows = ANNOT_ROWS + MISSING_ROWS
-    for i, (key, label) in enumerate(rows):
+    zeros = []
+    for i, (key, label) in enumerate(ANNOT_ROWS):
         y = top + i * rh
-        yc = y + rh / 2
+        yb = y + rh / 2 + 0.85  # baseline that centres a 7-pt digit in the cell
         sub = tab[tab.column == key].set_index("tier")
-        ax.text(lab_x, yc, label, ha="right", va="center", fontsize=sp.FS_BODY)
+        ax.text(lab_x, yb, label, ha="right", va="baseline", fontsize=sp.FS_BODY)
         for j, t in enumerate(TIERS):
             v = float(sub.loc[t, "share_pct"])
             ax.add_patch(Rectangle((cx[j] - cw / 2, y + 0.2), cw, rh - 0.4,
                                    facecolor=share_color(v), edgecolor="#D9D9D9",
                                    lw=0.4 if v == 0 else 0))  # fmt: skip
-            ax.text(cx[j], yc, share_text(v), ha="center", va="center",
+            ax.text(cx[j], yb, share_text(v), ha="center", va="baseline",
                     fontsize=sp.FS_BODY, color=sp.INK if v else sp.INK_SOFT)  # fmt: skip
-        n_rel = int(sub.loc["unfiltered", "chains"])
-        ax.text(n_x, yc, f"{n_rel:,}", ha="right", va="center", fontsize=sp.FS_BODY)
+        zeros.append(int((sub.loc[TIERS, "chains"] == 0).sum()))
+    if zeros != sorted(zeros):  # the row order assumes a staircase of zero cells
+        print(f"fig2c: the zero cells per row, {zeros}, no longer form a staircase; "
+              "reorder ANNOT_ROWS", file=sys.stderr)  # fmt: skip
     sp.fig_label(fig, letter, x0, y0)
+    if title:
+        sp.panel_title(fig, title, x0 + 3.4, y0)
     return ax
 
 
-# panel c: the seven scoring atom types (the shift table's is_backbone rows) and all
-# other atoms, grouped by nucleus; (row label, atom IDs or None for "all other atoms")
+# panel c (Fig. 2b): the seven scoring atom types (the shift table's is_backbone rows) and
+# all other atoms, grouped by nucleus; (row label, atom IDs or None for "all other atoms")
 ATOM_ROWS = {
     "H": [("H", ("H",)), ("Hα", ("HA", "HA2", "HA3")),
           ("Hβ", ("HB", "HB1", "HB2", "HB3")), ("other", None)],
@@ -454,138 +475,96 @@ def atom_type_table() -> pd.DataFrame:
     return out
 
 
-def _isotope_label(ax, y: float, nucleus: str, x: float = -0.02) -> None:
-    """Group label of panel c: the element at 7 pt, its mass number raised at 6 pt."""
-    from matplotlib.transforms import offset_copy
-
-    tr = ax.get_yaxis_transform()
-    t = ax.text(x, y, nucleus, transform=tr, ha="right", va="center",
-                fontsize=sp.FS_TICK)  # fmt: skip
-    fig = ax.figure
-    fig.canvas.draw()
-    w_mm = t.get_window_extent().width / fig.dpi / sp.MM
-    ax.text(x, y, MASS_NUMBER[nucleus], ha="right", va="bottom", fontsize=sp.FS_SMALL,
-            transform=offset_copy(tr, fig=fig, x=-(w_mm + 0.15) * sp.MM, y=0.25 * sp.MM,
-                                  units="inches"))  # fmt: skip
-
-
-def draw_c(fig, box, at, letter="c"):
-    """Shifts per atom type: the seven scoring atom types filled, other atoms open."""
-    x0, y0, W_, _h = box
-    FW, FH = fig.get_size_inches() / sp.MM
-    h = 33.0
-    left, top, w = x0 + 17.0, y0 + AX_BOTTOM - h, W_ - 17.0 - 6.0
-    ax = sp.axes_mm(fig, left, top, w, h)
-    fill, bh, ggap = sp.INK_SOFT, 0.68, 0.7
-    ys, y, groups = [], 0.0, {}
-    for nuc, items in ATOM_ROWS.items():
-        g = []
-        for _ in items:
-            ys.append(y)
-            g.append(y)
-            y += 1.0
-        groups[nuc] = float(np.mean(g))
-        y += ggap
-    for yy, r in zip(ys, at.itertuples()):
-        v = r.shifts / 1e6
-        kw = ({"color": fill, "ec": fill} if r.scoring_atom_type
-              else {"color": "white", "ec": fill})  # fmt: skip
-        ax.barh(yy, v, height=bh, lw=0.6, **kw)
-        ax.text(v + 0.05, yy, f"{v:.2f}", ha="left", va="center", fontsize=sp.FS_TICK)
-    ax.set_yticks(ys)
-    ax.set_yticklabels(at.row)
-    ax.tick_params(axis="y", length=0, pad=2)
-    for nuc, yc in groups.items():
-        _isotope_label(ax, yc, nuc, x=-0.17)
-    for nuc in list(groups)[1:]:  # thin rules between the nucleus groups
-        yb = (
-            min(yy for yy, r in zip(ys, at.itertuples()) if r.nucleus == nuc)
-            - 0.5
-            - ggap / 2
-        )
-        ax.plot([-0.25, 1.0], [yb, yb], transform=ax.get_yaxis_transform(),
-                color="#E6E6E6", lw=0.4, clip_on=False)  # fmt: skip
-    ax.set_ylim(ys[-1] + 0.6, ys[0] - 0.6)
-    ax.spines["left"].set_visible(False)
-    ax.set_xlim(0, 3.0)
-    ax.xaxis.set_major_locator(ticker.MultipleLocator(1))
-    ax.set_xlabel("Shifts (millions)")
-    # key: filled = scoring atom types, open = other atoms (above the plot)
-    handles = [
-        Rectangle((0, 0), 1, 1, facecolor=fill, edgecolor=fill, lw=0.6,
-                  label="scoring atom types"),
-        Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=fill, lw=0.6,
-                  label="other atoms"),
-    ]  # fmt: skip
-    fig.legend(handles=handles, loc="upper left",
-               bbox_to_anchor=((x0 + 5.0) / FW, 1 - (y0 + 0.2) / FH), ncol=2,
-               handlelength=1.2, handleheight=0.8, handletextpad=0.4, columnspacing=1.2,
-               borderaxespad=0, borderpad=0, frameon=False)  # fmt: skip
-    sp.fig_label(fig, letter, x0, y0)
-    return ax
-
-
-def draw_d(
-    fig,
-    box,
-    rh: rst.RepeatHistogram,
-    stats: dict,
-    letter="d",
-    ax_box=D_AX,
-    xlabel=D_XLABEL,
-    label_y=D_LABEL_Y,
-):
-    """Exact sequences by the number of entries that measured them (log-log).
-
-    ``ax_box``: the axes (left, top, width, height in mm from the top-left of ``box``);
-    ``label_y``: the heights (sequences) of the labels of the most-measured sequences and
-    of ubiquitin."""
+def draw_c(fig, box, at, letter="c", title=None, ax_box=F2B_AX):
+    """Fig. 2b: shifts per atom type as horizontal bars, in millions: the seven atom types
+    the G-score uses filled, all other atoms of each nucleus open ("other H", ...), the
+    nuclei apart; no value labels, no key. ``title`` is a format string filled with the
+    total number of shifts in millions."""
     x0, y0, _w, _h = box
     left, top, w, h = ax_box
     ax = sp.axes_mm(fig, x0 + left, y0 + top, w, h)
-    hist = rh.hist
-    xlo, xhi = 0.75, 62
-    ax.plot(hist.n_entries, hist.n_sequences, **sp.marker_kw("release", ms=3.2),
-            zorder=3, clip_on=False)  # fmt: skip
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.set_xlim(xlo, xhi)
-    ax.set_ylim(0.6, 4e4)
-    ax.xaxis.set_major_locator(ticker.FixedLocator([1, 2, 5, 10, 20, 50]))
-    ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.xaxis.set_minor_formatter(ticker.NullFormatter())
-    ax.yaxis.set_major_locator(ticker.FixedLocator([1, 10, 100, 1000, 10000]))
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    ax.yaxis.set_minor_formatter(ticker.NullFormatter())
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel("Sequences")
-    # the repeated sequences: one bracket over every dot at 2 or more entries, with
-    # their count (the legend gives the chains and the uses; no prose in the panel)
-    yb = 3000.0
-    ax.plot([2, 2, 50, 50], [yb / 1.35, yb, yb, yb / 1.35], color=sp.INK_SOFT, lw=0.5,
-            zorder=2, clip_on=False)  # fmt: skip
-    ax.text(50, yb * 1.25, f"2 or more entries: {stats['n_seqs_multi_entry']:,}",
-            ha="right", va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
-    # the most-measured sequences, named (the two at the maximum, and ubiquitin)
-    # (from repeat_stats, so the labels never depend on how many rows rh.top keeps);
-    # common names in lower case ("Calmodulin" -> "calmodulin"), as in the text
-    nmax = int(stats["n_entries_max_per_seq"])
-    at_max = [lab.lower() if lab[1:].islower() else lab
-              for lab in stats["labels_at_max"]]  # fmt: skip
-    for n_e, text, y_txt in (
-        (nmax, ",\n".join(at_max), label_y[0]),
-        (int(stats["n_entries_ubq_exact"]), UBQ_LABEL, label_y[1]),
-    ):
-        y = int(hist.loc[hist.n_entries == n_e, "n_sequences"].iloc[0])
-        ax.plot([n_e, n_e], [y * 1.35, y_txt * 0.9], color=sp.INK_SOFT, lw=0.4,
-                zorder=2)  # fmt: skip
-        ax.text(n_e * 1.04, y_txt, text, ha="right", va="bottom", fontsize=sp.FS_BODY,
-                linespacing=1.05)  # fmt: skip
-    # "measured once": the single largest group, named at its point
-    y1 = int(hist.loc[hist.n_entries == 1, "n_sequences"].iloc[0])
-    ax.text(1.12, y1, f"measured once: {y1:,}", ha="left", va="center",
-            fontsize=sp.FS_BODY)  # fmt: skip
+    fill, bh, ggap = sp.INK_SOFT, 0.66, 0.6
+    labels = [r if r != "other" else f"other {n}" for n, r in zip(at.nucleus, at.row)]
+    ys, y, prev = [], 0.0, None
+    for nuc in at.nucleus:
+        if prev is not None and nuc != prev:
+            y += ggap  # gap between the nuclei
+        ys.append(y)
+        y += 1.0
+        prev = nuc
+    v = at.shifts.to_numpy() / 1e6
+    for yy, vv, scoring in zip(ys, v, at.scoring_atom_type):
+        kw = ({"color": fill, "lw": 0} if scoring
+              else {"facecolor": "white", "edgecolor": fill, "lw": 0.6})  # fmt: skip
+        ax.barh(yy, vv, height=bh, **kw)
+    ax.set_yticks(ys)
+    ax.set_yticklabels(labels)
+    ax.tick_params(axis="y", length=0, pad=1.5)
+    ax.spines["left"].set_visible(False)
+    ax.set_ylim(ys[-1] + 0.6, ys[0] - 0.6)
+    ax.set_xlim(0, v.max() * 1.04)
+    ax.xaxis.set_major_locator(ticker.MultipleLocator(1))
+    ax.set_xlabel("Shifts (millions)")
     sp.fig_label(fig, letter, x0, y0)
+    if title:
+        sp.panel_title(fig, title.format(at.shifts.sum() / 1e6), x0 + 3.4, y0)
+    return ax
+
+
+def repeat_bins(hist: pd.DataFrame) -> pd.DataFrame:
+    """Fig. 2d: chains (and sequences) per bin of ``REPEAT_BINS`` from the histogram of
+    ``release_stats.repeat_histogram``; the last bin ends at the maximum."""
+    nmax = int(hist.n_entries.max())
+    rows = []
+    for lo, hi in REPEAT_BINS:
+        hi = nmax if hi is None else hi
+        sub = hist[hist.n_entries.between(lo, hi)]
+        rows.append({"bin": str(lo) if lo == hi else f"{lo}–{hi}", "first": lo,
+                     "last": hi, "n_sequences": int(sub.n_sequences.sum()),
+                     "n_chains": int(sub.n_chains.sum())})  # fmt: skip
+    out = pd.DataFrame(rows)
+    assert int(out.n_chains.sum()) == int(hist.n_chains.sum()), "bins miss chains"
+    return out
+
+
+def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict, letter="d", title=None,
+           ax_box=F2D_AX, xlabel=F2D_XLABEL):  # fmt: skip
+    """Fig. 2d: chains by the number of BMRB entries that measured their exact sequence,
+    as plain bars per bin (``repeat_bins``), with one bracket over the bins of two or more
+    entries, labelled with their chain count and share of all chains."""
+    x0, y0, _w, _h = box
+    left, top, w, h = ax_box
+    bins = repeat_bins(rh.hist)
+    total, multi = stats["n_chains"], stats["n_chains_multi_entry"]
+    assert int(bins.n_chains.sum()) == total, "the histogram misses chains"
+    assert int(bins.n_chains.iloc[1:].sum()) == multi, "bins disagree with repeat_stats"
+    if abs(multi / total - 1 / 3) > 0.05:  # the title says "a third"
+        print(f"fig2d: {multi / total:.1%} of the chains repeat, not about a third; "
+              "change the title", file=sys.stderr)  # fmt: skip
+    ax = sp.axes_mm(fig, x0 + left, y0 + top, w, h)
+    xs = np.arange(len(bins))
+    vals = bins.n_chains.to_numpy()
+    ax.bar(xs, vals, width=0.62, color=sp.INK_SOFT, lw=0)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(bins.bin)
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlim(-0.6, len(bins) - 0.4)
+    ymax = vals.max() * 1.06
+    ax.set_ylim(0, ymax)
+    ax.yaxis.set_major_locator(ticker.MultipleLocator(4000))
+    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_ylabel("Chains")
+    ax.set_xlabel(xlabel)
+    # one bracket over the repeated sequences, with the count and share that ARE the message
+    yb = vals[1:].max() + 0.11 * ymax
+    tick = 0.036 * ymax
+    xa, xb = 0.75, len(bins) - 0.75
+    ax.plot([xa, xa, xb, xb], [yb - tick, yb, yb, yb - tick], color=sp.INK_SOFT, lw=0.5)
+    ax.text((xa + xb) / 2, yb + 0.028 * ymax, f"{multi:,} chains ({100 * multi / total:.0f}%)",
+            ha="center", va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
+    sp.fig_label(fig, letter, x0, y0)
+    if title:
+        sp.panel_title(fig, title, x0 + 3.4, y0)
     return ax
 
 
@@ -605,9 +584,9 @@ def _write_source_data(data_out: Path, df, tab, st, at, rh, summ: dict) -> None:
     (data_out / "fig2_summary.json").write_text(json.dumps(summ, indent=1, default=int))
 
 
-def draw_panels(df, tab, at, rh, stats, summ: dict) -> list[Path]:
-    """Each panel alone (``PANELS``), saved as ``<name>.pdf``. Panel a must count the same
-    chains per hexagon as in ``summ`` (the 2 x 2 figure's), or this stops."""
+def draw_panels(df, tab, at, rh, stats) -> tuple[list[Path], dict]:
+    """Each panel alone (``PANELS``), saved as ``<name>.pdf``; returns the paths and
+    panel a's summary numbers (chains per hexagon, chains without deposited values)."""
     check: dict = {}  # panel a's summary numbers
     draw = {
         "a": lambda fig, box, kw: draw_a(fig, box, df, check, **kw),
@@ -620,10 +599,7 @@ def draw_panels(df, tab, at, rh, stats, summ: dict) -> list[Path]:
         fig = sp.figure(*p.size)
         draw[key](fig, (0.0, 0.0, *p.size), {"letter": p.letter, **p.layout})
         out.append(sp.save(fig, p.name))
-    for k in ("a_hexagon_max", "a_imputed"):
-        if check[k] != summ[k]:
-            raise SystemExit(f"{PANELS['a'].name}: {k} {check[k]} != {summ[k]}")
-    return out
+    return out, check
 
 
 def main():
@@ -650,18 +626,18 @@ def main():
     summ["repeat_stats"] = stats
     summ["shifts"] = st.set_index("nucleus").to_dict(orient="index")
 
-    W, H = sp.W_DOUBLE, 2 * ROW_H + ROW_GAP
-    fig = sp.figure(W, H)
-    col2 = W - sp.W_SINGLE
-    row2 = ROW_H + ROW_GAP
-    draw_a(fig, (0.0, 0.0, sp.W_SINGLE, ROW_H), df, summ)
-    draw_b(fig, (col2, 0.0, sp.W_SINGLE, ROW_H), tab)
-    draw_c(fig, (0.0, row2, sp.W_SINGLE, ROW_H), at)
-    draw_d(fig, (col2, row2, sp.W_SINGLE, ROW_H), rh, stats)
-    out = sp.save(fig, NAME)
-    print("wrote", out)
-    for out in draw_panels(df, tab, at, rh, stats, summ):
-        print("wrote", out)
+    # the 2 x 2 figure fig2_composition.pdf is no longer written (10 Dec 2026); panel a's
+    # numbers come from Fig. 1b, which draws the same hexagon grid
+    out, check = draw_panels(df, tab, at, rh, stats)
+    for o in out:
+        print("wrote", o)
+    summ.update(check)
+    summ["d_repeat_bins"] = {
+        b.bin: b.n_chains for b in repeat_bins(rh.hist).itertuples()
+    }
+    summ["d_chains_multi_entry_pct"] = round(
+        100 * stats["n_chains_multi_entry"] / stats["n_chains"], 1
+    )
 
     _write_source_data(data_out, df, tab, st, at, rh, summ)
     print(json.dumps({k: v for k, v in summ.items() if k != "repeat_stats"}, indent=1,

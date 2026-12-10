@@ -1,37 +1,40 @@
 #!/usr/bin/env python3
-"""Fig. 4a and Supplementary Fig. 21 -- replicates differ more across pH and temperature; what
+"""Fig. 4a and Supplementary Fig. 21 -- replicates differ more when conditions differ; what
 strict filtering removes.
 
 Fig. 4a (``fig4a_conditions.pdf``; ``fig4a.pdf``, the left half of Fig. 4's first row, until
-the dataset-first layout of 8 Dec 2026, which moved its neighbour to Fig. 1c and gives it
-the whole row, ``A_LAYOUT``; the left half of Fig. 3b until 12 Nov 2026): the median over
-replicate pairs of the per-pair mean |dG|, in three blocks. Replicate pairs are two non-bound
-chains of identical sequence from different BMRB entries (unfiltered labels, >= 10
-co-scored residues, chains that deposit both pH and temperature;
+the dataset-first layout of 8 Dec 2026, which gave it the whole row; the left half of Fig. 3b
+until 12 Nov 2026): the median over replicate pairs of the per-pair mean |dG|. Replicate
+pairs are two non-bound chains of identical sequence from different BMRB entries
+(unfiltered labels, >= 10 co-scored residues, chains that deposit both pH and temperature;
 ``fig3_replicates.condition_pairs``), measured under the SAME conditions (|dpH| <= 0.2 and
 |dT| <= 2 K) or under DIFFERENT conditions (|dpH| >= 1 or |dT| >= 10 K); pairs in between are
 dropped, and each class is capped at 20 seeded pairs per sequence. Different-condition pairs
 are re-weighted so that their mean |dk| profile (bins 0, 0.5, 1, 2, 4, 8, inf) matches the
-same-condition pairs (shift-count matching). A grouped dot plot since 23 Nov 2026 (author
-review: the three-column version read as convoluted): y, the median |dG| from 0; three
-groups, all pairs and, set apart by a light line, the same pairs split by study (review pass
-12 Nov 2026, reports/story/review/science.md): pairs whose two entries share a citation
-title or DOI ("one study") and pairs from different studies
-(``fig3_replicates.study_condition_pairs`` / ``boot_study_conditions(matched="class")``, the
-definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
-class's different-condition pairs re-weighted to its own same-condition |dk| profile). In
-each group the same-condition median (black, left; weight 1) and the different-condition
-median (open, right), joined by a light line, and above them the ratio of the two
-("×1.61"). A bracket joins the same-condition medians of the two study groups; its ratio
-(``\\studyRatioSameCond``) re-weights the across-study pairs to the within-study |dk|
-profile, so it is labelled "k-matched" and is not the ratio of the two dots. The pair counts
-and the ratios' CIs left the artwork for the caption (still in ``source_data/fig4a.csv``).
+same-condition pairs (shift-count matching). Three blocks are computed (``BLOCKS``): all
+pairs and, split by study (review pass 12 Nov 2026, reports/story/review/science.md), pairs
+whose two entries share a citation title or DOI ("one study") and pairs from different
+studies (``fig3_replicates.study_condition_pairs`` / ``boot_study_conditions(matched="class")``,
+the definition of the ``\\condRatioWithinStudy`` / ``\\condRatioAcrossStudy`` macros: each
+class's different-condition pairs re-weighted to its own same-condition |dk| profile), and
+the ratio of the same-condition medians across over within studies with the across-study
+pairs re-weighted to the within-study |dk| profile (``\\studyRatioSameCond``, "k-matched").
 95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
-replicate. The residue-level r of the two classes moves to
-Supplementary Fig. 7. The block without pairs whose two chains differ in sample state
-(:func:`state_clean_pairs`, the definition of the ``\\condRatioFigMatchedStateClean``
-macros in ``make_numbers.py``) left the figure on 19 Nov 2026 (author review); it is still
-computed and written to ``fig3b_numbers.json``.
+replicate. The residue-level r of the two classes moves to Supplementary Fig. 7. The block
+without pairs whose two chains differ in sample state (:func:`state_clean_pairs`, the
+definition of the ``\\condRatioFigMatchedStateClean`` macros in ``make_numbers.py``) left the
+figure on 19 Nov 2026 (author review); it is still computed and written to
+``fig3b_numbers.json``.
+
+10 Dec 2026 (results-story redesign, author decision): the left cell of Fig. 4's first row
+(71 x 47 mm, beside Fig. 4b; 160 x 50 mm until then) under the statement title "Replicates
+differ more when conditions differ". A grouped dot plot of two groups (``DRAWN_BLOCKS``):
+all pairs and pairs from one study, each with the same-condition median (filled) and the
+different-condition median (open) with their 95 % CIs, and the ratio of the two above
+("×1.66"); a key right of the axes ("same pH and temperature", "different"). The
+different-studies group, the k-matched bracket (×1.14), the pair counts under the points,
+the joining lines and the grid left the drawing; every number stays in
+``source_data/fig4a.csv`` (all three blocks), ``fig3b_numbers.json`` and the printout.
 
 Supplementary Fig. 21 (``fig4d.pdf``; Fig. 4d from 12 to 18 Nov 2026, Supplementary Fig. 19
 before): annotations of the replicate chains that only the unfiltered tier keeps. Chains of
@@ -51,10 +54,10 @@ the tolerant range (pH 2-12, 263-333 K). ``make_numbers.py`` imports :func:`flag
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3b_conditions.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4a_conditions.pdf (``A_LAYOUT``) and fig4d.pdf (Supplementary Fig. 21,
-100 x 52 mm), placed at 1:1; <out-dir>/source_data/fig4a.csv and fig4d.csv (the plotted
-values); <out-dir>/fig3_data/fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json
-(pair and chain tables).
+Outputs: <out-dir>/fig4a_conditions.pdf (Fig. 4a, 71 x 47 mm) and fig4d.pdf (Supplementary
+Fig. 21, 100 x 52 mm), placed at 1:1; <out-dir>/source_data/fig4a.csv (the three blocks of
+``BLOCKS``, two of them drawn) and fig4d.csv (the plotted values); <out-dir>/fig3_data/
+fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json (pair and chain tables).
 """
 
 from __future__ import annotations
@@ -104,53 +107,46 @@ W_FLAGS, H_FLAGS = 100.0, 52.0
 FLAGS_AX = (38.0, 9.5, 58.0, 31.0)  # x0, y0, w, h (mm); the two-line key above
 
 # --- Fig. 4a ---------------------------------------------------------------------------
-W, H = sp.W_SINGLE, 55.0  # mm, Fig. 4a as a half-width cell (A_LAYOUTS["cell"])
 CI_COLOR = sp.INK_SOFT
-GRID = "#E6E6E6"  # light grid along the compared axis
+GRID = "#E6E6E6"  # light grid along the compared axis (Supplementary Fig. 21)
 MS = 5.0  # marker size, pt
-AX_Y0 = 9.5  # bottom of the axes, mm: the x labels of the Fig. 4 panels sit on one line
 # Fig. 4a: the dots are medians of per-pair |dG|
 XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # Fig. 4a groups, left to right: (key, group label under the axis, same style, different
 # style). Since 23 Nov 2026 (author review: "convoluted to read") a grouped dot plot: in each
-# group the same-condition median (black, left) beside the different-condition median (open,
-# right), a light line joining them and, above, how many times larger the open one is. The
-# pair counts and the CIs of the ratios moved to the caption. The "without state
-# differences" block left the figure on 19 Nov 2026; condition_rows() still computes it for
-# fig3b_numbers.json, and its r stays in Supplementary Fig. 7g (supp_s7_replicates).
+# group the same-condition median (filled, left) beside the different-condition median
+# (open, right) and, above, how many times larger the open one is. The pair counts and the
+# CIs of the ratios moved to the caption. The "without state differences" block left the
+# figure on 19 Nov 2026; condition_rows() still computes it for fig3b_numbers.json, and its
+# r stays in Supplementary Fig. 7g (supp_s7_replicates). All three blocks are still
+# computed and written to source_data/fig4a.csv (the macros read them).
 BLOCKS = [
     ("all", "All pairs", sp.COND["same"], sp.COND["different"]),
     ("within", "Pairs from\none study", sp.COND["same"], sp.COND["different"]),
     ("across", "Pairs from\ndifferent studies", sp.COND["same"], sp.COND["different"]),
 ]  # fmt: skip
-# x of each group; the wider gap after "all" sets the two study groups apart
-BLOCK_X = {"all": 0.0, "within": 1.35, "across": 2.35}
-DODGE = 0.17  # same left (-), different right (+), in group units
-# Fig. 4a axes (mm): x0, y0, w, h; the two-line key sits above the axes, 2 mm clear
-A_AX = (14.5, AX_Y0, 61.0, 36.5)
-# y range and ticks; the range reaches past the top tick for the row of ratios, which sits
-# above the top gridline (dataviz review 2026-12: "×1.84" sat on it)
-A_YLIM, A_YT = (0.0, 0.112), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
-A_RATIO_DY = 0.9  # mm from the top gridline to the ratios' baseline
-# baseline of the pair counts, below every CI (the lowest ends near 0.035)
-A_N_Y = 0.004
-# bracket joining the same-condition medians of the two study groups (their ratio below it);
-# between the pair counts and the lowest CI end
-A_BRACKET_Y, A_BRACKET_STUB = 0.026, 0.004
-A_KEY = ("Same pH and temperature", "Different pH or temperature")
-JOIN = "#9A9A9A"  # the light line from the same- to the different-condition median
-# Fig. 4a outputs. Since 8 Dec 2026 the panel has Fig. 4's first row to itself ("wide": 160
-# mm, the key right of the axes); "cell" is the 78 x 55 mm layout of before (the key above
-# the axes). Per layout: figure size (mm), axes (x0, y0 from the bottom, w, h; mm) and the
-# key's first marker (x, y from the top; mm). Alone in its row, the wide layout no longer
-# needs the shared x-label line of AX_Y0.
+# 10 Dec 2026 (results-story redesign, author decision): Fig. 4a draws two groups only, all
+# pairs and pairs from one study. The different-studies group and the bracket of the
+# same-condition medians across studies (x1.14, k-matched) left the drawing, and so did the
+# pair counts under the points, the light line joining the two medians of a group and the
+# grid; their numbers stay in source_data/fig4a.csv, fig3b_numbers.json and the printout.
+DRAWN_BLOCKS = ("all", "within")
+DODGE = 0.18  # same left (-), different right (+), in group units
+# 10 Dec 2026: the left cell of Fig. 4's first row, A_W x fig4b_pair.PANEL_H (160 x 50 mm
+# until then; 78 x 55 mm until 8 Dec 2026). Axes in mm from the top-left corner: x0, top,
+# w, h; x0 is the plot left of Fig. 4c and the bottom that of Fig. 4b (fig4b_pair.PROF_LEFT,
+# PROF_TOP + PROF_H). The key sits right of the axes, near the bottom (A_KEY_Y, data units).
 A_NAME, A_LETTER = "fig4a_conditions", "a"  # fig4a.pdf until 8 Dec 2026
-A_LAYOUT = "wide"
-A_LAYOUTS = {
-    "wide": {"size": (sp.W_DOUBLE, 50.0), "ax": (14.5, 7.0, 100.0, 39.0),
-             "key": (14.5 + 100.0 + 6.0, 6.0)},
-    "cell": {"size": (W, H), "ax": A_AX, "key": (6.0, 2.2)},
-}  # fmt: skip
+A_TITLE = "Replicates differ more when conditions differ"
+A_W = 71.0  # mm (row 1: 71 + 89 mm of Fig. 4b = 160)
+A_AX = (12.0, 5.5, 39.0, 33.0)
+A_XLIM = (-0.6, 1.6)
+# y range and ticks; the range reaches past the top tick for the row of ratios
+A_YLIM, A_YT = (0.0, 0.11), [0.0, 0.05, 0.10]
+A_RATIO_Y = 0.098  # baseline of the ratios above the groups (above every CI end)
+A_KEY = ("same pH and\ntemperature", "different")
+A_KEY_Y = (0.03, 0.012)  # data y of the two key markers
+A_KEY_DX = 2.0  # mm from the axes' right edge to the key markers
 
 
 def _strict_denied(physical_state: pd.Series, corroborated: np.ndarray):
@@ -229,77 +225,55 @@ def condition_rows(
     return pd.DataFrame(rows), ratios
 
 
-def draw_conditions(R: pd.DataFrame, ratios: dict, layout: str = A_LAYOUT):
+def draw_conditions(R: pd.DataFrame, ratios: dict):
     """Fig. 4a: median per-pair |dG| at the same vs a different pH or temperature.
 
     A grouped dot plot (author review 23 Nov 2026: the three-column version with pair
-    counts and a ratio column read as convoluted). y, the median |dG| of replicate pairs
-    from 0; one group per set of pairs (all pairs; then the same pairs split into pairs from
-    one study and from different studies), in each the same-condition median (black, left)
-    and the different-condition median (open, right) with their 95 % CIs, joined by a light
-    line. Above each group, how many times larger the open median is ("×1.61"); the CIs of
-    these ratios and the pair counts are in the caption. ``layout``: a key of
-    ``A_LAYOUTS`` (size, axes and key position)."""
-    from matplotlib.lines import Line2D
+    counts and a ratio column read as convoluted), two groups since 10 Dec 2026
+    (``DRAWN_BLOCKS``): all pairs, and pairs from one study. y, the median |dG| of replicate
+    pairs from 0; in each group the same-condition median (filled, left) and the
+    different-condition median (open, right) with their 95 % CIs; above each group, how
+    many times larger the open median is ("×1.66"). The CIs of these ratios and the pair
+    counts are in the caption; a key right of the axes names the two points."""
+    import fig4b_pair as fp  # the panel height Fig. 4a shares with Fig. 4b
 
-    L = A_LAYOUTS[layout]
-    W, H = L["size"]
-    fig = sp.figure(W, H)
-    x0, y0, w, h = L["ax"]  # axes, mm
-    ax = fig.add_axes([x0 / W, y0 / H, w / W, h / H])
+    W_, H_ = A_W, fp.PANEL_H
+    fig = sp.figure(W_, H_)
+    ax = sp.axes_mm(fig, *A_AX)
     R = R.set_index(["block", "cond"])
-    for bk, _, st_same, st_diff in BLOCKS:
-        xb = BLOCK_X[bk]
-        pts = {}
+    styles = {bk: (lab, st_same, st_diff) for bk, lab, st_same, st_diff in BLOCKS}
+    for xb, bk in enumerate(DRAWN_BLOCKS):
+        _, st_same, st_diff = styles[bk]
         for cond, st, dx in (("same", st_same, -DODGE), ("different", st_diff, DODGE)):
             d = R.loc[(bk, cond)]
             ax.plot([xb + dx] * 2, [d.lo, d.hi], color=CI_COLOR, lw=0.8,
                     solid_capstyle="butt", zorder=2)  # fmt: skip
             ax.plot(xb + dx, d.median_absdg, ms=MS, zorder=4, **sp.marker_kw(st, mew=0.9))  # fmt: skip
-            # the number of pairs under each point, along the bottom of the axes (author
-            # review 24 Nov 2026: n per group in the figure, not only in the caption)
-            ax.text(xb + dx, A_N_Y, f"{int(d.n_pairs):,}", ha="center", va="bottom",
-                    fontsize=sp.FS_SMALL, color=sp.INK_SOFT, zorder=4)  # fmt: skip
-            pts[cond] = (xb + dx, d.median_absdg, d.hi)
-        (xs, ys, _), (xd, yd, _) = pts["same"], pts["different"]
-        ax.plot([xs, xd], [ys, yd], color=JOIN, lw=0.7, zorder=3)
-        # how many times larger the different-condition median is: one row above the
-        # top gridline, over each group
-        sp.direct_label(ax, xb, A_YT[-1], f"×{ratios[bk]['est']:.2f}", dx_mm=0,
-                        dy_mm=A_RATIO_DY, ha="center", va="bottom")  # fmt: skip
-    # same conditions across studies (author review 24 Nov 2026): a bracket below the two
-    # same-condition medians of the study groups, labelled with their ratio (about 1) with
-    # the across-study pairs re-weighted to the within-study |dk| profile, so "k-matched"
-    xa, xb_ = BLOCK_X["within"] - DODGE, BLOCK_X["across"] - DODGE
-    yb, yt = A_BRACKET_Y, A_BRACKET_Y + A_BRACKET_STUB
-    ax.plot([xa, xa, xb_, xb_], [yt, yb, yb, yt], color=sp.INK, lw=0.6, zorder=3,
-            solid_joinstyle="miter")  # fmt: skip
-    bracket_lab = f"×{ratios['study_same']['est']:.2f} ($\\mathit{{k}}$-matched)"
-    sp.direct_label(ax, (xa + xb_) / 2, yb, bracket_lab, dx_mm=0, dy_mm=-0.8, ha="center",
-                    va="top")  # fmt: skip
-    ax.set_xlim(BLOCK_X["all"] - 0.5, BLOCK_X["across"] + 0.5)
-    ax.set_xticks([BLOCK_X[bk] for bk, *_ in BLOCKS])
-    ax.set_xticklabels([lab for _, lab, *_ in BLOCKS], linespacing=1.05)
+        # how many times larger the different-condition median is, over each group
+        ax.text(xb, A_RATIO_Y, f"×{ratios[bk]['est']:.2f}", ha="center", va="bottom",
+                fontsize=sp.FS_BODY)  # fmt: skip
+    ax.set_xlim(*A_XLIM)
+    ax.set_xticks(range(len(DRAWN_BLOCKS)))
+    ax.set_xticklabels([styles[bk][0] for bk in DRAWN_BLOCKS], linespacing=1.05)
     ax.tick_params(axis="x", length=0, pad=2.5)
     ax.set_ylim(*A_YLIM)
     ax.set_yticks(A_YT)
-    ax.set_yticklabels([f"{v:g}" for v in A_YT])
+    ax.set_yticklabels(["0", *[f"{v:.2f}" for v in A_YT[1:]]])
     ax.spines["left"].set_bounds(A_YT[0], A_YT[-1])
-    ax.grid(axis="y", color=GRID, lw=0.4, zorder=0)
-    ax.set_axisbelow(True)
     ax.set_ylabel(XLABEL_MEDIAN)
-    # light separator between all pairs and the two study groups
-    xm = (BLOCK_X["all"] + BLOCK_X["within"]) / 2
-    ax.axvline(xm, ymax=A_YT[-1] / A_YLIM[1], color=sp.CAT["light"], lw=0.5, zorder=1)
-    # key (above the axes after the panel letter, or right of them): one line per class
-    kx, ky = L["key"]
-    for i, (st, lab) in enumerate(zip((sp.COND["same"], sp.COND["different"]), A_KEY)):
-        y_key = 1 - (ky + 3.3 * i) / H
-        fig.add_artist(Line2D([kx / W], [y_key], transform=fig.transFigure,
-                              ms=MS - 0.6, **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        fig.text((kx + 1.6) / W, y_key, lab, ha="left", va="center",
-                 fontsize=sp.FS_BODY)  # fmt: skip
+    # key right of the axes, near the bottom: one marker and its words per class
+    from matplotlib.transforms import ScaledTranslation, blended_transform_factory
+
+    tr = blended_transform_factory(ax.transAxes, ax.transData)
+    for y, st, lab in zip(A_KEY_Y, (sp.COND["same"], sp.COND["different"]), A_KEY):
+        off = ScaledTranslation(A_KEY_DX * sp.MM, 0, fig.dpi_scale_trans)
+        ax.plot([1.0], [y], transform=tr + off, clip_on=False, ms=MS - 0.6,
+                **sp.marker_kw(st, mew=0.9))  # fmt: skip
+        off = ScaledTranslation((A_KEY_DX + 1.8) * sp.MM, 0, fig.dpi_scale_trans)
+        ax.text(1.0, y, lab, transform=tr + off, ha="left", va="center",
+                fontsize=sp.FS_BODY, linespacing=1.05, clip_on=False)  # fmt: skip
     sp.fig_label(fig, A_LETTER, 0.0, 0.0)
+    sp.panel_title(fig, A_TITLE, 3.4, 0.0)
     return fig
 
 
@@ -505,7 +479,8 @@ def main(argv=None) -> None:
     B.to_csv(out / "fig3b2_flag_shares.csv", index=False)
     src = sp.out_dir("source_data")
     src.mkdir(parents=True, exist_ok=True)
-    # source data: the drawn blocks only (the "clean" block stays in fig3b_numbers.json)
+    # source data: the three blocks of BLOCKS, two drawn since 10 Dec 2026 (the "clean"
+    # block stays in fig3b_numbers.json)
     R[R["block"].isin([bk for bk, *_ in BLOCKS])].assign(
         ratio_block=R["block"].map(lambda b: ratios[b]["est"]),
         ratio_block_lo=R["block"].map(lambda b: ratios[b]["lo"]),

@@ -496,7 +496,8 @@ GRID = "#E6E6E6"  # x grid of the dot plots
 MS = 4.2
 DY = 0.17  # vertical offset of the two markers of one tier
 DY3 = 0.25  # the markers of one tier in e
-# ordered / disordered residues exactly as Fig. 3b (fig2a_kpaired.STYLES)
+# ordered / disordered residues in the styles of style_paper.CONTRAST: filled = ordered,
+# open squares = disordered (Fig. 3a, fig2a_kpaired, keys its STYLES by score since 10 Dec 2026)
 STATE_STYLE = {
     "ordered": dict(sp.CONTRAST["focus"]),
     "disordered": dict(sp.CONTRAST["control"]),  # open ink squares (grey = CheZOD1325)

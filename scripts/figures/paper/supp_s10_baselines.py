@@ -3,7 +3,12 @@
 
 Fig. 3c (``draw_main``, ``fig3c_baselines.pdf``; Fig. 5c, ``fig5c_baselines.pdf``, until the
 dataset-first layout of 8 Dec 2026; 160 x 36 mm; simplified on 2 Dec 2026 after the author found the
-four-tier, two-facet panel overwhelming): pooled residue-level Spearman rho of the ridge
+four-tier, two-facet panel overwhelming; 10 Dec 2026 (results-story redesign, author
+decision): a one-line statement title beside the letter, the column labels "Sequence-only
+baseline" and "Replicate ceiling" (no sqrt(rho) in the artwork), the rows "all chains" and
+"chains with replicates" without their counts, and each bracket labelled "gap" with its value
+only; the counts and the confidence intervals moved to the caption, and ``draw_main`` prints
+them): pooled residue-level Spearman rho of the ridge
 baseline, trained on one tier (``DRAWN_TIER``, moderate; the four tiers differ by <=
 0.01 on all test chains and <= 0.03 on the chains with replicates; all of them are in
 fig5c_rho.csv and Supplementary Table T9), on one shared rho axis. Two rows per test
@@ -523,16 +528,19 @@ def main_panel_data(
 
 
 # Fig. 3c layout (mm). Simplified on 2 Dec 2026 (author's note: the panel was
-# overwhelming): one rho axis, two rows per test set -- the ridge on all test chains and
-# the ridge on the chains that have replicates, beside the replicate ceiling of those
-# chains -- with the gap between the two marked by a bracket. The ridge is drawn for one
-# training tier (DRAWN_TIER); the four tiers differ by <= 0.01 on all test chains and
-# <= 0.03 on the chains with replicates (Supplementary Table T9, fig5c_rho.csv). The
-# amino-acid mean (floor) is left to Supplementary Fig. S10 and Table T9.
+# overwhelming); 10 Dec 2026: a statement title above the axes, shorter row labels without
+# counts (axes left edge 41 -> 38 mm, top 7.5 -> 8.5 mm). One rho axis, two rows per test
+# set -- the ridge on all test chains and the ridge on the chains that have replicates,
+# beside the replicate ceiling of those chains -- with the gap between the two marked by a
+# bracket. The ridge is drawn for one training tier (DRAWN_TIER); the four tiers differ by
+# <= 0.01 on all test chains and <= 0.03 on the chains with replicates (Supplementary Table
+# T9, fig5c_rho.csv). The amino-acid mean (floor) is left to Supplementary Fig. S10 and
+# Table T9.
 W_C, H_C = sp.W_DOUBLE, 36.0
 DRAWN_TIER = "moderate"
-AX_X0, AX_X1 = 41.0, 157.0  # axes left/right edge, mm
-AX_TOP, AX_BOT = 7.5, 27.0  # axes top/bottom, mm from the figure top
+AX_X0, AX_X1 = 38.0, 157.0  # axes left/right edge, mm
+AX_TOP, AX_BOT = 8.5, 27.5  # axes top/bottom, mm from the figure top
+TITLE_C = "A sequence-only baseline stays well below the replicate ceiling"
 # rows (data y): TriZOD test -- all chains, with replicates; CheZOD117 -- the same
 ROWS = [0.0, 1.0, 2.5, 3.5]
 Y_LIM = (4.0, -0.5)
@@ -547,7 +555,8 @@ BRACKET_DY = 0.42  # bracket above the row centre, rows
 
 
 def draw_main(M: pd.DataFrame):
-    """Fig. 3c: the ridge baseline against the replicate ceiling on both test sets."""
+    """Fig. 3c: the ridge baseline against the replicate ceiling on both test sets; prints
+    the drawn values with their counts and 95 % intervals (the caption's numbers)."""
     from matplotlib.lines import Line2D
 
     W, H = W_C, H_C
@@ -562,6 +571,9 @@ def draw_main(M: pd.DataFrame):
         ax.plot([lo, hi], [y, y], color=sp.INK_SOFT, lw=0.6, zorder=3,
                 solid_capstyle="butt")  # fmt: skip
 
+    def ci(r) -> str:  # a row's value with its 95 % interval, for the printout
+        return f"{r.rho:.3f} ({r.lo:.3f} to {r.hi:.3f})"
+
     for j, (key, name) in enumerate(zip(("test", "chezod117"), TESTS.values())):
         d = M[M.test_set == name]
         y_all, y_rep = ROWS[2 * j], ROWS[2 * j + 1]
@@ -569,6 +581,13 @@ def draw_main(M: pd.DataFrame):
         r_rep = d[(d.kind == REP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
         ceil = d[d.kind == "replicate ceiling"].iloc[0]
         gap = d[(d.kind == GAP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
+        # the drawn values, with the counts and intervals that left the artwork
+        print(f"Fig. 3c, {name} ({DRAWN_TIER} tier; 95 % CI):\n"
+              f"  all chains ({int(r_all.n_chains)} chains, {int(r_all.n_units)} "
+              f"components): ridge rho {ci(r_all)}\n"
+              f"  chains with replicates ({int(ceil.n_chains)} chains, "
+              f"{int(ceil.n_pairs)} replicate pairs, {int(ceil.n_res):,} residue pairs): "
+              f"ridge rho {ci(r_rep)}, ceiling sqrt(rho) {ci(ceil)}, gap {ci(gap)}")  # fmt: skip
         for r, y in ((r_all, y_all), (r_rep, y_rep)):
             whisker(r.lo, r.hi, y)
             ax.plot([r.rho], [y], zorder=4, **sp.marker_kw(key, ms=MS))
@@ -591,24 +610,20 @@ def draw_main(M: pd.DataFrame):
             else [(a, b)]
         )
         fa, fb = max(free, key=lambda p: p[1] - p[0])
-        sp.direct_label(ax, (fa + fb) / 2, yb, f"gap {gap.rho:.2f} ({gap.lo:.2f}–{gap.hi:.2f})",
-                        dx_mm=0, dy_mm=0.4, ha="center", va="bottom")  # fmt: skip
+        sp.direct_label(ax, (fa + fb) / 2, yb, f"gap {gap.rho:.2f}", dx_mm=0,
+                        dy_mm=0.4, ha="center", va="bottom")  # fmt: skip
         # row labels: the test set (with its marker) and which chains
-        n_all, n_rep = int(r_all.n_chains), int(ceil.n_chains)
         fig.add_artist(Line2D([2.0 / W], [y_fig(y_all)], transform=fig.transFigure,
                               **sp.marker_kw(key, ms=MS)))  # fmt: skip
         fig.text(3.6 / W, y_fig(y_all), name,
                  ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        for y, lab in (
-            (y_all, f"all {n_all} chains"),
-            (y_rep, f"{n_rep} chains with replicates"),
-        ):
+        for y, lab in ((y_all, "all chains"), (y_rep, "chains with replicates")):
             fig.text((AX_X0 - 1.5) / W, y_fig(y), lab, ha="right", va="center",
                      fontsize=sp.FS_BODY)  # fmt: skip
         if j == 0:  # direct labels above the first group
             for x, lab in (
-                (r_all.rho, "Ridge baseline"),
-                (ceil.rho, "Replicate ceiling, √ρ"),
+                (r_all.rho, "Sequence-only baseline"),
+                (ceil.rho, "Replicate ceiling"),
             ):
                 sp.direct_label(ax, x, Y_LIM[1], lab, dx_mm=0, dy_mm=1.0, ha="center",
                                 va="bottom")  # fmt: skip
@@ -620,6 +635,7 @@ def draw_main(M: pd.DataFrame):
     ax.set_xlabel("Spearman ρ with the test chains' G-scores", fontsize=sp.FS_BODY,
                   labelpad=1.5)  # fmt: skip
     sp.fig_label(fig, "c", 0.0, 0.0)
+    sp.panel_title(fig, TITLE_C, 3.4, 0.0)
     return fig
 
 

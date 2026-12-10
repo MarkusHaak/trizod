@@ -27,11 +27,17 @@ intervals: 95 %, from 1,000 bootstrap resamples -- in a and b of sequence cluste
 across references; in c of sequences (the replicate groups).
 
 Fig. 3b (``fig3b_calibration.pdf``, :func:`draw_calibration`; since the dataset-first layout
-of 8 Dec 2026): panel a alone, 52 x 52 mm, in the row of Fig. 3a (``fig2a_kpaired.py``, whose
-height, axes top and height and x-title baseline it takes). To fit 52 mm it drops the zone
-names and the in-axes key: the B letter sits inside the axes, a one-line key above the
-axes names the consensus and the estimated cuts, and each estimated cut carries its 95 %
-interval (the interval of panel b) as a horizontal bar. S20 itself is unchanged.
+of 8 Dec 2026), 86 x 53 mm, in the row of Fig. 3a (``fig2a_kpaired.py``, whose height, axes
+top and height and x-title baseline it takes): the consensus curve of panel a alone, an open
+circle where it reaches 0.1, 0.5 and 0.9 (the estimated cuts of results.json) with the cut's
+95 % interval (the interval of panel b) as a horizontal bar, a light guide from each of
+these y ticks, the published cuts as dotted lines (``style_paper.CUT_KW``) and the four
+zones named in words above the axes. 10 Dec 2026 (results-story redesign, author decision):
+the reference curves A-C, the consensus band, the zone shading, the key and the prevalence
+note left Fig. 3b (panel a of S20 keeps them); a one-line statement title sits beside the
+letter, and the y title reads "Probability of disorder". Until then it was panel a in
+52 x 52 mm with the references, the band, the zone shading and a one-line key. S20 itself
+is unchanged.
 
 Panels dropped on 17 Nov 2026 (figure review): the likelihood-ratio panel -- at the stated
 prevalence the posterior is a monotone transform of the LR (odds = pi / (1 - pi) * LR), so it
@@ -47,7 +53,9 @@ other cuts than the text.
 
 Run: uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s20_threshold.py \
          --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/S20.pdf, fig3b_calibration.pdf and <out-dir>/suppfigs_d_data/S20*.csv.
+Outputs: <out-dir>/S20.pdf (160 x 92 mm), fig3b_calibration.pdf (86 x 53 mm, placed at 1:1)
+and <out-dir>/suppfigs_d_data/S20*.csv; prints, for Fig. 3b, the estimated cuts with their
+95 % intervals.
 """
 
 from __future__ import annotations
@@ -64,11 +72,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc
 import style_paper as sp
 from fig2a_kpaired import (  # the row layout of Fig. 3a, beside Fig. 3b
-    A_W,
-    AX_H,
-    AX_TOP,
-    FIG_H,
-    XLABEL_Y_MM,
+    B_FIG_W,
+    ROW_AX_H,
+    ROW_AX_TOP,
+    ROW_H,
+    ROW_XLABEL_MM,
 )
 
 W, H = sp.W_DOUBLE, 92.0  # mm
@@ -97,11 +105,12 @@ ZONES = (
 )
 LEVELS = ("0.10", "0.50", "0.90")
 EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
-# Fig. 3b: panel a alone, a 52-mm cell beside Fig. 3a (fig2a_kpaired.py), placed at 1:1
+# Fig. 3b: the consensus of panel a, an 86-mm cell beside Fig. 3a (fig2a_kpaired.py),
+# placed at 1:1 (10 Dec 2026; a 52-mm cell until then)
 CAL_NAME, CAL_LETTER = "fig3b_calibration", "b"
-CAL_W, CAL_H = A_W, FIG_H  # 52 x 52 mm
-CAL_BOX = (12.0, AX_TOP, CAL_W - 12.0 - 2.0, AX_H)  # axes left, top, width, height (mm)
-CAL_KEY_Y = 2.6  # mm from the top: the one-line key, beside the panel letter
+CAL_TITLE = "Cuts sit where the probability of disorder is 0.1, 0.5 and 0.9"
+CAL_W, CAL_H = B_FIG_W, ROW_H  # 86 x 53 mm
+CAL_BOX = (13.0, ROW_AX_TOP, CAL_W - 13.0 - 2.5, ROW_AX_H)  # axes left, top, w, h (mm)
 
 
 def zone_edges(cuts) -> list:
@@ -128,14 +137,8 @@ def fmt2(v: float) -> str:
     return f"{v:.2f}"
 
 
-def _panel_posterior(
-    axa, fine: pd.DataFrame, cons: dict, pi: float, compact: bool = False
-) -> None:
-    """Panel a: posterior at the stated prevalence; the rule's levels are the y ticks.
-
-    ``compact`` (Fig. 3b): no key in the axes (:func:`draw_calibration` draws one above),
-    the B letter inside the axes, each estimated cut with its 95 % interval as a
-    horizontal bar, and x tick labels (S20 shares its x axis with panel b)."""
+def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
+    """Panel a: posterior at the stated prevalence; the rule's levels are the y ticks."""
     x = fine.G
     for lev in LEVELS:
         axa.axhline(float(lev), color=GRID, lw=0.5, zorder=1)
@@ -147,32 +150,19 @@ def _panel_posterior(
     axa.plot(x, fine.post, color=CONS, lw=1.6, zorder=4)
     for lev in LEVELS:
         t = cons["cuts"][lev]["t"]
-        if compact:  # the cut's 95 % interval (panel b of S20)
-            lo, hi = cons["cuts"][lev]["CI"]
-            axa.plot([lo, hi], [float(lev)] * 2, color=CONS, lw=0.9, zorder=5,
-                     solid_capstyle="butt")  # fmt: skip
         axa.plot(t, float(lev), "o", ms=4.2, mfc="white", mec=CONS, mew=1.0, zorder=6)
 
     # letters on the curves where they part (B: its plateau; C: highest; A: lowest)
     def post_at(col: str, g: float) -> float:
         return float(np.interp(g, x, fine[col]))
 
-    if compact:  # B under the end of its plateau, C above its own (clear of the cut)
-        sp.direct_label(axa, 0.985, post_at("post_B", 0.985), "B", dx_mm=0,
-                        dy_mm=-1.0, ha="right", va="top")  # fmt: skip
-        sp.direct_label(axa, 0.385, post_at("post_C", 0.385), "C", dx_mm=0,
-                        dy_mm=1.0, ha="left", va="bottom")  # fmt: skip
-    else:
-        sp.direct_label(axa, 1.0, post_at("post_B", 0.995), "B", dx_mm=0.8)
-        sp.direct_label(
-            axa, 0.43, post_at("post_C", 0.43), "C", dx_mm=-1.0, dy_mm=1.4, ha="right"
-        )
+    sp.direct_label(axa, 1.0, post_at("post_B", 0.995), "B", dx_mm=0.8)
+    sp.direct_label(
+        axa, 0.43, post_at("post_C", 0.43), "C", dx_mm=-1.0, dy_mm=1.4, ha="right"
+    )
     sp.direct_label(
         axa, 0.47, post_at("post_A", 0.47), "A", dx_mm=0.8, dy_mm=-1.6, va="top"
     )
-    if compact:
-        _posterior_axes(axa, pi)
-        return
     # key in the empty top-left corner (no curve rises above P = 0.6 below G = 0.33), on a
     # white ground so the cut line at G_ORD does not run through its text
     from matplotlib.legend_handler import HandlerTuple
@@ -227,42 +217,40 @@ def _posterior_axes(axa, pi: float) -> None:
     axa.set_ylabel("P(disordered | G)")
 
 
-def draw_calibration(fine: pd.DataFrame, cons: dict, pi: float, cuts):
-    """Fig. 3b: panel a alone (52 x 52 mm), in the row of Fig. 3a: the zones and cut
-    lines, the posterior curves (:func:`_panel_posterior`, ``compact``), the x title on
-    Fig. 3a's baseline and a one-line key above the axes."""
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
-
+def draw_calibration(fine: pd.DataFrame, cons: dict, cuts):
+    """Fig. 3b (86 x 53 mm), in the row of Fig. 3a: the consensus probability of disorder
+    over G, an open circle where it reaches each of the rule's levels (``cons``, the
+    estimated cut) with the cut's 95 % interval as a bar, a light guide from each level's
+    y tick to its interval, the published ``cuts`` as dotted lines and the four zones they
+    define named above the axes; the x title on Fig. 3a's baseline."""
     fig = sp.figure(CAL_W, CAL_H)
     left, top, w, h = CAL_BOX
     ax = sp.axes_mm(fig, left, top, w, h)
-    shade(ax, cuts)
-    _panel_posterior(ax, fine, cons, pi, compact=True)
-    fig.text((left + w / 2) / CAL_W, XLABEL_Y_MM / CAL_H, "G-score", ha="center",
-             va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
-    # key: the consensus (band and line) and an estimated cut with its interval
-    y = 1 - CAL_KEY_Y / CAL_H
-    x = 5.0  # mm, after the panel letter
-    rnd = fig.canvas.get_renderer()
-    for kind, label in (("cons", "consensus"), ("cut", "estimated cut")):
-        if kind == "cons":
-            fig.add_artist(Rectangle((x / CAL_W, y - 0.9 / CAL_H), 3.6 / CAL_W,
-                                     1.8 / CAL_H, transform=fig.transFigure,
-                                     facecolor=CONS, alpha=0.12, lw=0))  # fmt: skip
-            fig.add_artist(Line2D([x / CAL_W, (x + 3.6) / CAL_W], [y, y], color=CONS,
-                                  lw=1.6, transform=fig.transFigure))  # fmt: skip
-        else:
-            fig.add_artist(Line2D([x / CAL_W, (x + 3.6) / CAL_W], [y, y], color=CONS,
-                                  lw=0.9, transform=fig.transFigure))  # fmt: skip
-            fig.add_artist(Line2D([(x + 1.8) / CAL_W], [y], ls="", marker="o", ms=4.2,
-                                  mfc="white", mec=CONS, mew=1.0,
-                                  transform=fig.transFigure))  # fmt: skip
-        t = fig.text((x + 4.6) / CAL_W, y, label, ha="left", va="center",
-                     fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        x = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.6
+    for v in cuts:
+        ax.axvline(v, zorder=1, **sp.CUT_KW)
+    ax.plot(fine.G, fine.post, color=CONS, lw=1.4, zorder=4, solid_capstyle="butt")
+    for lev in LEVELS:
+        c, y = cons["cuts"][lev], float(lev)
+        lo, hi = c["CI"]
+        ax.plot([0, lo], [y, y], color=GRID, lw=0.5, zorder=1)
+        ax.plot([lo, hi], [y, y], color=CONS, lw=0.9, zorder=5, solid_capstyle="butt")
+        ax.plot(c["t"], y, "o", ms=4.0, mfc="white", mec=CONS, mew=1.0, zorder=6)
+    ax.set_xlim(0, 1)
+    ax.set_xticks([0, *cuts, 1], ["0", *(fmt2(v) for v in cuts), "1"])
+    ax.set_ylim(0, 1)
+    ax.set_yticks([0, *(float(v) for v in LEVELS), 1],
+                  ["0", *(f"{float(v):g}" for v in LEVELS), "1"])  # fmt: skip
+    ax.set_ylabel("Probability of disorder")
+    # the zones the cuts define, named above the axes (no shading)
+    e = zone_edges(cuts)
+    for i, (name, _) in enumerate(ZONES):
+        ax.text((e[i] + e[i + 1]) / 2, 1.02, name, transform=ax.get_xaxis_transform(),
+                ha="center", va="bottom", fontsize=sp.FS_BODY, linespacing=1.0,
+                clip_on=False)  # fmt: skip
+    fig.text((left + w / 2) / CAL_W, 1 - ROW_XLABEL_MM / CAL_H, "G-score", ha="center",
+             va="baseline", fontsize=sp.FS_BODY)  # fmt: skip
     sp.fig_label(fig, CAL_LETTER, 0.0, 0.0)
+    sp.panel_title(fig, CAL_TITLE, 3.4, 0.0)
     return fig
 
 
@@ -476,7 +464,7 @@ def main() -> None:
     sp.fig_label(fig, "d", RX - 13.0, TOP + 44.0 - 3.0)
 
     out = sp.save(fig, "S20")
-    out_cal = sp.save(draw_calibration(fine, cons, pi, cuts), CAL_NAME)
+    out_cal = sp.save(draw_calibration(fine, cons, cuts), CAL_NAME)
     data_dir = sp.out_dir("suppfigs_d_data")
     data_dir.mkdir(parents=True, exist_ok=True)
     for src, name in (
@@ -489,6 +477,12 @@ def main() -> None:
         shutil.copyfile(FW / src, data_dir / name)
     print(out)
     print(out_cal)
+    print("Fig. 3b, where the consensus reaches each level: G (95 % interval)")
+    for lev in LEVELS:
+        c = cons["cuts"][lev]
+        print(
+            f"  {float(lev):.1f}: {c['t']:.3f} ({c['CI'][0]:.3f} to {c['CI'][1]:.3f})"
+        )
 
 
 if __name__ == "__main__":
