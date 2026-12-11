@@ -18,10 +18,10 @@ axis:
 1. **Shifts** -- which of the seven atom types the G-score uses (H, Hα, Hβ, Cα, Cβ, C′,
    N, the rows of Fig. 2b) carry a deposited shift at each residue (shift table,
    ``is_backbone`` rows; HA2/HA3 count as Hα and HB/HB1/HB2/HB3 as Hβ);
-2. **G-score** -- the released label (chain table ``gscores``), with dotted cuts at
-   ``style_paper.G_ORD`` and ``G_DIS`` and the words "ordered" and "disordered" outside
-   the right edge; residues the release does not score (``mask`` false, the two end
-   residues of this chain) have no line.
+2. **G-score** -- the released label (chain table ``gscores``), with one dotted line at
+   the binary cut ``style_paper.G_DIS`` and the words "ordered" and "disordered" inside
+   the track, below and above it; residues the release does not score (``mask`` false,
+   the two end residues of this chain) have no line.
 
 A card beside the tracks lists the chain's columns from the chain table: ``id``, the
 protein name, the first residues of the sequence and its length; a block "Conditions" (pH,
@@ -286,7 +286,10 @@ OUT_NAME, LETTER = "fig2a_record", "a"  # fig1b.pdf, letter b, until 8 Dec 2026
 DATA_NAME = "fig1b"  # its source data, source_data/fig1b.csv and fig1b_rule.csv
 TITLE = "One chain: shifts and labels for each residue, conditions for the chain"
 FIG_W, FIG_H = 112.0, 57.0
-X0, X1 = 7.5, 58.5  # track area, mm from the left edge
+# 11 Dec 2026 (author notes ME-132 and ME-131 on page ad089afcb0): the tracks run to 3 mm
+# before the card, the words "ordered" and "disordered" sit inside the G track, and the
+# track draws only the binary cut G_DIS (posterior 0.5); Fig. 3b keeps all three cuts
+X0, X1 = 7.5, 70.5  # track area, mm from the left edge
 CARD_X0, CARD_X1 = 73.5, 112.0  # the card
 ROW_PITCH = 2.8  # mm per atom-type row of the barcode
 # tracks: (top, height) in mm from the top edge; each header's baseline sits 1.0 mm above
@@ -298,13 +301,14 @@ TRACKS = {
 # the residue axis, 50.0 mm from the top; panel b (fig2b_shifts) puts its x axis on the
 # same line
 AXIS_BOTTOM = TRACKS["g"][0] + TRACKS["g"][1]
+# 11 Dec 2026 (author note C22 on page ad089afcb0): the header names the atoms, the
+# backbone plus Cβ and Hβ, instead of "atom types the G-score uses" (the caption says so)
 HEADERS = {
-    "bb": "Shifts (atom types the G-score uses)",
+    "bb": "Shifts (backbone atoms, Cβ and Hβ)",
     "g": "G-score (disorder label)",
 }
 CELL_ON = sp.INK_SOFT  # a deposited backbone shift
 CELL_OFF = "#EFEFEF"  # the row background: no shift (a neutral, not an entity colour)
-ZONE_DX = 1.2  # mm from the G track's right edge to the words "ordered" / "disordered"
 # white with a light outline (a neutral), as the boxes of Fig. 1a (fig1a_overview.tex)
 CARD_FILL, CARD_LINE = "white", sp.CAT["light"]
 CARD_TOP = 4.4  # mm from the top edge; the card's bottom follows its last line
@@ -395,30 +399,34 @@ def _backbone_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
 
 
 def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
-    """Track 2, G-score: dotted cuts at G_ORD and G_DIS, y ticks 0 / G_ORD / G_DIS / 1,
-    "ordered" and "disordered" outside the right edge at the centre of their zones. The
-    line has a gap where the release scores no residue (the end residues of this chain;
-    crosses below G = 0 until 10 Dec 2026)."""
+    """Track 2, G-score: one dotted line at the binary cut G_DIS, y ticks 0 / G_DIS / 1,
+    "disordered" inside the track just above the line at the right and "ordered" just
+    below it at the left, where this chain's line leaves room. The line has a gap where
+    the release scores no residue (the end residues of this chain; crosses below G = 0
+    until 10 Dec 2026)."""
     top, h = TRACKS["g"]
     ax = _axes(fig, top, h)
     g = res.gscore.to_numpy()
-    for cut in (sp.G_ORD, sp.G_DIS):
-        ax.axhline(cut, zorder=1, **sp.CUT_KW)
+    ax.axhline(sp.G_DIS, zorder=1, **sp.CUT_KW)
     ax.plot(x, g, color=sp.INK, lw=1.0, zorder=3, solid_joinstyle="round")
     ax.set_ylim(0, 1)
-    ax.set_yticks([0, sp.G_ORD, sp.G_DIS, 1])
-    ax.set_yticklabels(["0", f"{sp.G_ORD:g}", f"{sp.G_DIS:g}", "1"])
+    ax.set_yticks([0, sp.G_DIS, 1])
+    ax.set_yticklabels(["0", f"{sp.G_DIS:g}", "1"])
     _residue_axis(ax, L, labels=True)
     ax.set_xlabel("Residue", labelpad=1.0)
-    for y, word in ((sp.G_ORD / 2, "ordered"), ((sp.G_DIS + 1) / 2, "disordered")):
+    pad = 1.0 / 25.4 * 72  # 1 mm inside the frame, in points
+    for xa, y, word, ha, va, dy in (
+        (1, sp.G_DIS, "disordered", "right", "bottom", pad),
+        (0, sp.G_DIS, "ordered", "left", "top", -pad),
+    ):
         ax.annotate(
             word,
-            (1, y),
+            (xa, y),
             xycoords=("axes fraction", "data"),
-            xytext=(ZONE_DX / 25.4 * 72, 0),
+            xytext=(-pad if ha == "right" else pad, dy),
             textcoords="offset points",
-            ha="left",
-            va="center",
+            ha=ha,
+            va=va,
             color=sp.INK_SOFT,
         )
 

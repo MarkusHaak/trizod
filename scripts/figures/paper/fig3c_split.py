@@ -303,12 +303,13 @@ MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     """Fig. 1d: each held-out chain at its nearest training representative (highest bit
-    score), and, in a column of its own, every held-out chain without a training hit of at
-    least the bit floor.
+    score), and, in a column of its own, the number of held-out chains without a training hit
+    of at least the bit floor.
 
     Since 9 Dec 2026 (author review ME-92, "can't we make a no hit section?", and ME-97) every
     held-out chain is drawn: those without a hit of >= the floor sit in the "no hit" column,
-    one mark per chain (missing items drawn apart, as naniar does; Song & Szafir 2019). Since
+    one mark per chain (missing items drawn apart, as naniar does; Song & Szafir 2019); since
+    11 Dec 2026 (ME-130) the column gives their count instead of the marks. Since
     10 Dec 2026 (author review ME-112, ME-113: simpler to parse) both test sets share one
     mark, so the panel needs no key (the message holds for every test chain), the column is
     labelled in words instead of by the bit floor, and the axis titles are short (the caption
@@ -345,18 +346,14 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     ax.set_yticks([20, 40, 60, 80, 100])
     ax.set_xlabel("Coverage (%)")
     ax.set_ylabel("Sequence identity (%)")
-    # the "no hit" column: one mark per held-out chain without a hit >= the bit floor,
-    # packed in rows from the bottom
+    # the "no hit" column: since 11 Dec 2026 (author review ME-130 on page ad089afcb0: a
+    # grid of one mark per chain read oddly) the count of held-out chains without a hit
+    # >= the bit floor, in words, instead of one mark per chain
     col_top = 6.0  # mm below the scatter's top: room for the column's label
     cx = sp.axes_mm(fig, left + ax_w + gap, top + col_top, col_w, ax_h - col_top)
-    ncol = 5
     n = int((test & ~shown).sum())
-    idx = np.arange(n)
-    cx.scatter(idx % ncol, idx // ncol, s=ONE_STYLE[1], marker="o", facecolor=ONE_STYLE[0],
-               edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA, clip_on=False)  # fmt: skip
-    rows = max(1, int(np.ceil(n / ncol)))
-    cx.set_xlim(-0.7, ncol - 0.3)
-    cx.set_ylim(-0.8, max(rows, (ax_h - col_top) / (col_w / ncol)) - 0.2)
+    cx.text(0.5, 0.97, f"{n:,}\nchains", transform=cx.transAxes, ha="center", va="top",
+            fontsize=sp.FS_BODY, linespacing=1.1, color=sp.INK)  # fmt: skip
     cx.set_xticks([])
     cx.set_yticks([])
     # its label above the column: below it, it would run into the 100 % tick of the x axis
