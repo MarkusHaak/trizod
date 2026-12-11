@@ -545,12 +545,12 @@ def _numbers(
     }
 
 
-def main(argv=None) -> None:
-    ap = sp.cli(__doc__)
-    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
-    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
-    args = sp.parse_args(ap, argv)
-
+def held_out(work_dir: Path = sp.TMP / "fig3c_split", refresh: bool = False):
+    """``(test_ids, reps, rule, mm_version, H, P, counts)``: the held-out chains, the
+    training representatives per tier, the leakage rule and the search behind Fig. 1d, with
+    ``P["drawn"]`` (a chain's best alignment at or above the bit floor, what the scatter
+    shows; the others are the count beside it). Also read by
+    ``scripts/manuscript/make_numbers.py`` for that count (11 Dec 2026)."""
     test_ids = {s: list(sp.read_fasta(p)) for s, p in TEST_FASTAS.items()}
     set_of = {i: s for s, ids in test_ids.items() for i in ids}
     reps = {
@@ -564,9 +564,21 @@ def main(argv=None) -> None:
         for i in reps[t]:
             rep_tier[i] = t
     rule = leakage_rule()
-
-    hits, mm_version = run_search(args.work_dir, args.refresh)
+    hits, mm_version = run_search(work_dir, refresh)
     H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
+    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
+    return test_ids, reps, rule, mm_version, H, P, counts
+
+
+def main(argv=None) -> None:
+    ap = sp.cli(__doc__)
+    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
+    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
+    args = sp.parse_args(ap, argv)
+
+    test_ids, reps, rule, mm_version, H, P, counts = held_out(
+        args.work_dir, args.refresh
+    )
     n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
     print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
           f"{BITS_MIN:g} bits (leaks): {n_leak}", file=sys.stderr)  # fmt: skip
@@ -579,8 +591,7 @@ def main(argv=None) -> None:
     pdf = sp.save(draw_a(P, rule), OUT_A[0])
     pdf_d = sp.save(draw_b(strip), OUT_B[0])
 
-    # drawn = what Fig. 1d shows: a chain's best alignment at or above the bit floor (draw_a)
-    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
+    # drawn (held_out) = what Fig. 1d shows: a chain's best alignment at or above the bit floor
     plotted = _plotted_points(P)
     out = _numbers(rule, mm_version, counts, plotted, H, P, strip)
     data_dir = sp.out_dir("fig5_data")

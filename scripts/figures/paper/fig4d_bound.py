@@ -7,7 +7,7 @@ the left cell of Fig. 4's second row (``W`` x ``fig4b_pair.PANEL_H`` = 80 x 47 m
 41 mm until then) under the statement title "Binding: 4E-BP1 folds on its partner". It
 draws 4E-BP1 alone (``DRAWN_CASE``): G of the free chain (solid) and of the chain bound to
 eIF4E (dashed), on UniProt numbers, in the profile look that Fig. 4b and 4d share
-(``fig4b_pair.profile_panel``: grey between the curves, dotted cuts at 0.15 and 0.35, the
+(``fig4b_pair.profile_panel``: grey between the curves, one dotted line at 0.35, the
 zone words at the right, a two-item key above). Its labels are the release Parquet's
 ``gscores`` (each chain's ``label_tier_source`` record; moderate for 4E-BP1), the label
 source of Fig. 4d too. NTAIL, ProTalpha (``Case.panel``, the three
@@ -1179,7 +1179,7 @@ def _null_seed_sensitivity(
 def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict | None = None):
     """Fig. 4c: G of 4E-BP1 free (solid) and bound to eIF4E (dashed) on UniProt numbers,
     in the profile look shared with Fig. 4b and 4d (``fig4b_pair.profile_panel``: grey
-    between the curves, dotted cuts, zone words, a two-item key above).
+    between the curves, a dotted line at 0.35, zone words, a two-item key above).
 
     ``Pr`` from :func:`case_analysis`; only the span that matches UniProt in both chains
     (``in_span``). ``T`` and ``direc`` (the other cases and the direction counts, drawn

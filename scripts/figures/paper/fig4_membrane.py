@@ -39,8 +39,9 @@ not select exactly this pair.
 
 Numbers (``fig4d_membrane_numbers.json``): the ids, BMRB entries, pH and T; per chain the
 mean G over residues 1-97 (``N_REGION``, the region that forms helix on lipids) and 98-140
-(``TAIL``), and in 1-97 the residues with G < ``style_paper.G_ORD`` (ordered) against the
-labelled ones; the exact-sequence chains with and without a membrane mimetic, overall and
+(``TAIL``), and in 1-97 the residues with G < ``style_paper.G_DIS`` (below the binary cut,
+the one line of the panel; G < ``G_ORD`` until 11 Dec 2026, author review ME-131) against
+the labelled ones; the exact-sequence chains with and without a membrane mimetic, overall and
 per tier (chains scored at that tier, the bundle's ``scores/<tier>/scores.json``), and
 their splits (every chain but the CheZOD117 test chain is excluded from training).
 
@@ -242,11 +243,11 @@ def profiles(A: pd.DataFrame) -> pd.DataFrame:
 
 def region_stats(Pr: pd.DataFrame, cid: str, lo: int, hi: int) -> dict:
     """Mean G over residues ``lo``-``hi`` of chain ``cid``, its labelled residues and those
-    with G < G_ORD (ordered)."""
+    with G < G_DIS (below the binary cut; G < G_ORD until 11 Dec 2026, ME-131)."""
     g = Pr.loc[Pr.residue.between(lo, hi), f"g_{cid}"].to_numpy(float)
     ok = np.isfinite(g)
     return {"mean_G": round(float(g[ok].mean()), 4), "n_labelled": int(ok.sum()),
-            "n_ordered": int((g[ok] < sp.G_ORD).sum())}  # fmt: skip
+            "n_ordered": int((g[ok] < sp.G_DIS).sum())}  # fmt: skip
 
 
 def membrane_counts(A: pd.DataFrame) -> dict:
@@ -287,7 +288,7 @@ def numbers(A: pd.DataFrame, Pr: pd.DataFrame, sel: dict) -> dict:
         "labels": "release Parquet gscores (label_tier_source record), as Fig. 4c",
         "uniprot": UNIPROT, "length": len(f.sequence),
         "citation_title": _text(f.citation_title), "citation_doi": _text(f.citation_doi),
-        "g_ordered_below": sp.G_ORD,
+        "g_ordered_below": sp.G_DIS,
         "free": chain(FREE, "free"),
         "membrane": chain(MEMBRANE, "DHPC/DMPG/PIP2 bicelles"),
         "exact_sequence_chains": membrane_counts(A),

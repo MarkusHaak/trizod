@@ -31,10 +31,11 @@ two, named by a line-style key above the plot.
 
 Shared profile look (:func:`profile_figure`, :func:`profile_panel`; also imported by
 ``fig4d_bound.py``, Fig. 4c, and ``fig4_membrane.py``, Fig. 4d): one panel height
-(``PANEL_H``), one plot height (``PROF_H``) and margins, y from 0 to 1 with ticks 0 / 0.15 /
-0.35 / 1, dotted cuts at ``style_paper.G_ORD`` and ``G_DIS``, the words "ordered" and
-"disordered" outside the right edge, solid line for the first sample, dashed for the second,
-grey between them, a two-item key above the plot.
+(``PANEL_H``), one plot height (``PROF_H``) and margins, y from 0 to 1 with ticks 0 / 0.35 /
+1, one dotted line at the binary cut ``style_paper.G_DIS`` (11 Dec 2026, author review ME-131
+on page ad089afcb0: "only show the 0.35"; dotted cuts at ``G_ORD`` and ``G_DIS`` until then),
+the words "ordered" and "disordered" outside the right edge, solid line for the first sample,
+dashed for the second, grey between them, a two-item key above the plot.
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig4b_pair.py \\
@@ -81,7 +82,7 @@ ZONE_DX = 1.2  # mm from the plot's right edge to the zone words
 LINE = {"a": {"ls": "-", "lw": 1.0}, "b": {"ls": (0, (2.6, 1.3)), "lw": 1.0}}
 FILL = "#DADADA"  # the area between the two profiles (a highlight, not an entity)
 G_YLIM = (0.0, 1.02)
-G_TICKS = (0.0, sp.G_ORD, sp.G_DIS, 1.0)
+G_TICKS = (0.0, sp.G_DIS, 1.0)  # 0 / 0.15 / 0.35 / 1 until 11 Dec 2026 (ME-131)
 
 
 def profile_figure(width_mm: float, letter: str, title: str):
@@ -106,15 +107,14 @@ def profile_panel(
 ) -> None:
     """Draw the G-scores of one protein in two samples on ``ax`` (Fig. 4b-d): ``g1`` solid,
     ``g2`` dashed, over residues ``x``; light grey between them where both are scored; the
-    dotted cuts at G_ORD and G_DIS; y ticks 0 / 0.15 / 0.35 / 1; "ordered" and "disordered"
+    one dotted line at the binary cut G_DIS; y ticks 0 / 0.35 / 1; "ordered" and "disordered"
     outside the right edge; ``labels`` (first, second sample) in a key above the plot. A
     curve breaks at unscored residues (NaN)."""
     x = np.asarray(x, float)
     g1, g2 = np.asarray(g1, float), np.asarray(g2, float)
     both = np.isfinite(g1) & np.isfinite(g2)
     ax.fill_between(x, g1, g2, where=both, color=FILL, lw=0, zorder=1)
-    for cut in (sp.G_ORD, sp.G_DIS):
-        ax.axhline(cut, zorder=2, **sp.CUT_KW)
+    ax.axhline(sp.G_DIS, zorder=2, **sp.CUT_KW)
     ax.plot(x, g1, color=sp.INK, zorder=3, **LINE["a"])
     ax.plot(x, g2, color=sp.INK, zorder=3, **LINE["b"])
     ax.set_xlim(*(xlim or (np.nanmin(x) - 0.5, np.nanmax(x) + 0.5)))
@@ -123,7 +123,7 @@ def profile_panel(
     ax.set_xlabel(xlabel)
     ax.set_ylim(*G_YLIM)
     ax.set_yticks(list(G_TICKS))
-    ax.set_yticklabels(["0", f"{sp.G_ORD:.2f}", f"{sp.G_DIS:.2f}", "1"])
+    ax.set_yticklabels(["0", f"{sp.G_DIS:.2f}", "1"])
     ax.spines["left"].set_bounds(0.0, 1.0)
     ax.set_ylabel("G-score")
     _zone_words(ax)
@@ -132,14 +132,15 @@ def profile_panel(
 
 def _zone_words(ax) -> None:
     """The zone words just outside the plot's right edge, in soft ink: "ordered" centred
-    in G < G_ORD and "disordered" centred in G >= G_DIS (never "ordered" above G_ORD)."""
+    in G < G_DIS and "disordered" centred in G >= G_DIS, on either side of the one line (11 Dec
+    2026, ME-131; "ordered" centred in G < G_ORD until then)."""
     from matplotlib.transforms import ScaledTranslation, blended_transform_factory
 
     fig = ax.figure
     tr = blended_transform_factory(ax.transAxes, ax.transData) + ScaledTranslation(
         ZONE_DX * sp.MM, 0, fig.dpi_scale_trans
     )
-    for y, word in ((sp.G_ORD / 2, "ordered"), ((sp.G_DIS + 1.0) / 2, "disordered")):
+    for y, word in ((sp.G_DIS / 2, "ordered"), ((sp.G_DIS + 1.0) / 2, "disordered")):
         ax.text(1.0, y, word, transform=tr, ha="left", va="center",
                 fontsize=sp.FS_BODY, color=sp.INK_SOFT, clip_on=False)  # fmt: skip
 

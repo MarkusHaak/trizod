@@ -3972,7 +3972,9 @@ def sec_results_story(C):
         (fig3_replicates.SAME, DIFF), so the text defines "same" and "different"
         conditions with the code's values.
     (3) Fig. 4d: the alpha-synuclein pair, free and on lipid bicelles in one study
-        (fig4_membrane.py; its checks fail loudly if the pair stops qualifying)."""
+        (fig4_membrane.py; its checks fail loudly if the pair stops qualifying).
+    (4) Fig. 1d: the held-out chains without a training alignment at the bit floor, the
+        count beside the scatter (fig3c_split.held_out; 11 Dec 2026, author note C1)."""
     rs_ = paper("release_stats")
     st = rs_.repeat_stats(C.df)
     src1 = "Parquet sequence, entry_id (all chains); scripts/figures/paper/release_stats.py repeat_stats (Fig. 2d bracket)"
@@ -4005,7 +4007,7 @@ def sec_results_story(C):
     R.add("asynTailStart", I(fm.TAIL[0]), "first residue of the C-terminal tail summarised for Fig. 4d", src3, "r4")  # fmt: skip
     for tag, c in (("Free", f), ("Bicelle", m)):
         R.add(f"asynMeanGRegion{tag}", F(c[nreg]["mean_G"], 2), f"mean G over residues {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
-        R.add(f"asynOrderedRegion{tag}", I(c[nreg]["n_ordered"]), f"residues {lo}-{hi} with G < {G_ORD_TXT}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynOrderedRegion{tag}", I(c[nreg]["n_ordered"]), f"residues {lo}-{hi} with G < {G_DIS_TXT} (the binary cut, the one line of Fig. 4b-d since 11 Dec 2026), {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
         R.add(f"asynLabelledRegion{tag}", I(c[nreg]["n_labelled"]), f"labelled residues among {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
         R.add(f"asynMeanGTail{tag}", F(c[tail]["mean_G"], 2), f"mean G over the tail (residues {fm.TAIL[0]}-{fm.TAIL[1]}), {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
     ex = nm["exact_sequence_chains"]
@@ -4013,6 +4015,14 @@ def sec_results_story(C):
     R.add("nChainsASynMembraneTolerant", I(ex["by_tier"]["tolerant"]["true"]), "of these, chains in the tolerant tier (none in moderate or strict)", src3, "r4")  # fmt: skip
     assert ex["by_tier"]["moderate"]["true"] == ex["by_tier"]["strict"]["true"] == 0, ex
     R.add("nChainsASynExcluded", I(ex["split"].get("excluded", 0)), "exact-sequence alpha-synuclein chains in split excluded (all but the CheZOD117 test chain)", src3, "r4")  # fmt: skip
+
+    # (4) Fig. 1d: the count right of the scatter (fig3c_split.draw_a: held-out chains whose
+    # best alignment to a training representative scores below the bit floor, or none)
+    f3c = paper("fig3c_split")
+    _, _, _, _, _, P4, _ = f3c.held_out()
+    test4 = P4.set.isin(list(f3c.SET_STYLE))
+    src4 = "scripts/figures/paper/fig3c_split.py held_out (the search of Fig. 1d; drawn = best alignment >= the bit floor)"
+    R.add("nTestNoHitFigD", I(int((test4 & ~P4.drawn).sum())), f"held-out chains (TriZOD397 and CheZOD117) without an alignment of >= {f3c.BITS_MIN:g} bits to a training representative: the count beside the Fig. 1d scatter", src4, "r1")  # fmt: skip
 
 
 if __name__ == "__main__":
