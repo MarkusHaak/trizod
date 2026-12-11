@@ -303,8 +303,8 @@ MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     """Fig. 1d: each held-out chain at its nearest training representative (highest bit
-    score), and, in a column of its own, the number of held-out chains without a training hit
-    of at least the bit floor.
+    score), with a one-entry key; the held-out chains without a training hit of at least the
+    bit floor are counted in the caption (since 11 Dec 2026, ME-171).
 
     Since 9 Dec 2026 (author review ME-92, "can't we make a no hit section?", and ME-97) every
     held-out chain is drawn: those without a hit of >= the floor sit in the "no hit" column,
@@ -321,9 +321,9 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
 
     W, H = sp.FIG1_W["d"], sp.FIG1_ROW_H
     fig = sp.figure(W, H)
-    left, col_w, gap = 10.0, 7.0, 2.5
+    left = 10.0
     top, ax_h = sp.FIG1_AX_TOP, sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP
-    ax_w = W - left - gap - col_w - 1.0
+    ax_w = W - left - 3.0
     ax = sp.axes_mm(fig, left, top, ax_w, ax_h)
     hi = Y_LIM_A[1]
     x0, y0 = 100 * COV_MIN, 100 * ID_MIN
@@ -346,24 +346,19 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     ax.set_yticks([20, 40, 60, 80, 100])
     ax.set_xlabel("Coverage (%)")
     ax.set_ylabel("Sequence identity (%)")
-    # the "no hit" column: since 11 Dec 2026 (author review ME-130 on page ad089afcb0: a
-    # grid of one mark per chain read oddly) the count of held-out chains without a hit
-    # >= the bit floor, in words, instead of one mark per chain
-    col_top = 6.0  # mm below the scatter's top: room for the column's label
-    cx = sp.axes_mm(fig, left + ax_w + gap, top + col_top, col_w, ax_h - col_top)
-    n = int((test & ~shown).sum())
-    cx.text(0.5, 0.97, f"{n:,}\nchains", transform=cx.transAxes, ha="center", va="top",
-            fontsize=sp.FS_BODY, linespacing=1.1, color=sp.INK)  # fmt: skip
-    cx.set_xticks([])
-    cx.set_yticks([])
-    # its label above the column: below it, it would run into the 100 % tick of the x axis
-    cx.text(0.5, 1.03, "no hit in\ntraining", transform=cx.transAxes, ha="center",
-            va="bottom", fontsize=sp.FS_BODY, linespacing=1.1)  # fmt: skip
-    # no frame (author review ME-117, 10 Dec 2026): a framed column looked like a second
-    # copy of the excluded region beside it; the gap, the grid of marks and the label set
-    # the column apart from the identity axis
-    for side in ("left", "top", "right", "bottom"):
-        cx.spines[side].set_visible(False)
+    # 11 Dec 2026 (author note ME-171: "we are missing a legend explaining what a point in
+    # the plot represents"; the no-hit column took too much space, "or simply drop and only
+    # mention in the figure caption"): a one-entry key above the axes, and the chains
+    # without a hit of >= the bit floor counted in the caption (\nTestNoHitFigD) instead of
+    # in a column of their own (9-11 Dec 2026, ME-92, ME-130)
+    from matplotlib.lines import Line2D
+
+    key = Line2D([], [], ls="", marker="o", markersize=ONE_STYLE[1] ** 0.5,
+                 markerfacecolor=ONE_STYLE[0], markeredgecolor=EDGE, markeredgewidth=0.3,
+                 alpha=SCATTER_ALPHA)  # fmt: skip
+    ax.legend([key], ["one test chain"], loc="lower right", bbox_to_anchor=(1.0, 1.0),
+              frameon=False, borderaxespad=0.2, borderpad=0.0, handletextpad=0.2,
+              handlelength=1.0, fontsize=sp.FS_BODY)  # fmt: skip
     if letter:
         sp.fig_label(fig, letter, 0.0, 0.0)
         # 10 Dec 2026 (results-story review, author decision 9a): the title says what was
