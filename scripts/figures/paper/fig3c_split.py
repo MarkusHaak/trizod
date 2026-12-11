@@ -370,10 +370,8 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
         # done; "No test chain has a similar training chain" (9-10 Dec) read as no shared
         # sequence at all, while shorter shared segments remain (R4). Two lines: one would
         # need 80 mm.
-        sp.panel_title(
-            fig,
-            "Training chains that meet the criterion\nagainst a test chain were removed",
-        )
+        # 11 Dec 2026 (author note ME-153: shorten): one line; the caption names the criterion
+        sp.panel_title(fig, "Similar training chains were removed")
     return fig
 
 

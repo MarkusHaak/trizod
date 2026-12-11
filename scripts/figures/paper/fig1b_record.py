@@ -284,7 +284,9 @@ def card_rows(row: pd.Series) -> list[tuple]:
 # fig2b_repeats.pdf from 8 Dec 2026; Fig. 1b, beside the scale panel fig1c.pdf, until then.)
 OUT_NAME, LETTER = "fig2a_record", "a"  # fig1b.pdf, letter b, until 8 Dec 2026
 DATA_NAME = "fig1b"  # its source data, source_data/fig1b.csv and fig1b_rule.csv
-TITLE = "One chain: shifts and labels for each residue, conditions for the chain"
+# 11 Dec 2026 (author note ME-155): "One chain: shifts and labels for each residue,
+# conditions for the chain" until then
+TITLE = "One example entry"
 FIG_W, FIG_H = 112.0, 57.0
 # 11 Dec 2026 (author notes ME-132 and ME-131 on page ad089afcb0): the tracks run to 3 mm
 # before the card, the words "ordered" and "disordered" sit inside the G track, and the
@@ -400,8 +402,8 @@ def _backbone_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
 
 def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
     """Track 2, G-score: one dotted line at the binary cut G_DIS, y ticks 0 / G_DIS / 1,
-    "disordered" inside the track just above the line at the right and "ordered" just
-    below it at the left, where this chain's line leaves room. The line has a gap where
+    "disordered" inside the track just above the line and "ordered" just below it, both at
+    the left. The line has a gap where
     the release scores no residue (the end residues of this chain; crosses below G = 0
     until 10 Dec 2026)."""
     top, h = TRACKS["g"]
@@ -415,8 +417,10 @@ def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
     _residue_axis(ax, L, labels=True)
     ax.set_xlabel("Residue", labelpad=1.0)
     pad = 1.0 / 25.4 * 72  # 1 mm inside the frame, in points
+    # both words at the left (11 Dec 2026, author note ME-154: "disordered" at the right read
+    # as if the right part of the chain were disordered)
     for xa, y, word, ha, va, dy in (
-        (1, sp.G_DIS, "disordered", "right", "bottom", pad),
+        (0, sp.G_DIS, "disordered", "left", "bottom", pad),
         (0, sp.G_DIS, "ordered", "left", "top", -pad),
     ):
         ax.annotate(

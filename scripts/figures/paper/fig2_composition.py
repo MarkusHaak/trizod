@@ -170,7 +170,9 @@ F2B_AX = (11.5, 7.5, F2B_W - 11.5 - 2.5, 50.0 - 7.5)
 # Fig. 2b's title, filled with the total in millions
 F2B_TITLE = "The release holds {:.1f} million shifts"
 F2C_W = 80.0
-F2C_TITLE = "Stricter tiers keep almost no solid, membrane or cosolvent samples"
+# 11 Dec 2026 (author note ME-156: shorter, less descriptive); "Stricter tiers keep almost
+# no solid, membrane or cosolvent samples" from 10 Dec 2026
+F2C_TITLE = "Sample conditions by tier"
 F2D_W = sp.W_SINGLE
 F2D_AX = (14.0, 7.0, F2D_W - 14.0 - 2.0, 28.5)
 F2D_XLABEL = "BMRB entries that measured the sequence"
