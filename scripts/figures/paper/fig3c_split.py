@@ -356,7 +356,9 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     key = Line2D([], [], ls="", marker="o", markersize=ONE_STYLE[1] ** 0.5,
                  markerfacecolor=ONE_STYLE[0], markeredgecolor=EDGE, markeredgewidth=0.3,
                  alpha=SCATTER_ALPHA)  # fmt: skip
-    ax.legend([key], ["one test chain"], loc="lower right", bbox_to_anchor=(1.0, 1.0),
+    # 12 Dec 2026 (author note ME-4: "why do we need the word 'one'? and should we put the
+    # legend to the left of the plot?"): "test chain", above the axes at the left
+    ax.legend([key], ["test chain"], loc="lower left", bbox_to_anchor=(0.0, 1.0),
               frameon=False, borderaxespad=0.2, borderpad=0.0, handletextpad=0.2,
               handlelength=1.0, fontsize=sp.FS_BODY)  # fmt: skip
     if letter:
