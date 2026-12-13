@@ -20,7 +20,8 @@ class's different-condition pairs re-weighted to its own same-condition |dk| pro
 the ratio of the same-condition medians across over within studies with the across-study
 pairs re-weighted to the within-study |dk| profile (``\\studyRatioSameCond``, "k-matched").
 95 % CIs from 1,000 sequence bootstraps; the matching weights are re-estimated inside every
-replicate. The residue-level r of the two classes moves to Supplementary Fig. 7. The block
+replicate. The residue-level r of the two classes is computed by
+``supp_s7_replicates.condition_r`` (``S7_condition_r.csv``), no longer drawn. The block
 without pairs whose two chains differ in sample state (:func:`state_clean_pairs`, the
 definition of the ``\\condRatioFigMatchedStateClean`` macros in ``make_numbers.py``) left the
 figure on 19 Nov 2026 (author review); it is still computed and written to
@@ -43,7 +44,9 @@ unfiltered tier, split into chains that disagree with (deviate from) the consens
 replicates (deviation > 0.1; filled circles) and chains that agree (<= 0.1; open squares);
 dots give the share of each group carrying a flag, bars 95 % sequence-bootstrap CIs; rows
 from the most to the least enriched among deviating chains (ratio of the two shares,
-:func:`flag_order`); one-line row labels, a two-line key, no panel letter. Flags: physical state denied at some tier by the pipeline's own rule
+:func:`flag_order`), with the ratio of the two shares right of each row; one-line row
+labels, a one-line key, no panel letter. Flags: physical state denied at some tier by the
+pipeline's own rule
 (``trizod.bmrb.sample_state.denied_physical_states`` with the strict deny list and the
 cosolvent corroboration rule); a perturbing cosolvent named in the entry
 (``cosolvent_evidence``); |POTENCI offset| > 3 sigma for any backbone atom (the tolerant
@@ -55,7 +58,7 @@ Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3b_conditions.py \\
         --out-dir <draft>/Figures/paper
 Outputs: <out-dir>/fig4a_conditions.pdf (Fig. 4a, 71 x 47 mm) and fig4d.pdf (Supplementary
-Fig. 21, 100 x 52 mm), placed at 1:1; <out-dir>/source_data/fig4a.csv (the three blocks of
+Fig. 21, 100 x 47 mm), placed at 1:1; <out-dir>/source_data/fig4a.csv (the three blocks of
 ``BLOCKS``, two of them drawn) and fig4d.csv (the plotted values); <out-dir>/fig3_data/
 fig3b1_condition_pairs.csv, fig3b2_*.csv and fig3b_numbers.json (pair and chain tables).
 """
@@ -95,16 +98,21 @@ FLAGS = [
 FLAG_LABELS = dict(FLAGS)
 # the two chain groups: one entity (removed chains), two groups -> sp.CONTRAST
 FLAG_STYLE = {
-    "deviant": {**sp.CONTRAST["focus"], "ms": 4.0, "dy": -0.17},
-    "consistent": {**sp.CONTRAST["control"], "ms": 3.6, "dy": 0.17},
+    "deviant": {**sp.CONTRAST["focus"], "ms": 4.0, "dy": -0.15},
+    "consistent": {**sp.CONTRAST["control"], "ms": 3.6, "dy": 0.15},
 }
-FLAG_WORDS = {  # the key's words, with the threshold that defines the two groups
-    "deviant": f"Disagree with their replicates (mean |ΔG| > {DEV_CUT:g})",
-    "consistent": f"Agree with their replicates (mean |ΔG| ≤ {DEV_CUT:g})",
+# the key's words, one line (author review 13 Dec 2026); the 0.1 cut is in the caption
+FLAG_WORDS = {
+    "deviant": "disagree with their replicates",
+    "consistent": "agree",
 }
-# mm; Supplementary Fig. 21 stands alone (78 x 60 mm until 23 Nov 2026)
-W_FLAGS, H_FLAGS = 100.0, 52.0
-FLAGS_AX = (38.0, 9.5, 58.0, 31.0)  # x0, y0, w, h (mm); the two-line key above
+# mm; Supplementary Fig. 21 stands alone (78 x 60 mm until 23 Nov 2026, 100 x 52 mm with a
+# two-line key until 13 Dec 2026)
+W_FLAGS, H_FLAGS = 100.0, 47.0
+FLAGS_AX = (40.0, 9.5, 48.0, 30.0)  # x0, y0, w, h (mm); the one-line key above
+FLAGS_KEY_Y = 3.2  # mm below the top: the key
+FLAGS_RATIO_DX = 3.0  # mm right of the axes: the ratio column
+FLAGS_CI_LW = 0.7
 
 # --- Fig. 4a ---------------------------------------------------------------------------
 CI_COLOR = sp.INK_SOFT
@@ -118,7 +126,7 @@ XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # (open, right) and, above, how many times larger the open one is. The pair counts and the
 # CIs of the ratios moved to the caption. The "without state differences" block left the
 # figure on 19 Nov 2026; condition_rows() still computes it for fig3b_numbers.json, and its
-# r stays in Supplementary Fig. 7g (supp_s7_replicates). All three blocks are still
+# r is written to S7_condition_r.csv (supp_s7_replicates). All three blocks are still
 # computed and written to source_data/fig4a.csv (the macros read them).
 BLOCKS = [
     ("all", "All pairs", sp.COND["same"], sp.COND["different"]),
@@ -328,11 +336,17 @@ def boot_shares(
     return pd.DataFrame(rows)
 
 
+def flag_ratios(B: pd.DataFrame) -> pd.Series:
+    """Per flag: the share among chains that disagree over the share among chains that agree
+    (NaN where no agreeing chain has the flag)."""
+    s = B.pivot(index="flag", columns="group", values="share")
+    return s["deviant"] / s["consistent"].where(s["consistent"] > 0)
+
+
 def flag_order(B: pd.DataFrame) -> list[str]:
     """Flags from the most to the least enriched among deviating chains: by the ratio of
     the share among chains that deviate to the share among chains that agree."""
-    s = B.pivot(index="flag", columns="group", values="share")
-    ratio = s["deviant"] / s["consistent"].where(s["consistent"] > 0)
+    ratio = flag_ratios(B)
     keys = [k for k, _ in FLAGS]
     return sorted(
         keys, key=lambda k: (-np.nan_to_num(ratio[k], nan=np.inf), keys.index(k))
@@ -345,9 +359,10 @@ def draw_flags(B: pd.DataFrame):
     replicates and those that agree. One entity (chains the stricter tiers remove), two
     groups: ink, filled circles for the chains that disagree, open squares for those that
     agree (sp.CONTRAST), the disagreeing chains above in each row. Rows from the most to the
-    least enriched among disagreeing chains (:func:`flag_order`), so the top row carries the
-    message. One-line row labels and a two-line key above the axes; no panel letter (the
-    figure stands alone; author reviews 19 and 23 Nov 2026)."""
+    least enriched among disagreeing chains (:func:`flag_order`), and the ratio of the two
+    shares right of each row, so the order reads at a glance (author review 13 Dec 2026: the
+    order had to be worked out from the dots). One-line row labels and a one-line key above
+    the axes; no panel letter (the figure stands alone; author reviews 19 and 23 Nov 2026)."""
     from matplotlib.lines import Line2D
 
     W_, H_ = W_FLAGS, H_FLAGS
@@ -356,31 +371,43 @@ def draw_flags(B: pd.DataFrame):
     ax = fig.add_axes([x0 / W_, y0 / H_, w / W_, h / H_])
     keys = flag_order(B)
     y = np.arange(len(keys))
+    sub = {g: B[B.group == g].set_index("flag").loc[keys] for g in FLAG_STYLE}
     for g, st in FLAG_STYLE.items():
-        sub = B[B.group == g].set_index("flag").loc[keys]
         for j, k in enumerate(keys):
-            ax.plot([100 * sub.loc[k, "lo"], 100 * sub.loc[k, "hi"]], [y[j] + st["dy"]] * 2,
-                    color=CI_COLOR, lw=0.8, solid_capstyle="butt", zorder=2)  # fmt: skip
-        ax.plot(100 * sub.share, y + st["dy"], ms=st["ms"], zorder=3, **sp.marker_kw(st, mew=0.9))  # fmt: skip
+            ax.plot([100 * sub[g].loc[k, "lo"], 100 * sub[g].loc[k, "hi"]], [y[j] + st["dy"]] * 2,
+                    color=CI_COLOR, lw=FLAGS_CI_LW, solid_capstyle="butt", zorder=2)  # fmt: skip
+        ax.plot(100 * sub[g].share, y + st["dy"], ms=st["ms"], zorder=3, **sp.marker_kw(st, mew=0.9))  # fmt: skip
     ax.set_yticks(y)
     ax.set_yticklabels([FLAG_LABELS[k] for k in keys])
-    ax.set_ylim(len(keys) - 0.45, -0.55)
+    ax.set_ylim(len(keys) - 0.5, -0.5)
     x_hi = 10 * int(np.ceil(100 * B["hi"].max() / 10 + 1e-9))
     ax.set_xlim(0, x_hi)
     ax.set_xticks(range(0, x_hi + 1, 10))
-    ax.set_xlabel("Share of chains with the property (%)")
+    ax.set_xlabel("Chains with the property (%)")
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0, pad=3.0)
     ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
     ax.set_axisbelow(True)
-    # key above the axes, aligned with the axes' left edge, one group per line, in the order
-    # of the two dots of a row (the disagreeing chains above); chain counts are in the caption
-    for i, (g, st) in enumerate(FLAG_STYLE.items()):
-        y_key = 1 - (3.0 + 3.4 * i) / H_
-        fig.add_artist(Line2D([(x0 + 1.0) / W_], [y_key], transform=fig.transFigure,
-                              ms=st["ms"], **sp.marker_kw(st, mew=0.9)))  # fmt: skip
-        fig.text((x0 + 2.8) / W_, y_key, FLAG_WORDS[g], ha="left", va="center",
-                 fontsize=sp.FS_BODY)  # fmt: skip
+    # the ratio of the two shares right of each row, under a one-word header
+    ratio = flag_ratios(B)
+    for j, k in enumerate(keys):
+        sp.direct_label(
+            ax, x_hi, y[j], f"×{ratio[k]:.2g}", dx_mm=FLAGS_RATIO_DX, ha="left"
+        )
+    sp.direct_label(ax, x_hi, -0.5, "ratio", dx_mm=FLAGS_RATIO_DX, dy_mm=0.6, ha="left",
+                    va="bottom", color=sp.INK_SOFT)  # fmt: skip
+    # key above the axes on one line, aligned with the axes' left edge, in the order of the
+    # two markers of a row (the disagreeing chains above); chain counts are in the caption
+    y_key = 1 - FLAGS_KEY_Y / H_
+    kx = x0 + 1.0
+    for g, st in FLAG_STYLE.items():
+        fig.add_artist(Line2D([kx / W_], [y_key], transform=fig.transFigure, ms=st["ms"],
+                              **sp.marker_kw(st, mew=0.9)))  # fmt: skip
+        t = fig.text((kx + 1.8) / W_, y_key, FLAG_WORDS[g], ha="left", va="center",
+                     fontsize=sp.FS_BODY)  # fmt: skip
+        fig.canvas.draw()
+        bb = t.get_window_extent().transformed(fig.dpi_scale_trans.inverted())
+        kx = bb.x1 / sp.MM + 4.0
     return fig
 
 

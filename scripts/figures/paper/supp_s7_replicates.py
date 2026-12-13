@@ -1,45 +1,40 @@
 #!/usr/bin/env python3
-"""Supplementary Fig. S7 -- replicate analyses in full.
+"""Supplementary Fig. S7 -- neither fewer disordered residues nor more shifts explain why
+stricter tiers agree better.
 
-The BMRB holds many independent measurements of the same protein. This figure gives
-every replicate statistic behind Fig. 4 in full: the leave-one-entry-out deviation per
-tier (cumulative tiers and exclusive strata; the left half of the old Fig. 3a, now
-here only), shift-count strata, the residue-level r per tier with its variance-matched
-and no-re-deposition variants (Fig. 4c), the cap on pairs per sequence, the
-residue-level r of the condition classes (the r column of the old Fig. 3b; Fig. 4a
-shows |dG|) -- and repeats the paired shift-count test of Fig. 3b with a leave-pair-out
-consensus.
+The BMRB holds many independent measurements of the same protein. Fig. 1c shows that such
+replicates agree better in stricter tiers; this figure backs the two sentences of Results
+section 3 that test what drives the gain. Since 13 Dec 2026 (author review: the nine panels of
+the 12 Nov 2026 layout were hard to parse) three panels in one row, one row per tier as Fig. 1c,
+each with a statement title (``sp.panel_title``):
+  a  residue-level replicate r per cumulative tier, as measured (Fig. 1c) and reweighted to the
+     G distribution of the unfiltered tier (``fig3_replicates.variance_matched_r``; the
+     ``\\rRepFigMatched*`` macros);
+  b  the median leave-one-entry-out deviation of a chain from the consensus of its replicates,
+     per cumulative tier (the deviation analysis of Supplementary Fig. 21);
+  c  the median of b within each class of the chain's median shift count k, one trace per
+     class across the tiers.
 
-Panels (12 Nov 2026 layout, story blueprint 6.5 and 6.7):
-  a-c  leave-one-entry-out deviation, share of chains deviating by > 0.1, flip rate;
-  d    median deviation by tier x chain median k;
-  e    residue-level r per tier: pooled (Fig. 4c) and variance-matched to the unfiltered
-       G distribution (19 Nov 2026: identical-data re-depositions are no replicates in any
-       analysis, ``fig3_replicates.redeposition_pairs``, so the third series of the 12 Nov
-       layout, r without re-depositions, equals the pooled r and is no longer drawn);
-  f    pooled r for other caps on pairs per sequence;
-  g    residue-level r of replicate pairs under the same or different pH or temperature,
-       shift-count matched, for all pairs and for pairs without a state difference
-       (``condition_r``: ``fig3_replicates.condition_pairs`` + ``boot_conditions`` and
-       ``fig3b_conditions.state_clean_pairs``; the \\condRFig* macros);
-  h, i the paired shift-count test with a leave-pair-out consensus.
+Still computed and written to the data files, but no longer drawn: the exclusive strata, the
+share of chains deviating by > 0.1, the share of residues with the opposite label, the cap on
+pairs per sequence (``S7_cap_sensitivity_*.csv``), the residue-level r of pairs under the same
+or different pH or temperature with and without state differences (:func:`condition_r`,
+``S7_condition_r.csv``) and the paired shift-count test with a leave-pair-out consensus
+(:func:`kpaired_lpo`, ``S7_kpaired_lpo.csv``).
 
-The figure draws ONE replicate definition, that of Fig. 4 (``fig3_replicates.py``:
+The figure draws ONE replicate definition, that of Fig. 1c (``fig3_replicates.py``:
 non-bound chains, consensus of the replicates from OTHER entries, tier-specific labels;
 scope "fig3" below). The all-chains definition (scope "all_chains": all chains, bound
 or not, consensus of all other chains of the sequence) is still computed and written to
 the data files, but not drawn. make_numbers.py has no replicate analysis of its own: it
-writes the Fig. 4 definition through ``fig3_replicates.py`` (``\\repDevFig*``), the
+writes the Fig. 1c definition through ``fig3_replicates.py`` (``\\repDevFig*``), the
 paired shift-count test through ``fig2a_kpaired.py`` (``\\kpair*``) and the headroom
 through ``supp_s10_baselines.tier_ceilings``, whose pairs are :func:`replicate_pairs`.
-Layout: rows of tiers as in Fig. 4c
-(a-c, e), tier x shift-count maps (d), condition rows as in Fig. 4a (g), and h/i styled
-as Fig. 3b (ordered residues black filled circles, disordered open squares, same y
-label and Delta-k bins). ``supp_s10_baselines.py`` imports ``replicate_pairs``,
+``supp_s10_baselines.py`` imports ``replicate_pairs``,
 ``PAIR_CAP`` and ``MIN_PAIR_RES``; make_numbers.py reads ``SEED`` and ``PAIR_CAP`` (keep
 the names).
 
-Shift-count classes of panel d: chain median k <= 12, 13-17 and 18-21 (``K_LABELS``),
+Shift-count classes of panel c: chain median k <= 12, 13-17 and 18-21 (``K_LABELS``),
 NOT the classes of Fig. 3c (<= 6, 7-15, 16-21): these are the strata that Methods and
 the Supplementary Notes quote (``\\repDevFig*KLow/KMid/KHigh``, from
 ``fig3_replicates.K_BINS``), and no strict chain has a median k of 6 or less.
@@ -87,7 +82,7 @@ Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/supp_s7_replicates.py \
         --out-dir <draft>/Figures/paper
 Outputs: <out-dir>/S7.pdf and <out-dir>/suppfigs_b_data/S7_*.csv / S7_summary.json
-(``S7_condition_r.csv`` for panel g).
+(``S7_condition_r.csv``: the condition classes, not drawn).
 """
 
 from __future__ import annotations
@@ -110,7 +105,7 @@ MIN_LOO_RES = 5
 MIN_PAIR_RES = fr.MIN_PAIR_RES  # 10
 PAIR_CAP = fr.PAIR_CAP  # 20
 CAPS = [5, 10, 20, 50, None]
-# chain median k classes of panel d = fig3_replicates.K_BINS (quoted in Methods and the
+# chain median k classes of panel c = fig3_replicates.K_BINS (quoted in Methods and the
 # Supplementary Notes); they differ from the Fig. 3c classes (<= 6, 7-15, 16-21)
 K_EDGES = [0, 12, 17, 21]
 K_LABELS = ["≤12", "13–17", "18–21"]
@@ -479,324 +474,105 @@ def summarise_kp(R: pd.DataFrame) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------------------ plot
-# Layout in millimetres (W_DOUBLE wide, placed at 1:1). Rows 1 and 2 are dot plots with one
-# row per tier, as Fig. 4c; the tier labels sit left of the first axes of each row.
-FIG_H = 143.0  # with its legend, the figure fits one A4 page of the SI
-DOT_W, DOT_H = 40.0, 18.0  # dot-plot axes
-X_DOT = (16.0, 64.0, 112.0)  # left edges of a, b, c (and e = third column)
-TOP1 = 8.0  # top of the row-1 axes
-TOP2 = 44.0  # top of the row-2 axes (d maps, e)
-TOP3 = 78.0  # top of the row-3 axes (f, g)
-TOP4 = 113.0  # top of the row-4 axes (h, i)
-H3, H4 = 24.0, 22.0
-HM_LEFT, HM_W = (16.0, 52.0), 33.0  # d: the two maps
-G_LEFT, G_W = 104.0, 48.0  # g: condition classes (labels to the left of the axes)
-EDGE = "#262626"  # marker edge, as Fig. 4c
-GRID = "#E6E6E6"  # x grid of the dot plots
-MS = 4.2
-DY = 0.17  # vertical offset of the two markers of one tier
-DY3 = 0.25  # the markers of one tier in e
-# ordered / disordered residues in the styles of style_paper.CONTRAST: filled = ordered,
-# open squares = disordered (Fig. 3a, fig2a_kpaired, keys its STYLES by score since 10 Dec 2026)
-STATE_STYLE = {
-    "ordered": dict(sp.CONTRAST["focus"]),
-    "disordered": dict(sp.CONTRAST["control"]),  # open ink squares (grey = CheZOD1325)
+# Layout in millimetres (W_DOUBLE wide, placed at 1:1), 13 Dec 2026 (author review): three
+# panels in one row, each with a statement title (sp.panel_title, as Fig. 1) and one row per
+# tier as Fig. 1c, the tier markers and colours of Fig. 1c. c draws one trace per median-k
+# class in the class colours of Fig. 3c (sp.K_CLASS_COLORS, few shifts dark) on the x axis of b.
+EDGE = "#262626"  # marker edge, as Fig. 1c
+FIG_H = 45.0  # figure height, mm
+AX_TOP, AX_H = 7.5, 27.0  # plot top (mm below the figure top) and height
+AX_MM = {"a": (19.0, 36.0), "b": (63.0, 36.0), "c": (108.0, 36.0)}  # left, width (mm)
+LETTER_X = {"a": 0.0, "b": 58.5, "c": 103.5}  # panel letters; titles 3.4 mm right
+TITLES = {
+    "a": "Not explained by fewer disordered residues",
+    "b": "Chains deviate less from replicates",
+    "c": "Stricter tiers deviate less at every shift count",
 }
-VARIANTS = {  # consensus that defines a residue's state -> line style
-    "same residues, consensus incl. pair": ("-", "Consensus of all chains"),
-    "same residues, leave-pair-out consensus": ("--", "Consensus without the pair"),
-}
-# g: the condition classes of Fig. 4a (fig3b_conditions.BLOCKS), drawn with sp.COND;
-# "All pairs" (review_burkhard 4): the block holds the pairs with deposited conditions in
-# the two classes, not every replicate pair
-COND_BLOCKS = [  # (block, header, [(cond, style, label)])
-    ("all", "All pairs", [
-        ("same", sp.COND["same"], "Same conditions"),
-        ("different", sp.COND["different"], "Different pH\nor temperature"),
-    ]),
-    ("clean", "Without state differences", [
-        ("same", sp.COND["same"], "Same conditions"),
-        ("different", sp.COND["different_state_clean"], "Different pH\nor temperature"),
-    ]),
-]  # fmt: skip
+# c: one colour per median-k class, few shifts dark (the class colours of Fig. 3c, which pass
+# the ordinal checks of the dataviz validator; the k scale at these classes' centres does not)
+K_COLORS = dict(zip(K_LABELS, sp.K_CLASS_COLORS.values()))
+MS = 5.0  # tier markers, pt
+DY_A = 0.16  # a: measured r above the row, reweighted r below
+CI_LW = 0.8
 
 
-def _nice_hi(v: float, step: float) -> float:
-    """The smallest multiple of ``step`` that is at least ``v``."""
-    return step * np.ceil(v / step - 1e-9)
-
-
-def _dot_axes(fig, left: float, top: float, show_labels: bool):
-    """Dot-plot axes with one row per tier (labels only with ``show_labels``)."""
-    ax = sp.axes_mm(fig, left, top, DOT_W, DOT_H)
+def _tier_rows(ax, labels: bool) -> None:
+    """One row per tier, unfiltered at the top (tier names only with ``labels``)."""
     n = len(sp.TIERS)
-    ax.set_ylim(n - 0.45, -0.55)
-    ax.set_yticks(range(n))
-    ax.set_yticklabels(sp.TIERS if show_labels else [], fontsize=sp.FS_BODY)
-    ax.spines["left"].set_visible(False)
+    ax.set_ylim(n - 0.5, -0.5)
+    ax.set_yticks(range(n), sp.TIERS if labels else [])
     ax.tick_params(axis="y", length=0)
-    ax.grid(axis="x", color=GRID, lw=0.4, zorder=0)
-    ax.set_axisbelow(True)
+
+
+def _tier_dot(ax, x, lo, hi, y, tier) -> None:
+    """The estimate ``x`` of ``tier`` at row ``y`` with its CI, in the tier's marker."""
+    ax.plot(
+        [lo, hi], [y, y], color=sp.INK_SOFT, lw=CI_LW, solid_capstyle="butt", zorder=2
+    )
+    ax.plot(x, y, ls="", marker=sp.TIER_MARKERS[tier], ms=MS,
+            mfc=sp.TIER_COLORS[tier], mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
+
+
+def _panel_axes(fig, key: str):
+    """The plot area of panel ``key`` with its letter and statement title."""
+    left, w = AX_MM[key]
+    ax = sp.axes_mm(fig, left, AX_TOP, w, AX_H)
+    x = LETTER_X[key]
+    sp.fig_label(fig, key, x, 0.0)
+    sp.panel_title(fig, TITLES[key], x_mm=x + 3.4)
     return ax
 
 
-def _dot(ax, x, lo, hi, y, tier, filled=True, marker="o"):
-    """One estimate ``x`` at row ``y`` with its CI ``[lo, hi]`` (none if ``lo`` is None),
-    in the tier colour (open when not ``filled``)."""
-    if lo is not None:
-        ax.plot(
-            [lo, hi], [y, y], color=sp.INK_SOFT, lw=0.8, solid_capstyle="butt", zorder=2
-        )
-    ax.plot(x, y, ls="", marker=marker, ms=MS, mfc=sp.TIER_COLORS[tier] if filled else "white",
-            mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
-
-
-def _plot_loo_rows(fig, S: pd.DataFrame, mid: str, W: float, H: float) -> None:
-    """Row 1: a difference from replicates, b share > 0.1, c opposite label."""
+def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame):
+    """Supplementary Fig. S7: ``RF`` of :func:`fig3_residue_r`, ``S`` of
+    :func:`summarise_loo` and ``KT`` of :func:`k_table`, scope "fig3", cumulative tiers."""
     from matplotlib.lines import Line2D
 
-    metrics = [
-        ("median_dev", "median_dev_lo", "median_dev_hi", 1, 0.04, 2, f3a_xlabel()),
-        ("share_dev_gt_0.1", "share_lo", "share_hi", 100, 20, 0, "Chains with |ΔG| > 0.1 (%)"),
-        ("flip", "flip_lo", "flip_hi", 100, 10, 0,
-         f"Residues with the opposite\nlabel at G = {sp.G_DIS:.2f} (%)"),
-    ]  # fmt: skip
-    Sf = S[S["scope"] == "fig3"]
-    for i, (col, lo, hi, fac, step, nd, lab) in enumerate(metrics):
-        ax = _dot_axes(fig, X_DOT[i], TOP1, show_labels=i == 0)
-        x_max = 0.0
-        for mode, dy, filled in (("cumulative", -DY, True), ("exclusive", DY, False)):
-            d = Sf[Sf["mode"] == mode].set_index("tier").loc[sp.TIERS]
-            for y, t in enumerate(sp.TIERS):
-                _dot(ax, fac * d.loc[t, col], fac * d.loc[t, lo], fac * d.loc[t, hi], y + dy,
-                     t, filled)  # fmt: skip
-            x_max = max(x_max, fac * d[hi].max())
-        x_hi = _nice_hi(x_max, step)
-        ticks = np.arange(0, x_hi + step / 2, step)
-        ax.set_xlim(0, x_hi)
-        ax.set_xticks(ticks, [f"{t:.{nd}f}" if t else "0" for t in ticks])
-        ax.set_xlabel(lab)
-        sp.fig_label(fig, "abc"[i], X_DOT[i] - 16.0 if i == 0 else X_DOT[i] - 6.0, 4.3)
-    hand = [
-        Line2D([], [], ls="", marker="o", ms=MS, mfc=mid, mec=EDGE, mew=0.6,
-               label="Cumulative tier (every chain the tier scores)"),
-        Line2D([], [], ls="", marker="o", ms=MS, mfc="white", mec=EDGE, mew=0.6,
-               label="Exclusive stratum (strictest tier only)"),
-    ]  # fmt: skip
-    fig.legend(handles=hand, loc="upper left", bbox_to_anchor=(X_DOT[0] / W, 1 - 0.3 / H),
-               ncol=2, handletextpad=0.2, columnspacing=2.0, borderaxespad=0.0)  # fmt: skip
-
-
-def _plot_k_maps(fig, KT: pd.DataFrame) -> None:
-    """Row 2, d: tier x k maps (grey ramp: darker = larger difference)."""
-    import matplotlib as mpl
-
-    cmap = mpl.colormaps["Greys"]
-    norm = mpl.colors.LogNorm(vmin=0.02, vmax=0.25)
-    KTf = KT[KT["scope"] == "fig3"]
-    for i, (mode, title) in enumerate((("exclusive", "Exclusive stratum"),
-                                       ("cumulative", "Cumulative tier"))):  # fmt: skip
-        ax = sp.axes_mm(fig, HM_LEFT[i], TOP2, HM_W, DOT_H + 4.0)
-        T = KTf[KTf["mode"] == mode]
-        M = T.pivot(index="tier", columns="kbin", values="median_dev").loc[
-            sp.TIERS, K_LABELS
-        ]
-        N = T.pivot(index="tier", columns="kbin", values="n_chains").loc[
-            sp.TIERS, K_LABELS
-        ]
-        M, N = M.to_numpy(float), N.to_numpy(float)
-        ax.imshow(np.where(N > 0, M, np.nan), cmap=cmap, norm=norm, aspect="auto")
-        for r_ in range(len(sp.TIERS)):
-            for c_ in range(len(K_LABELS)):
-                if N[r_, c_] == 0:
-                    ax.text(c_, r_, "–", ha="center", va="center", fontsize=sp.FS_SMALL)
-                    continue
-                v = M[r_, c_]
-                tc = "white" if norm(v) > 0.55 else "black"
-                ax.text(c_, r_ - 0.17, f"{v:.3f}", ha="center", va="center",
-                        fontsize=sp.FS_SMALL, color=tc)  # fmt: skip
-                ax.text(c_, r_ + 0.22, f"({int(N[r_, c_]):,})", ha="center", va="center",
-                        fontsize=sp.FS_SMALL, color=tc)  # fmt: skip
-        ax.set_xticks(range(len(K_LABELS)), K_LABELS)
-        ax.set_yticks(range(len(sp.TIERS)), sp.TIERS if i == 0 else [])
-        ax.tick_params(length=0)
-        ax.tick_params(axis="y", labelsize=sp.FS_BODY)
-        for s_ in ax.spines.values():
-            s_.set_visible(False)
-        ax.set_xlabel(r"Median shift count $\mathit{k}$ of the chain" if i == 0 else "")
-        ax.set_title(title, fontsize=sp.FS_BODY, pad=2)
-        if i == 0:  # one x label centred under both maps
-            ax.xaxis.set_label_coords(
-                (HM_LEFT[1] + HM_W - HM_LEFT[0]) / 2 / HM_W, -0.17
-            )
-    sp.fig_label(fig, "d", 0.0, TOP2 - 5.0)
-
-
-def _plot_residue_r(fig, RF: pd.DataFrame, NR, mid: str, W: float, H: float) -> None:
-    """Row 2, e: residue-level r per tier, pooled and variance-matched."""
-    from matplotlib.lines import Line2D
-
-    # an optional third series NR, open squares, was r without re-depositions until
-    # 19 Nov 2026
-    axe = _dot_axes(fig, X_DOT[2], TOP2 + 4.0, show_labels=True)
-    Ri = RF.set_index("tier").loc[sp.TIERS]
-    Ni = NR.set_index("tier").loc[sp.TIERS] if NR is not None else None
-    dy = DY3 if Ni is not None else DY3 / 2  # two markers per tier: centred on the row
+    fig = sp.figure(sp.W_DOUBLE, FIG_H)
+    # a: replicate r as measured (Fig. 1c) and reweighted to the unfiltered G distribution
+    ax = _panel_axes(fig, "a")
+    R = RF.set_index("tier").loc[sp.TIERS]
     for y, t in enumerate(sp.TIERS):
-        # pooled: filled circle; variance-matched: a cross; without re-depositions: open
-        # square (figure review item 16: open diamonds and triangles are the amino-acid
-        # mean and CheZOD117 elsewhere; this is the CONTRAST pair plus a cross)
-        _dot(axe, Ri.loc[t, "r"], Ri.loc[t, "r_lo"], Ri.loc[t, "r_hi"], y - dy, t)
-        axe.plot(Ri.loc[t, "r_varmatched_unfiltered"], y if Ni is not None else y + dy,
-                 ls="", marker="x", ms=MS - 0.6, mec=sp.INK, mew=0.9, zorder=3)  # fmt: skip
-        if Ni is not None:
-            _dot(axe, Ni.loc[t, "r"], Ni.loc[t, "r_lo"], Ni.loc[t, "r_hi"], y + DY3, t,
-                 filled=False, marker="s")  # fmt: skip
-    axe.set_ylim(len(sp.TIERS) - 0.4, -0.6)
-    axe.set_xlim(0.4, 1.0)
-    axe.set_xticks([0.4, 0.6, 0.8, 1.0])
-    axe.set_xlabel(f3a_xlabel_r())
-    he = [Line2D([], [], ls="", marker="o", ms=MS, mfc=mid, mec=EDGE, mew=0.6,
-                 label="Pooled"),
-          Line2D([], [], ls="", marker="x", ms=MS - 0.6, mec=sp.INK, mew=0.9,
-                 label="Variance-matched")]  # fmt: skip
-    if Ni is not None:
-        he.append(Line2D([], [], ls="", marker="s", ms=MS, mfc="white", mec=EDGE, mew=0.6,
-                         label="Without re-depositions"))  # fmt: skip
-    fig.legend(handles=he, loc="lower left", bbox_to_anchor=((X_DOT[2] - 1.0) / W, 1 - (TOP2 + 3.6) / H),
-               ncol=1, handletextpad=0.1, borderaxespad=0.0, labelspacing=0.2)  # fmt: skip
-    sp.fig_label(fig, "e", X_DOT[2] - 16.0, TOP2 - 5.0)
-
-
-def _plot_cap_sensitivity(fig, CS: pd.DataFrame) -> None:
-    """Row 3, f: pooled r for other caps on pairs per sequence."""
-    axf = sp.axes_mm(fig, X_DOT[0], TOP3, 38.0, H3)
-    caps = [str(c) for c in CS["cap"].unique()]
-    for t in sp.TIERS:
-        d = CS[CS.tier == t]
-        axf.plot(range(len(caps)), d["r"], color=sp.TIER_COLORS[t], marker=sp.TIER_MARKERS[t],
-                 ms=3.0, lw=0.8, mec=EDGE, mew=0.4, label=t)  # fmt: skip
-    axf.set_xticks(range(len(caps)), ["all" if c == "none" else c for c in caps])
-    axf.set_xlim(-0.4, len(caps) - 0.6)
-    axf.set_xlabel("Pairs per sequence (cap)")
-    axf.set_ylabel(f3a_xlabel_r().replace("\n", " "))
-    axf.set_ylim(0.3, 1.0)  # room below 0.5 for the legend
-    axf.set_yticks([0.4, 0.6, 0.8, 1.0])
-    axf.legend(loc="lower left", ncol=2, borderaxespad=0.2, handlelength=1.4,
-               columnspacing=0.8, handletextpad=0.3, labelspacing=0.2)  # fmt: skip
-    sp.fig_label(fig, "f", 0.0, TOP3 - 5.0)
-
-
-def _plot_condition_r(fig, CR: pd.DataFrame, W: float) -> None:
-    """Row 3, g: residue-level r of the condition classes."""
-    from matplotlib.transforms import blended_transform_factory
-
-    # as Fig. 4a, r instead of |dG|
-    axg = sp.axes_mm(fig, G_LEFT, TOP3, G_W, H3)
-    Ci = CR.set_index(["block", "cond"])
-    y, ys, labels, heads = 0.0, [], [], {}
-    for bk, _, rows in COND_BLOCKS:
-        heads[bk] = y - 0.7
-        for cond, st, lab in rows:
-            d = Ci.loc[(bk, cond)]
-            axg.plot([d.r_lo, d.r_hi], [y, y], color=sp.INK_SOFT, lw=0.8,
-                     solid_capstyle="butt", zorder=2)  # fmt: skip
-            axg.plot(d.r, y, ms=MS, zorder=3, **sp.marker_kw(st, mew=0.8))
-            ys.append(y)
-            labels.append(lab)
-            y += 1.0
-        y += 0.9
-    axg.set_ylim(max(ys) + 0.55, min(heads.values()) - 0.45)
-    axg.set_yticks(ys)
-    axg.set_yticklabels(labels, linespacing=1.0)
-    axg.tick_params(axis="y", length=0)
-    axg.spines["left"].set_visible(False)
-    axg.set_xlim(0.4, 1.0)
-    axg.set_xticks([0.4, 0.6, 0.8, 1.0])
-    axg.grid(axis="x", color=GRID, lw=0.4, zorder=0)
-    axg.set_axisbelow(True)
-    axg.set_xlabel(f3a_xlabel_r().replace("\n", " ") + ", unfiltered labels")
-    trg = blended_transform_factory(fig.transFigure, axg.transData)
-    for bk, head, _ in COND_BLOCKS:
-        axg.text((G_LEFT - 30.0) / W, heads[bk], head, transform=trg, ha="left",
-                 va="center", fontsize=sp.FS_BODY, clip_on=False)  # fmt: skip
-    sp.fig_label(fig, "g", G_LEFT - 34.0, TOP3 - 5.0)
-
-
-def _plot_kpaired(fig, KP: pd.DataFrame) -> None:
-    """Row 4, h and i: the paired shift-count test with a leave-pair-out consensus."""
-    from matplotlib.lines import Line2D
-
-    # drawn as Fig. 3b
-    xk = np.arange(len(KP_LABELS))
-    boxes = {"Z": 30.0, "G": 98.0}
-    hi_w = 52.0
-    axes = {}
-    for unit, left in boxes.items():
-        ax = sp.axes_mm(fig, left, TOP4, hi_w, H4)
-        axes[unit] = ax
-        ax.axhline(0, color="0.75", lw=0.5, zorder=0)
-        for var, (ls, _) in VARIANTS.items():
-            for res_state, st in STATE_STYLE.items():
-                d = (
-                    KP[(KP.variant == var) & (KP.state == res_state)]
-                    .set_index("dk_bin")
-                    .loc[KP_LABELS]
-                )
-                ax.plot(xk, d[f"d{unit}_median"], color=st["color"], ls=ls, marker=st["marker"],
-                        mfc=st["mfc"], mec=st["color"], mew=0.8, ms=3.6, lw=1.0,
-                        zorder=3 if res_state == "ordered" else 2)  # fmt: skip
-        ax.set_xlim(-0.5, len(KP_LABELS) - 0.5)
-        ax.set_xticks(xk, KP_LABELS)
-        ax.set_title(f"{unit}-score", loc="left", fontsize=sp.FS_BODY, pad=3)
-        ax.set_xlabel(r"Difference in shift count $\Delta\mathit{k}$")
-    # shorter than the 22-mm axis (the second line "(more − fewer shifts)" was taller)
-    axes["Z"].set_ylabel("Score difference\n(more − fewer)", linespacing=1.1)
-    axes["Z"].set_ylim(-1.0, 7.0)
-    axes["Z"].set_yticks([0, 2, 4, 6])
-    axes["G"].set_ylim(-0.12, 0.12)
-    axes["G"].set_yticks([-0.1, 0, 0.1], ["−0.1", "0", "0.1"])
-    hs = [Line2D([], [], color=st["color"], marker=st["marker"], mfc=st["mfc"], mec=st["color"],
-                 mew=0.8, ms=3.6, lw=1.0, label=f"{res_state.capitalize()} residues")
-          for res_state, st in STATE_STYLE.items()]  # fmt: skip
-    axes["Z"].legend(handles=hs, loc="upper left", handlelength=1.8, borderaxespad=0.2)
-    hv = [
-        Line2D([], [], color=sp.INK_SOFT, ls=ls, lw=1.0, label=lab)
-        for ls, lab in VARIANTS.values()
-    ]
-    axes["G"].legend(handles=hv, loc="upper left", handlelength=2.2, borderaxespad=0.2)
-    sp.fig_label(fig, "h", 0.0, TOP4 - 5.0)
-    sp.fig_label(fig, "i", boxes["G"] - 8.0, TOP4 - 5.0)
-
-
-def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, CS: pd.DataFrame,
-         KP: pd.DataFrame, CR: pd.DataFrame, NR: pd.DataFrame | None = None):  # fmt: skip
-    """Supplementary Fig. S7, Fig. 4 definition only (scope "fig3" of S and KT)."""
-    W, H = sp.W_DOUBLE, FIG_H
-    fig = sp.figure(W, H)
-    mid = sp.TIER_COLORS["tolerant"]
-
-    _plot_loo_rows(fig, S, mid, W, H)
-    _plot_k_maps(fig, KT)
-    _plot_residue_r(fig, RF, NR, mid, W, H)
-    _plot_cap_sensitivity(fig, CS)
-    _plot_condition_r(fig, CR, W)
-    _plot_kpaired(fig, KP)
+        r = R.loc[t]
+        _tier_dot(ax, r.r, r.r_lo, r.r_hi, y - DY_A, t)
+        ax.plot(r.r_varmatched_unfiltered, y + DY_A, ls="", marker="x",
+                ms=MS - 1.2, mec=sp.INK, mew=0.9, zorder=3)  # fmt: skip
+    _tier_rows(ax, labels=True)
+    ax.set_xlim(0.6, 1.0)
+    ax.set_xticks([0.6, 0.8, 1.0], ["0.6", "0.8", "1"])
+    ax.set_xlabel("Agreement between replicates, $\\mathit{r}$")
+    hand = [
+        Line2D([], [], ls="", marker="o", ms=MS - 0.5, mfc=sp.TIER_COLORS["tolerant"],
+               mec=EDGE, mew=0.6, label="as measured"),
+        Line2D([], [], ls="", marker="x", ms=MS - 1.2, mec=sp.INK, mew=0.9,
+               label="reweighted"),
+    ]  # fmt: skip
+    ax.legend(handles=hand, loc="lower left", handletextpad=0.1, borderaxespad=0.1,
+              labelspacing=0.25, borderpad=0.1)  # fmt: skip
+    # b: deviation of a chain from the consensus of its replicates, per cumulative tier
+    ax = _panel_axes(fig, "b")
+    D = S[(S["scope"] == "fig3") & (S["mode"] == "cumulative")].set_index("tier")
+    for y, t in enumerate(sp.TIERS):
+        d = D.loc[t]
+        _tier_dot(ax, d.median_dev, d.median_dev_lo, d.median_dev_hi, y, t)
+    _tier_rows(ax, labels=False)
+    ax.set_xlim(0, 0.08)
+    ax.set_xticks([0, 0.04, 0.08], ["0", "0.04", "0.08"])
+    ax.set_xlabel("Median |ΔG| from replicates")
+    # c: the same within each median-k class, one trace per class across the tiers
+    ax = _panel_axes(fig, "c")
+    K = KT[(KT["scope"] == "fig3") & (KT["mode"] == "cumulative")]
+    for kb in K_LABELS:
+        d = K[K.kbin == kb].set_index("tier").loc[sp.TIERS]
+        ax.plot(d.median_dev, range(len(sp.TIERS)), color=K_COLORS[kb], lw=1.0, marker="o",
+                ms=MS - 1.0, mfc=K_COLORS[kb], mec=EDGE, mew=0.5, label=kb, zorder=3)  # fmt: skip
+    _tier_rows(ax, labels=False)
+    ax.set_xlim(0, 0.08)
+    ax.set_xticks([0, 0.04, 0.08], ["0", "0.04", "0.08"])
+    ax.set_xlabel("Median |ΔG| from replicates")
+    ax.legend(loc="upper left", title="Median $\\mathit{k}$", handlelength=1.4,
+              handletextpad=0.3, labelspacing=0.15, borderaxespad=0.1, borderpad=0.1)  # fmt: skip
     return fig
-
-
-def f3a_xlabel() -> str:
-    """The x label of the difference from replicates (``fig3a_reliability.XLABEL_DEV``)."""
-    import fig3a_reliability as f3a
-
-    return f3a.XLABEL_DEV
-
-
-def f3a_xlabel_r() -> str:
-    """The x label of the residue-level r (``fig3a_reliability.XLABEL_R``)."""
-    import fig3a_reliability as f3a
-
-    return f3a.XLABEL_R
 
 
 def main():
@@ -834,9 +610,9 @@ def main():
     KP.to_csv(DATA_DIR / "S7_kpaired_lpo.csv", index=False)
     CR.to_csv(DATA_DIR / "S7_condition_r.csv", index=False)
     summary = {
-        "drawn": "the Fig. 4 definition (scope 'fig3'); the all-chains definition "
+        "drawn": "the Fig. 1c definition (scope 'fig3'); the all-chains definition "
         "(scope 'all_chains') is written to the data files only",
-        "k_classes_panel_d": K_LABELS,
+        "k_classes_panel_c": K_LABELS,
         "n_loo_chains_all_chains": int(len(L)),
         "n_loo_sequences_all_chains": int(L.sequence.nunique()),
         "n_residue_pairs_all_chains": int(len(pairs)),
@@ -846,13 +622,13 @@ def main():
         "n_loo_chains_fig3def": int(Lf.id.nunique()),
         "kpaired_lpo_residue_pairs": int(R.cons_lpo.notna().sum()),
         "kpaired_all_residue_pairs": int(len(R)),
-        "condition_r_panel_g": CR.round(4).to_dict("records"),
+        "condition_r": CR.round(4).to_dict("records"),
         "n_redeposition_pairs_excluded_nonbound": fr.n_redeposition_pairs(D),
     }
     (DATA_DIR / "S7_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False)
     )
-    out = sp.save(plot(S, KT, RF, CS, KP, CR), "S7")
+    out = sp.save(plot(S, KT, RF), "S7")
     pd.set_option("display.width", 220)
     pd.set_option("display.max_columns", 30)
     print(out)

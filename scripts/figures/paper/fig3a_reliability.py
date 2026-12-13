@@ -15,11 +15,10 @@ was a plane of replicate pairs (log x) against r, one point per tier labelled wi
 The chains per tier stay in the source data (``chains_in_tier``).
 
 The leave-one-entry-out deviation (the left half of the old Fig. 3a) moves to Supplementary
-Fig. 7a; the old two-measure dot plot is no longer drawn. The statistics the panel does not
-draw (the deviation and its k strata, the share of chains deviating by > 0.1, the flip rate,
-r re-weighted to the unfiltered G distribution, the training set sizes) are still written to
-``fig3_data`` and ``fig3a_numbers.json``.
-``supp_s7_replicates.py`` imports ``XLABEL_DEV`` and ``XLABEL_R`` from this module.
+Fig. 7b, its k strata to 7c and r re-weighted to the unfiltered G distribution to 7a; the old
+two-measure dot plot is no longer drawn. The statistics the panel does not draw (those, the
+share of chains deviating by > 0.1, the flip rate, the training set sizes) are still written
+to ``fig3_data`` and ``fig3a_numbers.json``.
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3a_reliability.py \\
@@ -43,12 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig3_replicates as fr
 import style_paper as sp
 
-# --- shared labels and marker style ---------------------------------------------------
-# One x label per measure, for Supplementary Fig. S7 (supp_s7_replicates imports them): the
-# difference is taken from the consensus of a chain's replicates (XLABEL_DEV) or between
-# the two chains of a pair (XLABEL_R); the caption says which.
-XLABEL_DEV = "Difference from\nreplicates (|ΔG|)"
-XLABEL_R = "Replicate\ncorrelation ($\\mathit{r}$)"
+# --- shared marker style ------------------------------------------------------------
 EDGE = "#262626"  # dark marker edge keeps the pale unfiltered tier visible
 CI_COLOR = "#4D4D4D"
 
