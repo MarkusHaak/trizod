@@ -3370,7 +3370,7 @@ def main(argv=None):
              sec_panav, sec_shifts, sec_chezod, sec_clusters_and_leakage, sec_ubiquitin, sec_replicates,
              sec_fig3_replicates, sec_failures, sec_discussion_revision, sec_conditions_chain, sec_results_b_revision,
              sec_front_revision, sec_methods_b_revision, sec_review_supp_text, sec_supp_figs_revision,
-             sec_baselines, sec_params, sec_rev_results_a, sec_methods_a_revision, sec_story_blueprint, sec_review_science, sec_results_story]  # fmt: skip
+             sec_baselines, sec_params, sec_rev_results_a, sec_n_offset_disorder, sec_methods_a_revision, sec_story_blueprint, sec_review_science, sec_results_story]  # fmt: skip
     for fn in steps:
         t = time.time()
         fn(C)
@@ -3667,6 +3667,63 @@ def sec_rev_results_a(C):
     ):
         R.add(f"pctPotenciNonzeroAny{Cl}", P(100 * rnz[mk].mean()),
               f"share of chains with {cls} that carry a non-zero residual POTENCI/AIC offset on any atom", srcR, "r2")  # fmt: skip
+
+
+def sec_n_offset_disorder(C):
+    """The 15N offsets depend on disorder (results_a.tex, sections 2 and 3).
+
+    Mostly disordered chains (mean G >= G_DIS) get a larger LACS 15N offset than mostly
+    ordered ones (mean G < G_ORD), and PANAV shows the same gap. The residual 15N offset
+    cancels most of it, so the strict max-offset drops mostly disordered chains more often.
+    Only chains with a LACS 15N offset count (lacs_off_N_ppm != 0: a list LACS cannot fit
+    gets 0). Residual offsets come from the unfiltered run, where nothing is rejected (in
+    the Parquet an offset above the label tier's max-offset is null)."""
+    df = C.df
+    lac = df[lacs_off_ppm_col("N")].astype(float)
+    has = (lac.notna() & (lac != 0)).to_numpy()
+    dis = has & (df.meanG >= G_DIS).to_numpy()
+    ordd = has & (df.meanG < G_ORD).to_numpy()
+    cls_txt = f"mostly disordered (mean G >= {G_DIS_TXT}) minus mostly ordered (mean G < {G_ORD_TXT}) chains"
+    R.add(
+        "ppmLacsNDisorderGap",
+        F(lac[dis].median() - lac[ordd].median(), 1),
+        f"median LACS 15N offset (ppm), {cls_txt} with a LACS 15N offset "
+        f"(medians {lac[dis].median():+.2f} and {lac[ordd].median():+.2f} ppm; n = {dis.sum()} and {ordd.sum()})",
+        "Parquet lacs_off_N_ppm (!= 0), gscores (chain mean over scored residues)",
+        "r2",
+    )
+    # PANAV on the lists of Fig. 2b (its corrections negated to offsets), classed by the
+    # mean G of the chain that represents each list
+    _pan, M, _st = panav_matched(C)
+    mg = M["chain"].map(df.set_index("id").meanG)
+    x = M["neg_panav_N"].astype(float)
+    pd_ = x[np.isfinite(x) & (mg >= G_DIS)]
+    po_ = x[np.isfinite(x) & (mg < G_ORD)]
+    R.add(
+        "ppmPanavNDisorderGap",
+        F(pd_.median() - po_.median(), 1),
+        f"median PANAV 15N offset (negated correction, ppm), {cls_txt} "
+        f"(medians {pd_.median():+.2f} and {po_.median():+.2f} ppm; n = {len(pd_)} and {len(po_)} lists)",
+        rel(PATHS.panav)
+        + " x Parquet gscores, matched by (entry_id, st_id) as Fig. 2b",
+        "r2",
+    )
+    lim = cfg.filter_defaults(["max-offset"])["strict"]["max-offset"]
+    oN = residual_offsets(C)["N"].abs().to_numpy()
+    srcR = ("residual offsets of scores/unfiltered/scores.json (max-offset = inf, nothing rejected) x Parquet "
+            "lacs_off_N_ppm (!= 0), gscores; strict max-offset of trizod/trizod.py filter_defaults")  # fmt: skip
+    for cls, mk, Cl in (
+        (f"mean G >= {G_DIS_TXT}", dis, "Disordered"),
+        (f"mean G < {G_ORD_TXT}", ordd, "Ordered"),
+    ):
+        R.add(
+            f"pctOffNAboveStrict{Cl}",
+            P(100 * (oN[mk] > lim).mean()),
+            f"share of chains with {cls} and a LACS 15N offset whose residual 15N offset exceeds the "
+            f"strict max-offset ({lim:g} sigma; n = {mk.sum()})",
+            srcR,
+            "r4",
+        )
 
 
 def sec_results_b_revision(C):
