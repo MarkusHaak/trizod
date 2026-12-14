@@ -211,9 +211,21 @@ def load_chains(refresh: bool = False) -> pd.DataFrame:
     """One row per chain: conditions, imputation flags, annotations, tier membership."""
     df, _ = s4.load()
     df = deposited_flags(df, refresh=refresh)
-    # "non-native state" row of b: the non-native states of the perturbed rule
-    state = df.physical_state.fillna("").astype(str).str.lower()
-    df["nonnative"] = state.isin(sp.NON_NATIVE_STATES)
+    # "non-native state" row: a deposited physical state that the strict tier excludes,
+    # the pipeline's rule as in Supp. Fig. 6 (fig3b_conditions._strict_denied; ambiguous
+    # states count only with cosolvent evidence)
+    from trizod.bmrb.sample_state import (
+        PHYSICAL_STATE_STRICT_DENY,
+        denied_physical_states,
+    )
+
+    cor = df["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
+    df["nonnative"] = np.asarray(
+        denied_physical_states(
+            df["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor
+        ),
+        bool,
+    )
     df["no_ionic"] = df.ionic_strength_imputed
     return df
 

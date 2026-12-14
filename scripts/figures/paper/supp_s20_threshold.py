@@ -108,7 +108,7 @@ EDGE_KEYS = ("ordered_edge", "binary_cut", "disordered_edge")
 # Fig. 3b: the consensus of panel a, an 86-mm cell beside Fig. 3a (fig2a_kpaired.py),
 # placed at 1:1 (10 Dec 2026; a 52-mm cell until then)
 CAL_NAME, CAL_LETTER = "fig3b_calibration", "b"
-CAL_TITLE = "Cuts sit where the probability of disorder is 0.1, 0.5 and 0.9"
+CAL_TITLE = "Thresholds sit where the probability of disorder is 0.1, 0.5 and 0.9"
 CAL_W, CAL_H = B_FIG_W, ROW_H  # 86 x 53 mm
 CAL_BOX = (13.0, ROW_AX_TOP, CAL_W - 13.0 - 2.5, ROW_AX_H)  # axes left, top, w, h (mm)
 
@@ -177,7 +177,7 @@ def _panel_posterior(axa, fine: pd.DataFrame, cons: dict, pi: float) -> None:
         labels.append(f"{r}\N{EN SPACE}{lab}")
     cut = Line2D([], [], ls="", marker="o", ms=4.2, mfc="white", mec=CONS, mew=1.0)
     handles.append(cut)
-    labels.append("estimated cut")
+    labels.append("estimated threshold")
     leg = axa.legend(
         handles,
         labels,
@@ -335,7 +335,7 @@ def _panel_kappa(axc, kap: pd.DataFrame, R: dict, cuts) -> None:
     axc.set_ylim(0.4, 1.04)
     axc.set_yticks([0.4, 0.6, 0.8, 1.0])
     axc.set_ylabel("Replicate agreement ($\\kappa$)")
-    axc.set_xlabel("Cut-off $t$ (disordered if $G \\geq t$)")
+    axc.set_xlabel("Threshold $t$ (disordered if $G \\geq t$)")
 
 
 def _panel_g_distribution(axd, gh: pd.DataFrame, zs: pd.DataFrame, e: list) -> None:

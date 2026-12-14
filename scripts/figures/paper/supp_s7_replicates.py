@@ -34,7 +34,8 @@ through ``supp_s10_baselines.tier_ceilings``, whose pairs are :func:`replicate_p
 ``PAIR_CAP`` and ``MIN_PAIR_RES``; make_numbers.py reads ``SEED`` and ``PAIR_CAP`` (keep
 the names).
 
-Shift-count classes of panel c: chain median k <= 12, 13-17 and 18-21 (``K_LABELS``),
+Shift-count classes of panel c: chain median k <= 12, 12.5-17 and 17.5-21 (``K_LABELS``;
+the bins are right-closed and a median k can be a half-integer),
 NOT the classes of Fig. 3c (<= 6, 7-15, 16-21): these are the strata that Methods and
 the Supplementary Notes quote (``\\repDevFig*KLow/KMid/KHigh``, from
 ``fig3_replicates.K_BINS``), and no strict chain has a median k of 6 or less.
@@ -108,7 +109,7 @@ CAPS = [5, 10, 20, 50, None]
 # chain median k classes of panel c = fig3_replicates.K_BINS (quoted in Methods and the
 # Supplementary Notes); they differ from the Fig. 3c classes (<= 6, 7-15, 16-21)
 K_EDGES = [0, 12, 17, 21]
-K_LABELS = ["≤12", "13–17", "18–21"]
+K_LABELS = ["≤12", "12.5–17", "17.5–21"]
 # paired-k test (Fig. 3b definitions, fig2a_kpaired.py)
 KP_MAX_PAIRS = 30
 KP_ORD, KP_DIS = sp.G_ORD, sp.G_CONF  # = fig2a_kpaired.ORDERED_MAX / DISORDERED_MIN
