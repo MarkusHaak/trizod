@@ -31,10 +31,10 @@ Y_i = target_obs,i - target_rc,aa                    (carries the offset)
 
 The random-coil values (`_RC_SHIFTS`) are the pH ≥ 4 set of Wishart et al. (1995), as in `ord.m`. X is computed in `ord.m`'s order of operations, so a point at a boundary falls on the same side as in MATLAB.
 
+- Residues that are not one of the 20 standard amino acids are skipped (`ord.m` cannot take them); they count nowhere below.
 - More than 20 residues must have CA, CB and the target shift. Cys, Gly and Pro count here.
 - Cys, Gly and Pro are then dropped (Cys varies with its oxidation state, Gly has no CB, Pro has an unusual backbone). At least 20 residues must remain.
 - Points with |X| > 10 ppm are dropped; this removes folded or mis-assigned CA/CB peaks. No count is checked after this filter.
-- Residues that are not one of the 20 standard amino acids are skipped (`ord.m` cannot take them).
 
 **Step 3: outliers are marked, not removed.** `ord.m` computes the squared Mahalanobis distance of each point (`mahal`, sample covariance), marks the points above 0.80 of the largest as outliers in its output, and fits all points. The port does the same: the mark is kept in `LacsFit.outlier` and has no effect on the offset.
 

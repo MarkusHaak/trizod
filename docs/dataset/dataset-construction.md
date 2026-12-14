@@ -37,7 +37,7 @@ its module.
 | Input | Path | Used for |
 |---|---|---|
 | BMRB snapshot | `data/raw/bmrb_entries_<date>/` (NMR-STAR v3 files, `BMRB_SNAPSHOT.json`) | the source entries |
-| CheZOD117 | `data/external/chezod117/CheZOD117_test_set.fasta` (115 chains; 2 of the 117 proteins map to no BMRB chain) | external test set |
+| CheZOD117 | `data/external/chezod117/CheZOD117_test_set.fasta` (115 chains, each a chain of the BMRB entry the published list names; 2 of the 117 proteins have none, see [Leakage targets](#leakage-targets)) | external test set |
 | CheZOD117 originals | `data/external/chezod/seth_github/CheZOD117_test_set_sequences.fasta` (the 117 sequences SETH published) | leakage target |
 | CheZOD1325 | `data/external/chezod/protein_nmr_1325/allseqs1325.txt` | test-set draw; overlap flag |
 | CheZOD1174 | `data/external/chezod/seth_github/CheZOD1174_training_set_sequences.fasta` (SETH's training set) | overlap flag |
@@ -47,6 +47,18 @@ its module.
 
 The dated sources are fetched once per release and carry a SHA-256
 `MANIFEST.json`; the build itself downloads nothing.
+
+Release v0.4.3 was built from these dated inputs:
+
+| Input | Date | What it is |
+|---|---|---|
+| BMRB snapshot | retrieved 11 November 2026 (`bmrb_entries_2026-11-11`) | every public macromolecule entry, NMR-STAR v3 |
+| Cross-reference sources | retrieved 13 November 2026 (`xref_sources/2026-11-13`) | BMRB's BMRB–PDB match list (`adit_nmr_matched_pdb_bmrb_entry_ids.csv`), the wwPDB SEQRES file (`pdb_seqres.txt.gz`) and SIFTS (`pdb_chain_uniprot.tsv.gz`) |
+| UniProt sequences | UniProt release 2026_04, retrieved 2 December 2026 (`uniprot/2026-12-02`) | Swiss-Prot, every UniProtKB entry linked to a PDB or BMRB entry, and the accessions the snapshot names |
+| Calibration labels | label runs of 2 December 2026 (`XRAY_LABELS`, `HETNOE_LABELS`) | the X-ray run lists its own downloads (DisProt, the SIFTS chain–UniProt ranges and observed segments, the wwPDB entry types; retrieved 16 November 2026) with dates and SHA-256 in its `downloads/MANIFEST.json`; the hetNOE run reads the BMRB snapshot and downloads nothing |
+
+The table metadata and the deposit's `MANIFEST.json` record the first three
+(`bmrb_snapshot`, `xref_sources`, `uniprot_sequences`) with their checksums.
 
 ## 1. Scoring the four tiers
 
@@ -123,10 +135,12 @@ The TriZOD test set is a fixed list of 397 chains, pinned in
 `trizod/dataset/pinned/TriZOD_test_set.fasta` with its record in
 `TriZOD_test_set.provenance.json`. It has no version of its own: the dataset
 version identifies it, and `TEST_SET_SINCE` (0.4.3) names the version since
-which the list is unchanged. Releases v0.4.0 to v0.4.2 used 400 chains; v0.4.3
-dropped `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`, which now exceed the
-strict tier's 2.0 σ offset limit. The provenance file records every change to
-the list since it was drawn.
+which the list is unchanged (every edit: *How the list changed* below). The
+provenance file records each edit from v0.4.0 on, with the chains it dropped
+and why; of the pin the v0.4.0 edit started from, it keeps only the count,
+date and mode.
+The deposit ships how the pin resolved (`TriZOD_test_set_labels.tsv`), not the
+provenance file.
 
 The step matches each pinned sequence against the current strict pool
 (`--resolve-tier`, default `strict`). When the pinned entry no longer
@@ -155,15 +169,36 @@ every CheZOD set: some test chains overlap CheZOD1325 or CheZOD1174
 **How the list was drawn.** `--redraw --confirm-redraw` reruns the seeded
 recipe and overwrites the pin:
 
-1. Cluster the strict unique sequences with CheZOD117 and CheZOD1325 at 30 %
-   identity / 80 % coverage.
+1. Pool the strict tier's unique sequences with the CheZOD1325 sequences and
+   the CheZOD117 released chains, and cluster the pool at 30 % identity / 80 %
+   coverage of both sequences (`easy-cluster` with the `COMMON` options of
+   [Clustering](#clustering)).
 2. Drop every cluster that contains a CheZOD sequence.
 3. Sample 25 % of the remaining clusters at random (seed 42).
-4. Recluster their members at 50 % / 80 %; the representatives are the test
-   set.
+4. Recluster their members at 50 % / 80 % (coverage of both, same options); the
+   representatives are the test set.
 
 The draw is not stable when the pool changes, even with the same seed, so a
 redraw breaks comparison with every earlier release.
+
+**How the list changed.** The pin was drawn on 11 August 2026 from the strict
+pool of that day and held 460 chains. Every later edit only removed chains
+(the git history of `trizod/dataset/pinned/`):
+
+1. 460 → 453, November 2026: the rebuild no longer resolved seven drawn
+   sequences. One entry (36170) had been withdrawn; six samples held a
+   cosolvent the revised rules detected (TFE or DMSO in 34568, 36154 and
+   50683; acetonitrile in 36521, 50871 and 50900). The withdrawn entry 36288
+   stayed in the list as 36385, its re-deposition with the identical sequence.
+2. 453 → 452: `10238_1_1_1` was dropped, a domain-swapped copy of a training
+   chain (the same two pieces as `10237_1_1_1`, in swapped order). This is the
+   only edit that followed no fixed rule.
+3. 452 → 400, for v0.4.0: 36 chains had left the strict tier, and 16 failed a
+   check before release (9 met the leakage criterion against CheZOD117, 5 the
+   shared-construct criterion, 2 nearly duplicated another test chain).
+4. 400 → 397, for v0.4.3: `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1` left
+   the strict tier; after the change to the LACS port they exceed its 2.0 σ
+   offset limit.
 
 ## 4. Leakage removal and clustering: `trizod dataset redundancy`
 
@@ -172,7 +207,10 @@ redraw breaks comparison with every earlier release.
 The training sets are separated from two held-out sets, and only these: the
 TriZOD test set and CheZOD117. CheZOD117 is searched as its 115 released
 chains and as the 117 original sequences, because none of the originals is
-identical to its released chain and two ("hmbdi" and "6078") match none at all.
+identical to its released chain and two have no released chain at all. The
+published list gives "hmbdi" no BMRB ID. BMRB 6078 has a chain in the release
+(`6078_1_1_1`, split `excluded`), but it carries an insertion and a C-terminal
+His tag that the published sequence lacks, so it is no CheZOD117 chain.
 CheZOD1325 enters only the test-set draw; it is not a leakage target.
 
 ### The leakage criterion
@@ -204,24 +242,31 @@ cut removed. For two 100-residue chains, a chance alignment of 27 bits has a
 pairwise E-value of about 10⁻⁴.
 
 **How mmseqs runs it.** `mmseqs easy-search` with `--min-seq-id 0 -c 0
---cov-mode 1 --prefilter-mode 2 -e 100 --alt-ali 10 --dbtype 1`. mmseqs gets no
+--cov-mode 1 --prefilter-mode 2 -e 100 --alt-ali 10 --dbtype 1` and the rest of
+the `COMMON` block ([below](#clustering)): `--alignment-mode 3 -s 7.5
+--comp-bias-corr 0 --mask 0`. `-s` and `--mask` tune the k-mer prefilter, which
+`--prefilter-mode 2` replaces by aligning every pair; `--comp-bias-corr 0` turns
+off the composition-bias correction of the alignment scores. mmseqs gets no
 identity or coverage threshold, because it would skip pairs by length ratio
 (`-c`) or drop the alternative alignments behind a weak best one
-(`--min-seq-id`). `--prefilter-mode 2` aligns every pair. `-e 100` only lets
-mmseqs report every alignment above the floor; `check_evalue_headroom` fails a
-search in which that cap could have hidden one. `is_leak` applies the
-thresholds to every parsed alignment. The same search serves stage 2, the
-package gate, the test-set gates, the CheZOD overlap flags and
-`test_component`.
+(`--min-seq-id`). `-e 100` only lets mmseqs report every alignment above the
+floor; `check_evalue_headroom` fails a search in which that cap could have
+hidden one. `is_leak` applies the thresholds to every parsed alignment. The same
+search serves stage 2, the package gate, the test-set gates, the CheZOD overlap
+flags and `test_component`.
 
 ### Stage 1: remove cluster members
 
 Cluster the unfiltered superset with the test sequences (`easy-cluster
---min-seq-id 0.3 -c 0.8`, coverage of both chains) and drop every training
-chain that shares a cluster with a test chain. This catches chains joined to a
+--min-seq-id 0.3 -c 0.8`, coverage of both chains) and drop every training chain
+that shares a cluster with a test chain. The input lists the training chains,
+then the test chains (IDs prefixed so that none collides with a training ID),
+each block in natural ID order (`natural_key`: `9_1_1_1` before `100_1_1_1`), so
+the input, and with it mmseqs' tie-breaking, depends on the records alone, not
+on the order or grouping of the input files. Stage 1 catches chains joined to a
 test chain through a third chain, but it is no exhaustive closure (mmseqs'
-clustering defaults: E ≤ 10⁻³, at most 20 prefilter hits per query). Coverage
-of both chains is on purpose: one-sided coverage would let a long multi-domain
+clustering defaults: E ≤ 10⁻³, at most 20 prefilter hits per query). Coverage of
+both chains is on purpose: one-sided coverage would let a long multi-domain
 construct pull unrelated fragments into one cluster. Stage 2 handles
 containment.
 
@@ -244,12 +289,12 @@ stricter one. Both keep mmseqs' clustering defaults (`clusterupdate` allows 300
 prefilter hits when it searches the new sequences against the old
 representatives). Output: `train_<tier>_clu.tsv`, `train_<tier>.fasta`.
 
-Every clustering and the test-set draw use `--alignment-mode 3 --cov-mode 0
--s 7.5 --comp-bias-corr 0 --mask 0` (`COMMON`). In a clustering, mmseqs 18 sets
-`--comp-bias-corr 1` itself for the cascade steps after the first, so the 0
-holds for the first step only. Releases use MMseqs2 18-8cc5c;
-`build_dataset.sh` refuses any other MMseqs2 build unless `--any-mmseqs` is
-given (dry runs only).
+Every clustering (stage 1 included) and the test-set draw use
+`--alignment-mode 3 --cov-mode 0 -s 7.5 --comp-bias-corr 0 --mask 0` (`COMMON`);
+the leakage search uses it too, with `--cov-mode 1`. In a clustering, mmseqs
+18 sets `--comp-bias-corr 1` itself for the cascade steps after the first, so
+the 0 holds for the first step only. Releases use MMseqs2 18-8cc5c; `build_dataset.sh`
+refuses any other MMseqs2 build unless `--any-mmseqs` is given (dry runs only).
 
 ## 5. Quality-best representatives: `trizod dataset representatives`
 
@@ -292,6 +337,17 @@ row per scored chain, sorted by `(entry_id, id)` in row groups of 500.
 backbone and side chain, as deposited and, where one transfers, re-referenced;
 each C, CA, CB and N shift is flagged in scaled-MAD units against the frozen
 reference `trizod/shifts/mad_reference.csv`.
+
+Both rules come from earlier builds and are not re-measured per build:
+
+- **Side-chain shifts** (`trizod/shifts/correct.py`). A side-chain carbon takes
+  the chain's LACS CA offset (`lacs_off_CA_ppm`), unless its absolute value
+  exceeds 5 ppm; side-chain 1H and 15N shifts stay as deposited. The rule was
+  measured on the released chains of the August 2026 build.
+- **Far outliers** (`trizod/shifts/outliers.py`). The medians and median
+  absolute deviations per residue type and atom come from the deposited shifts
+  of the October 2026 build (`mad_reference.csv` names it in its header;
+  written by `scripts/build_mad_reference.py`).
 
 `split` places each chain: `train` (a training representative; `train_tier`
 names the strictest tier), `redundant` (in a training pool, not a
@@ -340,7 +396,10 @@ its PDB structure whose SEQRES matches it (≥ 90 % coverage, ≥ 95 % identity;
 `chezod117_overlap`, `chezod1325_overlap` and `chezod1174_overlap` flag every
 chain that meets the leakage criterion (rule `either`) against at least one
 sequence of that set (`trizod/dataset/chezod_overlap.py`; CheZOD117 includes
-the original sequences). Training and redundant rows never overlap CheZOD117.
+the original sequences). Unlike the leakage removal, which searches the
+training pools, this search covers every chain of the table (the unfiltered
+superset), bound and excluded chains included. Training and redundant rows
+never overlap CheZOD117.
 The other two flags let a benchmark keep only the test chains clean of a
 predictor's training data (SETH and ADOPT train on CheZOD1174, ODiNPred on
 CheZOD1325).
@@ -355,6 +414,34 @@ absent. A trailing run of non-letters (such as `*`) is stripped with its
 position in every per-residue array; an internal non-letter becomes `X`
 (`normalize_sequence` in `trizod/bmrb/bmrb.py`).
 
+### Calibration labels
+
+The calibration reads residue labels from two dated label runs (`XRAY_LABELS`,
+`HETNOE_LABELS`), made by the scripts in
+`scripts/validation/threshold_calibration/`. The X-ray labels come from
+`xray/01_map_and_label.py`:
+
+- **Chains.** Only unbound chains measured in solution, with no cosolvent
+  evidence, no membrane-mimetic class and no denatured or unfolded physical
+  state, and with scored residues.
+- **Accessions.** Those the release links to the chain (the evidence tiers of
+  [the UniProt mapping](#uniprot-and-pdb-cross-references), without the MMseqs2
+  search), aligned to the chain on the release's UniProt file with the release's
+  aligner. Only identical residues are mapped. A chain–accession pair counts when
+  ≥ 95 % of its aligned pairs are identical and its identical residues cover
+  ≥ 50 % of the chain's scored residues.
+- **References.** "X-ray" means every wwPDB protein entry solved by diffraction.
+  Reference A labels DisProt disorder regions 1 and residues observed in such a
+  structure outside them 0, only where DisProt's sequence equals UniProt's.
+  Reference B labels the residues of a construct that are missing from every
+  structure covering them 1 and observed residues 0.
+- **One accession per chain and reference.** Of the passing accessions that
+  carry labels, the one with the highest coverage, then identity, then number of
+  labelled residues; a remaining tie goes to the accession that sorts last.
+
+The hetNOE labels and the fit itself are described in
+[`scripts/validation/threshold_calibration/README.md`](../../scripts/validation/threshold_calibration/README.md).
+
 ## 8. The deposit: `trizod dataset finalize`
 
 `finalize` writes exactly the files to upload. Zenodo has no folders, so the
@@ -367,7 +454,7 @@ files are flat and the build record is one archive:
 | `columns.md` | the column dictionary |
 | `known_issues.tsv` | one row per chain and issue: `chain_id`, `issue`, `evidence` |
 | `LICENSE.md`, `croissant.json`, `SHA256SUMS` | the licence; Croissant 1.0 + RAI metadata; checksums of every uploaded file |
-| `trizod_provenance_v<version>.zip` | `provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `test_set/` (pin record, CheZOD117 originals), `crosswalk/`, the test-set similarity audits, `known_issues_inputs/` and, with `--validation`, `VALIDATION.json` and `VALIDATION.md` |
+| `trizod_provenance_v<version>.zip` | `provenance/`: `MANIFEST.json`, `bmrb_files.sha256`, `class_balance.tsv`, `test_set/` (`TriZOD_test_set_labels.tsv`, how the pin resolved; the CheZOD117 originals), `crosswalk/`, the test-set similarity audits, `known_issues_inputs/` and, with `--validation`, `VALIDATION.json` and `VALIDATION.md` |
 
 `MANIFEST.json` lists every archived file with its checksum and counts, the
 version and DOI, the licence, the snapshot and cross-reference-source hashes,
@@ -439,10 +526,21 @@ Expression tags can hide how much of a test chain is a training construct. A
 test chain meets the shared-construct criterion when, after the tags of both
 chains are removed, an **identical run of ≥ 30 residues** with a training
 chain (`split` `train` or `redundant`) **covers ≥ 50 % of the test chain's
-scored residues**. The tags removed are His tags, thrombin, TEV and HRV-3C
-sites, the RIKEN `GSSGSSG` / `SGPSSG` flanks and a GB1 fusion
-(`strip_expression_tags` in `trizod/dataset/shared_constructs.py` has the
-patterns).
+scored residues**. The tags are removed in this order
+(`strip_expression_tags` in `trizod/dataset/shared_constructs.py`), each step on
+what the earlier ones left, so a window counts from the current end:
+
+1. an N-terminal His tag (six or more His) within the first 30 residues, with
+   everything before it;
+2. a thrombin site (`LVPRGS`) within the first 45 residues, then a TEV
+   (`ENLYFQG`, `ENLYFQS`) and an HRV-3C site (`LEVLFQGP`) within the first 60,
+   each with everything before it;
+3. the RIKEN flanks, `GSSGSSG` at the start and `SGPSSG` at the end;
+4. a GB1 fusion, from 4 residues before its first strand (`KLILNGKTLKGETT` or
+   `KLALNGKTLKGETT`) to the end of `DDATKTFTVTE`;
+5. a C-terminal His tag within the last 20 residues, with everything after it.
+   Then an `LE` linker just before it is removed, and the last TEV, thrombin
+   or 3C site in the last 20 residues left, each with everything after it.
 
 Such a chain is no valid test chain, so `finalize` refuses the release and the
 list must change. Every test × training pair with such a run after tag removal

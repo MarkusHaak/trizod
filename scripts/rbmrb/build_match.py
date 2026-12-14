@@ -116,6 +116,12 @@ Rules
 Outputs (``match/``): ``lists.parquet`` (one row per rBMRB key), ``residues.parquet``
 (one row per key, rBMRB residue, atom with any value on either side, or a PANAV
 flag), ``summary.json`` (every count printed).
+
+The run behind the paper (``data/interim/rbmrb-compare-2026-12-03b``, dataset
+v0.4.3) matched 7,702 noref lists. :func:`content_flag` labels 7,695 of them
+``exact``, 3 ``snapshot_differs``, 2 ``rbmrb_empty`` and 2 ``assembly_pooling``
+(``summary.json``: ``lists_matched``, ``content_flag``). ``analyse_corrected.py``
+leaves the ``snapshot_differs`` lists out of the rescoring with rBMRB's offsets.
 """
 
 from __future__ import annotations

@@ -37,6 +37,15 @@ fig3_replicates.py``, nothing re-implemented):
   13C but 2 for 15N.
 * context: how far each mode moves the labels of all chains against the release.
 
+The run behind the paper (``data/interim/rereferencing-ablation-2026-12-03b``,
+3 December 2026, code commit 1391b73; its ``results.json`` lists every input):
+the pairs were drawn from the chain tables and tier labels of release 0.4.2
+(its two Parquets and the scores of its bundle, ``rebuild-2026-11-24``
+``trizod-dataset-2026-11``), so they differ slightly from the pairs of Fig. 4a
+on 0.4.3. The modes are scores of the 0.4.3 build: "both" is the unfiltered
+``scores.json`` of ``rebuild-2026-12-03b``, and the other three re-score its
+snapshot (``scripts/run_scoring.sh`` of the run folder).
+
 Inputs: ``--ablation`` (``<dir>/scored/<mode>/scores.json``; default
 ``$TRIZOD_REREF_ABLATION`` or ``<checkout>/data/<paper_config.RECORD_ABLATION>``),
 ``--both`` (default: the release bundle's ``scores/unfiltered/scores.json``), and the build
