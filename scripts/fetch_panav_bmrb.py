@@ -13,8 +13,8 @@ Setup:
     curl -L -o tools/panav.jar https://raw.githubusercontent.com/bmrb-io/BMRB-API/master/server/wsgi/bmrbapi/submodules/panav/panav.jar
 
 The jar has not changed since BMRB-API commit fb959a84 (17 October 2019): the
-``tools/panav.jar`` of the main checkout (dated 14 April 2026) has the git blob
-hash 2f897e667606dd5df2975e599e88904333503c45, that of the file at fb959a84
+``tools/panav.jar`` used for the v0.4.3 runs (dated 14 April 2026) has the git
+blob hash 2f897e667606dd5df2975e599e88904333503c45, that of the file at fb959a84
 and on ``master`` (checked on 14 December 2026). Neither this script nor its
 ``.meta.json`` records the jar; to pin it, fetch it from that commit instead
 of ``master``.

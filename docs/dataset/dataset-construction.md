@@ -135,13 +135,10 @@ The TriZOD test set is a fixed list of 397 chains, pinned in
 `trizod/dataset/pinned/TriZOD_test_set.fasta` with its record in
 `TriZOD_test_set.provenance.json`. It has no version of its own: the dataset
 version identifies it, and `TEST_SET_SINCE` (0.4.3) names the version since
-which the list is unchanged. Releases v0.4.0 to v0.4.2 used 400 chains; v0.4.3
-dropped `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1`, which now exceed the
-strict tier's 2.0 σ offset limit after the change to the LACS port. The
+which the list is unchanged (every edit: *How the list changed* below). The
 provenance file records each edit from v0.4.0 on, with the chains it dropped
-and why. For the pin the v0.4.0 edit started from, it keeps only the count,
-date and mode; the August 2026 draw and its trims before v0.4.0 are in the git
-history of `trizod/dataset/pinned/` (see *How the list changed* below).
+and why; of the pin the v0.4.0 edit started from, it keeps only the count,
+date and mode.
 The deposit ships how the pin resolved (`TriZOD_test_set_labels.tsv`), not the
 provenance file.
 
@@ -199,7 +196,9 @@ pool of that day and held 460 chains. Every later edit only removed chains
 3. 452 → 400, for v0.4.0: 36 chains had left the strict tier, and 16 failed a
    check before release (9 met the leakage criterion against CheZOD117, 5 the
    shared-construct criterion, 2 nearly duplicated another test chain).
-4. 400 → 397, for v0.4.3: the three chains named above left the strict tier.
+4. 400 → 397, for v0.4.3: `16887_1_1_1`, `30185_1_1_1` and `50862_1_1_1` left
+   the strict tier; after the change to the LACS port they exceed its 2.0 σ
+   offset limit.
 
 ## 4. Leakage removal and clustering: `trizod dataset redundancy`
 
@@ -246,15 +245,15 @@ pairwise E-value of about 10⁻⁴.
 --cov-mode 1 --prefilter-mode 2 -e 100 --alt-ali 10 --dbtype 1` and the rest of
 the `COMMON` block ([below](#clustering)): `--alignment-mode 3 -s 7.5
 --comp-bias-corr 0 --mask 0`. `-s` and `--mask` tune the k-mer prefilter, which
-`--prefilter-mode 2` replaces; `--comp-bias-corr 0` turns off the
-composition-bias correction of the alignment scores. mmseqs gets no identity or
-coverage threshold, because it would skip pairs by length ratio (`-c`) or drop
-the alternative alignments behind a weak best one (`--min-seq-id`).
-`--prefilter-mode 2` aligns every pair. `-e 100` only lets mmseqs report every
-alignment above the floor; `check_evalue_headroom` fails a search in which that
-cap could have hidden one. `is_leak` applies the thresholds to every parsed
-alignment. The same search serves stage 2, the package gate, the test-set gates,
-the CheZOD overlap flags and `test_component`.
+`--prefilter-mode 2` replaces by aligning every pair; `--comp-bias-corr 0` turns
+off the composition-bias correction of the alignment scores. mmseqs gets no
+identity or coverage threshold, because it would skip pairs by length ratio
+(`-c`) or drop the alternative alignments behind a weak best one
+(`--min-seq-id`). `-e 100` only lets mmseqs report every alignment above the
+floor; `check_evalue_headroom` fails a search in which that cap could have
+hidden one. `is_leak` applies the thresholds to every parsed alignment. The same
+search serves stage 2, the package gate, the test-set gates, the CheZOD overlap
+flags and `test_component`.
 
 ### Stage 1: remove cluster members
 
@@ -344,8 +343,7 @@ Both rules come from earlier builds and are not re-measured per build:
 - **Side-chain shifts** (`trizod/shifts/correct.py`). A side-chain carbon takes
   the chain's LACS CA offset (`lacs_off_CA_ppm`), unless its absolute value
   exceeds 5 ppm; side-chain 1H and 15N shifts stay as deposited. The rule was
-  measured on the released chains of the August 2026 build; later builds keep
-  it without testing it again.
+  measured on the released chains of the August 2026 build.
 - **Far outliers** (`trizod/shifts/outliers.py`). The medians and median
   absolute deviations per residue type and atom come from the deposited shifts
   of the October 2026 build (`mad_reference.csv` names it in its header;
@@ -541,9 +539,8 @@ what the earlier ones left, so a window counts from the current end:
 4. a GB1 fusion, from 4 residues before its first strand (`KLILNGKTLKGETT` or
    `KLALNGKTLKGETT`) to the end of `DDATKTFTVTE`;
 5. a C-terminal His tag within the last 20 residues, with everything after it.
-   Only then are an `LE` linker right before it and a TEV, thrombin or 3C site
-   in the last 20 residues left (the last occurrence of each) removed too, each
-   with everything after it.
+   Then an `LE` linker just before it is removed, and the last TEV, thrombin
+   or 3C site in the last 20 residues left, each with everything after it.
 
 Such a chain is no valid test chain, so `finalize` refuses the release and the
 list must change. Every test × training pair with such a run after tag removal

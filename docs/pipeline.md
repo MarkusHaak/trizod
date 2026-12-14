@@ -212,8 +212,8 @@ catches only what LACS left; under `potenci-only` it is the only correction.
    this `delta_AIC`). Otherwise the offset is 0.
 4. **Running offset** (`compute_running_offsets()`): per atom type, a running mean and
    standard deviation (population) of the weighted SCS over windows of 9 consecutive
-   compared shifts of that type (those POTENCI predicts). Residues without one are
-   skipped, so a window may span more than 9 residues, and each window is centred: its
+   compared shifts of that type (those POTENCI predicts). Residues without such a
+   shift are skipped, so a window may span more than 9 residues, and each window is centred: its
    values belong to its fifth shift. The position used is the residue with the lowest
    mean standard deviation across atom types, among the residues on which a full window
    of every atom type observed in the chain is centred. If an observed type has fewer

@@ -14,9 +14,8 @@ agreement. The CLI that drives them into a summary report lives at
 The matching, step by step:
 
 1. Each published CheZOD1325 sequence is aligned to every record of its BMRB
-   entry in the ``scores.json`` (:func:`trizod.align.local_align`:
-   Smith-Waterman, BLOSUM62 with X = 0, gap open 11 and extend 1, so a gap of
-   k positions scores -(10 + k)).
+   entry in the ``scores.json`` (:func:`trizod.align.local_align`, whose module
+   gives the scoring and the gap convention).
 2. The record with the most identical aligned residues is kept; on a tie, the
    first in file order (:func:`best`).
 3. Its residues are paired with the published ones without gaps, at the

@@ -107,8 +107,8 @@ references. Three settings decide how they are read:
 A recorded value that is physically impossible is invalid at every tier and never
 replaced by a default: a pH outside 0.5–14, a temperature outside 250–373 K, a
 negative ionic strength. A pD is converted to pD − 0.4; a pH* reading is used as
-pH. The range check comes after these conversions: a pD is checked as pD − 0.4, and
-a temperature in K after the °C/°F conversion and the `unit-corrections` repair. A
+pH. The range check comes after these conversions, and for a temperature after
+the °C/°F conversion and the `unit-corrections` repair. A
 temperature deposited as `25` without a unit is therefore 298.15 K and valid where
 `unit-corrections` is on, but 25 K and invalid at moderate, which reads it as K
 (strict, without `unit-assumptions`, counts it as missing).
