@@ -40,6 +40,26 @@ table, entity assembly and entity. Most entries give one row; complexes and entr
 several shift tables give more. The chain ID is
 `<entryID>_<stID>_<entity_assemID>_<entityID>`.
 
+### Which chains are read
+
+`BmrbEntry.get_peptide_shifts()` (`trizod/bmrb/bmrb.py`) lists the chains. Only
+entities of polymer type `polypeptide(L)` give one; other entity and polymer types
+(D-peptides, nucleic acids, non-polymers) are left out without a message. It skips,
+with an error logged:
+
+- a shift table whose condition list is missing, or that cites an experiment or a
+  sample the entry lacks. An entry without an experiment list ignores the experiment
+  citation. A table that cites no sample is kept and judged on every sample of the
+  entry ([filtering.md](filtering.md#where-the-filter-looks));
+- a chain whose entity assembly no assembly holds, or more than one even when the
+  `Entity_ID` must match (an empty `Entity_ID` is accepted when one assembly fits);
+- a chain whose entity, entity type or polymer type is missing.
+
+In the 2026-11-11 snapshot (dataset v0.4.3) these rules skip 24 of the 18,507
+L-polypeptide chains of the shift tables.
+
+### Which columns are filled
+
 `fill_row_data()` fills each row:
 
 | Group | Columns |
@@ -67,9 +87,13 @@ C, CA, CB, HA, H, N and HB.
   sequence, as `X` or as the parent letter the deposited one-letter code gives it.
 - Shifts with a deposited error above 1.3 ppm are dropped, and so are shifts whose
   ambiguity code is not 1, 2 or unset.
-- A table whose residues do not match the sequence, or that holds two different values
-  for one atom, gives no shifts at all. The row then has no shift count and fails the
-  missing-value check of Stage 3.
+- A chain gives no shifts at all when its table fails a check: a `Seq_ID` that is not
+  an integer from 1 to the sequence length or, on a canonical residue, a `Comp_ID`
+  that differs from the sequence or a value that is not a number. After the error and
+  ambiguity filters, it also gives none when an HA2 or HA3 shift sits on a residue
+  other than Gly or an HB1 on a residue other than Ala (no slot takes them), or when
+  two rows of one atom differ in value or in deposited error; exact repeats are merged
+  first. The row then has no shift count and fails the missing-value check of Stage 3.
 
 The shift array is not kept in the table; Stage 4 reads it again.
 
@@ -134,8 +158,9 @@ at the sample's temperature, pH and ionic strength. The prediction includes:
 - neighbour effects over a 5-residue window;
 - a temperature correction;
 - a pH correction for the titratable residues (D, E, H, C, K, R, Y), in which ionic
-  strength enters through Debye-Hückel screening. As in upstream POTENCI, the pH
-  correction is skipped at exactly pH 7.0, which includes every imputed pH.
+  strength enters through Debye-Hückel screening. The pH correction is skipped at
+  exactly pH 7.0, which includes every imputed pH (`potenci.uses_ph_corr()`). Upstream
+  POTENCI skips it from pH 6.99 to 7.01; see [potenci.md](potenci.md#the-ph-correction-at-ph-70).
 
 POTENCI predicts nothing for the first and the last residue, for non-canonical residues,
 and for Pro H, Gly CB and Gly HB. It takes most of the run time (about 92 %, mostly the
@@ -179,19 +204,26 @@ catches only what LACS left; under `potenci-only` it is the only correction.
    without an offset.
 2. **Outliers** (`get_outlier_mask()`): a residue is left out of the estimate if its own Z
    exceeds 6, or if its triplet Z exceeds 6 and its own Z is above 0. A single shift is
-   left out if its weighted SCS exceeds 6.
+   left out if its weighted SCS exceeds 6 in absolute value (in the repeat of step 4,
+   after the running offset is subtracted).
 3. **Global offset** (`compute_offsets()`): per atom type, the mean weighted SCS of the
    shifts not left out. It is accepted if at least 4 shifts remain and
    `ln(sd₀/sd) × n − 1` is at least 6 (`sd₀` without, `sd` with the offset; the code calls
    this `delta_AIC`). Otherwise the offset is 0.
-4. **Running offset** (`compute_running_offsets()`): per atom type, the mean over a window
-   of 9 consecutive shifts of that type, at the one position with the lowest mean standard
-   deviation across atom types, subject to the same test (> 6, n = 9). It is never
-   applied; it only gives a second view of which shifts are outliers. If a running offset
-   passes the test and the mean triplet Z with it is not above the mean triplet Z without
-   any offset, step 2 is repeated with the running offset subtracted, and the global
-   offset of step 3 is recomputed over the shifts that remain, from the SCS without the
-   running offset.
+4. **Running offset** (`compute_running_offsets()`): per atom type, a running mean and
+   standard deviation (population) of the weighted SCS over windows of 9 consecutive
+   compared shifts of that type (those POTENCI predicts). Residues without one are
+   skipped, so a window may span more than 9 residues, and each window is centred: its
+   values belong to its fifth shift. The position used is the residue with the lowest
+   mean standard deviation across atom types, among the residues on which a full window
+   of every atom type observed in the chain is centred. If an observed type has fewer
+   than 9 compared shifts, no residue qualifies and the step is skipped. At that
+   position, the running mean of a type passes if `ln(rms/sd) × 9 − 1` exceeds 6 (`rms`
+   without, `sd` with the window's mean). The running offset is never applied; it only
+   gives a second view of which shifts are outliers. If a running offset passes the test
+   and the mean triplet Z with it is not above the mean triplet Z without any offset,
+   step 2 is repeated with the running offset subtracted, and the global offset of step 3
+   is recomputed over the shifts that remain, from the SCS without the running offset.
 5. The final weighted SCS use the global offset of step 3, or its recomputation in step 4.
    A published offset is therefore always a global mean or 0.
 
