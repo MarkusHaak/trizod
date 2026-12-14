@@ -495,6 +495,104 @@ def test_metal_never_makes_an_entry_bound_on_its_own():
 
 
 # --------------------------------------------------------------------------- #
+# terminal caps (ACE, NH2) belong to the chain, they are no partner
+# --------------------------------------------------------------------------- #
+
+
+def _non_polymer(eid, comp_id, name):
+    return SimpleNamespace(
+        id=eid,
+        name=name,
+        type="non-polymer",
+        polymer_type="",
+        nonpolymer_comp_id=comp_id,
+        nonpolymer_comp_label=f"$chem_comp_{comp_id}",
+    )
+
+
+def _member(rid, eid):
+    return EntityAssemblyRow(
+        str(rid), f"m{rid}", eid, f"$e{eid}", "native", "no", "", ""
+    )
+
+
+@pytest.mark.parametrize("cap", ["ACE", "NH2"])
+def test_a_terminal_cap_alone_does_not_make_an_entry_bound(cap):
+    """A cap deposited as its own non-polymer entity, here also an assembly
+    member, is part of the chain: no non-polymer partner, no second member."""
+    entry = stub_entry(assembly_rows=[_member(1, "1"), _member(2, "2")])
+    entry.entities["2"] = _non_polymer("2", cap, "cap")
+    out = comp.detect_bound(entry)
+    assert out["is_bound"] is False
+    assert out["has_non_polymer"] is False
+    assert out["multi_protein_assembly"] is False
+    assert out["ligand_comp_ids"] == ""
+    assert out["ligand_names"] == ""
+
+
+def test_a_cap_beside_a_ligand_leaves_the_entry_bound():
+    entry = stub_entry()
+    entry.entities["2"] = _non_polymer("2", "ACE", "ACETYL GROUP")
+    entry.entities["3"] = _non_polymer("3", "ATP", "ATP")
+    out = comp.detect_bound(entry)
+    assert out["is_bound"] is True
+    assert out["has_non_polymer"] is True
+    assert out["ligand_comp_ids"] == "ATP"
+
+
+def test_free_acetate_is_no_cap():
+    """ACT (acetate) is a free molecule; only ACE (acetyl group) is a cap."""
+    entry = stub_entry()
+    entry.entities["2"] = _non_polymer("2", "ACT", "ACETATE ION")
+    assert comp.detect_bound(entry)["is_bound"] is True
+
+
+@requires_bmrb_data
+@pytest.mark.parametrize("entry_id", [39, 4842, 6547])
+def test_capped_chains_with_no_other_molecule_are_not_bound(entry_id):
+    """bmr39 (rat-liver metallothionein-2, N-terminal ACE), bmr4842 (peptide YY,
+    C-terminal NH2), bmr6547 (LAH4, NH2): the cap is the only non-polymer
+    entity, so these were bound only through it."""
+    out = comp.detect_bound(load_entry(entry_id))
+    assert out["is_bound"] is False
+    assert out["has_non_polymer"] is False
+
+
+@requires_bmrb_data
+def test_caps_on_a_complex_leave_it_bound():
+    """bmr6581 — Hck SH3 domain with the capped PD1 peptide (ACE, NH2)."""
+    out = comp.detect_bound(load_entry(6581))
+    assert out["multi_protein_assembly"] is True
+    assert out["is_bound"] is True
+
+
+@requires_bmrb_data
+def test_reviewed_is_bound_rows_agree_with_the_classifier():
+    """docs/dataset/known_issues_reviewed.tsv states each reviewed chain's
+    ``is_bound``: bound only through a cap or modified-residue entity, or
+    unbound although a partner is known. The classifier must still say so."""
+    from trizod import paths
+    from trizod.dataset import known_issues as ki
+    from trizod.dataset.bound_overrides import load_bound_overrides
+
+    claims = {
+        "is_bound_cap_only": True,
+        "is_bound_modified_residue_only": True,
+        "is_bound_partner_not_listed": False,
+    }
+    overridden = set(load_bound_overrides())
+    wrong = []
+    for line in (paths.ROOT / ki.REVIEWED_TSV).read_text().splitlines()[1:]:
+        chain, issue = line.split("\t")[:2]
+        entry_id = chain.split("_")[0]
+        if issue not in claims or entry_id in overridden:
+            continue
+        if comp.detect_bound(load_entry(entry_id))["is_bound"] is not claims[issue]:
+            wrong.append((chain, issue))
+    assert wrong == []
+
+
+# --------------------------------------------------------------------------- #
 # PR0 — the build must not swallow classifier errors
 # --------------------------------------------------------------------------- #
 

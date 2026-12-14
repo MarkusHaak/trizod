@@ -87,7 +87,7 @@ scoring commit from this stamp.
 |---|---|---|
 | withdrawn entries | entries the BMRB no longer lists publicly | `trizod/dataset/data/withdrawn_entries.tsv` |
 | length | sequences shorter than 20 residues | `MIN_SEQ_LEN` in `build.py` |
-| bound complexes | chains of entries that hold more than one molecule (below) | `trizod/dataset/composition.py` |
+| bound complexes | chains of entries that hold more than one molecule (below) | `trizod/dataset/composition.py`, `trizod/dataset/data/bound_overrides.tsv` |
 | placeholders | sequences of which more than 20 % is the literal `X` | `--max-unknown-fraction` (default 0.2) |
 | exclusion table | chains whose deposited shifts are known to be wrong | `trizod/dataset/data/excluded_chains.tsv` |
 
@@ -99,12 +99,21 @@ chains).
 **Bound complexes.** An entry is bound (`is_bound`) when it has a non-polymer
 entity (a ligand, a drug, a metal ion or cofactor), a nucleic-acid entity (DNA,
 RNA or a DNA/RNA hybrid), or an assembly with more than one distinct entity.
-A `water` entity does not count. Homo-oligomers reference one entity several
+A `water` entity does not count, nor does a terminal cap deposited as an
+entity of its own (the N-terminal acetyl ACE or the C-terminal amide NH2): it is
+part of the chain. Homo-oligomers reference one entity several
 times and are kept (`--exclude-homo-oligomers` drops them; off by default).
-Metal and ligand identities are labels only. Unbound entries whose assemblies
-declare a partner outside their entity records are listed in
-`final_dataset/declared_partners.tsv` for review (known issue
-`is_bound_partner_not_listed`).
+Metal and ligand identities are labels only. An entry that names its partner
+only outside its entity records (as a sample component, in the assembly's ligand
+count or a row without an entity, or in the entry title) is set bound after
+review of its raw file: `trizod/dataset/data/bound_overrides.tsv`, one row per
+entry with the evidence. The Parquet's `is_bound` carries the reviewed value,
+and each released chain of a listed entry gets the known issue
+`is_bound_set_by_review`. A listed entry that holds a pinned TriZOD test chain
+(by ID, or by sequence at strict, where the pin is resolved) or a CheZOD117
+chain stops the build. Unbound entries whose assemblies still declare a partner
+outside their entity records are listed in `final_dataset/declared_partners.tsv`
+for review (known issue `is_bound_partner_not_listed`).
 
 **Exclusion table.** Each listed chain gets the known issue `excluded_<reason>`.
 A listed chain that is in the pinned TriZOD test set (by ID or sequence) or is

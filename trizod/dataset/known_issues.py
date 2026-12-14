@@ -19,6 +19,9 @@ BMRB pickle cache, or a table finalize is given; none is typed:
 * :func:`excluded_chains` -- the chains kept out of training by hand
   (``trizod/dataset/data/excluded_chains.tsv``), each checked to be in split
   ``excluded``;
+* :func:`bound_overrides` -- the chains whose ``is_bound`` the reviewed
+  override table sets (``trizod/dataset/data/bound_overrides.tsv``), each
+  checked to carry it;
 * :func:`chezod117_conditions`, :func:`few_scored_training` -- from the
   Parquet.
 """
@@ -398,6 +401,45 @@ def excluded_chains(path, rows_by_id: dict) -> list[tuple[str, str, str]]:
         raise SystemExit(
             f"{path}: {wrong} are on the exclusion table but not split excluded: "
             "the Parquet was built without the table"
+        )
+    return out
+
+
+#: Where the is_bound override table is, as the known-issue rows name it.
+BOUND_OVERRIDES_SOURCE = (
+    "trizod/dataset/data/bound_overrides.tsv of the code repository"
+)
+
+
+def bound_overrides(path, rows_by_id: dict) -> list[tuple[str, str, str]]:
+    """One ``is_bound_set_by_review`` row per released chain of an entry of the
+    ``is_bound`` override table (:mod:`trizod.dataset.bound_overrides`). A
+    chain whose ``is_bound`` differs from its entry's override means the
+    release was built without the table: an error. A listed entry with no
+    released chain is skipped."""
+    from trizod.dataset.bound_overrides import load_bound_overrides
+
+    table = load_bound_overrides(path)
+    out, wrong = [], []
+    for cid, row in sorted(rows_by_id.items(), key=lambda kv: natural_key(kv[0])):
+        override = table.get(str(row["entry_id"]))
+        if override is None:
+            continue
+        if row.get("is_bound") is not override.bound:
+            wrong.append(f"{cid} (is_bound {row.get('is_bound')})")
+            continue
+        out.append(
+            (
+                cid,
+                "is_bound_set_by_review",
+                f"{override.reason}; is_bound set {override.is_bound} by review "
+                f"({BOUND_OVERRIDES_SOURCE}) (split {row['split']})",
+            )
+        )
+    if wrong:
+        raise SystemExit(
+            f"{path}: {wrong} disagree with the is_bound override table: the "
+            "Parquet was built without the table"
         )
     return out
 
