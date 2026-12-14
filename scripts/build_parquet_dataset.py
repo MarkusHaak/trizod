@@ -1039,7 +1039,10 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "n_entities": _doc(
         "Distinct `_Entity` records of the entry (homodimer = 1)", _COMP_NULL
     ),
-    "has_non_polymer": _doc("Entry has a non-polymer entity", _COMP_NULL),
+    "has_non_polymer": _doc(
+        "Entry has a non-polymer entity other than a terminal cap (ACE, NH2)",
+        _COMP_NULL,
+    ),
     "has_nucleic": _doc("Entry has a DNA/RNA entity", _COMP_NULL),
     "has_metal": _doc("Entry has a metal (ion or cofactor)", _COMP_NULL),
     "has_metal_ion": _doc("Entry has a free metal ion", _COMP_NULL),
@@ -1054,7 +1057,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "ligand_comp_ids": _doc("Ligand component IDs; empty = none", _COMP_NULL),
     "ligand_names": _doc("Ligand names; empty = none", _COMP_NULL),
     "multi_protein_assembly": _doc(
-        "An assembly holds > 1 distinct non-water entity, protein or not",
+        "An assembly holds > 1 distinct entity, protein or not (water and terminal "
+        "caps aside)",
         _COMP_NULL,
     ),
     "n_copies": _doc(
@@ -1068,9 +1072,9 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
         _COMP_NULL,
     ),
     "is_bound": _doc(
-        "Entry has a non-polymer (metal, cofactor, ligand, capping group) or "
-        "nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are "
-        "not bound; or set after review (known issue `is_bound_set_by_review`). "
+        "Entry has a non-polymer (metal, cofactor, ligand; a terminal cap is part "
+        "of the chain) or nucleic-acid entity, or `multi_protein_assembly`; "
+        "homo-oligomers are not bound; or set after review (known issue `is_bound_set_by_review`). "
         "In no training pool",
         _COMP_NULL,
     ),

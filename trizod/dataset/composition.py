@@ -44,6 +44,14 @@ WATER_TYPE = "water"
 METAL_ION = "ion"
 METAL_COFACTOR = "cofactor"
 
+# Terminal caps: the N-terminal acetyl (ACE, "ACETYL GROUP") and the C-terminal
+# amide (NH2, "AMINO GROUP"). Some depositions list them as a non-polymer entity
+# of their own; they are part of the chain, so, like water, they are neither a
+# ligand nor an assembly member. Free acetate is ACT and stays a ligand. Of the
+# 2026-11-11 snapshot, 8 entries were bound only through a cap (39, 4842, 4845,
+# 6020, 6547, 17458, 34074, 34075).
+TERMINAL_CAP_COMP_IDS = frozenset({"ACE", "NH2"})
+
 _ELEMENTS = frozenset(
     """
     H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni
@@ -395,7 +403,9 @@ def detect_bound(entry) -> dict:
     ``is_bound`` = any of: a non-polymer entity (ligand/drug), a nucleic-acid
     entity (DNA/RNA), or an assembly containing more than one distinct
     non-water Entity. Homo-oligomers reference one Entity multiple times and
-    count as single-molecule; see ``n_copies`` for that axis.
+    count as single-molecule; see ``n_copies`` for that axis. A terminal cap
+    (``TERMINAL_CAP_COMP_IDS``) counts as part of its chain, like water as
+    nothing: it is no non-polymer entity, ligand or assembly member here.
 
     Metal status is a LABEL, never a membership criterion: every metal-bearing
     entity is a ``non-polymer`` entity, so ``has_metal`` implies
@@ -403,8 +413,16 @@ def detect_bound(entry) -> dict:
     """
     entities = list(entry.entities.values())
     entity_types = {e.id: _clean(e.type).lower() for e in entities}
+    cap_ids = {
+        e.id
+        for e in entities
+        if entity_types[e.id] not in (POLYMER_TYPE, WATER_TYPE)
+        and entity_comp_id(e).upper() in TERMINAL_CAP_COMP_IDS
+    }
 
-    has_non_polymer = any(t == NON_POLYMER_TYPE for t in entity_types.values())
+    has_non_polymer = any(
+        t == NON_POLYMER_TYPE and eid not in cap_ids for eid, t in entity_types.items()
+    )
     has_water = any(t == WATER_TYPE for t in entity_types.values())
     # No ``type == polymer`` guard: an absent Type tag must not hide a nucleic
     # acid whose Polymer_type says exactly what it is.
@@ -414,7 +432,7 @@ def detect_bound(entry) -> dict:
     has_other_ligand = False
     for e in entities:
         etype = entity_types[e.id]
-        if etype in (POLYMER_TYPE, WATER_TYPE):
+        if etype in (POLYMER_TYPE, WATER_TYPE) or e.id in cap_ids:
             continue
         if etype != NON_POLYMER_TYPE:
             # SACCHARIDE / D-SACCHARIDE / unset Type: a ligand only when the
@@ -435,13 +453,15 @@ def detect_bound(entry) -> dict:
         if name:
             ligand_names.append(" ".join(name.split()))
 
-    # Assembly composition. ``water`` is excluded from the member set: three
-    # protein-only depositions (bmr25640, bmr34125, bmr34240) were dropped from
-    # every tier solely because a WATER entity is listed alongside the protein.
+    # Assembly composition. ``water`` and terminal caps are excluded from the
+    # member set: three protein-only depositions (bmr25640, bmr34125, bmr34240)
+    # were dropped from every tier solely because a WATER entity is listed
+    # alongside the protein.
     # ``n_entity_assembly_rows`` stays raw (no exclusions, no interpretation);
     # ``n_copies`` counts polymer entities only, so a nanodisc deposition
     # reports the protein's stoichiometry and not its 250 lipid records.
-    water_ids = {eid for eid, t in entity_types.items() if t == WATER_TYPE}
+    non_member_ids = {eid for eid, t in entity_types.items() if t == WATER_TYPE}
+    non_member_ids |= cap_ids
     polymer_ids = {eid for eid, t in entity_types.items() if t == POLYMER_TYPE}
     multi_protein_assembly = False
     n_entity_assembly_rows = 0
@@ -451,7 +471,7 @@ def detect_bound(entry) -> dict:
         member_ids = {
             _clean(r.entity_id)
             for r in asm.entity_assembly_rows
-            if _clean(r.entity_id) and _clean(r.entity_id) not in water_ids
+            if _clean(r.entity_id) and _clean(r.entity_id) not in non_member_ids
         }
         if len(member_ids) > 1:
             multi_protein_assembly = True

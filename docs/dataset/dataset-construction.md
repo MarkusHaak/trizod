@@ -87,7 +87,9 @@ chains).
 **Bound complexes.** An entry is bound (`is_bound`) when it has a non-polymer
 entity (a ligand, a drug, a metal ion or cofactor), a nucleic-acid entity (DNA,
 RNA or a DNA/RNA hybrid), or an assembly with more than one distinct entity.
-A `water` entity does not count. Homo-oligomers reference one entity several
+A `water` entity does not count, nor does a terminal cap deposited as an
+entity of its own (the N-terminal acetyl ACE or the C-terminal amide NH2): it is
+part of the chain. Homo-oligomers reference one entity several
 times and are kept (`--exclude-homo-oligomers` drops them; off by default).
 Metal and ligand identities are labels only. An entry that names its partner
 only outside its entity records (as a sample component, in the assembly's ligand

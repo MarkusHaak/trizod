@@ -103,7 +103,7 @@
 | # | Column | Arrow type | Meaning | Null / NaN |
 |--:|---|---|---|---|
 | 19 | `n_entities` | `int32` | Distinct `_Entity` records of the entry (homodimer = 1) | unclassified |
-| 23 | `has_non_polymer` | `bool` | Entry has a non-polymer entity | unclassified |
+| 23 | `has_non_polymer` | `bool` | Entry has a non-polymer entity other than a terminal cap (ACE, NH2) | unclassified |
 | 24 | `has_nucleic` | `bool` | Entry has a DNA/RNA entity | unclassified |
 | 25 | `has_metal` | `bool` | Entry has a metal (ion or cofactor) | unclassified |
 | 26 | `has_metal_ion` | `bool` | Entry has a free metal ion | unclassified |
@@ -113,10 +113,10 @@
 | 31 | `metal_comp_ids` | `list<string>` | Metal component IDs; empty = none | unclassified |
 | 32 | `ligand_comp_ids` | `list<string>` | Ligand component IDs; empty = none | unclassified |
 | 33 | `ligand_names` | `list<string>` | Ligand names; empty = none | unclassified |
-| 21 | `multi_protein_assembly` | `bool` | An assembly holds > 1 distinct non-water entity, protein or not | unclassified |
+| 21 | `multi_protein_assembly` | `bool` | An assembly holds > 1 distinct entity, protein or not (water and terminal caps aside) | unclassified |
 | 20 | `n_copies` | `int32` | Lower bound on a polymer entity's copies, max over the entry (metadata `n_copies_semantics`) | unclassified or classifier error |
 | 30 | `has_conformational_isomer` | `bool` | An assembly row deposits `Conformational_isomer` yes; genuine oligomers set it too, so it does not lower `n_copies` | unclassified |
-| 22 | `is_bound` | `bool` | Entry has a non-polymer (metal, cofactor, ligand, capping group) or nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are not bound; or set after review (known issue `is_bound_set_by_review`). In no training pool | unclassified |
+| 22 | `is_bound` | `bool` | Entry has a non-polymer (metal, cofactor, ligand; a terminal cap is part of the chain) or nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are not bound; or set after review (known issue `is_bound_set_by_review`). In no training pool | unclassified |
 
 ## Cross-references, replicates and design
 
