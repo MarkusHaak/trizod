@@ -925,21 +925,22 @@ def candidate_pairs(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def orient(cand: pd.DataFrame, seed: int = DIR_SEED) -> pd.DataFrame:
-    """Set ``ref`` / ``oth``: for ``bf`` pairs ref = the unbound chain, oth = the bound one;
-    ``ff`` pairs are oriented at random (one draw per candidate, in candidate order)."""
+    """Set ``ref`` / ``oth``: ref = ``b`` and oth = ``a`` for every kind but ``ff`` (``bf``:
+    the unbound and the bound chain; ``mf`` of Supplementary Fig. S23: the chain without
+    and the chain with a membrane mimetic); ``ff`` pairs are oriented at random (one draw
+    per candidate, in candidate order)."""
     rng = np.random.default_rng(seed)
     cand["ff_flip"] = (cand.kind == "ff") & (rng.random(len(cand)) < 0.5)
-    cand["ref"] = np.where(
-        cand.kind == "bf", cand.b, np.where(cand.ff_flip, cand.b, cand.a)
-    )
-    cand["oth"] = np.where(
-        cand.kind == "bf", cand.a, np.where(cand.ff_flip, cand.a, cand.b)
-    )
+    fixed = cand.kind != "ff"
+    cand["ref"] = np.where(fixed, cand.b, np.where(cand.ff_flip, cand.b, cand.a))
+    cand["oth"] = np.where(fixed, cand.a, np.where(cand.ff_flip, cand.a, cand.b))
     return cand
 
 
-def direction_pairs(refresh: bool = False):
-    """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
+def pair_chains(refresh: bool = False) -> pd.DataFrame:
+    """The release chains the pairs of :func:`direction_pairs` are drawn from, with their
+    partner class, a trivial-partner flag, the non-native flag (``NONNATIVE`` state,
+    cosolvent, membrane mimetic, high pressure or solid sample) and ``cond_deposited``."""
     cols = ["id", "entry_id", "st_id", "entity_id", "entity_name", "sequence", "gscores", "k", "mask",
             "ph", "temperature", "physical_state", "cosolvent_evidence",
             "membrane_mimetic_sample", "pressure_bar", "sample_state_evidence", "is_bound",
@@ -957,7 +958,21 @@ def direction_pairs(refresh: bool = False):
     # default otherwise): the paper's one definition, as for the pairs of Fig. 4a
     dep = rs.chain_deposited(df.entry_id, df.st_id)
     df["cond_deposited"] = [d["ph"] and d["temperature"] for d in dep]
-    cand = candidate_pairs(df)
+    return df
+
+
+def direction_pairs(refresh: bool = False):
+    """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
+    df = pair_chains(refresh)
+    return pair_residues(df, candidate_pairs(df))
+
+
+def pair_residues(df: pd.DataFrame, cand: pd.DataFrame, nonnative: str = "nonnative"):
+    """``(pairs, residues)`` of the candidate pairs ``cand`` (``sg, a, b, kind``) of the
+    chains ``df`` (:func:`pair_chains`). Re-depositions and pairs with fewer than
+    ``MIN_COSCORED`` co-scored residues are dropped; ``cond_ok`` and ``both_native`` (from
+    the ``df`` column ``nonnative``) are set per pair; one residue row per co-scored residue
+    of each pair, oriented by :func:`orient`."""
     sh = load_shifts(set(cand.a) | set(cand.b)).drop_duplicates(
         ["id", "seq_id", "atom_id"]
     )
@@ -967,6 +982,7 @@ def direction_pairs(refresh: bool = False):
     cand["redep"] = [
         is_redeposition(shd.get(a), shd.get(b))[0] for a, b in zip(cand.a, cand.b)
     ]
+    n_cand = cand.kind.value_counts().to_dict()
     n_redep = cand.groupby("kind").redep.sum().to_dict()
     cand = cand[~cand.redep].copy()
     G = {i: sp.arr(v) for i, v in zip(df.id, df.gscores)}
@@ -977,9 +993,10 @@ def direction_pairs(refresh: bool = False):
     cand["pid"] = np.arange(len(cand))
     di = df.set_index("id")
     for s in "ab":
-        for c in ["entry_id", "ph", "temperature", "nonnative", "partner_class", "trivial",
+        for c in ["entry_id", "ph", "temperature", "partner_class", "trivial",
                   "citation_doi", "physical_state", "cond_deposited"]:  # fmt: skip
             cand[f"{s}_{c}"] = di.loc[cand[s], c].values
+        cand[f"{s}_nonnative"] = di.loc[cand[s], nonnative].values
     # an imputed pH or temperature is treated like a missing one: never "matched"
     cand["cond_ok"] = (
         cand.a_cond_deposited.astype(bool)
@@ -1005,6 +1022,7 @@ def direction_pairs(refresh: bool = False):
             "natom_r": nr[idx], "natom_o": no[idx],
         }))  # fmt: skip
     res = pd.concat(rows, ignore_index=True)
+    cand.attrs["n_cand"] = {k: int(v) for k, v in n_cand.items()}
     cand.attrs["n_redep"] = {k: int(v) for k, v in n_redep.items()}
     return cand, res
 

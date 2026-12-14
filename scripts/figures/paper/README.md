@@ -40,6 +40,7 @@ RUN="uv run --extra figures --with pyarrow python"
 # 1. numbers
 $RUN scripts/manuscript/make_numbers.py --out-dir "$NUM" --fig-dir "$OUT"
 $RUN scripts/manuscript/bound_numbers.py --out-dir "$NUM"
+$RUN scripts/manuscript/s23_numbers.py --out-dir "$NUM"
 $RUN scripts/manuscript/threshold_numbers.py --framework-dir "$TRIZOD_THRESHOLD_FRAMEWORK_DIR" \
     --release "$TRIZOD_RELEASE_DIR" --out "$NUM/numbers_threshold.tex"
 
@@ -50,7 +51,7 @@ for g in fig1b_record fig1c_scale fig2_composition fig1a_ubiquitin fig2a_kpaired
          supp_s4_conditions supp_s5_composition supp_s6_rereferencing supp_s7_replicates \
          supp_s8_replicate_gallery supp_s12_failure_cases supp_s15_shift_companion \
          supp_s16_mad_flag supp_s17_chezod_reproduction fig2b_panav supp_s20_threshold \
-         supp_s23_bound_trend; do
+         supp_s23_bound_trend supp_s27_bound_profiles; do
     $RUN scripts/figures/paper/$g.py --out-dir "$OUT"
 done
 
@@ -188,9 +189,10 @@ NMR-STAR files (`paper_raw_scan.py`).
 | S20, G-score cuts | `supp_s20_threshold.py` | `S20.pdf`; `suppfigs_d_data/S20*.csv` | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
 | S21, what strict filtering removes | `fig3b_conditions.py` | `fig4d.pdf` (100 x 47 mm); `source_data/fig4d.csv` | as Fig. 4a |
 | S22, TriZOD against rBMRB | `scripts/rbmrb/fig_rbmrb_comparison.py` | `fig_rbmrb_comparison.pdf` in `$RBMRB_OUT`, not `--out-dir`; the draft holds it as `S22.pdf` | the rBMRB comparison runs (settings and run order in `scripts/rbmrb/rbmrb_common.py`) |
-| S23, binding shifts G towards order | `supp_s23_bound_trend.py` | `S23.pdf`; `fig4_data/S23_bins.csv`, `S23_sequences.csv` | as Fig. 4c |
+| S23, binding shifts G towards order; a membrane mimetic changes it more often (c, d, since 14 Dec 2026) | `supp_s23_bound_trend.py` (numbers of c, d and of the pair rules: `scripts/manuscript/s23_numbers.py`) | `S23.pdf` (160 x 116 mm); `fig4_data/S23_bins.csv`, `S23_sequences.csv`, `S23_membrane_pairs.csv` | as Fig. 4c |
 | S24, CheZOD1325 reproduction | `fig2c_chezod.py` | `S24.pdf` (78 x 58 mm, no letter); `source_data/fig3c_chezod.csv` | CheZOD1325, the LACS-off run (`$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, or `--potenci-only PATH`), unfiltered tier |
 | S25, disorder shares per set | `fig3c_split.py` | `S25.pdf` (78 x 58 mm, no letter); `fig5_data/fig5b_disorder_classes.csv`, `fig5ab_numbers.json` | as Fig. 1d |
+| S27 (proposed ID), prothymosin α and measles NTAIL free and bound | `supp_s27_bound_profiles.py` | `S27.pdf` (160 x 47 mm); `source_data/S27_profiles.csv` | as Fig. 4c |
 
 The draft does not place S4, S10, S17 and S18 at present; their scripts still run, and
 `make_numbers.py` uses the S10 and S17 analyses.
@@ -236,15 +238,16 @@ Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 
   `$TRIZOD_CACHE_DIR`): `manuscript_numbers/`, `paper_figures/` (raw scan, deposited
   conditions, entry authors, S3 cosolvent groups), `paper_figs/` (PANAV loop map, S6c
   recovery, S8 case search, CheZOD117 components), `fig1c_mmseqs/`, `fig3c_split/` and
-  `bound_numbers/` (Fig. 4c, S23, `bound_numbers.py`). Each cache is keyed by its inputs:
+  `bound_numbers/` (Fig. 4c, S23, S27, `bound_numbers.py`, `s23_numbers.py`). Each cache is keyed by its inputs:
   the snapshot's `BMRB_SNAPSHOT.json`, the bundle's `MANIFEST.json` or the release
   Parquets, the code that computes it, and the MMseqs2 inputs, options and version. A cache
   written for other inputs is recomputed, never reused, so one cache folder serves every
   build. To force a recompute, pass `--refresh` (`make_numbers.py`, `bound_numbers.py`,
-  `fig2_composition.py`, `fig3c_split.py`, `fig4d_bound.py`, S8, S23) or `--recompute`
+  `s23_numbers.py`, `fig2_composition.py`, `fig3c_split.py`, `fig4d_bound.py`, S8, S23,
+  S27) or `--recompute`
   (S6), or delete the cache.
-- **MMseqs2 version.** Figs. 1d, 1e, 3c and 4c, S8, S10, S23, S25, `make_numbers.py` and
-  `bound_numbers.py` stop unless the binary is the version the bundle's `MANIFEST.json`
+- **MMseqs2 version.** Figs. 1d, 1e, 3c and 4c, S8, S10, S23, S25, `make_numbers.py`,
+  `bound_numbers.py` and `s23_numbers.py` stop unless the binary is the version the bundle's `MANIFEST.json`
   records. Versions differ on alignments near the thresholds.
 - **G-score cuts.** The cuts are set in `paper_config.py` only: `G_ORD` = 0.15 (ordered
   below), `G_DIS` = 0.35 (the binary cut) and `G_CONF` = 0.70 (confidently disordered
