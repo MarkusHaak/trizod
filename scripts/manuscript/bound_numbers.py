@@ -616,6 +616,8 @@ def trend_macros(M: Macros, extra: dict) -> None:
     b, f = tr["bf"], tr["ff"]
     M.add("nTrendSeqs", I(b["n_seq"]), f"sequences with a bound-unbound pair of Fig. 4d, right, sharing >= 10 residues at matched shift count | {src}")  # fmt: skip
     M.add("nTrendRepSeqs", I(f["n_seq"]), f"the same for unbound replicate pairs | {src}")  # fmt: skip
+    M.add("nTrendSeqDrop", I(tr["n_more"]), f"of nTrendSeqs, sequences whose mean Delta G (free minus bound) is at least 0.1 (Supplementary Fig. S23b) | {src}")  # fmt: skip
+    M.add("nTrendSeqRise", I(tr["n_less"]), f"of nTrendSeqs, sequences whose mean Delta G is at most -0.1 (Supplementary Fig. S23b) | {src}")  # fmt: skip
     for nm, e in (("", b["est"]), ("Rep", f["est"])):
         v, lo, hi = e["mean"]
         lab = "replicates" if nm else "free minus bound"

@@ -3692,6 +3692,19 @@ def sec_n_offset_disorder(C):
         "Parquet lacs_off_N_ppm (!= 0), gscores (chain mean over scored residues)",
         "r2",
     )
+    # the class sizes, the denominators above and of pctOffNAboveStrict* (Methods, 14 Dec 2026)
+    for name, mk, cls in (
+        ("nOffNChainsDisordered", dis, f"mean G >= {G_DIS_TXT}"),
+        ("nOffNChainsOrdered", ordd, f"mean G < {G_ORD_TXT}"),
+    ):
+        R.add(
+            name,
+            I(int(mk.sum())),
+            f"chains with {cls} and a LACS 15N offset (the denominators of "
+            "ppmLacsNDisorderGap and pctOffNAboveStrict*)",
+            "Parquet lacs_off_N_ppm (!= 0), gscores (chain mean over scored residues)",
+            "r2",
+        )
     # PANAV on the lists of Fig. 2b (its corrections negated to offsets), classed by the
     # mean G of the chain that represents each list
     _pan, M, _st = panav_matched(C)
@@ -3913,6 +3926,20 @@ def sec_story_blueprint(C):
     R.add("tempOneFactorTopB", _num_or_int(top.temperature_b), "temperature (K) of the second chain of the top-ranked one-factor pair", src4, "r4")  # fmt: skip
     R.add("resOneFactorTopRunStart", I(top.cross_start), "first residue (sequence position) of that run", src4, "r4")  # fmt: skip
     R.add("resOneFactorTopRunEnd", I(top.cross_end), "last residue (sequence position) of that run", src4, "r4")  # fmt: skip
+    # the longest well-measured run that crosses the other way (author review ME-79, 14 Dec 2026)
+    ga, gb = D.G_unf[top.a], D.G_unf[top.b]
+    ka, kb = np.asarray(D.K_unf[top.a], float), np.asarray(D.K_unf[top.b], float)
+    cross_a, cross_b = fr.crossing_masks(ga, gb)
+    other = cross_b if top.disordered_in == top.a else cross_a
+    with np.errstate(invalid="ignore"):
+        runs = fr._runs(other & (ka >= fr.RANK_K_MIN) & (kb >= fr.RANK_K_MIN))
+    if not runs:
+        raise SystemExit(
+            "make_numbers: the top one-factor pair has no run crossing the other way"
+        )
+    s_rev, e_rev = max(runs, key=lambda r: (r[1] - r[0], -r[0]))
+    R.add("resOneFactorTopRevRunStart", I(s_rev + 1), "first residue of the longest run that crosses the other way in the top-ranked one-factor pair (disordered at the second temperature, ordered at the first)", src4, "r4")  # fmt: skip
+    R.add("resOneFactorTopRevRunEnd", I(e_rev + 1), "last residue of that run", src4, "r4")  # fmt: skip
     R.add("absDGOneFactorTop", F(top.mean_absdg, 3), "per-pair mean |dG| of the top-ranked pair", src4, "r4")  # fmt: skip
 
 
