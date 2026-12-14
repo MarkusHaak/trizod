@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""Supplementary Fig. S27 (proposed ID) -- two more proteins measured free and bound:
-prothymosin alpha stays disordered on histone H1, measles NTAIL orders further on XD.
+"""Supplementary Fig. S27 (proposed ID) -- prothymosin alpha stays disordered on histone H1.
 
 New on 14 Dec 2026 (author review ME-80: "can we show that as a supplementary figure?", on
-the Results sentence that prothymosin alpha stays disordered when it binds histone H1). Two
-cells of Fig. 4c's size (``fig4d_bound.W`` x ``fig4b_pair.PANEL_H`` = 80 x 47 mm) side by
-side, in the profile look of Fig. 4b-d (``fig4b_pair.profile_panel``): G of the free chain
-(solid) and the bound chain (dashed) on UniProt numbers, light grey between them.
+the Results sentence that prothymosin alpha stays disordered when it binds histone H1). One
+cell of Fig. 4c's size (``fig4d_bound.W`` x ``fig4b_pair.PANEL_H`` = 80 x 47 mm), in the
+profile look of Fig. 4b-d (``fig4b_pair.profile_panel``): G of the free chain (solid) and
+the bound chain (dashed) on UniProt numbers, light grey between them. Prothymosin alpha free
+(BMRB 27215) and bound to histone H1 (27216), Borgia et al. 2018; UniProt P06454 1-111. The
+chain lacks UniProt residue 40, so both curves break there.
 
-a, prothymosin alpha free (BMRB 27215) and bound to histone H1 (27216), Borgia et al. 2018;
-   UniProt P06454 1-111. The chain lacks UniProt residue 40, so both curves break there.
-b, measles NTAIL free (6566) and bound to XD (6567), Kingston et al. 2004; UniProt P04851
-   477-505.
+A second panel, measles NTAIL on XD, was dropped at the author's request (14 Dec 2026): Fig.
+4c already shows a protein that folds on binding (4E-BP1), and Supplementary Table 17 lists
+NTAIL. ``PANELS`` still takes any case of ``fig4d_bound.CASES``; with more than one, the
+cells sit side by side and carry panel letters.
 
-The profiles, spans and drops are those of Fig. 4c and Supplementary Table 17
+The profile, span and drop are those of Fig. 4c and Supplementary Table 17
 (``fig4d_bound.case_analysis``: the release Parquet's ``gscores``, the span matching UniProt
-in both chains, tags excluded), so the caption quotes ``\\caseProTdG`` and ``\\caseNTAILdG``
-of ``numbers_bound.tex``.
+in both chains, tags excluded), so the caption quotes ``\\caseProTdG`` of
+``numbers_bound.tex``.
 
 Run (code worktree root; another build than the build of record: README.md, "Selecting the
 build"):
     uv run --extra figures --with pyarrow python \
         scripts/figures/paper/supp_s27_bound_profiles.py --out-dir <draft>/Figures/paper
-Outputs: S27.pdf (160 x 47 mm, placed at 1:1); source_data/S27_profiles.csv (one row per
-UniProt residue of each span: G free and bound); prints the drops of both cases and their
-longest runs below the binary threshold (:func:`ordered_run`).
+Outputs: S27.pdf (80 x 47 mm, placed at 1:1); source_data/S27_profiles.csv (one row per
+UniProt residue of the span: G free and bound); prints the drop and the longest runs below
+the binary threshold (:func:`ordered_run`).
 """
 
 from __future__ import annotations
@@ -42,15 +43,14 @@ import style_paper as sp
 
 OUT_NAME = "S27"
 CELL_W = fb.W  # mm, one cell, as Fig. 4c
-# (case key, letter, statement title, x ticks)
+# (case key, letter, statement title, x ticks); a single panel has no letter
 PANELS = (
     (
         "ProTa",
-        "a",
+        "",
         "Prothymosin α stays disordered on histone H1",
         (1, 25, 50, 75, 100),
     ),
-    ("NTAIL", "b", "Measles NTAIL orders further on XD", (480, 490, 500)),
 )
 
 
@@ -87,8 +87,9 @@ def draw(profiles: dict):
         x0 = n * CELL_W
         ax = sp.axes_mm(fig, x0 + fp.PROF_LEFT, fp.PROF_TOP,
                         CELL_W - fp.PROF_LEFT - fp.PROF_RIGHT, fp.PROF_H)  # fmt: skip
-        sp.fig_label(fig, letter, x0, 0.0)
-        sp.panel_title(fig, title, x0 + 3.4, 0.0)
+        if letter:
+            sp.fig_label(fig, letter, x0, 0.0)
+        sp.panel_title(fig, title, x0 + (3.4 if letter else 0.0), 0.0)
         c = next(c for c in fb.CASES if c.key == key)
         p = profiles[key]
         fp.profile_panel(ax, p.uniprot_pos, p.G_free, p.G_bound,
