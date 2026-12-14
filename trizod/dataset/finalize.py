@@ -104,6 +104,7 @@ from trizod.dataset import mmseqs as mm
 from trizod.dataset import release_info as ri
 from trizod.dataset import residual_similarity as rsim
 from trizod.dataset import shared_constructs as sc
+from trizod.dataset.bound_overrides import BOUND_OVERRIDES_TSV
 from trizod.dataset.designed import design_class_problem
 from trizod.dataset.excluded import EXCLUDED_TSV
 from trizod.dataset.export_jsonl import decoded_metadata, meta_json
@@ -473,6 +474,7 @@ def known_issues(
     extra_issues: list[tuple[str, str, str]] | None = None,
     excluded: Path | None = None,
     source_sha256: dict[str, str] | None = None,
+    bound_overrides: Path | None = None,
 ) -> tuple[dict[str, str], list[tuple[str, str, str]], dict]:
     """The document values of the known issues, the rows of
     ``known_issues.tsv`` and a summary for MANIFEST (:mod:`known_issues`):
@@ -482,7 +484,9 @@ def known_issues(
     computed elsewhere (the residual-similarity rows), counted with the
     rest; ``excluded`` is the exclusion table (default: the committed
     ``trizod/dataset/data/excluded_chains.tsv``); ``source_sha256`` the SHA-256
-    of each snapshot file by entry ID, where hashed already."""
+    of each snapshot file by entry ID, where hashed already; ``bound_overrides``
+    the ``is_bound`` override table (default: the committed
+    ``trizod/dataset/data/bound_overrides.tsv``)."""
     rows_by_id = {r["id"]: r for r in rows}
     issues: list[tuple[str, str, str]] = list(extra_issues or [])
     assessed = {}
@@ -522,6 +526,11 @@ def known_issues(
     excluded_path = Path(excluded) if excluded is not None else EXCLUDED_TSV
     issues += ki.excluded_chains(excluded_path, rows_by_id)
     assessed["excluded_chains"] = excluded_path.name
+    overrides_path = (
+        Path(bound_overrides) if bound_overrides is not None else BOUND_OVERRIDES_TSV
+    )
+    issues += ki.bound_overrides(overrides_path, rows_by_id)
+    assessed["bound_overrides"] = overrides_path.name
     issues += ki.chezod117_conditions(rows)
     if ionic_drivers is not None:
         issues += ki.ionic_drivers(ionic_drivers, rows_by_id)

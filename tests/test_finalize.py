@@ -565,6 +565,23 @@ def test_an_excluded_chain_outside_split_excluded_is_refused(inputs, tmp_path):
         )
 
 
+def test_a_chain_of_an_overridden_entry_is_a_known_issue(inputs, tmp_path):
+    rows = [dict(r) for r in finalize.read_parquet(inputs["parquet"])[0]]
+    target = next(r for r in rows if r["split"] == "excluded")
+    target["is_bound"] = True
+    table = tmp_path / "b.tsv"
+    table.write_text(
+        f"entry_id\tis_bound\treason\n{target['entry_id']}\ttrue\tthe sample lists ATP\n"
+    )
+    _, issues, summary = finalize.known_issues(
+        rows, inputs["root"], reviewed=inputs["reviewed"], bound_overrides=table
+    )
+    got = [i for i in issues if i[1] == "is_bound_set_by_review"]
+    assert [i[0] for i in got] == [target["id"]]
+    assert got[0][2].startswith("the sample lists ATP; is_bound set true by review")
+    assert summary["inputs"]["bound_overrides"] == "b.tsv"
+
+
 # --------------------------------------------------------------------------- #
 # the scored tiers' provenance stamp
 # --------------------------------------------------------------------------- #
@@ -616,6 +633,10 @@ def test_the_scoring_code_covers_what_decides_a_score_or_a_tier():
     assert not any(f.startswith(("dataset/build", "figures/")) for f in files)
     # scoring never reads the exclusion table
     assert not {"dataset/excluded.py", "dataset/data/excluded_chains.tsv"} & files
+    # nor the is_bound override table
+    assert (
+        not {"dataset/bound_overrides.py", "dataset/data/bound_overrides.tsv"} & files
+    )
 
 
 def test_render_template_refuses_unknown_placeholders():
@@ -873,8 +894,10 @@ def test_known_issues_list_properties_of_the_released_chains(release):
     assert m["known_issues"]["by_issue"]["temperature_placeholder_rescore"] == 1
     assert not set(m["known_issues"]["by_issue"]) & HISTORY_ISSUES
     assert set(m["known_issues"]["inputs"]) <= {"conditions", "construct_caveats",
-                                                "ionic_drivers", "excluded_chains"}  # fmt: skip
+                                                "ionic_drivers", "excluded_chains",
+                                                "bound_overrides"}  # fmt: skip
     assert m["known_issues"]["inputs"]["excluded_chains"] == "excluded_chains.tsv"
+    assert m["known_issues"]["inputs"]["bound_overrides"] == "bound_overrides.tsv"
     assert m["files"]["known_issues.tsv"]["n_rows"] == len(rows)
 
 

@@ -1070,7 +1070,8 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     "is_bound": _doc(
         "Entry has a non-polymer (metal, cofactor, ligand, capping group) or "
         "nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are "
-        "not bound. In no training pool",
+        "not bound; or set after review (known issue `is_bound_set_by_review`). "
+        "In no training pool",
         _COMP_NULL,
     ),
     "pressure_bar": _doc(

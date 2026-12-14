@@ -116,7 +116,7 @@
 | 21 | `multi_protein_assembly` | `bool` | An assembly holds > 1 distinct non-water entity, protein or not | unclassified |
 | 20 | `n_copies` | `int32` | Lower bound on a polymer entity's copies, max over the entry (metadata `n_copies_semantics`) | unclassified or classifier error |
 | 30 | `has_conformational_isomer` | `bool` | An assembly row deposits `Conformational_isomer` yes; genuine oligomers set it too, so it does not lower `n_copies` | unclassified |
-| 22 | `is_bound` | `bool` | Entry has a non-polymer (metal, cofactor, ligand, capping group) or nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are not bound. In no training pool | unclassified |
+| 22 | `is_bound` | `bool` | Entry has a non-polymer (metal, cofactor, ligand, capping group) or nucleic-acid entity, or `multi_protein_assembly`; homo-oligomers are not bound; or set after review (known issue `is_bound_set_by_review`). In no training pool | unclassified |
 
 ## Cross-references, replicates and design
 
