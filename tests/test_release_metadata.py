@@ -302,6 +302,7 @@ def test_flag_semantics_state_their_nulls_from_the_data(release):
     for key in (
         "membrane_mimetic_sample_semantics",
         "temperature_placeholder_semantics",
+        "conditions_imputed_semantics",
     ):
         assert "predates" not in meta[key], key
         assert meta[key].endswith("Never null in this release"), key
