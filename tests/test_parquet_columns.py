@@ -119,8 +119,9 @@ RETYPED = {
 COMPOSITION_NOT_CARRIED = frozenset({"n_entity_assembly_rows"})
 
 #: The release's column count (v0.4.0 shipped 85, v0.4.1 and v0.4.2 81; v0.4.3
-#: adds uniprot_identity, uniprot_coverage and uniprot_positions).
-RELEASE_COLUMN_COUNT = 84
+#: adds uniprot_identity, uniprot_coverage and uniprot_positions; the next
+#: version adds ph_imputed, temperature_imputed and ionic_strength_imputed).
+RELEASE_COLUMN_COUNT = 87
 
 #: Read first, together, by a browser index (trizoddb range requests).
 BROWSER_INDEX_COLUMNS = [
@@ -288,6 +289,70 @@ def test_tier_rule_columns_are_copied_and_the_pressure_rule_is_recoverable(tmp_p
         for bar in cols["pressure_bar"]
     ]
     assert recovered == [True, False, True, None]
+
+
+#: One flag per condition the tiers with default-conditions fill in when it is
+#: not deposited: (column, Arrow type, scores.json key, the value column).
+IMPUTED_COLUMNS = [
+    ("ph_imputed", "bool", "pH_imputed", "ph"),
+    ("temperature_imputed", "bool", "temperature_imputed", "temperature"),
+    ("ionic_strength_imputed", "bool", "ionic_strength_imputed", "ionic_strength"),
+]
+
+
+def test_imputed_flags_are_copied_from_scores_json():
+    for name, arrow, source, _ in IMPUTED_COLUMNS:
+        col = _column(name)
+        assert (col.arrow, col.origin, col.source) == (arrow, "scores", source)
+        assert source in builder.SCORES_JSON_SOURCES
+
+
+def test_each_imputed_flag_follows_its_condition():
+    """Next to the value it qualifies, in the file and in the dictionary."""
+    order = list(builder.RELEASE_ORDER)
+    (conditions,) = [
+        g for t, g in builder.COLUMN_GROUPS if t == "Conditions and sample state"
+    ]
+    for name, _, _, value in IMPUTED_COLUMNS:
+        assert order.index(name) == order.index(value) + 1, name
+        assert list(conditions).index(name) == list(conditions).index(value) + 1
+
+
+def test_imputed_flags_keep_their_values_and_stay_null_when_not_recorded(tmp_path):
+    bundle = _write_bundle(
+        tmp_path / "bundle",
+        records=[
+            _record(
+                "12345",
+                "12345_1_1_1",
+                pH_imputed=True,
+                temperature_imputed=False,
+                ionic_strength_imputed=True,
+            ),
+            _record(
+                "23456",
+                "23456_1_1_1",
+                pH_imputed=False,
+                temperature_imputed=True,
+                ionic_strength_imputed=False,
+            ),
+            _record("34567", "34567_1_1_1"),  # a scores.json before the flags
+        ],
+    )
+    cols = builder.collect_columns(bundle, None)
+    assert cols["ph_imputed"] == [True, False, None]
+    assert cols["temperature_imputed"] == [False, True, None]
+    assert cols["ionic_strength_imputed"] == [True, False, None]
+
+
+def test_the_imputed_semantics_are_declared_in_the_file(sorted_parquet):
+    pq = pytest.importorskip("pyarrow.parquet")
+    text = pq.read_schema(sorted_parquet).metadata[b"conditions_imputed_semantics"]
+    text = text.decode()
+    for name, _, _, _ in IMPUTED_COLUMNS:
+        assert name in text
+    for default in ("7.0", "298 K", "0.1 M", "273 K", "strict"):
+        assert default in text, default
 
 
 def test_tier_rule_semantics_are_declared_in_the_file(sorted_parquet):

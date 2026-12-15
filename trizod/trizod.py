@@ -433,16 +433,21 @@ def fill_row_data(
     row["exp_method_subtype"] = entry.exp_method_subtype or pd.NA
     row["entity_name"] = entry.entities[row["entityID"]].name
     conditions = entry.conditions[condID]
-    row["ionic_strength"] = conditions.get_ionic_strength(
-        return_default=return_default, assume_si=assume_si, fix_outliers=fix_outliers
+    units = {"assume_si": assume_si, "fix_outliers": fix_outliers}
+    # Each with a `<name>_imputed` flag: the value is the default imputed for
+    # one not deposited (see _condition_with_flag).
+    row["ionic_strength"], row["ionic_strength_imputed"] = _condition_with_flag(
+        conditions.get_ionic_strength, return_default, **units
     )
-    row["pH"] = conditions.get_pH(return_default=return_default)
-    row["temperature"] = conditions.get_temperature(
-        return_default=return_default, assume_si=assume_si, fix_outliers=fix_outliers
+    row["pH"], row["pH_imputed"] = _condition_with_flag(
+        conditions.get_pH, return_default
+    )
+    row["temperature"], row["temperature_imputed"] = _condition_with_flag(
+        conditions.get_temperature, return_default, **units
     )
     # The deposited temperature was the 273 K placeholder and was read as not
-    # deposited: `temperature` is then the 298 K default, or NaN where the tier
-    # imputes nothing (strict), so the flag marks an imputed temperature.
+    # deposited: `temperature` is then the 298 K default (temperature_imputed),
+    # or NaN where the tier imputes nothing (strict). The flag says why.
     row["temperature_placeholder"] = bool(conditions.is_temperature_placeholder())
     # From the same condition list as pH/temperature: bar, NaN when not
     # recorded and never a default. The max-pressure-bar filter reads it.
@@ -569,6 +574,23 @@ def fill_row_data(
     row["membrane_mimetic_sample"] = bool(is_mimetic)
     _add_score_placeholders(row)
     return _without_entry(row)
+
+
+def _condition_with_flag(getter, return_default, **kwargs):
+    """``(value, imputed)`` of one sample condition.
+
+    ``value`` is ``getter(return_default=return_default, **kwargs)``;
+    ``imputed`` is whether it is the default imputed for a value not
+    deposited (absent, or a placeholder read as absent): read without the
+    default, the condition is missing, but the value is not. An invalid
+    deposited value is missing either way, so it is not imputed, and nothing
+    is without ``return_default``.
+    """
+    value = getter(return_default=return_default, **kwargs)
+    if not return_default:
+        return value, False
+    deposited = getter(return_default=False, **kwargs)
+    return value, bool(pd.isna(deposited) and not pd.isna(value))
 
 
 def _backbone_shift_counts(shifts, seq, include_shifts, no_shift_averaging):
@@ -939,8 +961,11 @@ def output_dataset(
                 "citation_DOI",
                 "citation_title",
                 "ionic_strength",
+                "ionic_strength_imputed",
                 "pH",
+                "pH_imputed",
                 "temperature",
+                "temperature_imputed",
                 "temperature_placeholder",
                 "pressure_bar",
             ]

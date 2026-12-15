@@ -102,7 +102,7 @@ references. Three settings decide how they are read:
 | :------------------- | :----------------------------------------------------------------------------------------------------------------------- | :--------------------------- |
 | `unit-assumptions`   | a temperature or ionic strength without a known unit is read as K or M                                                  | such a value counts as missing |
 | `unit-corrections`   | a temperature of 1 to < 50 without °C/°F is read as °C, 50–100 as °F; an ionic strength above 5 M is read as mM          | values are used as read      |
-| `default-conditions` | a missing pH is 7, ionic strength 0.1 M, temperature 298 K                                                              | the chain is rejected        |
+| `default-conditions` | a missing pH is 7, ionic strength 0.1 M, temperature 298 K, each marked in `<name>_imputed`                             | the chain is rejected        |
 
 A recorded value that is physically impossible is invalid at every tier and never
 replaced by a default: a pH outside 0.5–14, a temperature outside 250–373 K, a
@@ -492,6 +492,9 @@ The scoring run writes these columns on every chain at every tier.
 | `membrane_mimetic`        | every mimetic class recognised in the chain's samples, `;`-joined, counted or not (a sub-CMC CHAPS is still named)                          | nothing                             |
 | `membrane_mimetic_sample` | the class rule's verdict                                                                                                                      | `exclude-membrane-mimetic`          |
 | `temperature_placeholder` | the deposited temperature was the 273 K placeholder; `temperature` is then the 298 K default, or missing at strict                           | strict, through `default-conditions` |
+| `pH_imputed`              | `pH` is the 7.0 default, not deposited; false at strict                                                                                      | nothing                              |
+| `temperature_imputed`     | `temperature` is the 298 K default: not deposited or the 273 K placeholder; false at strict                                                  | nothing                              |
+| `ionic_strength_imputed`  | `ionic_strength` is the 0.1 M default: not deposited or 0 without a unit; false at strict                                                    | nothing                              |
 
 ### Assembly-composition columns
 

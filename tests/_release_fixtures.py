@@ -50,7 +50,10 @@ CHAINS = {
     "1005_1_1_1": (TIERS, {}),
     "2001_1_1_1": (TIERS, {}),
     "2002_1_1_1": (TIERS, {}),
-    "2003_1_1_1": (TIERS[:2], {"temperature_placeholder": True}),
+    "2003_1_1_1": (
+        TIERS[:2],
+        {"temperature_placeholder": True, "temperature_imputed": True},
+    ),
     "3001_1_1_1": (TIERS, {}),
     "4001_1_1_1": (TIERS[:1], {"ionic_strength": 1.0}),
 }
@@ -92,6 +95,9 @@ def record(cid: str, extra: dict) -> dict:
         "ionic_strength": 0.1,
         "membrane_mimetic_sample": False,
         "temperature_placeholder": False,
+        "pH_imputed": False,
+        "temperature_imputed": False,
+        "ionic_strength_imputed": False,
     }
     rec.update(extra)
     return rec
