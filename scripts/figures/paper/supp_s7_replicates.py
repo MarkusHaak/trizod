@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Supplementary Fig. S7 -- neither fewer disordered residues nor more shifts explain why
-stricter tiers agree better.
+stricter tiers agree better; non-native states stand out among the chains they remove.
 
 The BMRB holds many independent measurements of the same protein. Fig. 1c shows that such
 replicates agree better in stricter tiers; this figure backs the two sentences of Results
@@ -11,9 +11,13 @@ each with a statement title (``sp.panel_title``):
      G distribution of the unfiltered tier (``fig3_replicates.variance_matched_r``; the
      ``\\rRepFigMatched*`` macros);
   b  the median leave-one-entry-out deviation of a chain from the consensus of its replicates,
-     per cumulative tier (the deviation analysis of Supplementary Fig. 21);
+     per cumulative tier (the deviation analysis of d);
   c  the median of b within each class of the chain's median shift count k, one trace per
-     class across the tiers.
+     class across the tiers;
+  d  (second row, since 14 Dec 2026: author review ME-85 merged Supplementary Fig. 21 into
+     this figure) the properties of the chains that only the unfiltered tier keeps, among
+     those that disagree with their replicates and those that agree
+     (``fig3b_conditions.draw_flags_on``, axes under b and c).
 
 Still computed and written to the data files, but no longer drawn: the exclusive strata, the
 share of chains deviating by > 0.1, the share of residues with the opposite label, the cap on
@@ -98,6 +102,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig3_replicates as fr
+import fig3b_conditions as fb
 import style_paper as sp
 
 SEED = fr.SEED  # 0
@@ -480,7 +485,6 @@ def summarise_kp(R: pd.DataFrame) -> pd.DataFrame:
 # tier as Fig. 1c, the tier markers and colours of Fig. 1c. c draws one trace per median-k
 # class in the class colours of Fig. 3c (sp.K_CLASS_COLORS, few shifts dark) on the x axis of b.
 EDGE = "#262626"  # marker edge, as Fig. 1c
-FIG_H = 45.0  # figure height, mm
 AX_TOP, AX_H = 7.5, 27.0  # plot top (mm below the figure top) and height
 AX_MM = {"a": (19.0, 36.0), "b": (63.0, 36.0), "c": (108.0, 36.0)}  # left, width (mm)
 LETTER_X = {"a": 0.0, "b": 58.5, "c": 103.5}  # panel letters; titles 3.4 mm right
@@ -488,7 +492,15 @@ TITLES = {
     "a": "Not explained by fewer disordered residues",
     "b": "Chains deviate less from replicates",
     "c": "Stricter tiers deviate less at every shift count",
+    "d": "Non-native states stand out among the chains that disagree",
 }
+# d, the second row: its letter and title ROW2_TOP below the figure top, then the region of
+# fig3b_conditions.draw_flags_on (its one-line key, then the axes), whose axes run under b and c
+ROW2_TOP = 47.0
+D_TOP = ROW2_TOP + 3.5
+D_X = AX_MM["b"][0] - fb.FLAGS_AX[0]
+D_AX_W = AX_MM["c"][0] + AX_MM["c"][1] - AX_MM["b"][0]
+FIG_H = D_TOP + fb.H_FLAGS  # figure height, mm
 # c: one colour per median-k class, few shifts dark (the class colours of Fig. 3c, which pass
 # the ordinal checks of the dataviz validator; the k scale at these classes' centres does not)
 K_COLORS = dict(zip(K_LABELS, sp.K_CLASS_COLORS.values()))
@@ -524,9 +536,10 @@ def _panel_axes(fig, key: str):
     return ax
 
 
-def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame):
+def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, B: pd.DataFrame):
     """Supplementary Fig. S7: ``RF`` of :func:`fig3_residue_r`, ``S`` of
-    :func:`summarise_loo` and ``KT`` of :func:`k_table`, scope "fig3", cumulative tiers."""
+    :func:`summarise_loo` and ``KT`` of :func:`k_table`, scope "fig3", cumulative tiers;
+    ``B`` of ``fig3b_conditions.boot_shares`` for d."""
     from matplotlib.lines import Line2D
 
     fig = sp.figure(sp.W_DOUBLE, FIG_H)
@@ -573,6 +586,10 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame):
     ax.set_xlabel("Median |ΔG| from replicates")
     ax.legend(loc="upper left", title="Median $\\mathit{k}$", handlelength=1.4,
               handletextpad=0.3, labelspacing=0.15, borderaxespad=0.1, borderpad=0.1)  # fmt: skip
+    # d: the properties of the chains that only the unfiltered tier keeps
+    sp.fig_label(fig, "d", 0.0, ROW2_TOP)
+    sp.panel_title(fig, TITLES["d"], x_mm=3.4, y_mm_from_top=ROW2_TOP)
+    fb.draw_flags_on(fig, B, D_X, D_TOP, ax_w=D_AX_W)
     return fig
 
 
@@ -596,6 +613,7 @@ def main():
     R = kpaired_lpo(df)
     KP = summarise_kp(R)
     CR = condition_r(D)
+    B = fb.boot_shares(fb.flag_table(D, Lf))
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     L.drop(columns=[c for c in L.columns if c.startswith("dev_")]).to_csv(
@@ -629,7 +647,7 @@ def main():
     (DATA_DIR / "S7_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False)
     )
-    out = sp.save(plot(S, KT, RF), "S7")
+    out = sp.save(plot(S, KT, RF, B), "S7")
     pd.set_option("display.width", 220)
     pd.set_option("display.max_columns", 30)
     print(out)

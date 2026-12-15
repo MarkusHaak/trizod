@@ -363,12 +363,28 @@ def draw_flags(B: pd.DataFrame):
     shares right of each row, so the order reads at a glance (author review 13 Dec 2026: the
     order had to be worked out from the dots). One-line row labels and a one-line key above
     the axes; no panel letter (the figure stands alone; author reviews 19 and 23 Nov 2026)."""
+    fig = sp.figure(W_FLAGS, H_FLAGS)
+    draw_flags_on(fig, B)
+    return fig
+
+
+def draw_flags_on(
+    fig,
+    B: pd.DataFrame,
+    x_mm: float = 0.0,
+    top_mm: float = 0.0,
+    ax_w: float | None = None,
+) -> None:
+    """The chart of :func:`draw_flags` in the W_FLAGS x H_FLAGS region of ``fig`` (a figure
+    of :func:`sp.figure`) whose top-left corner is ``x_mm`` right of the left edge and
+    ``top_mm`` below the top; ``ax_w`` widens the axes (mm). Supplementary Fig. 7d since
+    14 Dec 2026 (author review ME-85: S7 and S21 merged into one figure)."""
     from matplotlib.lines import Line2D
 
-    W_, H_ = W_FLAGS, H_FLAGS
-    fig = sp.figure(W_, H_)
+    W_, H_ = fig._size_mm
     x0, y0, w, h = FLAGS_AX
-    ax = fig.add_axes([x0 / W_, y0 / H_, w / W_, h / H_])
+    w = w if ax_w is None else ax_w
+    ax = sp.axes_mm(fig, x_mm + x0, top_mm + H_FLAGS - y0 - h, w, h)
     keys = flag_order(B)
     y = np.arange(len(keys))
     sub = {g: B[B.group == g].set_index("flag").loc[keys] for g in FLAG_STYLE}
@@ -398,8 +414,8 @@ def draw_flags(B: pd.DataFrame):
                     va="bottom", color=sp.INK_SOFT)  # fmt: skip
     # key above the axes on one line, aligned with the axes' left edge, in the order of the
     # two markers of a row (the disagreeing chains above); chain counts are in the caption
-    y_key = 1 - FLAGS_KEY_Y / H_
-    kx = x0 + 1.0
+    y_key = 1 - (top_mm + FLAGS_KEY_Y) / H_
+    kx = x_mm + x0 + 1.0
     for g, st in FLAG_STYLE.items():
         fig.add_artist(Line2D([kx / W_], [y_key], transform=fig.transFigure, ms=st["ms"],
                               **sp.marker_kw(st, mew=0.9)))  # fmt: skip
@@ -408,7 +424,6 @@ def draw_flags(B: pd.DataFrame):
         fig.canvas.draw()
         bb = t.get_window_extent().transformed(fig.dpi_scale_trans.inverted())
         kx = bb.x1 / sp.MM + 4.0
-    return fig
 
 
 def _numbers(

@@ -178,7 +178,7 @@ NMR-STAR files (`paper_raw_scan.py`).
 | S4, ionic strength, pressure, physical state | `supp_s4_conditions.py` | `S4.pdf`; `suppfigs_a_data/S4_*` | Parquet, tiers, raw scan, `filter_defaults` |
 | S5, composition | `supp_s5_composition.py` | `S5.pdf`; `suppfigs_a_data/S5_*` | Parquet, tiers, raw scan |
 | S6, re-referencing | `supp_s6_rereferencing.py` | `S6.pdf`; `suppfigs_c_data/S6*` | Parquet, shifts, unfiltered tier, `external/bmrb_lacs/`, the ablation (`TRIZOD_REREF_ABLATION`; without it panel d is left out) |
-| S7, what drives the tier gain | `supp_s7_replicates.py` | `S7.pdf` (160 x 45 mm; three panels, the other analyses in the CSVs); `suppfigs_b_data/S7_*` | Parquet, tiers |
+| S7, what drives the tier gain | `supp_s7_replicates.py` | `S7.pdf` (160 x 97.5 mm; a-c in one row, d below: the chart of `fig3b_conditions.draw_flags_on`, S21 until 14 Dec 2026; the other analyses in the CSVs); `suppfigs_b_data/S7_*` | Parquet, tiers |
 | S8, ubiquitin and replicate gallery | `supp_s8_replicate_gallery.py` | `S8.pdf`; `suppfigs_c_data/S8_*` | Parquet, raw BMRB (ubiquitin entries), MMseqs2 |
 | S10, baselines and headroom | `supp_s10_baselines.py` | `S10.pdf`; `suppfigs_b_data/S10_*` | as Fig. 3c |
 | S12, failure cases | `supp_s12_failure_cases.py` | `S12.pdf`; `suppfigs_b_data/S12_*` | Parquet, shifts, tiers |
@@ -187,7 +187,7 @@ NMR-STAR files (`paper_raw_scan.py`).
 | S17, CheZOD reproduction in detail | `supp_s17_chezod_reproduction.py` | `S17.pdf`; `suppfigs_b_data/S17_*` | CheZOD1325, the LACS-off run, unfiltered tier |
 | S18, offsets against PANAV | `fig2b_panav.py` | `S18.pdf`; `source_data/S18_*.csv` | Parquet, shifts, `external/panav_offsets.json`, raw BMRB |
 | S20, G-score cuts | `supp_s20_threshold.py` | `S20.pdf`; `suppfigs_d_data/S20*.csv` | the threshold framework run (`TRIZOD_THRESHOLD_FRAMEWORK_DIR`) |
-| S21, what strict filtering removes | `fig3b_conditions.py` | `fig4d.pdf` (100 x 47 mm); `source_data/fig4d.csv` | as Fig. 4a |
+| (S21 until 14 Dec 2026, now S7d) | `fig3b_conditions.py` | `fig4d.pdf` (100 x 47 mm, no longer in the paper); `source_data/fig4d.csv` | as Fig. 4a |
 | S22, TriZOD against rBMRB | `scripts/rbmrb/fig_rbmrb_comparison.py` | `fig_rbmrb_comparison.pdf` in `$RBMRB_OUT`, not `--out-dir`; the draft holds it as `S22.pdf` | the rBMRB comparison runs (settings and run order in `scripts/rbmrb/rbmrb_common.py`) |
 | S23, binding shifts G towards order; a membrane mimetic changes it more often (c, d, since 14 Dec 2026) | `supp_s23_bound_trend.py` (numbers of c, d and of the pair rules: `scripts/manuscript/s23_numbers.py`) | `S23.pdf` (160 x 116 mm); `fig4_data/S23_bins.csv`, `S23_sequences.csv`, `S23_membrane_pairs.csv` | as Fig. 4c |
 | S24, CheZOD1325 reproduction | `fig2c_chezod.py` | `S24.pdf` (78 x 58 mm, no letter); `source_data/fig3c_chezod.csv` | CheZOD1325, the LACS-off run (`$TRIZOD_CHEZOD_VER/trizod_potenci_only.json`, or `--potenci-only PATH`), unfiltered tier |
@@ -271,7 +271,7 @@ Fig. 3c, 52 x 52 mm, `fig2c_chezod.py`) and `fig3a_ubiquitin.pdf` (the old Fig. 
   the SHA-256 of `trizod_potenci_only.json` (`potenci_only_sha256`). Otherwise they are
   PREVIEW. `scripts/validation/reproduce_chezod.py --score` writes the stamp.
 - **`fig4d.pdf` is not Fig. 4d.** `fig4d.pdf` (from `fig3b_conditions.py`) is Suppl.
-  Fig. S21. Main Fig. 4d is `fig4d_membrane.pdf`, from `fig4_membrane.py` (since 10 Dec 2026).
+  Fig. S21 until 14 Dec 2026, now drawn as S7d. Main Fig. 4d is `fig4d_membrane.pdf`, from `fig4_membrane.py` (since 10 Dec 2026).
 
 ## Manuscript utilities (`scripts/manuscript/`)
 
