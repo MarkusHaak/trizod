@@ -577,19 +577,11 @@ def fill_row_data(
 
 
 def _condition_with_flag(getter, return_default, **kwargs):
-    """``(value, imputed)`` of one sample condition.
-
-    ``value`` is ``getter(return_default=return_default, **kwargs)``;
-    ``imputed`` is whether it is the default imputed for a value not
-    deposited (absent, or a placeholder read as absent): read without the
-    default, the condition is missing, but the value is not. An invalid
-    deposited value is missing either way, so it is not imputed, and nothing
-    is without ``return_default``.
+    """``(value, imputed)`` of one sample condition: ``imputed`` is whether
+    ``value`` is a default, i.e. the condition is missing when read without one.
     """
     value = getter(return_default=return_default, **kwargs)
-    if not return_default:
-        return value, False
-    deposited = getter(return_default=False, **kwargs)
+    deposited = getter(return_default=False, **kwargs) if return_default else value
     return value, bool(pd.isna(deposited) and not pd.isna(value))
 
 

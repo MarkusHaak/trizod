@@ -292,18 +292,18 @@ def test_tier_rule_columns_are_copied_and_the_pressure_rule_is_recoverable(tmp_p
 
 
 #: One flag per condition the tiers with default-conditions fill in when it is
-#: not deposited: (column, Arrow type, scores.json key, the value column).
-IMPUTED_COLUMNS = [
-    ("ph_imputed", "bool", "pH_imputed", "ph"),
-    ("temperature_imputed", "bool", "temperature_imputed", "temperature"),
-    ("ionic_strength_imputed", "bool", "ionic_strength_imputed", "ionic_strength"),
-]
+#: not deposited: Parquet column -> (scores.json key, the value column).
+IMPUTED_COLUMNS = {
+    "ph_imputed": ("pH_imputed", "ph"),
+    "temperature_imputed": ("temperature_imputed", "temperature"),
+    "ionic_strength_imputed": ("ionic_strength_imputed", "ionic_strength"),
+}
 
 
 def test_imputed_flags_are_copied_from_scores_json():
-    for name, arrow, source, _ in IMPUTED_COLUMNS:
+    for name, (source, _) in IMPUTED_COLUMNS.items():
         col = _column(name)
-        assert (col.arrow, col.origin, col.source) == (arrow, "scores", source)
+        assert (col.arrow, col.origin, col.source) == ("bool", "scores", source)
         assert source in builder.SCORES_JSON_SOURCES
 
 
@@ -313,7 +313,7 @@ def test_each_imputed_flag_follows_its_condition():
     (conditions,) = [
         g for t, g in builder.COLUMN_GROUPS if t == "Conditions and sample state"
     ]
-    for name, _, _, value in IMPUTED_COLUMNS:
+    for name, (_, value) in IMPUTED_COLUMNS.items():
         assert order.index(name) == order.index(value) + 1, name
         assert list(conditions).index(name) == list(conditions).index(value) + 1
 
@@ -349,7 +349,7 @@ def test_the_imputed_semantics_are_declared_in_the_file(sorted_parquet):
     pq = pytest.importorskip("pyarrow.parquet")
     text = pq.read_schema(sorted_parquet).metadata[b"conditions_imputed_semantics"]
     text = text.decode()
-    for name, _, _, _ in IMPUTED_COLUMNS:
+    for name in IMPUTED_COLUMNS:
         assert name in text
     for default in ("7.0", "298 K", "0.1 M", "273 K", "strict"):
         assert default in text, default

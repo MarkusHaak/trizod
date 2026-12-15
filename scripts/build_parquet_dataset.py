@@ -1756,34 +1756,6 @@ def _null_note(cols: dict, name: str) -> str:
     return f"Null on {n} rows, whose scores.json record lacks the field"
 
 
-def _null_notes(cols: dict, names) -> str:
-    """:func:`_null_note` of columns read from one scores.json record: one
-    note when they agree, else one per column."""
-    notes = [_null_note(cols, name) for name in names]
-    if len(set(notes)) == 1:
-        return notes[0]
-    return "; ".join(f"{name}: {note}" for name, note in zip(names, notes))
-
-
-#: The flags of the imputed conditions, in column order.
-IMPUTED_FLAGS = ("ph_imputed", "temperature_imputed", "ionic_strength_imputed")
-#: Table metadata of the three flags (the null note is added per build).
-CONDITIONS_IMPUTED_DOC = (
-    "ph_imputed / temperature_imputed / ionic_strength_imputed: true when ph, "
-    "temperature or ionic_strength holds the default a tier imputes for a value "
-    "the entry does not deposit: pH 7.0, 298 K, 0.1 M. Not deposited: absent "
-    "from the sample condition list of the scored shift table, or a placeholder "
-    "read as absent: a temperature of exactly 273 K with no 0 C stated "
-    "(temperature_placeholder; every such row has temperature_imputed) or an "
-    "ionic strength of 0 without a unit. False for a deposited value, also one "
-    "equal to the default. The strict tier imputes nothing and excludes a chain "
-    "missing a condition, so every row whose record is strict "
-    "(label_tier_source) has all three false. A deposited value that is invalid "
-    "(pH or temperature out of range, a negative ionic strength) is missing, "
-    "not imputed, and no tier keeps the chain. "
-)
-
-
 def _commit_key(block: dict | None, missing: str) -> str:
     """A commit block as metadata, or ``not recorded: <missing>``."""
     if block is None or block.get("pipeline_version") is None:
@@ -1901,9 +1873,9 @@ def table_metadata(
         b"membrane_mimetic_semantics": b"';'-joined membrane-mimetic classes (trizod.bmrb.membrane: phospholipid, bicelle, nanodisc, liposome, LPS (lipopolysaccharide micelles and bilayers), membrane, SDS, DPC, DHPC, LMPG, LDAO, CHAPS, DDM, ...; 'unnamed mimetic' only from a reviewed override: an integral membrane protein measured by solution NMR whose deposition names no mimetic) recognised in the samples the scored shift table references -- among their components (a non-polymer one by the whole class table, one linked to a polymer entity only by an explicit mimetic name), in _Sample.Type, or as explicit mimetic words in _Sample.Details / Solvent_system / Name -- or set by the reviewed override table trizod/dataset/data/membrane_overrides.tsv; counted or not (a sub-CMC CHAPS is named), null when none. Descriptive; the moderate/strict filter reads membrane_mimetic_sample",
         b"membrane_mimetic_sample_semantics": b"true when the chain's sample is a membrane mimetic by the class rule: a component that is a bilayer lipid or assembly (phospholipid, bicelle, nanodisc, liposome, lipopolysaccharide (LPS) micelles and bilayers) or a dedicated micelle former (SDS, alkylphosphocholines, lysophospholipids, short-chain phosphocholines, LDAO, lauroyl sarcosine, CnEm) at any concentration, or an additive-class detergent (CHAPS, CHAPSO, octyl glucoside/maltoside, DM, DDM, Triton X-100, Tween-20) at or above its CMC in water or with no convertible concentration (digitonin always), CnEm/n-alkanol alignment media not counted; or a sample whose _Sample.Type (micelle, bicelle, liposome, membrane, nanodisc; not reverse micelle) or free text (Details, Solvent_system, Name) names an explicit mimetic, unless it serves only anisotropic (RDC alignment) experiments; or an entry/chain listed, after review of its raw file, in trizod/dataset/data/membrane_overrides.tsv (evidence outside the fields the rule reads, a detergent outside the class table, or an integral membrane protein measured by solution NMR whose deposition names no mimetic: class 'unnamed mimetic'); or not, when a reviewed 'aqueous' row of membrane_overrides.tsv clears the verdict (bicelle samples that serve only RDC experiments in entries without _Experiment.Sample_state, or a sample type naming a bicelle with no lipid deposited). Lipopolysaccharide (LPS) micelles and bilayers count as membrane mimetics. Excluded from the moderate and strict tiers. "
         + _null_note(cols, "membrane_mimetic_sample").encode(),
-        b"conditions_imputed_semantics": (
-            CONDITIONS_IMPUTED_DOC + _null_notes(cols, IMPUTED_FLAGS)
-        ).encode(),
+        # one note for the three flags: they come from one scores.json record
+        b"conditions_imputed_semantics": b"ph_imputed / temperature_imputed / ionic_strength_imputed: true when ph, temperature or ionic_strength holds the default a tier imputes for a value the entry does not deposit: pH 7.0, 298 K, 0.1 M. Not deposited: absent from the sample condition list of the scored shift table, or a placeholder read as absent: a temperature of exactly 273 K with no 0 C stated (temperature_placeholder; every such row has temperature_imputed) or an ionic strength of 0 without a unit. False for a deposited value, also one equal to the default. The strict tier imputes nothing and excludes a chain missing a condition, so every row whose record is strict (label_tier_source) has all three false. A deposited value that is invalid (pH or temperature out of range, a negative ionic strength) is missing, not imputed, and no tier keeps the chain. "
+        + _null_note(cols, "ph_imputed").encode(),
         b"temperature_placeholder_semantics": b"true when the deposited temperature was exactly 273 K (the text '273' or '273.0', unit K or none) with no statement of 0 C in the entry's own text, and was read as not deposited: temperature then holds the 298 K default and the strict tier excludes the chain. "
         + _null_note(cols, "temperature_placeholder").encode(),
         b"label_source": (
