@@ -159,6 +159,8 @@ def test_citation_cff_matches_zenodo_and_lists_every_version_doi():
     assert "the code in this repository" not in text
     for creator in zen["creators"]:
         assert f'affiliation: "{creator["affiliation"]}"' in text, creator["name"]
+    cff_order = re.findall(r"(?m)^  - family-names: (.+)$", text)
+    assert cff_order == [c["name"].split(",")[0] for c in zen["creators"]]
     assert finalize.version_doi(text, "0.2.0") == "10.5281/zenodo.21309964"
     assert finalize.version_doi(text, "0.3.0") == "10.5281/zenodo.21381698"
     assert finalize.version_doi(text, "0.4.0") == "10.5281/zenodo.24346183"
