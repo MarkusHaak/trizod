@@ -34,7 +34,7 @@ authors:
     orcid: "https://orcid.org/0009-0005-4573-0781"
   - family-names: Pritišanac
     given-names: Iva
-    affiliation: "Helmholtz Munich, Computational Health Center, Institute of Computational Biology, Neuherberg, Germany; Helmholtz Munich, Molecular Targets and Therapeutics Center, Institute of Structural Biology, Neuherberg, Germany; Technical University of Munich, TUM School of Natural Sciences, Department of Bioscience, Bavarian NMR Center, Garching, Germany"
+    affiliation: "Helmholtz Munich, Computational Health Center, Institute of Computational Biology, Neuherberg, Germany; Technical University of Munich, TUM School of Natural Sciences, Department of Bioscience, Bavarian NMR Center, Garching, Germany; Helmholtz Munich, Molecular Targets and Therapeutics Center, Institute of Structural Biology, Neuherberg, Germany"
     orcid: "https://orcid.org/0000-0002-9152-6555"
   - family-names: Hennig
     given-names: Janosch
@@ -50,7 +50,7 @@ authors:
     orcid: "https://orcid.org/0000-0003-0179-8424"
   - family-names: Alderson
     given-names: Reid
-    affiliation: "Helmholtz Munich, Molecular Targets and Therapeutics Center, Institute of Structural Biology, Neuherberg, Germany; Technical University of Munich, TUM School of Natural Sciences, Department of Bioscience, Bavarian NMR Center, Garching, Germany"
+    affiliation: "Technical University of Munich, TUM School of Natural Sciences, Department of Bioscience, Bavarian NMR Center, Garching, Germany; Helmholtz Munich, Molecular Targets and Therapeutics Center, Institute of Structural Biology, Neuherberg, Germany"
     orcid: "https://orcid.org/0000-0001-5163-2276"
 repository-code: "https://github.com/MarkusHaak/trizod"
 url: "https://doi.org/10.5281/zenodo.21309963"
