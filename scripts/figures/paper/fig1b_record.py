@@ -286,7 +286,7 @@ OUT_NAME, LETTER = "fig2a_record", "a"  # fig1b.pdf, letter b, until 8 Dec 2026
 DATA_NAME = "fig1b"  # its source data, source_data/fig1b.csv and fig1b_rule.csv
 # 11 Dec 2026 (author note ME-155): "One chain: shifts and labels for each residue,
 # conditions for the chain" until then
-TITLE = "One example entry"
+TITLE = "One example chain"
 FIG_W, FIG_H = 112.0, 57.0
 # 11 Dec 2026 (author notes ME-132 and ME-131 on page ad089afcb0): the tracks run to 3 mm
 # before the card, the words "ordered" and "disordered" sit inside the G track, and the

@@ -177,7 +177,7 @@ LEFT, RIGHT = 13.5, 12.0  # axes left edge; right margin for the direct labels
 A_W, FIG_H = 52.0, 52.0  # the width of that row's 52 mm panel; the row height
 AX_TOP, AX_H = 6.0, 36.5  # axes top and height
 XLABEL_Y_MM = 1.4  # x-title bottom above the bottom edge
-TITLE = "Z grows with the shift count in ordered residues, G does not"
+TITLE = r"Z-score grows with $\Delta k$ in ordered residues, G-score does not"
 STYLES = {
     # ordered residues only, both scores in ink (style_paper.CONTRAST; grey is CheZOD1325):
     # G, the release's label, filled and on top; Z open squares
