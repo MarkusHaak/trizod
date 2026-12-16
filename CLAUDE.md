@@ -148,6 +148,10 @@ that wrote it, so a code, parser or input change misses the cache.
   - The 273 K placeholder: `SampleConditions.get_temperature()` reads exactly
     "273"/"273.0" K as not deposited unless the entry text states 0 °C, and flags it
     `temperature_placeholder`.
+  - Imputed conditions: with `default-conditions` (every tier but strict) a missing
+    pH, temperature or ionic strength is 7.0, 298 K or 0.1 M. `fill_row_data()`
+    marks each in `pH_imputed`, `temperature_imputed` or `ionic_strength_imputed`
+    (Parquet `ph_imputed`, …), by reading the condition again without the default.
 
 ## Re-referencing and offset correction
 Two complementary corrections of systematic referencing errors, both part of scoring:

@@ -66,7 +66,7 @@ L-polypeptide chains of the shift tables.
 |---|---|
 | IDs | `entryID`, `stID`, `entity_assemID`, `entityID` |
 | Sequence and metadata | `seq` (one-letter code), `entity_name`, `exp_method`, `exp_method_subtype`, `citation_title`, `citation_DOI` |
-| Conditions | `temperature` (K), `pH`, `ionic_strength` (M), `pressure_bar`, `temperature_placeholder` |
+| Conditions | `temperature` (K), `pH`, `ionic_strength` (M), `pressure_bar`, `temperature_placeholder`, and `temperature_imputed`, `pH_imputed`, `ionic_strength_imputed` (the value is the default, not deposited) |
 | Shift counts | `total_bbshifts`, `bbshift_types` (how many of the 7 atom types), `bbshift_positions` (residues with at least one shift) |
 | Sample flags | `paramagnetic`, `physical_state`, `cosolvent_evidence`, `sample_state_evidence`, `membrane_mimetic`, `membrane_mimetic_sample`, and one column per keyword (`keyword:<kw>`) and per perturbing cosolvent (`cosolvent:<token>`, e.g. `cosolvent:urea`) |
 | Filled in Stage 4 | `zscores` and `gscores` (as chosen with `--score-types`), `k`, the 21 offset columns (`trizod.offsets.OFFSET_COLUMNS`), `bbshift_atoms`, `lacs_fitted_atoms`, `total_bbshifts_post`, `bbshift_types_post`, `bbshift_positions_post` |
@@ -117,7 +117,7 @@ and so which values the filters see:
 |---|---|
 | `unit-assumptions` | Reads a temperature or ionic strength without a known unit as K or M. Off: such a value counts as missing |
 | `unit-corrections` | Corrects a unit that is most likely wrong: a temperature from 1 to below 50 not marked °C or °F is read as °C, one from 50 to 100 as °F, and an ionic strength above 5 M as mM |
-| `default-conditions` | Uses pH 7, 0.1 M and 298 K where a value is missing. Off: the row is rejected |
+| `default-conditions` | Uses pH 7, 0.1 M and 298 K where a value is missing, and marks it in `pH_imputed`, `ionic_strength_imputed` or `temperature_imputed`. Off: the row is rejected |
 
 A deposited temperature of exactly 273 K is read as a placeholder, that is, as missing
 (298 K with `default-conditions`), unless the entry states 0 °C. The column

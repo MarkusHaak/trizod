@@ -793,6 +793,13 @@ COLUMNS: list[Column] = [
         "list<int32>",
         derive=lambda c: _mapped(c, "positions", list),
     ),
+    # --- appended 2026-12-15: imputed conditions -----------------------------
+    # Is ph / temperature / ionic_strength the default a tier imputes for a
+    # value not deposited (7.0, 298 K, 0.1 M; strict imputes nothing)? Null,
+    # never False, when the scores.json record predates the flags.
+    _scores("ph_imputed", "bool", "pH_imputed", as_bool),
+    _scores("temperature_imputed", "bool", "temperature_imputed", as_bool),
+    _scores("ionic_strength_imputed", "bool", "ionic_strength_imputed", as_bool),
 ]
 
 #: The column order of the release (v0.4.1): identity and the columns a browser
@@ -802,7 +809,8 @@ COLUMNS: list[Column] = [
 RELEASE_ORDER: tuple[str, ...] = (
     "id", "entry_id", "entity_name", "uniprot_ids", "split", "train_tier",
     "sequence_group",
-    "ph", "temperature", "temperature_placeholder", "ionic_strength",
+    "ph", "ph_imputed", "temperature", "temperature_imputed",
+    "temperature_placeholder", "ionic_strength", "ionic_strength_imputed",
     "pressure_bar", "physical_state", "sample_state_evidence",
     "membrane_mimetic", "membrane_mimetic_sample", "cosolvent_evidence",
     "exp_method_subtype",
@@ -989,15 +997,33 @@ COLUMN_DOCS: dict[str, ColumnDoc] = {
     ),
     "ph": _doc(
         "Sample pH; a pH* (meter) reading is used as is, a pD becomes "
-        f"pD − {PD_TO_PH_STAR_OFFSET:g}. 7.0 imputed if absent, except at strict",
+        f"pD − {PD_TO_PH_STAR_OFFSET:g}. 7.0 imputed if absent, except at strict "
+        "(`ph_imputed`)",
         f"{_NOT_DEPOSITED}, or out of range",
     ),
+    "ph_imputed": _doc(
+        "`ph` is the imputed 7.0, not a deposited value; false at strict, "
+        "which imputes nothing (metadata `conditions_imputed_semantics`)",
+        _NO_FIELD,
+    ),
     "temperature": _doc(
-        "K; 298 imputed if absent or a 273 K placeholder", _NOT_DEPOSITED
+        "K; 298 imputed if absent or a 273 K placeholder, except at strict "
+        "(`temperature_imputed`)",
+        _NOT_DEPOSITED,
+    ),
+    "temperature_imputed": _doc(
+        "`temperature` is the imputed 298 K: not deposited, or a 273 K "
+        "placeholder (every `temperature_placeholder` row); false at strict",
+        _NO_FIELD,
     ),
     "ionic_strength": _doc(
-        "M; 0.1 imputed if absent, except at strict",
+        "M; 0.1 imputed if absent, except at strict (`ionic_strength_imputed`)",
         f"{_NOT_DEPOSITED}, or negative",
+    ),
+    "ionic_strength_imputed": _doc(
+        "`ionic_strength` is the imputed 0.1 M: not deposited, or 0 without a "
+        "unit; false at strict",
+        _NO_FIELD,
     ),
     "total_bbshifts": _doc(
         "Backbone shifts deposited on the chain, termini excluded",
@@ -1185,8 +1211,9 @@ COLUMN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Conditions and sample state",
-        ("exp_method_subtype", "ph", "temperature",
-         "temperature_placeholder", "ionic_strength", "pressure_bar",
+        ("exp_method_subtype", "ph", "ph_imputed", "temperature",
+         "temperature_imputed", "temperature_placeholder", "ionic_strength",
+         "ionic_strength_imputed", "pressure_bar",
          "physical_state", "cosolvent_evidence",
          "sample_state_evidence", "membrane_mimetic", "membrane_mimetic_sample"),
     ),
@@ -1846,6 +1873,9 @@ def table_metadata(
         b"membrane_mimetic_semantics": b"';'-joined membrane-mimetic classes (trizod.bmrb.membrane: phospholipid, bicelle, nanodisc, liposome, LPS (lipopolysaccharide micelles and bilayers), membrane, SDS, DPC, DHPC, LMPG, LDAO, CHAPS, DDM, ...; 'unnamed mimetic' only from a reviewed override: an integral membrane protein measured by solution NMR whose deposition names no mimetic) recognised in the samples the scored shift table references -- among their components (a non-polymer one by the whole class table, one linked to a polymer entity only by an explicit mimetic name), in _Sample.Type, or as explicit mimetic words in _Sample.Details / Solvent_system / Name -- or set by the reviewed override table trizod/dataset/data/membrane_overrides.tsv; counted or not (a sub-CMC CHAPS is named), null when none. Descriptive; the moderate/strict filter reads membrane_mimetic_sample",
         b"membrane_mimetic_sample_semantics": b"true when the chain's sample is a membrane mimetic by the class rule: a component that is a bilayer lipid or assembly (phospholipid, bicelle, nanodisc, liposome, lipopolysaccharide (LPS) micelles and bilayers) or a dedicated micelle former (SDS, alkylphosphocholines, lysophospholipids, short-chain phosphocholines, LDAO, lauroyl sarcosine, CnEm) at any concentration, or an additive-class detergent (CHAPS, CHAPSO, octyl glucoside/maltoside, DM, DDM, Triton X-100, Tween-20) at or above its CMC in water or with no convertible concentration (digitonin always), CnEm/n-alkanol alignment media not counted; or a sample whose _Sample.Type (micelle, bicelle, liposome, membrane, nanodisc; not reverse micelle) or free text (Details, Solvent_system, Name) names an explicit mimetic, unless it serves only anisotropic (RDC alignment) experiments; or an entry/chain listed, after review of its raw file, in trizod/dataset/data/membrane_overrides.tsv (evidence outside the fields the rule reads, a detergent outside the class table, or an integral membrane protein measured by solution NMR whose deposition names no mimetic: class 'unnamed mimetic'); or not, when a reviewed 'aqueous' row of membrane_overrides.tsv clears the verdict (bicelle samples that serve only RDC experiments in entries without _Experiment.Sample_state, or a sample type naming a bicelle with no lipid deposited). Lipopolysaccharide (LPS) micelles and bilayers count as membrane mimetics. Excluded from the moderate and strict tiers. "
         + _null_note(cols, "membrane_mimetic_sample").encode(),
+        # one note for the three flags: they come from one scores.json record
+        b"conditions_imputed_semantics": b"ph_imputed / temperature_imputed / ionic_strength_imputed: true when ph, temperature or ionic_strength holds the default a tier imputes for a value the entry does not deposit: pH 7.0, 298 K, 0.1 M. Not deposited: absent from the sample condition list of the scored shift table, or a placeholder read as absent: a temperature of exactly 273 K with no 0 C stated (temperature_placeholder; every such row has temperature_imputed) or an ionic strength of 0 without a unit. False for a deposited value, also one equal to the default. The strict tier imputes nothing and excludes a chain missing a condition, so every row whose record is strict (label_tier_source) has all three false. A deposited value that is invalid (pH or temperature out of range, a negative ionic strength) is missing, not imputed, and no tier keeps the chain. "
+        + _null_note(cols, "ph_imputed").encode(),
         b"temperature_placeholder_semantics": b"true when the deposited temperature was exactly 273 K (the text '273' or '273.0', unit K or none) with no statement of 0 C in the entry's own text, and was read as not deposited: temperature then holds the 298 K default and the strict tier excludes the chain. "
         + _null_note(cols, "temperature_placeholder").encode(),
         b"label_source": (
