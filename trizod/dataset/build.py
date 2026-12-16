@@ -20,7 +20,12 @@ Steps
      * the entry contains a nucleic-acid entity (DNA, RNA, or the
        DNA/RNA hybrid polymer type).
    Metal, ligand and oligomer metadata ride along as labels; see
-   ``trizod.dataset.composition``.
+   ``trizod.dataset.composition``. The reviewed override table
+   (``trizod/dataset/data/bound_overrides.tsv``, see
+   :mod:`trizod.dataset.bound_overrides`) then sets ``is_bound`` of entries
+   that name their partner only outside their entity records. An overridden
+   entry that holds a pinned TriZOD test chain (by ID, or by sequence at
+   strict) or a CheZOD117 chain (by ID) stops the build.
 2. Drop every row whose BMRB entry is on the committed withdrawn/unlisted
    list (``trizod/dataset/data/withdrawn_entries.tsv``, see
    :mod:`trizod.dataset.withdrawn`; audit I-06). This happens before
@@ -44,8 +49,8 @@ Steps
    the pinned TriZOD test set stops the build: a test-set change is
    deliberate. So does a listed CheZOD117 chain (by ID, when the CheZOD117
    FASTA is present). Entries whose assemblies declare a partner outside
-   their entity records while ``is_bound`` is false are written to
-   ``declared_partners.tsv`` for review (known issue
+   their entity records while ``is_bound`` is false, after the override table,
+   are written to ``declared_partners.tsv`` for review (known issue
    ``is_bound_partner_not_listed``).
 5. Within each tier, group by exact ``seq`` and pick the highest-quality
    representative per sequence.  Carry the ranked list along so an
@@ -72,9 +77,15 @@ from pathlib import Path
 
 import pandas as pd
 
+from trizod.dataset.bound_overrides import (
+    BOUND_OVERRIDES_TSV,
+    apply_bound_overrides,
+    load_bound_overrides,
+)
 from trizod.dataset.composition import declared_partners, detect_bound
 from trizod.dataset.excluded import EXCLUDED_TSV, load_excluded
 from trizod.dataset.paths import add_path_arguments, resolve_paths
+from trizod.dataset.testset import RESOLVE_TIER
 from trizod.dataset.tiers import TIER_ORDER
 from trizod.dataset.withdrawn import WITHDRAWN_TSV, load_withdrawn
 from trizod.io.fasta import read_fasta
@@ -139,10 +150,17 @@ def resolve_excluded_list(path: Path | str | None) -> Path:
     return EXCLUDED_TSV if path is None else Path(path)
 
 
-def check_excluded_against_pin(excluded, seqs: dict[str, str], pinned) -> None:
-    """Stop when a chain to exclude is a pinned test chain, by ID or by
-    sequence (``seqs``: chain ID -> scored sequence): the test set would change
-    without a new pin."""
+def resolve_bound_overrides(path: Path | str | None) -> Path:
+    """The ``is_bound`` override table to apply (``None`` = the committed one)."""
+    return BOUND_OVERRIDES_TSV if path is None else Path(path)
+
+
+def check_excluded_against_pin(
+    excluded, seqs: dict[str, str], pinned, table: str = "exclusion table"
+) -> None:
+    """Stop when a chain to exclude (or one of another curated ``table``) is a
+    pinned test chain, by ID or by sequence (``seqs``: chain ID -> scored
+    sequence): the test set would change without a new pin."""
     pinned_seqs = set(pinned.values())
     hits = sorted(
         cid
@@ -151,20 +169,23 @@ def check_excluded_against_pin(excluded, seqs: dict[str, str], pinned) -> None:
     )
     if hits:
         raise SystemExit(
-            f"{hits} are on the exclusion table and in the pinned TriZOD test "
-            "set (by ID or sequence): a test-set change is deliberate (a new "
-            "pin, trizod/dataset/testset.py), never a side effect of an exclusion"
+            f"{hits} are on the {table} and in the pinned TriZOD test set (by ID "
+            "or sequence): a test-set change is deliberate (a new pin, "
+            f"trizod/dataset/testset.py), never a side effect of the {table}"
         )
 
 
-def check_excluded_against_chezod117(excluded, chezod117) -> None:
-    """Stop when a chain to exclude is a CheZOD117 chain (by ID): the release
-    labels those test_chezod117 whatever the exclusion table says."""
+def check_excluded_against_chezod117(
+    excluded, chezod117, table: str = "exclusion table"
+) -> None:
+    """Stop when a chain to exclude (or one of another curated ``table``) is a
+    CheZOD117 chain (by ID): the release labels those test_chezod117 whatever
+    the table says."""
     hits = sorted(set(excluded) & set(chezod117))
     if hits:
         raise SystemExit(
-            f"{hits} are on the exclusion table and in CheZOD117: CheZOD117 is "
-            "the fixed external benchmark, its chains are never excluded"
+            f"{hits} are on the {table} and in CheZOD117: CheZOD117 is the fixed "
+            "external benchmark, which no curated table changes"
         )
 
 
@@ -352,6 +373,15 @@ def make_parser() -> argparse.ArgumentParser:
         ),
     )
     ap.add_argument(
+        "--bound-overrides",
+        type=Path,
+        default=None,
+        help=(
+            "TSV of reviewed entries whose is_bound the entity records get wrong "
+            f"(default: the committed {BOUND_OVERRIDES_TSV.name})"
+        ),
+    )
+    ap.add_argument(
         "--max-unknown-fraction",
         type=float,
         default=MAX_UNKNOWN_FRACTION,
@@ -381,6 +411,46 @@ def write_composition_tables(
         "is_bound_partner_not_listed"
     )
     return comp_df, review
+
+
+def override_composition(comp: dict, path: Path) -> tuple[dict, dict]:
+    """Apply the ``is_bound`` override table at ``path``
+    (:func:`~trizod.dataset.bound_overrides.apply_bound_overrides`) to ``comp``
+    in place and report it. Returns the table and its summary block: file,
+    SHA-256, number of entries and the entries changed, unchanged and not
+    parsed."""
+    overrides = load_bound_overrides(path)
+    report = apply_bound_overrides(comp, overrides)
+    print(
+        f"  is_bound overrides ({path.name}): {len(overrides)} entries, changed "
+        f"{len(report['changed'])}, already so {len(report['unchanged'])}"
+        + (f", not parsed: {report['not_parsed']}" if report["not_parsed"] else "")
+    )
+    info = {
+        "file": path.name,
+        "sha256": file_sha256(path),
+        "n_entries": len(overrides),
+        **report,
+    }
+    return overrides, info
+
+
+def check_override_chains(
+    all_df: pd.DataFrame, overrides, pinned, chezod117=None
+) -> None:
+    """Stop when a chain of an overridden entry, whichever way it is set, is a
+    pinned test chain (by ID) or shares a pinned sequence at strict, or is a
+    CheZOD117 chain (``chezod117``, by ID). The pin is resolved by sequence
+    against the strict pool, so only a chain scored at strict can move a test
+    chain by sharing its sequence (51450_1_1_1, a tolerant copy of the test
+    chain 51326_1_1_1, cannot)."""
+    table = "is_bound override table"
+    chains = sorted(all_df.loc[all_df["entryID"].isin(set(overrides)), "ID"].unique())
+    at_strict = all_df["tier"] == RESOLVE_TIER
+    strict_seqs = dict(zip(all_df.loc[at_strict, "ID"], all_df.loc[at_strict, "seq"]))
+    check_excluded_against_pin(chains, strict_seqs, pinned, table)
+    if chezod117 is not None:
+        check_excluded_against_chezod117(chains, chezod117, table)
 
 
 def load_all_tiers(scored: Path) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -521,6 +591,11 @@ def main(argv=None) -> None:
     print(f"Composition cache built: {len(comp)} entries")
     if not comp:
         raise SystemExit(f"no BMRB pkl files found in {paths.pkl_dir}")
+    # Reviewed entries whose partner no entity record names: set before the
+    # composition table (which the Parquet's is_bound reads) is written.
+    overrides, bound_overrides_info = override_composition(
+        comp, resolve_bound_overrides(args.bound_overrides)
+    )
     comp_df, review = write_composition_tables(comp, partners, out)
 
     n_bound_global = int(comp_df["is_bound"].sum())
@@ -562,9 +637,12 @@ def main(argv=None) -> None:
     excluded_path = resolve_excluded_list(args.excluded_list)
     excluded = load_excluded(excluded_path)
     seqs = dict(zip(all_df["ID"], all_df["seq"]))
-    check_excluded_against_pin(excluded, seqs, read_fasta(paths.pinned_testset))
-    if paths.chezod117.exists():
-        check_excluded_against_chezod117(excluded, read_fasta(paths.chezod117))
+    pinned = read_fasta(paths.pinned_testset)
+    chezod117 = read_fasta(paths.chezod117) if paths.chezod117.exists() else None
+    check_excluded_against_pin(excluded, seqs, pinned)
+    if chezod117 is not None:
+        check_excluded_against_chezod117(excluded, chezod117)
+    check_override_chains(all_df, overrides, pinned, chezod117)
     excluded_not_scored = sorted(set(excluded) - set(seqs))
     excluded_list_info = {
         "file": excluded_path.name,
@@ -643,6 +721,7 @@ def main(argv=None) -> None:
         "global_dropped_excluded": n_dropped_excluded_global,
         "excluded_ids": excluded_dropped_ids,
         "excluded_not_scored": excluded_not_scored,
+        "bound_overrides": bound_overrides_info,
         "declared_partner_review": {
             "file": "declared_partners.tsv",
             "entries": int(len(review)),

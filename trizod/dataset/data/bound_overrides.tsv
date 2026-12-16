@@ -1,0 +1,79 @@
+# Entries that are bound although no entity record says so: the binding partner
+# is named only as a sample component, in the assembly (its declared ligand or
+# metal count, a row without an entity, its Details), as an entity the assembly
+# leaves out, or in the entry title. `is_bound` is built from the entity records
+# (trizod/dataset/composition.py, detect_bound), so these read as unbound.
+# `trizod dataset build` sets is_bound of every chain of a listed entry before
+# anything reads it: the chains enter no training pool and the Parquet's
+# is_bound is true. `trizod dataset finalize` lists each released chain in
+# known_issues.tsv as is_bound_set_by_review. An entry holding a chain of the
+# pinned TriZOD test set (by ID or sequence) or a CheZOD117 chain stops the build.
+# Each row was reviewed against the raw NMR-STAR file of the 2026-11-11 snapshot
+# (the known issue is_bound_partner_not_listed of dataset v0.4.3).
+# Reviewed and NOT listed: nothing in the entry's own records names the partner.
+# 97 and 248 (metallothioneins: no metal entity, sample component or statement of
+# the metal content); 243 and 274 (horse cytochrome c: no heme entity, heme
+# residue or sample component); 5398 (TAG, zinc-bound only by its shifts, which
+# repeat those of entry 5668). They stay known issues is_bound_partner_not_listed.
+# entry_id: a BMRB entry ID (every chain of the entry)
+# is_bound: true or false (the value the entry gets)
+# reason:   where the evidence is, quoted
+entry_id	is_bound	reason
+1154	true	entry title 'Three-dimensional Structure of Human (113Cd7)Metallothionein-2 in Solution'; the seven cadmium ions are not deposited as an entity, and the entry lists no sample components
+1155	true	entry title 'Three-dimensional Structure of Human (113Cd7)Metallothionein-2 in Solution'; the seven cadmium ions are not deposited as an entity, and the entry lists no sample components
+2261	true	entry title 'Solution Structure of the Tissue-type Plasminogen Activator Kringle 2 Domain complexed to 6-Aminohexanoic Acid an Antifibrinolytic Drug'; the sample lists 6-AHA (sample 1, 12 mM) with no entity behind it
+4706	true	entry title 'Structure and Binding Specificity of the Second N-Terminal Cellulose-Binding Domain from Cellulomonas fimi Endoglucanase C'; the sample lists Cellopentaose (samples 1,2,3, 44 mM) with no entity behind it
+6060	true	the C-terminus of APC is deposited as entity 2 and is in the sample (3 mM), but the assembly lists only PDZ2
+6142	true	entry title '1H 13C and 15N resonance assignments for peptide deformylase-actinonin complex'; the sample lists Actinonin (sample 1, 0.001 M) with no entity behind it
+6295	true	the FAD cofactor is deposited as residue 252 (FDA, with shifts) of the polypeptide entity rather than as a non-polymer entity, and the sample also holds NADH (3 mM) and Na2S2O4 (30 mM) with no entity behind them
+6820	true	every sample lists CaCl2 and the entry title reads 'Calcium-loaded N-Terminal Sensor Domain of Centrin'; its backbone shifts repeat those of the Ca-bound chain 6918_1_1_1 (entry 6918): 701 of 709 shared backbone shifts agree within 0.005 ppm, most others being swapped HB2/HB3
+6914	true	entry title 'Solution structure of the Wilson ATPase N-domain in the presence of ATP'; the sample lists ATP (sample 1, 5 mM) with no entity behind it
+7107	true	entry title '1H, 13C and 15N Chemical Shift Assignments for human Keratinocyte Fatty-acid binding protein with potent small molecule inhibitor (BMS-480404)'; the assembly is typed 'protein-inhibitor complex' with two components and one organic ligand, but only the protein has an entity, and the inhibitor appears only as sample component BMS4 (sample 1)
+10012	true	entry title 'Structure of actin-interacting domain of troponin'; the assembly lists Troponin C and Troponin T2 as rows without an entity, and samples 1 and 2 hold both at 0.8-1.2 mM
+11443	true	entry title 'Crystal structure of the UBA domain of p62 and its interaction with ubiquitin'; the sample lists Ubiquitin (sample 1, 2.4 mM) with no entity behind it
+15717	true	entry title 'SOLUTION STRUCTURE OF A CYANOBACTERIAL PHYTOCHROME GAF DOMAIN IN THE RED LIGHT-ABSORBING GROUND STATE'; samples 1-6 hold PHYCOCYANOBILIN equimolar with the protein (0.5-2 mM), and it is deposited only as residue 138 (CYC) of the protein entity, not as a ligand entity
+16021	true	entry title 'NMR assignments of juvenile hormone binding protein in complex with JH III'; the sample lists JH III (samples 1,2,3, 0.6-1.0 mM) with no entity behind it
+16393	true	entry title 'NMR Evidence for differential phosphorylation-dependent interactions in WT and deltaF508 CFTR'; the sample lists ATP (samples 1,2, 5 mM) with no entity behind it
+16394	true	entry title 'NMR Evidence for differential phosphorylation-dependent interactions in WT and deltaF508 CFTR'; the sample lists ATP (sample 1, 5 mM) with no entity behind it
+16412	true	the sample lists the CTD peptide (components TRIS, NaCl, Rtt103, CTD) and the entity is named 'Rtt103 bound to CTD peptide'; its backbone shifts equal those of the bound chain 17044_1_1_1 (entry 17044): 871 of 871 shared backbone shifts agree within 0.005 ppm
+16466	true	entry title 'Solution structure and functional characterization of human plasminogen kringle 5'; the sample lists AMCHA (sample 1, 11 mM) with no entity behind it
+17395	true	entry title 'The 27-residue N- terminus CCR5-peptide in a ternary complex with HIV-1 gp120 and a CD4-mimic peptide'; sample 1 holds gp120/CD4mimic at 0.1 mM, one tenth of the 1 mM CCR5 peptide, with no entity behind it
+18123	true	entry title 'Resonance assignments of the 56 kDa chimeric avidin in the biotin-bound and free forms'; all experiments of the shift list use sample 1, which holds d-biotin equimolar with avidin (0.7-1.2 mM) with no entity behind it
+18730	true	entry title 'Chemical shift assignment of West Nile Virus NS2B-NS3 protease in a complex with 4-phenyl-phenyl-KKR-aldehyde.'; the sample lists 4-Phenyl-phenylacetyl-KKR aldehyde (sample 1, 2 mM) with no entity behind it
+19104	true	entry title 'Induced folding in RNA recognition by Arabidopsis thaliana DCL1'; the sample lists miR172ls (sample 1, 500 uM) with no entity behind it
+25134	true	entry title 'H, N, Calpha assignments of AMA1-bound R1 peptide at pH 7 and 313k'; the sample lists AMA1 (sample 1, 0.32 mM) with no entity behind it
+26615	true	entry title 'Backbone resonance assignments for rat SUR2A NBD1'; both samples hold MgATP (sample 1, 5 mM; sample 2, 2 mM) with no entity behind it
+26661	true	entry title '1H, 13C, and 15N Chemical Shift Assignments for SRC in the 6'-sialyllactose-bound state'; the sample lists 6'-sialyllactose (sample 1, 72 mM) with no entity behind it
+26746	true	entry title 'Backbone resonance assignment of an inhibitory G-alpha domain'; the sample lists GMPPNP (sample 1, 5 mM) with no entity behind it
+26759	true	entry title 'Backbone resonance assignments for the SET domain of the human methyltransferase NSD2'; the sample lists SAM (sample 1, 1.2 mM) with no entity behind it
+26767	true	entry title 'Backbone 1H, 15N and 13C assignments of the catalytic domain of human NSD1'; the sample lists S-adenosyl methionine (sample 1, 2 mM) with no entity behind it
+26768	true	entry title '1H, 15N and 13C backbone assignments of the catalytic domain of human NSD2'; the sample lists S-adenosyl methionine (sample 1, 2 mM) with no entity behind it
+26785	true	entry title 'APC11 in complex with Ubiquitin Variant'; the sample lists UBv (sample 1, 0.5 mM) with no entity behind it
+27328	true	entry title 'Chemical shifts of the human GPCR A2AAR in complex with the antagonist ZM241385 at pH 7'; the sample lists ZM241385 (sample 1, 1 mM) with no entity behind it
+27346	true	entry title 'Backbone 1H, 13C, and 15N Chemical Shift Assignments for H2A in mono-nucleosome'; the sample lists H2B-Nucleosome, H3-Nucleosome and H4-Nucleosome (sample 1, 250 ug each) and 601DNA-Nucleosome (sample 1, 1000 ug) with no entity behind them
+27392	true	entry title 'E.Coli DnaK Nucleotide Binding Domain'; the sample lists ADP (sample 1, 5 mM) with no entity behind it
+27457	true	entry title '13C, 15N solid-state NMR assignments of human histone H4 in nucleosome core particle'; the sample lists hH2A-nucleosome (sample 1, 3.2 mg), hH2B-nucleosome (sample 1, 3.2 mg), hH3-nucleosome (sample 1, 3.5 mg) and 601 Widom DNA (sample 1, 10.3 mg) with no entity behind them
+27530	true	entry title 'apoCaM bound to Cav1.2 IQ' (the citation title too); neither the IQ peptide entity nor a sample component for it is deposited; the list holds amide H and N shifts only
+28035	true	entry title 'Solid-state NMR assignments of the human H3 in the Widom '601' nucleosome core particle'; the sample lists histone H4 (sample 1, 2.2 mg), human histone H2A (sample 1, 2.7 mg), human histone H2B (sample 1, 2.7 mg) and Widom 601 DNA (sample 1, 8.6 mg) with no entity behind them
+30271	true	entry title 'Solution structure of VKK38 bound to plasminogen kringle 2'; the sample lists Kringle2 (sample 1, 2.5 mM) with no entity behind it
+30603	true	entry title 'Solution structure of VEK50 in the bound form with plasminogen kringle 2'; the sample lists Kringle 2 (sample 1, 1.5 mM) with no entity behind it
+30936	true	entry title 'Atomic-Resolution Structure of Kinesin-1 Motor Domain in Complex with Polymeric Microtubules by Magic Angle Spinning NMR'; the sample lists Porcine-alpha-tubulin (samples 1,2,3,4, 16.4 % w/w), Porcine-beta-tubulin (samples 1,2,3,4, 16.4 % w/w) with no entity behind them
+31025	true	entry title 'TPX2 Minimal Active Domain on Microtubules'; the sample lists Microtubules (samples 1,2, 100 uM) with no entity behind it
+34151	true	entry title 'Solution structure of the complexed RCD1-RST'; the sample lists DREB2A (samples 1,2,3,4, 150 uM/200 uM/900 uM) with no entity behind it
+50235	true	entry title 'Backbone assignments of the cIAP1-Bir3 domain'; the sample lists PF-06993964 (sample 1, 450 uM) with no entity behind it
+50240	true	entry title 'Molecular Basis for the Adaptive Evolution of Environment Sensing by H-NS Proteins'; the sample lists H-NS N-terminal 1-57 (sample 1, 1.5 mM) with no entity behind it
+50299	true	entry title 'Identification of Phenothiazine Derivatives as UHM-Binding Inhibitors of Early Spliceosome Assembly'; the sample lists 7, 8 dimethoxy perphenazine (samples 1,2, 1.3 mM/100 uM) with no entity behind it
+50434	true	entry title 'Backbone assignments of AEG12'; the assembly declares 8 organic ligands and its Details say AEG12 is annealed with an excess of palmitate, laurate and stearate, and the sample lists the fatty acids (sample 1, 2400 uM) against 300 uM protein with no entity behind them
+50531	true	entry title 'Methyl assignments of recombinant wild-type human alpha1-antitrypsin bound to GSK716'; the sample lists GSK716 (sample 1, 320 uM) with no entity behind it
+50533	true	entry title 'Methyl assignments of human M alpha1-antitrypsin bound to GSK716'; the sample lists GSK716 (sample 1, 674 uM) with no entity behind it
+50535	true	entry title 'Methyl assignments of human Z alpha1-antitrypsin bound to GSK716'; the sample lists GSK716 (sample 1, 672 uM) with no entity behind it
+50588	true	entry title '1H, 13C, and 15N resonance assignments of Arabidopsis WRKY1-N domain complexed with DNA'; the sample lists DNA (sample 1, 0.5 mM) with no entity behind it
+50676	true	entry title 'PPACK-Thrombin'; the assembly declares one organic ligand and its Details name D-Phe-Pro-Arg-chloromethylketone, and the sample lists it (sample 1, 0.12 M, as much as thrombin) with no entity behind it
+50802	true	entry title 'Backbone 1H, 13C, and 15N Chemical Shift Assignment for Brd3-BD1 bound to inhibitor PCC'; the sample lists PCC (sample 1, 350 uM) with no entity behind it
+51424	true	entry title on the ergothioneine-bound form of the solute binding domain of the ergothioneine transporter EgtU; the sample lists ergothioneine (sample 1, 0.75 mM) with no entity behind it
+51450	true	entry title 'Backbone amide chemical shifts for PBRM1-BD2 bound to 5-Chloro-2-(3-methylphenyl)-2,3-dihydroquinazolin-4(1H)-one'; the assembly declares one organic ligand and its Details give the ligand formula, but no entity or sample component holds it
+52600	true	entry title 'chemical shift assignments of a De novo design of protein that bind naphthalenediimides'; the sample lists Naphthalenediimide (sample 1, 0.2 M) with no entity behind it
+52770	true	entry title 'Cora10501_Q3OR'; the assembly declares one organic ligand and its Details name quercetin-3-O-rhamnoside, but no entity or sample component holds it
+52771	true	entry title 'Cora10501_Q3OGlc'; the assembly declares one organic ligand and its Details name quercetin-3-O-glucoside, but no entity or sample component holds it
+52940	true	entry title 'Backbone chemical shift assignments of ParA'; the sample lists ATP (sample 1, 1 mM) with no entity behind it
+53093	true	entry title 'Chemical shift assignments of Y9-Glue'; the assembly 'GA-pyridine' declares one organic ligand, and the sample lists GA-pyridine (sample 1, 450 uM) against 300 uM protein with no entity behind it

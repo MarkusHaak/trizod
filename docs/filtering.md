@@ -107,7 +107,11 @@ references. Three settings decide how they are read:
 A recorded value that is physically impossible is invalid at every tier and never
 replaced by a default: a pH outside 0.5–14, a temperature outside 250–373 K, a
 negative ionic strength. A pD is converted to pD − 0.4; a pH* reading is used as
-pH.
+pH. The range check comes after these conversions, and for a temperature after
+the °C/°F conversion and the `unit-corrections` repair. A
+temperature deposited as `25` without a unit is therefore 298.15 K and valid where
+`unit-corrections` is on, but 25 K and invalid at moderate, which reads it as K
+(strict, without `unit-assumptions`, counts it as missing).
 
 Two deposited values are placeholders and are read as not deposited:
 
@@ -248,7 +252,9 @@ title and details, the assembly and entity names and details, and for every
 referenced sample its name, details, `_Sample.Solvent_system` and all component
 names, including components linked to an entity. Its tokens are those of the
 filter plus `SDS` and `GdnCl`, matched as whole words, prefixes or the filter's
-patterns, so `urea` does not fire on `urease`.
+patterns, so `urea` does not fire on `urease`. It has neither of the filter's
+free-text guards ([Where the filter looks](#where-the-filter-looks)): "no TFE" and a
+refolding protocol in GdmCl both count as evidence.
 
 Values such as `native`, `folded`, `intrinsically disordered` and
 `partially disordered` are on no deny list (`PHYSICAL_STATE_KEEP`). A value that
@@ -418,6 +424,13 @@ Which components and fields count:
   `_Sample.Name` holds an explicit mimetic word that is not negated ("absence
   of", "without", "free of", "no", "not containing", "-free"). "SDS-PAGE" does not
   count.
+- **Reverse micelles** are no sample-level evidence: a reverse micelle holds the
+  protein in its water pool (calmodulin in CTAB, bmr36005), and two depositions call
+  a PEG/hexanol alignment medium one. A `_Sample.Type` that names one is not read,
+  and "reverse micelle" is removed from the three free-text fields and from the name
+  of a component linked to a polymer before matching. A component judged by the
+  whole class table is not screened for it: a surfactant such as CTAB counts, and so
+  does a component named "reverse micelles".
 - **Alignment media.** A sample used only for anisotropic experiments, next to
   one that is not, is an RDC alignment sample and is not judged when the chain
   cites another sample. A CnEm component does not count when its sample also

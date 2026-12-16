@@ -26,8 +26,9 @@ entry-level matching):
 * Each PANAV shift list is then matched to the scored chains with the same
   ``(entry_id, st_id)``. PANAV fits one offset per shift list; when a list
   holds several scored chains (multi-chain assemblies), the chain with the most
-  backbone shifts (``total_bbshifts``) represents it, so every PANAV list
-  contributes exactly one point.
+  backbone shifts (``total_bbshifts``: C, CA, CB, H, HA, HB and N, terminal
+  residues left out) represents it, a tie going to the smallest chain ID in
+  string order, so every PANAV list contributes exactly one point.
 * ``panav.jar`` reports a placeholder when a list has no shift of a nucleus:
   0.80 ppm for CB (873 matched lists on v0.4.1) and 0.0 for CA, C and N. A
   placeholder is not a measurement, so ``match_st`` sets the PANAV value of a
@@ -44,7 +45,8 @@ with exactly one PANAV list, matched to their first scored chain), which the
 ``\\rPanav*`` macros in ``numbers.tex`` still carry.
 
 Two Pearson r values are drawn per nucleus: over the lists inside the plotted
-window (|offset| <= 4 ppm for 13C, 6 ppm for 15N), and below it in parentheses
+window (both offsets, TriZOD's and PANAV's, within +/-4 ppm for 13C and +/-6 ppm
+for 15N, bounds included), and below it in parentheses
 over all matched lists (the plan's statistic). The all-list r is dominated by a handful of gross
 deposition errors -- e.g. carbonyl shifts deposited near 0-55 ppm or amide N
 near 200 ppm -- that PANAV absorbs into a correction of 70-176 ppm while TriZOD

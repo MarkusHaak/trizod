@@ -10,6 +10,23 @@ align them per entry (the record with the most identical residues in the local
 alignment, at the offset most of them share: :func:`best`), and classify the
 agreement. The CLI that drives them into a summary report lives at
 ``scripts/validation/reproduce_chezod.py``.
+
+The matching, step by step:
+
+1. Each published CheZOD1325 sequence is aligned to every record of its BMRB
+   entry in the ``scores.json`` (:func:`trizod.align.local_align`, whose module
+   gives the scoring and the gap convention).
+2. The record with the most identical aligned residues is kept; on a tie, the
+   first in file order (:func:`best`).
+3. Its residues are paired with the published ones without gaps, at the
+   offset ``j - i`` that most identical pairs share (:func:`diagonal`). The
+   pairing covers every residue that offset puts inside the record, not only
+   the aligned stretch.
+4. A residue is co-scored when both CheZOD1325 and TriZOD give it a Z-score
+   (:func:`co_scored`; CheZOD's 999 counts as none). An entry's statistics
+   need at least :data:`MIN_COMPARED_RESIDUES` co-scored residues
+   (:func:`stats`); the call agreement of ``scripts/manuscript/make_numbers.py``
+   (``call_agreement``) counts every co-scored residue, with no minimum.
 """
 
 from __future__ import annotations

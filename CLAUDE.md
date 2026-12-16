@@ -220,6 +220,15 @@ The modules are in `trizod/dataset/`; `scripts/build_dataset.sh` runs the whole 
   `excluded.py`, lists chains with known wrong deposited shifts.
   - `build` puts them in split `excluded` with the reason.
   - Listing a pinned test chain or a CheZOD117 chain there is an error.
+- **Reviewed `is_bound`:** `trizod/dataset/data/bound_overrides.tsv`, read by
+  `bound_overrides.py`, sets `is_bound` of entries that name their partner only
+  outside their entity records (sample components, assembly ligand counts, title).
+  - `build` applies it to the composition table, so the Parquet's `is_bound`
+    carries it; `finalize` lists each released chain as `is_bound_set_by_review`.
+  - An entry holding a pinned test chain (by ID, or by sequence at strict) or a
+    CheZOD117 chain stops `build`.
+  - `composition.py` counts the terminal caps ACE and NH2, when deposited as an
+    entity of their own, as part of the chain: never as a partner.
 - **Designed proteins:** `designed.py` reads the curated list
   `data/designed_entities.tsv`, and `data/design_class_exceptions.tsv` for chains left
   without a class on purpose. Together they give the Parquet's `design_class`.
