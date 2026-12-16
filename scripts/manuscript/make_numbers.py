@@ -3903,6 +3903,14 @@ def sec_story_blueprint(C):
     top = fr.top_one_factor_pair(Pp)
     if top is None:
         raise SystemExit("fig3_replicates.top_one_factor_pair: no pair ranks")
+    # results_b.tex and the macros below read the top pair as a temperature pair whose run
+    # is disordered at the lower temperature (chain a) and ordered at the higher (chain b)
+    if top.factor != "temperature" or top.disordered_in != top.a:
+        raise SystemExit(
+            "make_numbers: the top one-factor pair is not a temperature pair disordered "
+            f"in its first chain (factor {top.factor}, disordered in {top.disordered_in}, "
+            f"a = {top.a}); results_b.tex and the run macros assume it"
+        )
     R.add("tempOneFactorTopA", _num_or_int(top.temperature_a), "temperature (K) of the first chain of the top-ranked one-factor pair", src4, "r4")  # fmt: skip
     R.add("tempOneFactorTopB", _num_or_int(top.temperature_b), "temperature (K) of the second chain of the top-ranked one-factor pair", src4, "r4")  # fmt: skip
     R.add("resOneFactorTopRunStart", I(top.cross_start), "first residue (sequence position) of that run", src4, "r4")  # fmt: skip

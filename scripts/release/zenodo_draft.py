@@ -227,7 +227,7 @@ def split_affiliations(creators: list[dict]) -> list[dict]:
                 parts = [a]
             else:
                 parts = [{"name": n.strip()} for n in a["name"].split(";") if n.strip()]
-            affs += [x for x in parts if x not in affs]
+            affs += [x for i, x in enumerate(parts) if x not in affs + parts[:i]]
         out.append({**c, "affiliations": affs})
     return out
 

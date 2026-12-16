@@ -159,9 +159,10 @@ A_KEY_DX = 2.0  # mm from the axes' right edge to the key markers
 
 def state_signature(D: fr.Data) -> pd.DataFrame:
     """Per non-bound chain (index ``id``): the four sample-state annotations that make two
-    chains of a pair differ in state (as ``make_numbers.py``, section (3) of the revision
-    numbers): a physical state the strict tier denies, cosolvent evidence, solid-state
-    evidence and a membrane-mimetic sample (``style_paper.membrane_sample``)."""
+    chains of a pair differ in state (``make_numbers.py`` quotes this definition through
+    :func:`state_clean_pairs`): a physical state the strict tier denies, cosolvent
+    evidence, solid-state evidence and a membrane-mimetic sample
+    (``style_paper.membrane_sample``)."""
     nb = D.nb.set_index("id")
     cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
     return pd.DataFrame(

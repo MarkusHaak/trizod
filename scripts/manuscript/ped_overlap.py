@@ -2,9 +2,9 @@
 """Overlap of the TriZOD release with the Protein Ensemble Database (PED).
 
 A chain overlaps a PED entry when the entry lies on the chain's first UniProt accession
-and at least ten of the chain's scored residues fall in the entry's UniProt range: the
-fragments of its detail record, else "(region a - b)" in its title, else the whole
-protein. Benchmark-grade chains are unbound, with ``label_tier_source`` moderate or strict.
+and at least ten of the chain's scored residues fall in one of the entry's UniProt ranges:
+the fragments of its detail record, else "(region a - b)" in its title, else the whole
+protein. A chain counts once per entry, however many of its ranges it overlaps. Benchmark-grade chains are unbound, with ``label_tier_source`` moderate or strict.
 
 Inputs:
   --ped-dir   the dated PED download, checked against its MANIFEST.json (default
@@ -199,6 +199,8 @@ def load_ped(ped_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "disprot_xrefs": ";".join(disprot),
                     "uses_chemical_shifts": any("chemical shift" in t for t in terms),
                     "measurement_terms": ";".join(sorted(terms)),
+                    "pedcv_terms": "",  # set from the detail record, if any
+                    "has_detail": None,
                 }
             )
             det = ped_dir / "slim" / f"{eid}.json"
@@ -302,7 +304,8 @@ def _in_range(g: pd.DataFrame, start, end) -> pd.DataFrame:
 
 def match_ranges(pr, ped, tz, res):
     """Per PED range, the TriZOD chains with >= MIN_RES scored residues inside it (``m``),
-    and one row per entry-chain pair (``pairs``)."""
+    and one row per range and chain (``pairs``; an entry with several ranges on the
+    chain's accession can hold a chain more than once)."""
     all_tz_accs = defaultdict(set)  # acc -> chain ids (any of uniprot_ids)
     for cid, ids in zip(tz.id, tz.uniprot_ids):
         for a in ids if ids is not None else []:
@@ -319,7 +322,7 @@ def match_ranges(pr, ped, tz, res):
             "ph",
             "temperature",
         ]
-    ]
+    ].rename(columns={"entry_id": "bmrb_entry_id"})  # entry_id: the PED entry
     match_rows, pair_rows = [], []
     for r in pr.itertuples(index=False):
         g = res_by_acc.get(r.acc)
@@ -397,7 +400,7 @@ def summarise(m, pairs, ped, method_mask_m, method_mask_p, label):
         "trizod_chains_overlap": pp.chain.nunique(),
         "trizod_chains_benchmark_grade": pp[pp.good].chain.nunique(),
         "trizod_test_chains": pp[pp.split.isin(TEST_SPLITS)].chain.nunique(),
-        "entry_chain_pairs": len(pp),
+        "entry_chain_pairs": len(pp[["entry_id", "chain"]].drop_duplicates()),
     }
 
 
@@ -456,8 +459,9 @@ def coverage(pr, ped, res, res_by_acc):
     return covered, pd.DataFrame(order_rows)
 
 
-def experimental_entries(ped, m, tz) -> pd.DataFrame:
-    """The experimental PED entries: BMRB links into TriZOD, overlap, and evidence."""
+def experimental_entries(ped, m, pairs, tz) -> pd.DataFrame:
+    """The experimental PED entries: BMRB links into TriZOD, overlap (``n_chains``,
+    ``n_chains_good``: distinct chains per entry), and evidence."""
     tz_entries = set(tz.entry_id)
     exp = ped[ped.method == "experimental"].copy()
     exp["bmrb_in_trizod"] = exp.bmrb_xrefs.map(
@@ -469,15 +473,19 @@ def experimental_entries(ped, m, tz) -> pd.DataFrame:
         .agg(
             accs=("acc", lambda s: ";".join(sorted(set(s)))),
             protein_in_trizod=("protein_in_trizod", "any"),
-            n_chains=("n_chains", "sum"),
-            n_chains_good=("n_chains_good", "sum"),
             uniq_res=("uniq_res", "sum"),
             range_source=("range_source", lambda s: ";".join(sorted(set(s)))),
         )
     )
+    ep = pairs[pairs.method == "experimental"]
+    for col, sel in (("n_chains", ep), ("n_chains_good", ep[ep.good])):
+        n = sel.groupby("entry_id").chain.nunique()
+        exp_m[col] = n.reindex(exp_m.index, fill_value=0)
+    exp_m = exp_m[["accs", "protein_in_trizod", "n_chains", "n_chains_good", "uniq_res",
+                   "range_source"]]  # fmt: skip
     exp = exp.join(exp_m)
     all_terms = (
-        exp.measurement_terms.fillna("") + ";" + exp.get("pedcv_terms", "").fillna("")
+        exp.measurement_terms.fillna("") + ";" + exp.pedcv_terms.fillna("")
     ).str.lower()
     exp["evidence"] = np.where(
         exp.uses_chemical_shifts,
@@ -600,6 +608,12 @@ def main(argv=None) -> None:
     ap.add_argument("--out-dir", type=Path, required=True, help="results directory")
     ap.add_argument("--numbers", type=Path, help="write the macros to this .tex file")
     args = ap.parse_args(argv)
+    if not args.parquet.is_file():
+        raise SystemExit(
+            f"{args.parquet}: no such file; pass --parquet, or set TRIZOD_DATA_ROOT to "
+            "the checkout holding data/release (the record environment's data root has "
+            "none)"
+        )
 
     manifest = check_download(args.ped_dir)
     ped, pr = load_ped(args.ped_dir)
@@ -615,7 +629,7 @@ def main(argv=None) -> None:
     m, pairs, res_by_acc = match_ranges(pr, ped, tz, res)
     summ = per_method(m, pairs, ped)
     covered, order_df = coverage(pr, ped, res, res_by_acc)
-    exp = experimental_entries(ped, m, tz)
+    exp = experimental_entries(ped, m, pairs, tz)
 
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)

@@ -149,6 +149,11 @@ def test_split_affiliations_gives_one_entry_per_institution():
     assert creators[0]["affiliations"] == [{"name": "Uni X; Lab Y"}]  # not changed
 
 
+def test_split_affiliations_drops_a_repeat_within_one_string():
+    split = zd.split_affiliations([_creator("A, B", "Uni X; Uni X; Lab Y")])
+    assert [a["name"] for a in split[0]["affiliations"]] == ["Uni X", "Lab Y"]
+
+
 def test_set_default_preview_sends_one_affiliation_per_institution():
     record = {
         "is_published": False,
