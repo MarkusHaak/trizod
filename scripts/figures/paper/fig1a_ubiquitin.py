@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Fig. 3c (Fig. 2a on 11 Nov 2026, Fig. 1a before) -- ubiquitin: the Z-score grows with k, the G-score does not.
 
+Retired from the main figures by the dataset-first layout (8 Dec 2026): Supplementary Fig.
+S8a shows the ubiquitin profiles. The script still writes ``fig3a_ubiquitin.pdf``, and
+``scripts/manuscript/make_numbers.py`` and ``supp_s8_replicate_gallery.py`` use its analysis.
+
 Every released chain whose sequence is exactly the 76-residue human ubiquitin
 sequence (``UBQ``) is selected from the release Parquet; bound chains
 (``is_bound``) are dropped, because a partner changes the measured state. For

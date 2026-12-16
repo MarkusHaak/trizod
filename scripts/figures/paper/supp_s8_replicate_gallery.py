@@ -397,7 +397,7 @@ def _plot_ubiquitin(fig, U: pd.DataFrame) -> None:
     ag = sp.axes_mm(fig, LEFT, CASE_TOP + CASE_H + 2.0, CASE_W, CASE_H)
     _draw_group(az, ag, np.arange(1, n + 1), ubiquitin_rows(U), lw=0.55)
     _style(az, ag, n, show_xlabel=True, ylab=True)
-    az.set_title("Ubiquitin (Fig. 3a), all unbound chains", fontsize=sp.FS_BODY, pad=2,
+    az.set_title("Ubiquitin, all unbound chains", fontsize=sp.FS_BODY, pad=2,
                  loc="left")  # fmt: skip
     # condition labels of the grey groups right of the axes, each at its group's median G
     # over the folded core (residues 2-71), moved apart where two would overlap, with a

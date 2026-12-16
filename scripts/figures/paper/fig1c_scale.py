@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fig. 1c -- scale: TriZOD against CheZOD1325 in chains, residues and sequence clusters.
+"""Fig. 1e -- scale: TriZOD against CheZOD1325 in chains, residues and sequence clusters.
+
+Fig. 1e (``fig1e_scale.pdf``, 78 x 58 mm) since the dataset-first layout of 8 Dec 2026;
+until then Fig. 1c (``fig1c.pdf``, 52 x 73 mm, beside the record of Fig. 1b).
 
 The panel is a dumbbell plot on one log axis, one row per like-for-like count, with the
 fold change written above each row (the axis is logarithmic, so equal folds span equal
@@ -35,10 +38,10 @@ version the bundle's MANIFEST records, else the script stops).
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig1c_scale.py \
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig1c.pdf`` (vector, ``W_DOUBLE`` - 105 - 3 = 52 mm wide and
-73 mm high, placed at 1:1 in the second row of Fig. 1 beside the 105-mm record of panel b,
-``fig1b.pdf`` from ``fig1b_record.py``, with a 3-mm gap, so the two fill the 160-mm text
-width) and ``<out-dir>/source_data/fig1c.csv``; prints the plotted numbers and compares
+Outputs: ``<out-dir>/fig1e_scale.pdf`` (vector, ``W_SINGLE`` = 78 mm wide and 58 mm high,
+placed at 1:1 beside Fig. 1d, ``fig1d_split.pdf`` from
+``fig3c_split.py``, with the x axes on one line) and ``<out-dir>/source_data/fig1c.csv``
+(named by the old figure number); prints the plotted numbers and compares
 them with the macros of the draft's ``numbers.tex`` (``--numbers``; by default the one
 found above ``--out-dir``). A difference ends the run with an error, after the figure is
 written.
@@ -232,29 +235,29 @@ def compute(work: Path) -> pd.DataFrame:
 # ----------------------------------------------------------------------------------
 # plot
 # ----------------------------------------------------------------------------------
-# Fig. 1 layout (story blueprint 10.1): the flow of panel a (TikZ, 160 mm) above; in the
-# second row the record of panel b (fig1b_record.py, 105 mm) and this panel, 3 mm apart,
-# both placed at 1:1, so 105 + 3 + 52 mm fill the 160-mm text width.
-PANEL_B_W = 105.0  # width of fig1b.pdf (fig1b_record.FIG_W)
-GAP_W = 3.0  # \hfill gap between panels b and c in sections/fig1.tex
-FIG_W, FIG_H = sp.W_DOUBLE - PANEL_B_W - GAP_W, 73.0  # height as fig1b_record.FIG_H
-# axes box (left, top, width, height in mm): the top and bottom match the first track
-# and the residue axis of panel b, so the two x axes sit on one line
-AX_BOX = (14.0, 3.4, 35.5, 61.6)  # bottom 65.0 mm = fig1b_record.AXIS_BOTTOM
+# Fig. 1 layout (dataset-first, 8 Dec 2026): this panel is a half-width cell beside Fig. 1d
+# (fig3c_split.draw_a, W_SINGLE x 58 mm), both placed at 1:1. Until then it was 52 x 73 mm
+# beside the 105-mm record of Fig. 1b (now Fig. 2a, fig1b_record.py).
+OUT_NAME, LETTER = "fig1e_scale", "e"  # fig1c.pdf, letter c, until 8 Dec 2026
+DATA_NAME = "fig1c"  # its source data, source_data/fig1c.csv (the old figure number)
+FIG_W, FIG_H = sp.W_SINGLE, 58.0  # height as fig3c_split.H_AB
+# axes box (left, top, width, height in mm): the bottom, 9.5 mm above the lower edge, is
+# that of Fig. 1d (fig3c_split.AX_Y0_AB), so the two x axes sit on one line
+AX_BOX = (14.0, 3.4, FIG_W - 14.0 - 3.0, FIG_H - 9.5 - 3.4)
 XLIM = (7e2, 3e6)
 ROWS = [  # (quantity, row label), top to bottom
     ("chains", "Chains"),
     ("residues", "Residues"),
     ("clusters", "Sequence\nclusters"),
 ]
-LETTER_BASELINE = 2.5  # mm from the top, as the letters of panels a and b
+LETTER_BASELINE = 2.5  # mm from the top
 # one colour per entity (style_paper.ENTITY): TriZOD black filled, CheZOD1325 grey open
 C_LINK = sp.CAT["light"]
 MS = 5.0  # marker diameter (pt)
 
 
 def plot(d: pd.DataFrame, out_name: str) -> None:
-    """Fig. 1c: one dumbbell per row of ``ROWS`` from the :func:`compute` table ``d``."""
+    """Fig. 1e: one dumbbell per row of ``ROWS`` from the :func:`compute` table ``d``."""
     from matplotlib import ticker as mticker
 
     fig = sp.figure(FIG_W, FIG_H)
@@ -301,7 +304,7 @@ def plot(d: pd.DataFrame, out_name: str) -> None:
     fig.text(
         0.0,
         1 - LETTER_BASELINE / FIG_H,
-        "c",
+        LETTER,
         fontsize=sp.FS_PANEL,
         fontweight="bold",
         ha="left",
@@ -384,9 +387,9 @@ def main() -> None:
 
     (args.out_dir / "source_data").mkdir(parents=True, exist_ok=True)
     plotted = d[d.set.isin(["TriZOD", "CheZOD1325"])]
-    plotted.to_csv(args.out_dir / "source_data" / "fig1c.csv", index=False)
-    plot(d, "fig1c")
-    print(f"wrote {args.out_dir / 'fig1c.pdf'}")
+    plotted.to_csv(args.out_dir / "source_data" / f"{DATA_NAME}.csv", index=False)
+    plot(d, OUT_NAME)
+    print(f"wrote {args.out_dir / (OUT_NAME + '.pdf')}")
     if differ:
         raise SystemExit(f"differs from {numbers}: {', '.join(differ)}")
 

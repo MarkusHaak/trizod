@@ -10,7 +10,7 @@ section when the maintainer has signed off, and re-run finalize. -->
 
 `VALIDATION.json` holds the result of every check of the final release audit;
 this file records the decisions a person made where the checklist asks for one.
-The test set is {{test_set_label}}; the leakage rule is {{leakage_rule}}.
+The test set is the {{test_set_label}}; the leakage rule is {{leakage_rule}}.
 
 ## A3: ionic-strength drivers
 

@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Supplementary Fig. S10 and Fig. 5c -- reference baselines and headroom.
+"""Supplementary Fig. S10 and Fig. 3c -- reference baselines and headroom.
 
-Fig. 5c (``draw_main``; 160 x 36 mm; simplified on 2 Dec 2026 after the author found the
-four-tier, two-facet panel overwhelming): pooled residue-level Spearman rho of the ridge
+Fig. 3c (``draw_main``, ``fig3c_baselines.pdf``; Fig. 5c, ``fig5c_baselines.pdf``, until the
+dataset-first layout of 8 Dec 2026; 160 x 36 mm; simplified on 2 Dec 2026 after the author found the
+four-tier, two-facet panel overwhelming; 10 Dec 2026 (results-story redesign, author
+decision): a one-line statement title beside the letter, the column labels "Sequence-only
+baseline" and "Replicate ceiling" (no sqrt(rho) in the artwork), the rows "all chains" and
+"chains with replicates" without their counts, and each bracket labelled "gap" with its value
+only; the counts and the confidence intervals moved to the caption, and ``draw_main`` prints
+them): pooled residue-level Spearman rho of the ridge
 baseline, trained on one tier (``DRAWN_TIER``, moderate; the four tiers differ by <=
 0.01 on all test chains and <= 0.03 on the chains with replicates; all of them are in
 fig5c_rho.csv and Supplementary Table T9), on one shared rho axis. Two rows per test
@@ -21,9 +27,9 @@ components of the test sets (:func:`resample_units`: the Parquet's ``test_compon
 the TriZOD test set, the same leakage-rule components computed for CheZOD117), each with
 all its chains; for the ceiling a component is resampled with all replicate pairs of its
 test chains. The amino-acid mean (floor) is in Supplementary Fig. S10 and Table T9, not in
-Fig. 5c.
-Outputs: <out-dir>/fig5c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
-fig5c_numbers.json.
+Fig. 3c.
+Outputs: <out-dir>/fig3c_baselines.pdf and <out-dir>/fig5_data/fig5c_rho.csv,
+fig5c_numbers.json (named by the old figure number).
 
 Two sequence-only reference models are trained on the training representatives of
 each cumulative tier (``train_tier`` at that tier or stricter; a test chain, split
@@ -48,10 +54,10 @@ Metrics, all at the paper's binary cut (disordered at G >= G_DIS, style_paper) f
   with both disordered and ordered residues).
 
 Supplementary Fig. S10 (``plot``) draws three columns: the per-residue AUC and both
-per-chain metrics. Since the 12 Nov 2026 review it uses the encodings of Fig. 5c: one row
+per-chain metrics. Since the 12 Nov 2026 review it uses the encodings of Fig. 3c: one row
 per training tier (horizontal labels), the ridge as filled squares in the tier colour, the
 amino-acid mean as open diamonds, the test chains' own replicate agreement as a black
-vertical line. The pooled per-residue Spearman rho moved to main Fig. 5c
+vertical line. The pooled per-residue Spearman rho moved to main Fig. 3c
 (``draw_main``) on 12 Nov 2026 (story blueprint 6.6); it is still computed and written
 to ``S10_baselines.csv`` and Supplementary Table T9.
 
@@ -61,7 +67,7 @@ different entries, re-depositions left out (<= 20 per sequence, seed 0; the resi
 sample of Supplementary Fig. S7, ``supp_s7_replicates.replicate_pairs``), scored in the same metrics with each chain's G used as the
 predictor of the other's label (both directions). The band spans the unfiltered to
 the strict cumulative tier; the dashed line marks strict. The sqrt(rho_rep) ceiling of
-the pooled rho is drawn in Fig. 5c. Replicate agreement of the test chains themselves
+the pooled rho is drawn in Fig. 3c. Replicate agreement of the test chains themselves
 (test chain vs its replicates outside the test set; diamonds) is in
 ``S10_replicate_ceiling_test_sets.csv``.
 
@@ -91,10 +97,12 @@ W = 7
 D = (2 * W + 1) * 21 + 1
 LAMBDA = 10.0
 MIN_CHAIN_RES = 10
-TESTS = {"test_trizod": "TriZOD test", "test_chezod117": "CheZOD117"}
+# split -> test-set name: the key of every result and the label drawn (TriZOD397)
+TESTS = {"test_trizod": sp.TRIZOD_TEST, "test_chezod117": "CheZOD117"}
 assert tuple(TESTS) == sp.TEST_SPLITS
 DATA_SUBDIR = "suppfigs_b_data"  # under --out-dir
-FIG5_SUBDIR = "fig5_data"  # Fig. 5c source data, under --out-dir
+FIG5_SUBDIR = "fig5_data"  # Fig. 3c source data (the old number), under --out-dir
+MAIN_NAME = "fig3c_baselines"  # Fig. 3c (fig5c_baselines.pdf until 8 Dec 2026)
 COLUMNS = ["id", "entry_id", "sequence", "is_bound", "gscores", "zscores", "k", "ph", "temperature",
            "split", "train_tier", "test_component"]  # fmt: skip
 COMPONENTS_CACHE = sp.TMP / "paper_figs" / "chezod117_components.json"
@@ -322,7 +330,7 @@ def test_ceilings(
 
 
 # ----------------------------------------------------------------------------------
-# Fig. 5c: Spearman rho of both baselines per training tier against the replicate
+# Fig. 3c: Spearman rho of both baselines per training tier against the replicate
 # ceiling sqrt(rho_rep) of each test set, with 95 % bootstrap CIs over homology components
 # ----------------------------------------------------------------------------------
 N_BOOT = 1000
@@ -475,7 +483,7 @@ def _replicate_rows(
 def replicate_rows(
     preds: dict, pairs: dict, n_boot: int = N_BOOT, units: dict | None = None
 ) -> pd.DataFrame:
-    """Fig. 5c rows on the test chains with replicates, per test set: the replicate ceiling
+    """Fig. 3c rows on the test chains with replicates, per test set: the replicate ceiling
     sqrt(rho) (``units`` resampled with all replicate pairs of their test chains; sqrt is
     monotone); per training tier the ridge rho on exactly the residue pairs behind it (kind
     :data:`REP_KIND`, each test chain weighted by its number of replicate pairs, the
@@ -492,7 +500,7 @@ def replicate_rows(
 def main_panel_data(
     preds: dict, pairs: dict, n_boot: int = N_BOOT, units: dict | None = None
 ) -> pd.DataFrame:
-    """Rows of Fig. 5c: per test set both baselines per tier and the sqrt(rho) ceiling, then
+    """Rows of Fig. 3c: per test set both baselines per tier and the sqrt(rho) ceiling, then
     the like-for-like and the gap rows (:func:`replicate_rows`).
 
     ``units`` (:func:`resample_units`) are the bootstrap units; None resamples single test
@@ -519,17 +527,20 @@ def main_panel_data(
     return pd.DataFrame(rows + rep + gap)
 
 
-# Fig. 5c layout (mm). Simplified on 2 Dec 2026 (author's note: the panel was
-# overwhelming): one rho axis, two rows per test set -- the ridge on all test chains and
-# the ridge on the chains that have replicates, beside the replicate ceiling of those
-# chains -- with the gap between the two marked by a bracket. The ridge is drawn for one
-# training tier (DRAWN_TIER); the four tiers differ by <= 0.01 on all test chains and
-# <= 0.03 on the chains with replicates (Supplementary Table T9, fig5c_rho.csv). The
-# amino-acid mean (floor) is left to Supplementary Fig. S10 and Table T9.
+# Fig. 3c layout (mm). Simplified on 2 Dec 2026 (author's note: the panel was
+# overwhelming); 10 Dec 2026: a statement title above the axes, shorter row labels without
+# counts (axes left edge 41 -> 38 mm, top 7.5 -> 8.5 mm). One rho axis, two rows per test
+# set -- the ridge on all test chains and the ridge on the chains that have replicates,
+# beside the replicate ceiling of those chains -- with the gap between the two marked by a
+# bracket. The ridge is drawn for one training tier (DRAWN_TIER); the four tiers differ by
+# <= 0.01 on all test chains and <= 0.03 on the chains with replicates (Supplementary Table
+# T9, fig5c_rho.csv). The amino-acid mean (floor) is left to Supplementary Fig. S10 and
+# Table T9.
 W_C, H_C = sp.W_DOUBLE, 36.0
 DRAWN_TIER = "moderate"
-AX_X0, AX_X1 = 41.0, 157.0  # axes left/right edge, mm
-AX_TOP, AX_BOT = 7.5, 27.0  # axes top/bottom, mm from the figure top
+AX_X0, AX_X1 = 38.0, 157.0  # axes left/right edge, mm
+AX_TOP, AX_BOT = 8.5, 27.5  # axes top/bottom, mm from the figure top
+TITLE_C = "A sequence-only baseline stays well below the replicate ceiling"
 # rows (data y): TriZOD test -- all chains, with replicates; CheZOD117 -- the same
 ROWS = [0.0, 1.0, 2.5, 3.5]
 Y_LIM = (4.0, -0.5)
@@ -544,7 +555,8 @@ BRACKET_DY = 0.42  # bracket above the row centre, rows
 
 
 def draw_main(M: pd.DataFrame):
-    """Fig. 5c: the ridge baseline against the replicate ceiling on both test sets."""
+    """Fig. 3c: the ridge baseline against the replicate ceiling on both test sets; prints
+    the drawn values with their counts and 95 % intervals (the caption's numbers)."""
     from matplotlib.lines import Line2D
 
     W, H = W_C, H_C
@@ -559,6 +571,9 @@ def draw_main(M: pd.DataFrame):
         ax.plot([lo, hi], [y, y], color=sp.INK_SOFT, lw=0.6, zorder=3,
                 solid_capstyle="butt")  # fmt: skip
 
+    def ci(r) -> str:  # a row's value with its 95 % interval, for the printout
+        return f"{r.rho:.3f} ({r.lo:.3f} to {r.hi:.3f})"
+
     for j, (key, name) in enumerate(zip(("test", "chezod117"), TESTS.values())):
         d = M[M.test_set == name]
         y_all, y_rep = ROWS[2 * j], ROWS[2 * j + 1]
@@ -566,6 +581,13 @@ def draw_main(M: pd.DataFrame):
         r_rep = d[(d.kind == REP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
         ceil = d[d.kind == "replicate ceiling"].iloc[0]
         gap = d[(d.kind == GAP_KIND) & (d.train_tier == DRAWN_TIER)].iloc[0]
+        # the drawn values, with the counts and intervals that left the artwork
+        print(f"Fig. 3c, {name} ({DRAWN_TIER} tier; 95 % CI):\n"
+              f"  all chains ({int(r_all.n_chains)} chains, {int(r_all.n_units)} "
+              f"components): ridge rho {ci(r_all)}\n"
+              f"  chains with replicates ({int(ceil.n_chains)} chains, "
+              f"{int(ceil.n_pairs)} replicate pairs, {int(ceil.n_res):,} residue pairs): "
+              f"ridge rho {ci(r_rep)}, ceiling sqrt(rho) {ci(ceil)}, gap {ci(gap)}")  # fmt: skip
         for r, y in ((r_all, y_all), (r_rep, y_rep)):
             whisker(r.lo, r.hi, y)
             ax.plot([r.rho], [y], zorder=4, **sp.marker_kw(key, ms=MS))
@@ -588,24 +610,20 @@ def draw_main(M: pd.DataFrame):
             else [(a, b)]
         )
         fa, fb = max(free, key=lambda p: p[1] - p[0])
-        sp.direct_label(ax, (fa + fb) / 2, yb, f"gap {gap.rho:.2f} ({gap.lo:.2f}–{gap.hi:.2f})",
-                        dx_mm=0, dy_mm=0.4, ha="center", va="bottom")  # fmt: skip
+        sp.direct_label(ax, (fa + fb) / 2, yb, f"gap {gap.rho:.2f}", dx_mm=0,
+                        dy_mm=0.4, ha="center", va="bottom")  # fmt: skip
         # row labels: the test set (with its marker) and which chains
-        n_all, n_rep = int(r_all.n_chains), int(ceil.n_chains)
         fig.add_artist(Line2D([2.0 / W], [y_fig(y_all)], transform=fig.transFigure,
                               **sp.marker_kw(key, ms=MS)))  # fmt: skip
-        fig.text(3.6 / W, y_fig(y_all), "TriZOD test" if key == "test" else "CheZOD117",
+        fig.text(3.6 / W, y_fig(y_all), name,
                  ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        for y, lab in (
-            (y_all, f"all {n_all} chains"),
-            (y_rep, f"{n_rep} chains with replicates"),
-        ):
+        for y, lab in ((y_all, "all chains"), (y_rep, "chains with replicates")):
             fig.text((AX_X0 - 1.5) / W, y_fig(y), lab, ha="right", va="center",
                      fontsize=sp.FS_BODY)  # fmt: skip
         if j == 0:  # direct labels above the first group
             for x, lab in (
-                (r_all.rho, "Ridge baseline"),
-                (ceil.rho, "Replicate ceiling, √ρ"),
+                (r_all.rho, "Sequence-only baseline"),
+                (ceil.rho, "Replicate ceiling"),
             ):
                 sp.direct_label(ax, x, Y_LIM[1], lab, dx_mm=0, dy_mm=1.0, ha="center",
                                 va="bottom")  # fmt: skip
@@ -616,12 +634,12 @@ def draw_main(M: pd.DataFrame):
     ax.set_xticks(X_TICKS_RHO, [f"{v:g}".replace("-", "−") for v in X_TICKS_RHO])
     ax.set_xlabel("Spearman ρ with the test chains' G-scores", fontsize=sp.FS_BODY,
                   labelpad=1.5)  # fmt: skip
-    sp.fig_label(fig, "c", 0.0, 0.0)
+    sp.panel_head(fig, "c", TITLE_C)
     return fig
 
 
 def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
-    """Supplementary Fig. S10, in the encodings of Fig. 5c (figure review items 5, 16): one
+    """Supplementary Fig. S10, in the encodings of Fig. 3c (figure review items 5, 16): one
     row per training tier with horizontal labels, the ridge as a filled square in the tier
     colour, the amino-acid mean as an open diamond, the test chains' agreement with their own
     replicates as a black vertical line; grey band and dashed line, replicate agreement of
@@ -632,7 +650,7 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
     W, H = sp.W_DOUBLE, 92.0
     fig = sp.figure(W, H)
 
-    # Spearman rho per residue (pooled) is main Fig. 5c (draw_main) since 12 Nov 2026;
+    # Spearman rho per residue (pooled) is main Fig. 3c (draw_main) since 12 Nov 2026;
     # S10 keeps the other three metrics (story blueprint 6.6)
     cols = [("auc_res", f"AUC, G ≥ {sp.G_DIS:.2f}\nper residue", "AUC"),
             ("rho_chain", "Spearman ρ\nmean per chain", "ρ"),
@@ -696,7 +714,7 @@ def plot(B: pd.DataFrame, C: pd.DataFrame, TC: pd.DataFrame):
                borderaxespad=0.2, handlelength=1.8, columnspacing=1.6)  # fmt: skip
     # row headers at the far left, rotated: which test set the row evaluates; the tier
     # labels of the first column carry the training tier
-    for letter, i, name in (("a", 0, "TriZOD test set"), ("b", 1, "CheZOD117")):
+    for letter, i, name in zip("ab", (0, 1), TESTS.values(), strict=True):
         sp.fig_label(fig, letter, 0.0, tops[i] - (9.0 if i == 0 else 4.0))
         fig.text(4.2 / W, 1 - (tops[i] + ph / 2) / H, name, fontsize=sp.FS_BODY,
                  rotation=90, va="center", ha="center")  # fmt: skip
@@ -713,10 +731,10 @@ def _pearson_range(B: pd.DataFrame, name: str, model: str) -> list:
 
 
 def main():
-    """Score the baselines and ceilings, write their tables, draw S10 and Fig. 5c."""
+    """Score the baselines and ceilings, write their tables, draw S10 and Fig. 3c."""
     ap = sp.cli(__doc__)
     ap.add_argument(
-        "--n-boot", type=int, default=N_BOOT, help="bootstrap resamples (Fig. 5c)"
+        "--n-boot", type=int, default=N_BOOT, help="bootstrap resamples (Fig. 3c)"
     )
     args = sp.parse_args(ap)
     DATA_DIR = sp.out_dir(DATA_SUBDIR)
@@ -742,7 +760,7 @@ def main():
     }
     (DATA_DIR / "S10_summary.json").write_text(json.dumps(summ, indent=2))
     out = sp.save(plot(B, C, TC), "S10")
-    # Fig. 5c and its source data
+    # Fig. 3c and its source data
     units = resample_units(df)
     M = main_panel_data(preds, pairs, args.n_boot, units)
     fig5 = sp.out_dir(FIG5_SUBDIR)
@@ -752,7 +770,7 @@ def main():
         "metric": "pooled residue-level Spearman rho between prediction and the test chains' "
                   "released G-scores; ceiling = sqrt(rho) of test chain vs its replicates",
         "ci": f"95 % percentile bootstrap over homology components of the test sets "
-              f"({args.n_boot} resamples, seed {BOOT_SEED}; TriZOD test set: test_component, "
+              f"({args.n_boot} resamples, seed {BOOT_SEED}; {TESTS['test_trizod']}: test_component, "
               "CheZOD117: the same leakage-rule components); a component is resampled with all "
               "its chains, for the ceiling with all their replicate pairs",
         "n_units": {n: len({units[i] for i in df.loc[df.split == s, "id"]}) for s, n in TESTS.items()},
@@ -760,7 +778,7 @@ def main():
                                                for r in M[M.kind == REP_KIND].itertuples()},
         "rows": M.round(4).to_dict("records"),
     }, indent=1))  # fmt: skip
-    out_c = sp.save(draw_main(M), "fig5c_baselines")
+    out_c = sp.save(draw_main(M), MAIN_NAME)
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 30)
     print(out)

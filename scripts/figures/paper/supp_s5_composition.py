@@ -50,10 +50,10 @@ YEAR_BINS = [
     (2016, 2020, "2016–20"),
     (2021, None, "≥2021"),  # open: every later deposition is in it
 ]
-TEST_SETS = ("TriZOD test set", "CheZOD117")  # drawn with thicker lines in a and b
+TEST_SETS = (sp.TRIZOD_TEST, "CheZOD117")  # drawn with thicker lines in a and b
 SET_COLORS = {
     **sp.TIER_COLORS,
-    "TriZOD test set": sp.CAT["test"],
+    sp.TRIZOD_TEST: sp.CAT["test"],
     "CheZOD117": sp.CAT["chezod117"],
 }
 N_ORG = 10
@@ -79,7 +79,7 @@ def load():
     tids = sp.load_tier_ids()
     sets = {t: df[df.id.isin(tids[t])] for t in TIERS}
     tz, cz = sp.TEST_SPLITS  # test_trizod, test_chezod117
-    sets["TriZOD test set"] = df[df.split == tz]
+    sets[sp.TRIZOD_TEST] = df[df.split == tz]
     sets["CheZOD117"] = df[df.split == cz]
     return df, sets
 
@@ -290,7 +290,7 @@ def _panel_organisms(fig, sets: dict, names: list, cols: list, org_tab, W, H) ->
     ax.xaxis.tick_top()
     ax.set_xticks(range(len(names)))
     # each set's full size under its name (it was in the row labels of the old bar panel b)
-    ax.set_xticklabels([f"{n.replace('TriZOD test set', 'TriZOD test')}\n({sp.count_label(len(sets[n]))})"
+    ax.set_xticklabels([f"{n}\n({sp.count_label(len(sets[n]))})"
                         for n in names], fontsize=sp.FS_TICK, linespacing=1.05)  # fmt: skip
     ax.tick_params(axis="both", length=0, pad=1.5)
     for sp_ in ax.spines.values():

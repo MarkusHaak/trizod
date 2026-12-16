@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
-"""Fig. 1b -- anatomy of one chain record: four residue tracks and a key-value card.
+"""Fig. 2a -- one chain record: shifts and G-score for each residue, a card for the chain.
 
-One chain of the release, drawn the way a model sees it. Four tracks share one residue
+Fig. 2a (``fig2a_record.pdf``, 112 x 57 mm) since the dataset-first layout of 8 Dec 2026;
+until then Fig. 1b (``fig1b.pdf``).
+
+10 Dec 2026 (results-story redesign, author decision): two tracks instead of four, and a
+statement title beside the letter ("One chain: shifts and labels for each residue,
+conditions for the chain"). The side-chain track (Fig. 2b counts those shifts), the shift
+count k (it repeated the barcode), the crosses at the unscored end residues and the
+two-table icon are gone; the barcode rows follow the order of Fig. 2b; the G-score track
+has the paper's one G grammar; the card lists the chain's columns in blocks. The size
+went from 105 x 73 mm to 112 x 57 mm.
+
+One chain of the release, drawn the way a model sees it. Two tracks share one residue
 axis:
 
-1. **Backbone shifts** -- which of the seven backbone atom types (H, N, Cα, Cβ, C′, Hα,
-   Hβ) carry a deposited shift at each residue (shift table, ``is_backbone`` rows;
-   HA2/HA3 count as Hα and HB/HB1/HB2/HB3 as Hβ);
-2. **Side-chain shifts** -- the number of deposited side-chain shifts per residue
-   (shift table, the other rows): the release keeps them, although the label does not
-   use them;
-3. **Shift count k** -- the backbone shifts in the residue's three-residue scoring
-   window (chain table ``k``), coloured on the shared k scale (sp.K_CMAP);
-4. **G-score** -- the released label (chain table ``gscores``), with the binary cut
-   G = ``style_paper.G_DIS`` (disordered at G >= G_DIS); residues the release does not score
-   (``mask`` false) are marked ×.
+1. **Shifts** -- which of the seven atom types the G-score uses (H, Hα, Hβ, Cα, Cβ, C′,
+   N, the rows of Fig. 2b) carry a deposited shift at each residue (shift table,
+   ``is_backbone`` rows; HA2/HA3 count as Hα and HB/HB1/HB2/HB3 as Hβ);
+2. **G-score** -- the released label (chain table ``gscores``), with one dotted line at
+   the binary cut ``style_paper.G_DIS`` and the words "ordered" and "disordered" inside
+   the track, below and above it; residues the release does not score (``mask`` false,
+   the two end residues of this chain) have no line.
 
-A card beside the tracks lists the chain's metadata from the chain table (pH,
-temperature, ionic strength, pressure, physical state, bound, cosolvent, membrane
-mimetic (the classes named when ``style_paper.membrane_sample`` calls the sample a membrane
-mimetic, else "none"), tier, split), and a two-table icon shows how the chain table and the shift
-table join on ``id``.
+A card beside the tracks lists the chain's columns from the chain table: ``id``, the
+protein name, the first residues of the sequence and its length; a block "Conditions" (pH,
+temperature, ionic strength, pressure); a block "State" (physical state, bound,
+cosolvent, membrane mimetic: the classes named when ``style_paper.membrane_sample`` calls
+the sample a membrane mimetic, else "none"); then tier and split.
 
 **The example is chosen by a fixed rule** (story blueprint 6.1; :func:`select_example`),
 never by hand:
@@ -44,11 +51,13 @@ the chosen ``id``; the raw-scan cache of ``paper_raw_scan.py`` (optional check).
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig1b_record.py \
         --out-dir <draft>/Figures/paper
-Outputs: ``<out-dir>/fig1b.pdf`` (vector, ``FIG_W`` x ``FIG_H`` mm, placed at 1:1 in the
-second row of Fig. 1 beside ``fig1c.pdf``); ``<out-dir>/source_data/fig1b.csv`` (one row
-per residue of the chosen chain, with its ``id``); ``<out-dir>/source_data/fig1b_rule.csv``
-(every chain that meets the rule, ranked, the chosen one flagged). The chosen ``id`` and
-the number of qualifying chains are printed.
+Outputs: ``<out-dir>/fig2a_record.pdf`` (vector, ``FIG_W`` x ``FIG_H`` = 112 x 57 mm,
+placed at 1:1 in the first row of Fig. 2 beside ``fig2b_shifts.pdf`` (45 x 57 mm) from
+``fig2_composition.py``); ``<out-dir>/source_data/fig1b.csv`` (one row per residue of the
+chosen chain, with its ``id``; it keeps the side-chain shift count and k, no longer
+drawn) and ``<out-dir>/source_data/fig1b_rule.csv`` (every chain that meets the rule,
+ranked, the chosen one flagged). The source-data files keep the names of the old figure
+number. The chosen ``id``, the number of qualifying chains and the card are printed.
 """
 
 from __future__ import annotations
@@ -89,16 +98,10 @@ RULE_COLUMNS = [
     "bbshift_types_post",
 ]
 
-# backbone atom types of the scorer, in the order of the dot matrix (top to bottom)
-BB_ROWS = [
-    ("H", ("H",)),
-    ("N", ("N",)),
-    ("Cα", ("CA",)),
-    ("Cβ", ("CB",)),
-    ("C′", ("C",)),
-    ("Hα", ("HA", "HA2", "HA3")),
-    ("Hβ", ("HB", "HB1", "HB2", "HB3")),
-]
+# backbone atom types of the scorer, in the order of the barcode (top to bottom): the
+# scoring rows of Fig. 2b (sp.ATOM_ROWS), grouped by nucleus (10 Dec 2026; H, N, Cα, Cβ,
+# C′, Hα, Hβ until then)
+BB_ROWS = [row for rows in sp.ATOM_ROWS.values() for row in rows if row[1] is not None]
 
 # Plain-language protein names for the card. The Parquet's entity_name is the depositor's
 # label (e.g. "MenV_P_267_388"); a chain without an entry here shows its entity_name.
@@ -123,7 +126,7 @@ def longest_run(g: np.ndarray, m: np.ndarray, cut: float = sp.G_DIS) -> tuple[in
 
 
 def select_example(df: pd.DataFrame | None = None) -> tuple[str, pd.DataFrame]:
-    """Apply the Fig. 1b rule; return the chosen ``id`` and every qualifying chain, ranked.
+    """Apply the Fig. 2a rule; return the chosen ``id`` and every qualifying chain, ranked.
 
     ``make_numbers.py`` can import this to quote the chosen chain and the number of
     qualifying chains (``len(table)``).
@@ -172,7 +175,7 @@ def select_example(df: pd.DataFrame | None = None) -> tuple[str, pd.DataFrame]:
         ascending=[False, False, True],
     ).reset_index(drop=True)
     if t.empty:
-        raise SystemExit("no chain meets the Fig. 1b rule")
+        raise SystemExit("no chain meets the Fig. 2a rule")
     t.insert(0, "rank", np.arange(1, len(t) + 1))
     t["chosen"] = t["rank"] == 1
     return str(t.id.iloc[0]), t
@@ -182,7 +185,8 @@ def select_example(df: pd.DataFrame | None = None) -> tuple[str, pd.DataFrame]:
 # the record of one chain
 # ----------------------------------------------------------------------------------
 def load_record(cid: str) -> tuple[pd.Series, pd.DataFrame]:
-    """The chain-table row of ``cid`` and its per-residue table (tracks 1-4)."""
+    """The chain-table row of ``cid`` and its per-residue table (the two tracks, plus the
+    side-chain shift count and k of the Source Data)."""
     import pyarrow.parquet as pq
 
     row = pq.read_table(sp.PQ_MAIN, filters=[("id", "==", cid)]).to_pandas().iloc[0]
@@ -236,7 +240,8 @@ def deposited_check(row: pd.Series) -> str:
 
 
 def card_rows(row: pd.Series) -> list[tuple]:
-    """``(key, value, marker)`` rows of the card; ``None`` separates groups."""
+    """``(key, value, marker)`` rows of the card; ``None`` separates the groups
+    (conditions, state, tier and split; their labels are ``CARD_BLOCKS``)."""
 
     def num(v, fmt):
         return "not deposited" if v is None or not np.isfinite(v) else fmt.format(v)
@@ -266,38 +271,45 @@ def card_rows(row: pd.Series) -> list[tuple]:
 # ----------------------------------------------------------------------------------
 # plot
 # ----------------------------------------------------------------------------------
-# Fig. 1 layout (story blueprint 10.1): a 160-mm-wide flow (panel a, TikZ) above, and in
-# the second row this panel beside panel c (fig1c.pdf), 3 mm apart, both placed at 1:1.
-FIG_W, FIG_H = 105.0, 73.0
-X0, X1 = 7.0, 61.0  # track area, mm from the left edge
-CARD_X0, CARD_X1 = 64.0, 105.0  # the card
-# tracks: (top, height) in mm from the top edge; each header's baseline sits 0.9 mm above
-# its track, so the first header shares the baseline of the panel letter (2.5 mm)
+# Fig. 2 layout (results-story redesign, 10 Dec 2026): this panel (112 x 57 mm) beside
+# panel b (fig2b_shifts.pdf, 45 x 57 mm, fig2_composition.py), 3 mm apart, both placed at
+# 1:1; widths from the approved mock (previews/after/fig2_mock.py). (105 x 73 mm beside
+# fig2b_repeats.pdf from 8 Dec 2026; Fig. 1b, beside the scale panel fig1c.pdf, until then.)
+OUT_NAME, LETTER = "fig2a_record", "a"  # fig1b.pdf, letter b, until 8 Dec 2026
+DATA_NAME = "fig1b"  # its source data, source_data/fig1b.csv and fig1b_rule.csv
+# 11 Dec 2026 (author note ME-155): "One chain: shifts and labels for each residue,
+# conditions for the chain" until then
+TITLE = "One example chain"
+FIG_W, FIG_H = 112.0, 57.0
+# 11 Dec 2026 (author notes ME-132 and ME-131 on page ad089afcb0): the tracks run to 3 mm
+# before the card, the words "ordered" and "disordered" sit inside the G track, and the
+# track draws only the binary cut G_DIS (posterior 0.5); Fig. 3b keeps all three cuts
+X0, X1 = 7.5, 70.5  # track area, mm from the left edge
+CARD_X0, CARD_X1 = 73.5, 112.0  # the card
+ROW_PITCH = 2.8  # mm per atom-type row of the barcode
+# tracks: (top, height) in mm from the top edge; each header's baseline sits 1.0 mm above
+# its track
 TRACKS = {
-    "bb": (3.4, 19.6),
-    "sc": (28.0, 6.5),
-    "k": (39.5, 6.5),
-    "g": (51.0, 14.0),
+    "bb": (9.4, len(BB_ROWS) * ROW_PITCH),
+    "g": (33.2, 16.8),
 }
-# the residue axis, 65.0 mm from the top; panel c puts its count axis on the same line
+# the residue axis, 50.0 mm from the top; panel b (fig2b_shifts) puts its x axis on the
+# same line
 AXIS_BOTTOM = TRACKS["g"][0] + TRACKS["g"][1]
-LETTER_BASELINE = 2.5  # mm from the top, as the letters of panels a and c
+# 11 Dec 2026 (author note C22 on page ad089afcb0): the header names the atoms, the
+# backbone plus Cβ and Hβ, instead of "atom types the G-score uses" (the caption says so)
 HEADERS = {
-    "bb": "Scoring-atom shifts",  # the seven atom types the G-score uses (Cβ, Hβ too)
-    "sc": "Side-chain shifts",
-    "k": r"Shift count $\mathit{k}$",
-    "g": "G-score",
+    "bb": "Shifts (backbone atoms, Cβ and Hβ)",
+    "g": "G-score (disorder label)",
 }
 CELL_ON = sp.INK_SOFT  # a deposited backbone shift
 CELL_OFF = "#EFEFEF"  # the row background: no shift (a neutral, not an entity colour)
-BAR = sp.INK_SOFT
-# white with a light outline (a neutral), as the boxes of panel a (fig1a_overview.tex)
+# white with a light outline (a neutral), as the boxes of Fig. 1a (fig1a_overview.tex)
 CARD_FILL, CARD_LINE = "white", sp.CAT["light"]
-PITCH = 3.4  # mm between card lines (7 pt text, 1.3 x leading)
-# G-score track: unscored residues get a cross in a strip below G = 0, between the zero
-# line and the residue axis, so a cross never reads as a value (figure review item 15)
-UNSCORED_STRIP = -0.17  # bottom of the G axes (G units); the y spine starts at 0
-UNSCORED_Y = -0.085  # centre of the strip
+CARD_TOP = 4.4  # mm from the top edge; the card's bottom follows its last line
+PITCH = 3.0  # mm between card lines (7 pt text, 1.2 x leading)
+CARD_BLOCKS = ("Conditions", "State", None)  # the labels of card_rows' groups
+SEQ_SHOWN = 13  # residues of the sequence on the card
 
 
 def _fx(x_mm: float) -> float:
@@ -317,6 +329,21 @@ def _text(fig, x_mm, y_mm, s, color=sp.INK, **kw):
     return fig.text(_fx(x_mm), _fy(y_mm), s, color=color, **kw)
 
 
+def _rule(fig, x0_mm: float, x1_mm: float, y_mm: float) -> None:
+    """A light horizontal rule of the card from ``x0_mm`` to ``x1_mm``."""
+    from matplotlib.lines import Line2D
+
+    fig.add_artist(
+        Line2D(
+            [_fx(x0_mm), _fx(x1_mm)],
+            [_fy(y_mm), _fy(y_mm)],
+            transform=fig.transFigure,
+            color=CARD_LINE,
+            lw=0.5,
+        )
+    )
+
+
 def _axes(fig, top_mm: float, h_mm: float):
     """Axes over the track area (``X0`` to ``X1``), ``h_mm`` high from ``top_mm``."""
     return fig.add_axes([_fx(X0), _fy(top_mm + h_mm), (X1 - X0) / FIG_W, h_mm / FIG_H])
@@ -331,20 +358,17 @@ def _residue_axis(ax, L: int, labels: bool) -> None:
 
 
 def draw_tracks(fig, res: pd.DataFrame) -> None:
-    """The four residue tracks of the record (headers, then tracks 1-4, top to bottom)."""
+    """The two residue tracks of the record (headers, then shifts and G-score)."""
     L = len(res)
     x = res.residue.to_numpy()
     for key, (top, _) in TRACKS.items():
-        _text(fig, X0, top - 0.9, HEADERS[key])
+        _text(fig, X0, top - 1.0, HEADERS[key])
     _backbone_track(fig, res, x, L)
-    _sidechain_track(fig, res, x, L)
-    _k_track(fig, res, x, L)
     _g_track(fig, res, x, L)
 
 
 def _backbone_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
-    """Track 1, backbone shifts: one row per atom type, a dark cell where a shift is
-    deposited."""
+    """Track 1, shifts: one row per atom type, a dark cell where a shift is deposited."""
     from matplotlib.patches import Rectangle
 
     top, h = TRACKS["bb"]
@@ -369,89 +393,111 @@ def _backbone_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
     _residue_axis(ax, L, labels=False)
 
 
-def _sidechain_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
-    """Track 2: side-chain shifts per residue (bars from zero)."""
-    top, h = TRACKS["sc"]
-    ax = _axes(fig, top, h)
-    v = res.n_sidechain_shifts.to_numpy()
-    ax.bar(x, v, width=0.8, color=BAR, lw=0, zorder=2)
-    ax.set_ylim(0, max(10, int(v.max())))
-    ax.set_yticks([0, 10])
-    _residue_axis(ax, L, labels=False)
-
-
-def _k_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
-    """Track 3, shift count k: bar height and the shared k scale (sp.K_CMAP)."""
-    top, h = TRACKS["k"]
-    ax = _axes(fig, top, h)
-    kk = res.k.to_numpy()
-    ax.bar(x, kk, width=0.8, color=[sp.k_color(k) for k in kk], lw=0, zorder=2)
-    ax.set_ylim(0, sp.K_RANGE[1])
-    ax.set_yticks([0, sp.K_RANGE[1]])
-    _residue_axis(ax, L, labels=False)
-
-
 def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
-    """Track 4, G-score with the binary cut G_DIS; the line breaks at unscored residues,
-    marked x; "disordered" / "ordered" written on the two sides of the cut."""
+    """Track 2, G-score: one dotted line at the binary cut G_DIS, y ticks 0 / G_DIS / 1,
+    "disordered" inside the track just above the line and "ordered" just below it, both at
+    the left. The line has a gap where
+    the release scores no residue (the end residues of this chain; crosses below G = 0
+    until 10 Dec 2026)."""
     top, h = TRACKS["g"]
     ax = _axes(fig, top, h)
     g = res.gscore.to_numpy()
     ax.axhline(sp.G_DIS, zorder=1, **sp.CUT_KW)
     ax.plot(x, g, color=sp.INK, lw=1.0, zorder=3, solid_joinstyle="round")
-    un = x[~res["mask"].to_numpy()]
-    if len(un):
-        # in the strip below G = 0, outside the data range
-        ax.plot(
-            un,
-            np.full(len(un), UNSCORED_Y),
-            ls="",
-            marker="x",
-            ms=3.0,
-            mew=0.8,
-            color=sp.INK_SOFT,
-            zorder=4,
-            clip_on=False,
-        )
-    ax.set_ylim(UNSCORED_STRIP, 1)
-    ax.spines["left"].set_bounds(0, 1)
+    ax.set_ylim(0, 1)
     ax.set_yticks([0, sp.G_DIS, 1])
-    ax.set_yticklabels(["0", f"{sp.G_DIS:.2f}", "1"])
+    ax.set_yticklabels(["0", f"{sp.G_DIS:g}", "1"])
     _residue_axis(ax, L, labels=True)
     ax.set_xlabel("Residue", labelpad=1.0)
-    # the two words go on the side of the cut that the line leaves free at the right end
-    right = np.nanmedian(g[-15:])
-    # word centres relative to the cut (0.47 / 0.23 and 0.21 / -0.05 at G_DIS = 0.35; were
-    # 0.79 / 0.51 and 0.51 / 0.25 at G = 0.65)
-    c = sp.G_DIS
-    y_dis, y_ord = (c + 0.12, c - 0.12) if right < c else (c - 0.14, c - 0.40)
-    # right edge of both words: the last residue whose span to the left (the width of
-    # "disordered", ~13 mm) keeps the line clear of the words, so the G line never runs
-    # through a word (dataviz review 2026-12: it crossed "ordered" where the chain end rises)
-    half = 0.9 / TRACKS["g"][1] * (1 - UNSCORED_STRIP)  # half a word's height, G units
-    words = ((y_dis, "disordered", 13.0), (y_ord, "ordered", 9.5))  # (centre, word, mm)
-
-    def clear(x_end: int) -> bool:
-        for y, _, w_mm in words:
-            w = g[max(0, x_end - int(np.ceil(w_mm / (X1 - X0) * L))) : x_end + 1]
-            if np.any((w > y - half) & (w < y + half)):
-                return False
-        return True
-
-    x_end = L - 1
-    while x_end > L // 2 and not clear(x_end):
-        x_end -= 1
-    for y, word, _ in words:
-        ax.text(x_end, y, word, ha="right", va="center", color=sp.INK_SOFT)
+    pad = 1.0 / 25.4 * 72  # 1 mm inside the frame, in points
+    # both words at the left (11 Dec 2026, author note ME-154: "disordered" at the right read
+    # as if the right part of the chain were disordered)
+    for word, va, dy in (("disordered", "bottom", pad), ("ordered", "top", -pad)):
+        ax.annotate(
+            word,
+            (0, sp.G_DIS),
+            xycoords=("axes fraction", "data"),
+            xytext=(pad, dy),
+            textcoords="offset points",
+            ha="left",
+            va=va,
+            color=sp.INK_SOFT,
+        )
 
 
-def draw_card(
-    fig, row: pd.Series, top: float = 0.6, bottom: float = AXIS_BOTTOM
-) -> None:
-    """Key-value card (chain table) and the two-table icon, between ``top`` and ``bottom``."""
+def draw_card(fig, row: pd.Series, top: float = CARD_TOP) -> float:
+    """Key-value card (chain table) from ``top`` down; returns its bottom edge (mm).
+
+    ``id``, the protein name, the start of the sequence and its length; then the groups
+    of :func:`card_rows`, each after a rule that carries its label (``CARD_BLOCKS``)."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import FancyBboxPatch, Rectangle
 
+    kx = CARD_X0 + 1.8  # keys (the name's first line ends 1.6 mm from the right edge)
+    vx = CARD_X0 + 24.6  # values ("Membrane mimetic" is 21.3 mm at 7 pt)
+    rx = CARD_X1 - 2.0  # right end of the rules
+    cid = str(row["id"])
+    # first line 1.5 mm below the card's top edge (cap height 1.7 mm at 7 pt)
+    yy = top + 1.5 + 1.7
+    _text(fig, kx, yy, "id", color=sp.INK_SOFT)
+    _text(fig, kx + 3.6, yy, cid, fontweight="bold")
+    for part in PLAIN_NAMES.get(cid, (str(row["entity_name"]),)):
+        yy += PITCH
+        _text(fig, kx, yy, part)
+    yy += PITCH
+    seq = str(row["sequence"])
+    head = seq[:SEQ_SHOWN] + ("…" if len(seq) > SEQ_SHOWN else "")
+    _text(fig, kx, yy, f"{head} ({len(seq)} aa)", color=sp.INK_SOFT)
+
+    groups: list[list[tuple]] = [[]]
+    for r in card_rows(row):
+        if r is None:
+            groups.append([])
+        else:
+            groups[-1].append(r)
+    assert len(groups) == len(CARD_BLOCKS), "card_rows and CARD_BLOCKS disagree"
+    fig.canvas.draw()
+    rnd = fig.canvas.get_renderer()
+    for label, rows in zip(CARD_BLOCKS, groups):
+        if label:  # a rule that starts after the block's label, at its mid-height
+            yy += PITCH + 0.5
+            t = _text(fig, kx, yy, label)
+            x_end = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM
+            _rule(fig, x_end + 1.0, rx, yy - 0.85)
+        else:  # a plain rule
+            yy += 1.4
+            _rule(fig, kx, rx, yy)
+            yy -= PITCH - 2.6  # the next baseline 2.6 mm below the rule
+        for key, val, mark in rows:
+            yy += PITCH
+            _text(fig, kx, yy, key, color=sp.INK_SOFT)
+            x = vx
+            if mark == "tier":
+                fig.add_artist(
+                    Rectangle(
+                        (_fx(x), _fy(yy)),
+                        2.0 / FIG_W,
+                        2.0 / FIG_H,
+                        transform=fig.transFigure,
+                        facecolor=sp.TIER_COLORS.get(val, sp.INK),
+                        lw=0,
+                    )
+                )
+                x += 2.8
+            elif mark == "split":
+                fig.add_artist(
+                    Line2D(
+                        [_fx(x + 1.0)],
+                        [_fy(yy - 0.9)],
+                        transform=fig.transFigure,
+                        **sp.marker_kw("train", ms=4.0),
+                    )
+                )
+                x += 2.8
+            _text(fig, x, yy, val)
+    bottom = yy + 0.5 + 1.4  # descender, then the padding of the top
+    if bottom > FIG_H - 0.2:
+        raise SystemExit(f"Fig. 2a card ends at {bottom:.1f} mm, below the panel")
     fig.add_artist(
         FancyBboxPatch(
             (_fx(CARD_X0 + 0.3), _fy(bottom)),
@@ -465,149 +511,16 @@ def draw_card(
             zorder=0,
         )
     )
-    kx = CARD_X0 + 2.0  # keys
-    vx = CARD_X0 + 25.0  # values ("Membrane mimetic" is 21.3 mm at 7 pt)
-    cid = str(row["id"])
-    # first line 1.5 mm below the card's top edge (cap height 1.7 mm at 7 pt); it sat
-    # 0.6 mm below it (dataviz review 2026-12), and the card has room at the bottom
-    yy = top + 1.5 + 1.7
-    _text(fig, kx, yy, "id", color=sp.INK_SOFT)
-    _text(fig, kx + 3.6, yy, cid, fontweight="bold")
-    for part in PLAIN_NAMES.get(cid, (str(row["entity_name"]),)):
-        yy += PITCH
-        _text(fig, kx, yy, part)
-    yy += PITCH
-    n_scored = int(np.asarray(row["mask"], bool).sum())
-    _text(
-        fig,
-        kx,
-        yy,
-        f"{int(row['length'])} residues, {n_scored} scored",
-        color=sp.INK_SOFT,
-    )
-    yy += 1.3
-    fig.add_artist(
-        Line2D(
-            [_fx(kx), _fx(CARD_X1 - 2.0)],
-            [_fy(yy), _fy(yy)],
-            transform=fig.transFigure,
-            color=CARD_LINE,
-            lw=0.5,
-        )
-    )
-    yy += PITCH - 0.2
-    for r in card_rows(row):
-        if r is None:
-            yy += 1.0
-            continue
-        key, val, mark = r
-        _text(fig, kx, yy, key, color=sp.INK_SOFT)
-        x = vx
-        if mark == "tier":
-            fig.add_artist(
-                Rectangle(
-                    (_fx(x), _fy(yy)),
-                    2.0 / FIG_W,
-                    2.0 / FIG_H,
-                    transform=fig.transFigure,
-                    facecolor=sp.TIER_COLORS.get(val, sp.INK),
-                    lw=0,
-                )
-            )
-            x += 2.8
-        elif mark == "split":
-            fig.add_artist(
-                Line2D(
-                    [_fx(x + 1.0)],
-                    [_fy(yy - 0.9)],
-                    transform=fig.transFigure,
-                    **sp.marker_kw("train", ms=4.0),
-                )
-            )
-            x += 2.8
-        _text(fig, x, yy, val)
-        yy += PITCH
-    draw_tables(fig, kx, bottom - 8.2)
+    return bottom
 
 
-def _table_glyph(fig, x_mm: float, top_mm: float, w: float, h: float) -> None:
-    """A small table icon (header row, two rules, one column rule), ``w`` x ``h`` mm."""
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
-
-    head = h * 0.3
-    kw = {"transform": fig.transFigure}
-    fig.add_artist(
-        Rectangle(
-            (_fx(x_mm), _fy(top_mm + h)),
-            w / FIG_W,
-            h / FIG_H,
-            facecolor="white",
-            edgecolor=sp.INK_SOFT,
-            lw=0.5,
-            **kw,
-        )
-    )
-    fig.add_artist(
-        Rectangle(
-            (_fx(x_mm), _fy(top_mm + head)),
-            w / FIG_W,
-            head / FIG_H,
-            facecolor="#BFBFBF",
-            edgecolor=sp.INK_SOFT,
-            lw=0.5,
-            **kw,
-        )
-    )
-    for k in (1, 2):
-        yk = top_mm + head + k * (h - head) / 3
-        fig.add_artist(
-            Line2D(
-                [_fx(x_mm), _fx(x_mm + w)],
-                [_fy(yk)] * 2,
-                color=sp.INK_SOFT,
-                lw=0.35,
-                **kw,
-            )
-        )
-    fig.add_artist(
-        Line2D(
-            [_fx(x_mm + w * 0.34)] * 2,
-            [_fy(top_mm), _fy(top_mm + h)],
-            color=sp.INK_SOFT,
-            lw=0.35,
-            **kw,
-        )
-    )
-
-
-def draw_tables(fig, x_mm: float, top_mm: float) -> None:
-    """The release's two tables side by side, joined on ``id``."""
-    from matplotlib.lines import Line2D
-
-    w, h, dx = 5.0, 3.8, 20.0
-    for i, name in enumerate(("chain table", "shift table")):
-        _table_glyph(fig, x_mm + i * dx, top_mm, w, h)
-        _text(fig, x_mm + i * dx, top_mm + h + 2.9, name)
-    ym = top_mm + h / 2
-    fig.add_artist(
-        Line2D(
-            [_fx(x_mm + w + 0.4), _fx(x_mm + dx - 0.4)],
-            [_fy(ym)] * 2,
-            transform=fig.transFigure,
-            color=sp.INK,
-            lw=0.7,
-        )
-    )
-    _text(fig, x_mm + (w + dx) / 2, ym - 0.7, "id", ha="center")
-
-
-def plot(row: pd.Series, res: pd.DataFrame, out_name: str = "fig1b") -> None:
-    """Fig. 1b: the tracks, the card and the panel letter, saved as ``<out_name>.pdf``."""
+def plot(row: pd.Series, res: pd.DataFrame, out_name: str = OUT_NAME) -> None:
+    """Fig. 2a: the tracks, the card, the letter and the title, saved as
+    ``<out_name>.pdf``."""
     fig = sp.figure(FIG_W, FIG_H)
     draw_tracks(fig, res)
     draw_card(fig, row)
-    _text(fig, 0.0, LETTER_BASELINE, "b", fontsize=sp.FS_PANEL, fontweight="bold")
+    sp.panel_head(fig, LETTER, TITLE)
     sp.save(fig, out_name)
 
 
@@ -617,7 +530,7 @@ def main() -> None:
     args = sp.parse_args(ap)
 
     cid, table = select_example()
-    print(f"Fig. 1b rule: {len(table)} chains qualify; chosen {cid}")
+    print(f"Fig. 2a rule: {len(table)} chains qualify; chosen {cid}")
     print(table.head(8).to_string(index=False))
     row, res = load_record(cid)
     print("deposited conditions:", deposited_check(row))
@@ -627,11 +540,12 @@ def main() -> None:
 
     sd = args.out_dir / "source_data"
     sd.mkdir(parents=True, exist_ok=True)
-    res.to_csv(sd / "fig1b.csv", index=False)
-    table.to_csv(sd / "fig1b_rule.csv", index=False)
-    plot(row, res, "fig1b")
+    res.to_csv(sd / f"{DATA_NAME}.csv", index=False)
+    table.to_csv(sd / f"{DATA_NAME}_rule.csv", index=False)
+    plot(row, res, OUT_NAME)
     print(
-        f"wrote {args.out_dir / 'fig1b.pdf'}, {sd / 'fig1b.csv'}, {sd / 'fig1b_rule.csv'}"
+        f"wrote {args.out_dir / (OUT_NAME + '.pdf')}, {sd / (DATA_NAME + '.csv')}, "
+        f"{sd / (DATA_NAME + '_rule.csv')}"
     )
 
 

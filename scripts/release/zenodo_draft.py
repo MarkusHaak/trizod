@@ -12,9 +12,11 @@ Personal access tokens with the scopes deposit:write and deposit:actions, then s
 
 The files are the output folder of ``trizod dataset finalize``, uploaded as they
 are; the record metadata comes from the repository's ``.zenodo.json``
-(``--metadata`` to use another file). The record page opens on README.md (the
-draft's default preview). Every file is checked, against the folder's SHA256SUMS
-and the metadata's version, before anything on Zenodo changes.
+(``--metadata`` to use another file); a person's affiliations, joined with
+"; " there, become one entry per institution. The record page opens on
+README.md (the draft's default preview). Every file is checked, against the
+folder's SHA256SUMS and the metadata's version, before anything on Zenodo
+changes.
 
 A new version goes in two rounds, because the deposit names its version DOI
 (LICENSE.md, croissant.json, MANIFEST.json): ``new-version`` reserves the DOI;
@@ -207,12 +209,36 @@ def release_files(folder: Path, version: str | None) -> list[Path]:
     return [on_disk[n] for n in sorted(on_disk)]
 
 
-def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
-    """Open the record page on ``name``.
+def split_affiliations(creators: list[dict]) -> list[dict]:
+    """``creators`` (records API) with one affiliation entry per institution.
 
-    The records API stores the default preview with the draft; its PUT replaces
-    the whole draft, so it sends back what it read, the licence by its id only
-    (the API refuses the ``icon`` it returns)."""
+    ``.zenodo.json`` joins a person's affiliations with "; ", because the legacy
+    deposit API takes one string. A record that lists each institution on its
+    own numbers it once for all its authors, as the paper does. Entries with an
+    ``id`` (a ROR identifier) are kept as they are; repeats are dropped."""
+    out = []
+    for c in creators:
+        if "affiliations" not in c:
+            out.append(c)
+            continue
+        affs = []
+        for a in c["affiliations"]:
+            if "id" in a or "name" not in a:
+                parts = [a]
+            else:
+                parts = [{"name": n.strip()} for n in a["name"].split(";") if n.strip()]
+            affs += [x for i, x in enumerate(parts) if x not in affs + parts[:i]]
+        out.append({**c, "affiliations": affs})
+    return out
+
+
+def finish_record_draft(s, draft_id: int, preview: str | None = None) -> None:
+    """Set what only the records API sets: one affiliation entry per institution
+    (:func:`split_affiliations`) and, with ``preview``, the file the record page
+    opens on.
+
+    Its PUT replaces the whole draft, so it sends back what it read, the licence
+    by its id only (the API refuses the ``icon`` it returns)."""
     rdm = {"Accept": RDM_JSON, "Content-Type": "application/json"}
     url = f"{API}/records/{draft_id}/draft"
     d = _call(lambda: s.get(url, headers=rdm), "read draft (records API)")
@@ -223,15 +249,31 @@ def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
         {"id": r["id"]} if "id" in r else {k: v for k, v in r.items() if k != "icon"}
         for r in md.get("rights", [])
     ]
+    if "creators" in md:
+        md["creators"] = split_affiliations(md["creators"])
     body = {k: d[k] for k in ("access", "pids", "custom_fields") if k in d}
     body["metadata"] = md
-    body["files"] = {"enabled": True, "default_preview": name}
+    if preview:
+        body["files"] = {"enabled": True, "default_preview": preview}
+    else:
+        files = d.get("files") or {"enabled": True}
+        body["files"] = {
+            k: files[k] for k in ("enabled", "default_preview") if k in files
+        }
     got = _call(
-        lambda: s.put(url, headers=rdm, data=json.dumps(body)), "set default preview"
+        lambda: s.put(url, headers=rdm, data=json.dumps(body)),
+        "update draft (records API)",
     )
     if got.get("errors"):
-        sys.exit(f"set default preview: Zenodo reports {got['errors']}")
-    print(f"  default preview: {name}")
+        sys.exit(f"update draft (records API): Zenodo reports {got['errors']}")
+    print("  affiliations: one entry per institution")
+    if preview:
+        print(f"  default preview: {preview}")
+
+
+def set_default_preview(s, draft_id: int, name: str = DEFAULT_PREVIEW) -> None:
+    """Open the record page on ``name`` (:func:`finish_record_draft`)."""
+    finish_record_draft(s, draft_id, preview=name)
 
 
 def load_metadata(meta_path: Path, tag_url: str | None) -> dict:
@@ -353,7 +395,8 @@ def fill(
     meta: Path = METADATA,
 ):
     """Set the draft's metadata from ``meta``; with upload_files, replace all its
-    files. Ends by opening the record page on README.md when the draft has one."""
+    files. Ends in the records API: one affiliation entry per institution, and
+    the record page opens on README.md when the draft has one."""
     md = load_metadata(meta, tag_url)
     paths = release_files(files_dir, md.get("version")) if upload_files else []
     draft = _read_deposition(s, draft_id)
@@ -369,8 +412,8 @@ def fill(
             _call(lambda f=f: s.delete(f["links"]["self"]), f"delete {f['filename']}")
         upload(s, draft, paths, False)
     reserve_doi(s, draft_id)
-    if DEFAULT_PREVIEW in _filenames(show(s, draft["id"])):
-        set_default_preview(s, draft_id)
+    has_readme = DEFAULT_PREVIEW in _filenames(show(s, draft["id"]))
+    finish_record_draft(s, draft_id, DEFAULT_PREVIEW if has_readme else None)
     print("Draft saved, NOT published. Review it on the edit page, then publish there.")
 
 

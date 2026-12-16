@@ -121,6 +121,93 @@ def test_set_default_preview_sends_readme_and_the_licence_by_id():
     assert "links" not in sent and "id" not in sent
 
 
+def _creator(name, *affiliations):
+    return {
+        "person_or_org": {"type": "personal", "name": name},
+        "affiliations": [{"name": a} for a in affiliations],
+    }
+
+
+def test_split_affiliations_gives_one_entry_per_institution():
+    """.zenodo.json joins a person's affiliations with "; " (the legacy deposit
+    API takes one string); the record lists each institution on its own, in
+    order, so that the record numbers an institution once for all its authors."""
+    ror = {"id": "02kkvpp62"}
+    creators = [
+        _creator("A, B", "Uni X; Lab Y"),
+        _creator("C, D", "Lab Y", "Lab Y; Uni Z"),
+        {**_creator("E, F"), "affiliations": [ror]},
+    ]
+    split = zd.split_affiliations(creators)
+    assert [[a.get("name") for a in c["affiliations"]] for c in split] == [
+        ["Uni X", "Lab Y"],
+        ["Lab Y", "Uni Z"],
+        [None],
+    ]
+    assert split[2]["affiliations"] == [ror]
+    assert split[0]["person_or_org"] == creators[0]["person_or_org"]
+    assert creators[0]["affiliations"] == [{"name": "Uni X; Lab Y"}]  # not changed
+
+
+def test_split_affiliations_drops_a_repeat_within_one_string():
+    split = zd.split_affiliations([_creator("A, B", "Uni X; Uni X; Lab Y")])
+    assert [a["name"] for a in split[0]["affiliations"]] == ["Uni X", "Lab Y"]
+
+
+def test_set_default_preview_sends_one_affiliation_per_institution():
+    record = {
+        "is_published": False,
+        "metadata": {"title": "TriZOD", "creators": [_creator("A, B", "X; Y")]},
+        "files": {"enabled": True},
+    }
+    sent = {}
+
+    def put(kw):
+        sent.update(json.loads(kw["data"]))
+        return record
+
+    zen = FakeZenodo({("GET", RECORD_DRAFT): record, ("PUT", RECORD_DRAFT): put})
+    zd.set_default_preview(zen, DRAFT)
+    assert sent["metadata"]["creators"][0]["affiliations"] == [
+        {"name": "X"},
+        {"name": "Y"},
+    ]
+
+
+def test_fill_splits_affiliations_also_without_a_readme(tmp_path):
+    """fill sets the metadata through the legacy deposit API, which joins the
+    affiliations again; it then splits them in the records API even when the
+    draft has no README.md to preview (and leaves the preview alone)."""
+    meta = tmp_path / "zenodo.json"
+    meta.write_text(json.dumps({"title": "t", "version": "0"}))
+    record = {
+        "is_published": False,
+        "pids": {"doi": {"identifier": "10.5281/zenodo.42"}},
+        "metadata": {"title": "t", "creators": [_creator("A, B", "X; Y")]},
+        "files": {"enabled": True},
+    }
+    sent = {}
+
+    def put(kw):
+        sent.update(json.loads(kw["data"]))
+        return record
+
+    zen = FakeZenodo(
+        {
+            ("GET", DEPOSITION): _deposition("data.parquet"),
+            ("PUT", DEPOSITION): _deposition("data.parquet"),
+            ("GET", RECORD_DRAFT): record,
+            ("PUT", RECORD_DRAFT): put,
+        }
+    )
+    zd.fill(zen, DRAFT, tmp_path, None, upload_files=False, meta=meta)
+    assert sent["metadata"]["creators"][0]["affiliations"] == [
+        {"name": "X"},
+        {"name": "Y"},
+    ]
+    assert sent["files"] == {"enabled": True}
+
+
 def test_set_default_preview_refuses_a_published_record():
     zen = FakeZenodo({("GET", RECORD_DRAFT): {"is_published": True, "metadata": {}}})
     with pytest.raises(SystemExit, match="published"):
