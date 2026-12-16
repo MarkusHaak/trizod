@@ -141,13 +141,14 @@ def _n(x: pd.DataFrame) -> tuple[int, int]:
     return len(x), int((x.sg if "sg" in x else x.sequence_group).nunique())
 
 
-def analysis(refresh: bool = False) -> dict:
+def analysis(refresh: bool = False, df: pd.DataFrame | None = None) -> dict:
     """Shares of residues per size and direction of the change in G, per sequence and
     with cluster-bootstrap intervals, for bound pairs (``bf``) and unbound replicates
     (``ff``) of Fig. 4c; ``n_more`` / ``n_less`` count the bound sequences whose mean
     drops / rises by at least ``CLEAR``. ``funnel`` counts ``(pairs, sequences)`` of the
-    bound pairs after each rule (``sequences``: bound chains and their sequences)."""
-    df = fb.pair_chains(refresh)
+    bound pairs after each rule (``sequences``: bound chains and their sequences). ``df``:
+    the chains of ``fb.pair_chains``, if already loaded (read only)."""
+    df = fb.pair_chains(refresh) if df is None else df
     cand = fb.candidate_pairs(df)
     pr, res = fb.pair_residues(df, cand)  # as fb.direction_pairs
     pr["clu"] = pr.sg.map(_clusters(df, pr.sg, "direction", refresh))
@@ -181,15 +182,15 @@ def otherwise_nonnative(df: pd.DataFrame) -> pd.Series:
     mm = sp.membrane_sample(df)
     st = df.physical_state
     state = st.isin(fb.NONNATIVE - MIMETIC_STATES) | (st.isin(MIMETIC_STATES) & ~mm)
-    return (state | (df.cosolvent_evidence == True)  # noqa: E712
-            | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)
-            | (df.sample_state_evidence == "solid"))  # fmt: skip
+    return state | fb.perturbed_sample(df)
 
 
-def membrane_chains(refresh: bool = False) -> pd.DataFrame:
-    """The chains of ``fb.pair_chains`` with ``membrane`` (``sp.membrane_sample``) and
-    ``nonnative_other`` (:func:`otherwise_nonnative`)."""
-    df = fb.pair_chains(refresh)
+def membrane_chains(
+    refresh: bool = False, df: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """The chains of ``fb.pair_chains`` (a copy of ``df`` if given) with ``membrane``
+    (``sp.membrane_sample``) and ``nonnative_other`` (:func:`otherwise_nonnative`)."""
+    df = fb.pair_chains(refresh) if df is None else df.copy()
     df["membrane"] = sp.membrane_sample(df)
     df["nonnative_other"] = otherwise_nonnative(df)
     return df
@@ -209,15 +210,15 @@ def membrane_candidates(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["sg", "a", "b", "kind"])
 
 
-def membrane_analysis(refresh: bool = False) -> dict:
+def membrane_analysis(refresh: bool = False, df: pd.DataFrame | None = None) -> dict:
     """As :func:`analysis` for chains with (``a``) against chains without (``b``) a membrane
     mimetic (``mf``, :func:`membrane_candidates`), by the rules of the bound pairs:
     re-depositions and pairs under ``fb.MIN_COSCORED`` co-scored residues dropped, both
     chains otherwise native, pH and temperature deposited and matched (|dpH| <= 0.5,
     |dT| <= 5 K), shift counts matched, at least ``MIN_RES`` such residues. ``funnel``
     counts ``(pairs, sequences)`` after each rule (``sequences``: membrane-mimetic chains
-    and their sequences); ``pairs`` lists the pairs kept."""
-    df = membrane_chains(refresh)
+    and their sequences); ``pairs`` lists the pairs kept. ``df`` as in :func:`analysis`."""
+    df = membrane_chains(refresh, df)
     cand = membrane_candidates(df)
     pr, res = fb.pair_residues(df, cand, "nonnative_other")
     pr["clu"] = pr.sg.map(_clusters(df, pr.sg, "membrane", refresh))
@@ -351,13 +352,13 @@ def _panel_sequences(ax, r: dict, n_more: int, n_less: int, row: Row) -> None:
     """Panel b (d): mean change per sequence, sorted."""
     m = np.sort(r["seq"]["mean"].to_numpy())[::-1]
     n = len(m)
-    ax.bar(np.arange(1, n + 1), m, width=1.0 if n > 50 else 0.8, lw=0,
+    many = n > 50  # the 406 bound sequences against the few of the other rows
+    ax.bar(np.arange(1, n + 1), m, width=1.0 if many else 0.8, lw=0,
            color=np.where(m >= 0, MORE, LESS))  # fmt: skip
     ax.axhline(0, color=sp.INK, lw=0.6)
     for c in (CLEAR, -CLEAR):
         ax.axhline(c, zorder=0, **sp.CUT_KW)
-    # the 406 bound sequences: words beside the bars; the few: at the right edge
-    many = n > 50
+    # many: words beside the bars; few: at the right edge
     drop = f"{n_more} sequences drop\nby at least {CLEAR:g}"
     rise = f"{n_less} rise by at least {CLEAR:g}"
     ax.text(40 if many else n + 0.4, 0.13 if many else 0.62, drop, va="bottom",
@@ -411,28 +412,29 @@ def main(argv=None) -> None:
     ap = sp.cli(__doc__)
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = sp.parse_args(ap, argv)
-    R = analysis(args.refresh)
-    Rm = membrane_analysis(args.refresh)
+    chains = fb.pair_chains(args.refresh)  # built once for both analyses
+    R = analysis(args.refresh, chains)
+    Rm = membrane_analysis(args.refresh, chains)
+    runs = (("bf", R["bf"]), ("ff", R["ff"]), ("mf", Rm["mf"]))
     out = sp.out_dir("fig4_data")
     out.mkdir(parents=True, exist_ok=True)
     rows = []
-    for kind, r in (("bf", R["bf"]), ("ff", R["ff"]), ("mf", Rm["mf"])):
+    for kind, r in runs:
         for k, (lo, hi) in enumerate(BINS):
             for side in ("more", "less", "diff"):
                 v, a, b = r["est"][f"{side}{k}"]
                 rows.append({"pairs": kind, "dG_from": lo, "dG_to": hi, "direction": side,
                              "share": v, "ci_lo": a, "ci_hi": b, "n_seq": r["n_seq"]})  # fmt: skip
     pd.DataFrame(rows).to_csv(out / "S23_bins.csv", index=False)
-    pd.concat(
-        r["seq"][["mean"]].assign(pairs=k)
-        for k, r in (("bf", R["bf"]), ("ff", R["ff"]), ("mf", Rm["mf"]))
-    ).to_csv(out / "S23_sequences.csv")
+    pd.concat(r["seq"][["mean"]].assign(pairs=k) for k, r in runs).to_csv(
+        out / "S23_sequences.csv"
+    )
     Rm["pairs"][["sg", "clu", "a", "b", "a_entry_id", "b_entry_id", "a_ph", "b_ph",
                  "a_temperature", "b_temperature", "n_co"]].rename(
         columns={"a": "with_mimetic", "b": "without"}
     ).to_csv(out / "S23_membrane_pairs.csv", index=False)  # fmt: skip
     print(sp.save(draw(R, Rm), "S23"))
-    for kind, r in (("bf", R["bf"]), ("ff", R["ff"]), ("mf", Rm["mf"])):
+    for kind, r in runs:
         e = r["est"]
         print(kind, r["n_seq"], r["n_pairs"], r["n_clu"], "median", round(r["median"], 4),
               {c: tuple(round(z, 4) for z in e[c]) for c in e if c in ("mean", "small", "large_more", "large_less") or c.startswith("diff")})  # fmt: skip

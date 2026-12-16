@@ -171,12 +171,6 @@ ROW_H = 53.0  # height of both panels
 ROW_AX_TOP, ROW_AX_H = 11.5, 33.0  # axes top (from the top edge) and height
 ROW_XLABEL_MM = 51.0  # baseline of the x titles, from the top edge
 LEFT, RIGHT = 13.5, 12.0  # axes left edge; right margin for the direct labels
-# The first row of 8 Dec 2026 (a 106 x 52 mm beside a 52 x 52 mm b). Not used here:
-# fig2c_chezod.py still imports it for fig3c_chezod.pdf (the old Fig. 3c, written but not
-# placed).
-A_W, FIG_H = 52.0, 52.0  # the width of that row's 52 mm panel; the row height
-AX_TOP, AX_H = 6.0, 36.5  # axes top and height
-XLABEL_Y_MM = 1.4  # x-title bottom above the bottom edge
 TITLE = r"Z-score grows with $\Delta k$ in ordered residues, G-score does not"
 STYLES = {
     # ordered residues only, both scores in ink (style_paper.CONTRAST; grey is CheZOD1325):
@@ -221,8 +215,7 @@ def plot(S: pd.DataFrame, gap: dict, out_pdf: Path) -> None:
     fig.text((LEFT + w / 2) / FIG_W, 1 - ROW_XLABEL_MM / ROW_H,
              r"Difference in shift count, $\Delta\mathit{k}$", ha="center",
              va="baseline", fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, LETTER, 0.0, 0.0)
-    sp.panel_title(fig, TITLE, 3.4, 0.0)
+    sp.panel_head(fig, LETTER, TITLE)
     sp.save(fig, out_pdf.stem)
 
 

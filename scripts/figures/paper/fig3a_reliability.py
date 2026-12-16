@@ -43,7 +43,6 @@ import fig3_replicates as fr
 import style_paper as sp
 
 # --- shared marker style ------------------------------------------------------------
-EDGE = "#262626"  # dark marker edge keeps the pale unfiltered tier visible
 CI_COLOR = "#4D4D4D"
 
 
@@ -90,9 +89,7 @@ def tier_sizes(D) -> dict:
     return {t: len(D.tier_ids[t]) for t in sp.TIERS}
 
 
-TITLE_X = (
-    3.4  # mm: the panel title, and the tier labels under it (sp.panel_title's default)
-)
+TITLE_X = sp.TITLE_X  # mm: the panel title, and the tier labels under it
 
 
 def draw_tiers(R: pd.DataFrame):
@@ -118,7 +115,7 @@ def draw_tiers(R: pd.DataFrame):
         r = R.loc[t]
         ax.plot([r.r_lo, r.r_hi], [y, y], color=CI_COLOR, lw=CI_LW, solid_capstyle="butt", zorder=2)  # fmt: skip
         ax.plot(r.r, y, ls="", marker=sp.TIER_MARKERS[t], ms=MS_C - 1.0, mfc=sp.TIER_COLORS[t],
-                mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
+                mec=sp.TIER_EDGE, mew=0.6, zorder=3)  # fmt: skip
         sp.direct_label(
             ax, r.r, y, f"{r.r:.2f}", dx_mm=0.0, dy_mm=2.0, ha="center", va="bottom"
         )
@@ -138,8 +135,7 @@ def draw_tiers(R: pd.DataFrame):
     ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
     ax.xaxis.set_minor_locator(mticker.FixedLocator([0.7, 0.9]))
     ax.set_xlabel("Agreement between\nreplicates, $\\mathit{r}$")
-    sp.fig_label(fig, LETTER, 0.0, 0.0)
-    sp.panel_title(fig, "Stricter tiers agree better", x_mm=TITLE_X)
+    sp.panel_head(fig, LETTER, "Stricter tiers agree better")
     return fig
 
 

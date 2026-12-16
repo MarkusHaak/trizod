@@ -98,17 +98,10 @@ RULE_COLUMNS = [
     "bbshift_types_post",
 ]
 
-# backbone atom types of the scorer, in the order of the barcode (top to bottom): the rows
-# of Fig. 2b, grouped by nucleus (10 Dec 2026; H, N, Cα, Cβ, C′, Hα, Hβ until then)
-BB_ROWS = [
-    ("H", ("H",)),
-    ("Hα", ("HA", "HA2", "HA3")),
-    ("Hβ", ("HB", "HB1", "HB2", "HB3")),
-    ("Cα", ("CA",)),
-    ("Cβ", ("CB",)),
-    ("C′", ("C",)),
-    ("N", ("N",)),
-]
+# backbone atom types of the scorer, in the order of the barcode (top to bottom): the
+# scoring rows of Fig. 2b (sp.ATOM_ROWS), grouped by nucleus (10 Dec 2026; H, N, Cα, Cβ,
+# C′, Hα, Hβ until then)
+BB_ROWS = [row for rows in sp.ATOM_ROWS.values() for row in rows if row[1] is not None]
 
 # Plain-language protein names for the card. The Parquet's entity_name is the depositor's
 # label (e.g. "MenV_P_267_388"); a chain without an entry here shows its entity_name.
@@ -419,17 +412,14 @@ def _g_track(fig, res: pd.DataFrame, x: np.ndarray, L: int) -> None:
     pad = 1.0 / 25.4 * 72  # 1 mm inside the frame, in points
     # both words at the left (11 Dec 2026, author note ME-154: "disordered" at the right read
     # as if the right part of the chain were disordered)
-    for xa, y, word, ha, va, dy in (
-        (0, sp.G_DIS, "disordered", "left", "bottom", pad),
-        (0, sp.G_DIS, "ordered", "left", "top", -pad),
-    ):
+    for word, va, dy in (("disordered", "bottom", pad), ("ordered", "top", -pad)):
         ax.annotate(
             word,
-            (xa, y),
+            (0, sp.G_DIS),
             xycoords=("axes fraction", "data"),
-            xytext=(-pad if ha == "right" else pad, dy),
+            xytext=(pad, dy),
             textcoords="offset points",
-            ha=ha,
+            ha="left",
             va=va,
             color=sp.INK_SOFT,
         )
@@ -530,8 +520,7 @@ def plot(row: pd.Series, res: pd.DataFrame, out_name: str = OUT_NAME) -> None:
     fig = sp.figure(FIG_W, FIG_H)
     draw_tracks(fig, res)
     draw_card(fig, row)
-    sp.fig_label(fig, LETTER, 0.0, 0.0)
-    sp.panel_title(fig, TITLE, 3.4, 0.0)
+    sp.panel_head(fig, LETTER, TITLE)
     sp.save(fig, out_name)
 
 

@@ -20,28 +20,13 @@ scripts/figures/paper/README.md, "Selecting the build"):
 from __future__ import annotations
 
 import argparse
-import importlib
-import sys
 from pathlib import Path
 
+from bound_numbers import P, check_build, paper
 from texmacros import F, I, Macros
 
-REPO = Path(__file__).resolve().parents[2]
-PAPER_DIR = REPO / "scripts" / "figures" / "paper"
 SRC = "src: supp_s23_bound_trend.membrane_analysis"
 SRC_B = "src: supp_s23_bound_trend.analysis"
-
-
-def paper(mod: str):
-    """Import an analysis module of the figure generators (as bound_numbers.paper)."""
-    if str(PAPER_DIR) not in sys.path:
-        sys.path.insert(0, str(PAPER_DIR))
-    return importlib.import_module(mod)
-
-
-def P(x, nd: int = 0) -> str:
-    """Percentage of a fraction ``x``, with the percent sign."""
-    return F(100 * float(x), nd) + r"\%"
 
 
 def build(Rm: dict, R: dict, clear: float) -> Macros:
@@ -108,17 +93,10 @@ def main(argv=None) -> None:
     s23 = paper("supp_s23_bound_trend")
     fb = s23.fb
     sp = fb.sp
-    # the build checks of bound_numbers.check_build: one build, the code's dataset version
-    sp.pc.require_one_build(sp.B)
-    ver = sp.release_version()
-    sp.pc.require_current(sp.B, ver)
-    if ver != sp.pc.current_version():
-        raise SystemExit(
-            f"the build's Parquet is dataset version {ver}, the code's release is "
-            f"{sp.pc.current_version()}: the numbers would describe another release"
-        )
-    R = s23.analysis(args.refresh)
-    Rm = s23.membrane_analysis(args.refresh)
+    check_build(sp)  # one build, the code's dataset version
+    chains = fb.pair_chains(args.refresh)  # built once for both analyses
+    R = s23.analysis(args.refresh, chains)
+    Rm = s23.membrane_analysis(args.refresh, chains)
     M = build(Rm, R, s23.CLEAR)
     header = (f"release {sp.PQ_DIR.name}/{sp.PQ_MAIN.name}; raw BMRB {fb.RAW_BMRB.name}; "
               f"{fb.mmseqs_label()}; supp_s23_bound_trend.analysis and membrane_analysis")  # fmt: skip

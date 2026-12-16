@@ -57,7 +57,7 @@ PANELS = (
 def case_profile(Pr: pd.DataFrame, key: str) -> pd.DataFrame:
     """G free and bound of case ``key`` (``Pr`` of ``fb.case_analysis``) on every UniProt
     number of its span; a residue missing from the chain is NaN, so the curves break."""
-    c = next(c for c in fb.CASES if c.key == key)
+    c = fb.case(key)
     p = Pr[(Pr.case == key) & Pr.in_span].set_index("uniprot_pos")
     x = np.arange(c.span[0], c.span[1] + 1, dtype=float)
     out = p.reindex(x)[["aa", "G_free", "G_bound"]]
@@ -90,7 +90,7 @@ def draw(profiles: dict):
         if letter:
             sp.fig_label(fig, letter, x0, 0.0)
         sp.panel_title(fig, title, x0 + (3.4 if letter else 0.0), 0.0)
-        c = next(c for c in fb.CASES if c.key == key)
+        c = fb.case(key)
         p = profiles[key]
         fp.profile_panel(ax, p.uniprot_pos, p.G_free, p.G_bound,
                          labels=("free", f"bound to {c.partner}"),

@@ -34,7 +34,6 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import style_paper as sp
-from fig2_composition import ATOM_ROWS
 
 DATA_SUBDIR = "suppfigs_a_data"
 W, H_TOP, H_C = sp.W_DOUBLE, 84.0, 48.0
@@ -49,6 +48,11 @@ C_TITLE = "Glycine and proline lack some of the seven atom types"
 GREY = "#A6A6A6"  # the neighbouring residues
 BAND = "#EFEFEF"  # the backbone and side-chain bands
 CHIP_H, CHIP_PAD, CHIP_R = 3.7, 0.65, 0.9  # atom chip height, side padding, corner (mm)
+# the two chip styles: a scored atom type filled (g), an unscored one open (o)
+CHIP_KW = {
+    "g": {"facecolor": sp.INK_SOFT, "edgecolor": "none", "lw": 0},
+    "o": {"facecolor": "white", "edgecolor": sp.INK_SOFT, "lw": 0.6},
+}
 CAP_HALF = 0.88  # half the cap height of 7-pt Arial (mm): centres a label on its atom
 
 # panel a geometry (mm from the panel's top-left corner)
@@ -95,11 +99,11 @@ BONDS = [  # (atom, atom, order)
 
 # the backbone and side-chain bands, (left, top, width, height)
 BB_BAND = (1.0, YU - 3.6, A_BOX[2] - 2.0, YB - YU + 7.0)
-SC_BAND = (XS - 15.5, BB_BAND[1] + BB_BAND[3] + 1.0, 31.0, 0.0)
-SC_BAND = (*SC_BAND[:3], _ys(6) + 2.8 - SC_BAND[1])
+_SC_TOP = BB_BAND[1] + BB_BAND[3] + 1.0
+SC_BAND = (XS - 15.5, _SC_TOP, 31.0, _ys(6) + 2.8 - _SC_TOP)
 
 # panel b columns (mm from the panel's left edge) and rows
-B_TYPE, B_NAMES, B_COUNT = 4.6, 17.0, None  # B_COUNT: right edge, set from the box
+B_TYPE, B_NAMES = 4.6, 17.0
 B_ROW0, B_STEP, B_GAP = 15.0, 5.0, 2.2
 
 # panel c geometry (mm from the panel's top-left corner): rows, first N of each residue
@@ -154,7 +158,7 @@ PRO_BONDS = [("N", "CA", 1), ("CA", "HA", 1), ("CA", "C", 1), ("C", "O", 2),
 
 
 def name_table() -> pd.DataFrame:
-    """The rows of Fig. 2b (``fig2_composition.ATOM_ROWS``) with every atom name of the
+    """The rows of Fig. 2b (``sp.ATOM_ROWS``) with every atom name of the
     release in each, most frequent first, and its shift count."""
     import pyarrow.parquet as pq
 
@@ -164,7 +168,7 @@ def name_table() -> pd.DataFrame:
     is_bb = sh.is_backbone.astype(bool)
     bb = sh[is_bb].atom_id.astype(str).value_counts()
     rows = []
-    for nuc, items in ATOM_ROWS.items():
+    for nuc, items in sp.ATOM_ROWS.items():
         for label, atoms in items:
             if atoms is None:
                 sub = sh[~is_bb & (sh.atom_type.astype(str) == nuc)]
@@ -182,18 +186,6 @@ def name_table() -> pd.DataFrame:
     return out
 
 
-def _mm_axes(fig, box):
-    """An invisible axes over a panel, in mm from its top-left corner (y down)."""
-    x0, y0, w, h = box
-    ax = sp.axes_mm(fig, x0, y0, w, h)
-    ax.set_xlim(0, w)
-    ax.set_ylim(h, 0)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_axis_off()
-    return ax
-
-
 def _text_width(ax, t) -> float:
     """Width of text artist ``t`` in the mm units of ``ax``."""
     bb = t.get_window_extent(ax.figure.canvas.get_renderer())
@@ -208,12 +200,8 @@ def _chip(ax, x, y, label, kind, bg="white") -> None:
     t = ax.text(x, y + CAP_HALF, label, ha="center", va="baseline",
                 fontsize=sp.FS_BODY, color=tc, zorder=4)  # fmt: skip
     w = max(_text_width(ax, t) + 2 * CHIP_PAD, CHIP_H)
-    kw = {
-        "g": {"facecolor": sp.INK_SOFT, "edgecolor": "none", "lw": 0},
-        "o": {"facecolor": "white", "edgecolor": sp.INK_SOFT, "lw": 0.6},
-        "x": {"facecolor": bg, "edgecolor": "none", "lw": 0},
-        "n": {"facecolor": bg, "edgecolor": "none", "lw": 0},
-    }[kind]
+    plain = {"facecolor": bg, "edgecolor": "none", "lw": 0}  # x, n: hide the bonds only
+    kw = CHIP_KW.get(kind, plain)
     ax.add_patch(FancyBboxPatch((x - w / 2, y - CHIP_H / 2), w, CHIP_H,
                                 boxstyle=f"round,pad=0,rounding_size={CHIP_R}",
                                 zorder=3, **kw))  # fmt: skip
@@ -256,7 +244,7 @@ def _draw_structure(ax, atoms, bonds, stubs, bg) -> None:
 
 def draw_a(fig, box, letter="a", title=A_TITLE):
     """The residue drawing (see the module docstring)."""
-    ax = _mm_axes(fig, box)
+    ax = sp.canvas_mm(fig, box)
     for left, top, w, h in (BB_BAND, SC_BAND):
         ax.add_patch(FancyBboxPatch((left, top), w, h,
                                     boxstyle="round,pad=0,rounding_size=1.5",
@@ -287,19 +275,15 @@ def draw_a(fig, box, letter="a", title=A_TITLE):
             ax.text(kx + 1.75, y + CAP_HALF, "O", ha="center", va="baseline",
                     fontsize=sp.FS_BODY, color=sp.INK_SOFT)  # fmt: skip
         else:
-            kw = ({"facecolor": sp.INK_SOFT, "edgecolor": "none", "lw": 0} if kind == "g"
-                  else {"facecolor": "white", "edgecolor": sp.INK_SOFT, "lw": 0.6})  # fmt: skip
             ax.add_patch(FancyBboxPatch((kx, y - 1.5), 3.5, 3.0,
                                         boxstyle=f"round,pad=0,rounding_size={CHIP_R}",
-                                        **kw))  # fmt: skip
+                                        **CHIP_KW[kind]))  # fmt: skip
         ax.text(kx + 5.2, y + CAP_HALF, l1, ha="left", va="baseline",
                 fontsize=sp.FS_BODY, color=sp.INK)  # fmt: skip
         if l2:
             ax.text(kx + 5.2, y + CAP_HALF + 3.6, l2, ha="left", va="baseline",
                     fontsize=sp.FS_BODY, color=sp.INK_SOFT)  # fmt: skip
-    sp.fig_label(fig, letter, box[0], box[1])
-    if title:
-        sp.panel_title(fig, title, box[0] + 3.4, box[1])
+    sp.panel_head(fig, letter, title, box[0], box[1])
     return ax
 
 
@@ -311,7 +295,7 @@ def _names_text(names: list[str], scoring: bool) -> str:
 
 def draw_b(fig, box, tab: pd.DataFrame, letter="b", title=B_TITLE):
     """The atom-name table (see the module docstring)."""
-    ax = _mm_axes(fig, box)
+    ax = sp.canvas_mm(fig, box)
     w = box[2]
     xc = w - 0.5  # right edge of the counts
     hy = B_ROW0 - 6.0
@@ -326,9 +310,7 @@ def draw_b(fig, box, tab: pd.DataFrame, letter="b", title=B_TITLE):
             ax.plot(
                 [0, w], [y - B_STEP + 1.5, y - B_STEP + 1.5], color="#D9D9D9", lw=0.4
             )
-        kw = ({"facecolor": sp.INK_SOFT, "edgecolor": "none", "lw": 0}
-              if r.scoring_atom_type
-              else {"facecolor": "white", "edgecolor": sp.INK_SOFT, "lw": 0.6})  # fmt: skip
+        kw = CHIP_KW["g" if r.scoring_atom_type else "o"]
         ax.add_patch(Rectangle((0.0, y - 2.2), 3.2, 2.6, **kw))
         ax.text(B_TYPE, y, r.row, ha="left", va="baseline", fontsize=sp.FS_BODY,
                 color=sp.INK)  # fmt: skip
@@ -351,15 +333,13 @@ def draw_b(fig, box, tab: pd.DataFrame, letter="b", title=B_TITLE):
     for i, (latin, greek) in enumerate(pairs):
         ax.text(i * step, ly + 4.2, f"{latin} = {greek}", ha="left", va="baseline",
                 fontsize=sp.FS_BODY, color=sp.INK)  # fmt: skip
-    sp.fig_label(fig, letter, box[0], box[1])
-    if title:
-        sp.panel_title(fig, title, box[0] + 3.4, box[1])
+    sp.panel_head(fig, letter, title, box[0], box[1])
     return ax
 
 
 def draw_c(fig, box, letter="c", title=C_TITLE):
     """Glycine and proline (see the module docstring), each with its notes at the right."""
-    ax = _mm_axes(fig, box)
+    ax = sp.canvas_mm(fig, box)
     white = lambda x, y: "white"  # noqa: E731
     parts = [
         (C_GLY_X, glycine_atoms(C_GLY_X), GLY_BONDS, "glycine",
@@ -375,9 +355,7 @@ def draw_c(fig, box, letter="c", title=C_TITLE):
         for i, line in enumerate(notes):
             ax.text(x + 2 * BL + 10.0, C_YB - 3.0 + i * 3.8 + CAP_HALF, line, ha="left",
                     va="baseline", fontsize=sp.FS_BODY, color=sp.INK)  # fmt: skip
-    sp.fig_label(fig, letter, box[0], box[1])
-    if title:
-        sp.panel_title(fig, title, box[0] + 3.4, box[1])
+    sp.panel_head(fig, letter, title, box[0], box[1])
     return ax
 
 

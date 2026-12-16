@@ -484,7 +484,6 @@ def summarise_kp(R: pd.DataFrame) -> pd.DataFrame:
 # panels in one row, each with a statement title (sp.panel_title, as Fig. 1) and one row per
 # tier as Fig. 1c, the tier markers and colours of Fig. 1c. c draws one trace per median-k
 # class in the class colours of Fig. 3c (sp.K_CLASS_COLORS, few shifts dark) on the x axis of b.
-EDGE = "#262626"  # marker edge, as Fig. 1c
 AX_TOP, AX_H = 7.5, 27.0  # plot top (mm below the figure top) and height
 AX_MM = {"a": (19.0, 36.0), "b": (63.0, 36.0), "c": (108.0, 36.0)}  # left, width (mm)
 LETTER_X = {"a": 0.0, "b": 58.5, "c": 103.5}  # panel letters; titles 3.4 mm right
@@ -523,7 +522,7 @@ def _tier_dot(ax, x, lo, hi, y, tier) -> None:
         [lo, hi], [y, y], color=sp.INK_SOFT, lw=CI_LW, solid_capstyle="butt", zorder=2
     )
     ax.plot(x, y, ls="", marker=sp.TIER_MARKERS[tier], ms=MS,
-            mfc=sp.TIER_COLORS[tier], mec=EDGE, mew=0.6, zorder=3)  # fmt: skip
+            mfc=sp.TIER_COLORS[tier], mec=sp.TIER_EDGE, mew=0.6, zorder=3)  # fmt: skip
 
 
 def _panel_axes(fig, key: str):
@@ -531,8 +530,7 @@ def _panel_axes(fig, key: str):
     left, w = AX_MM[key]
     ax = sp.axes_mm(fig, left, AX_TOP, w, AX_H)
     x = LETTER_X[key]
-    sp.fig_label(fig, key, x, 0.0)
-    sp.panel_title(fig, TITLES[key], x_mm=x + 3.4)
+    sp.panel_head(fig, key, TITLES[key], x)
     return ax
 
 
@@ -557,7 +555,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, B: pd.DataFrame):
     ax.set_xlabel("Agreement between replicates, $\\mathit{r}$")
     hand = [
         Line2D([], [], ls="", marker="o", ms=MS - 0.5, mfc=sp.TIER_COLORS["tolerant"],
-               mec=EDGE, mew=0.6, label="as measured"),
+               mec=sp.TIER_EDGE, mew=0.6, label="as measured"),
         Line2D([], [], ls="", marker="x", ms=MS - 1.2, mec=sp.INK, mew=0.9,
                label="reweighted"),
     ]  # fmt: skip
@@ -579,7 +577,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, B: pd.DataFrame):
     for kb in K_LABELS:
         d = K[K.kbin == kb].set_index("tier").loc[sp.TIERS]
         ax.plot(d.median_dev, range(len(sp.TIERS)), color=K_COLORS[kb], lw=1.0, marker="o",
-                ms=MS - 1.0, mfc=K_COLORS[kb], mec=EDGE, mew=0.5, label=kb, zorder=3)  # fmt: skip
+                ms=MS - 1.0, mfc=K_COLORS[kb], mec=sp.TIER_EDGE, mew=0.5, label=kb, zorder=3)  # fmt: skip
     _tier_rows(ax, labels=False)
     ax.set_xlim(0, 0.08)
     ax.set_xticks([0, 0.04, 0.08], ["0", "0.04", "0.08"])
@@ -587,8 +585,7 @@ def plot(S: pd.DataFrame, KT: pd.DataFrame, RF: pd.DataFrame, B: pd.DataFrame):
     ax.legend(loc="upper left", title="Median $\\mathit{k}$", handlelength=1.4,
               handletextpad=0.3, labelspacing=0.15, borderaxespad=0.1, borderpad=0.1)  # fmt: skip
     # d: the properties of the chains that only the unfiltered tier keeps
-    sp.fig_label(fig, "d", 0.0, ROW2_TOP)
-    sp.panel_title(fig, TITLES["d"], x_mm=3.4, y_mm_from_top=ROW2_TOP)
+    sp.panel_head(fig, "d", TITLES["d"], 0.0, ROW2_TOP)
     fb.draw_flags_on(fig, B, D_X, D_TOP, ax_w=D_AX_W)
     return fig
 

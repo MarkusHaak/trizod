@@ -634,8 +634,7 @@ def draw_main(M: pd.DataFrame):
     ax.set_xticks(X_TICKS_RHO, [f"{v:g}".replace("-", "−") for v in X_TICKS_RHO])
     ax.set_xlabel("Spearman ρ with the test chains' G-scores", fontsize=sp.FS_BODY,
                   labelpad=1.5)  # fmt: skip
-    sp.fig_label(fig, "c", 0.0, 0.0)
-    sp.panel_title(fig, TITLE_C, 3.4, 0.0)
+    sp.panel_head(fig, "c", TITLE_C)
     return fig
 
 

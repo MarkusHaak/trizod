@@ -159,7 +159,6 @@ F1B_MAIN = (
     (sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP) * A_MAIN[0] / A_MAIN[1],
     sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP,
 )
-F1B_AX_BOTTOM = sp.FIG1_AX_BOTTOM  # mm from the top
 # Fig. 2 (results-story redesign, 10 Dec 2026; widths from the approved mock): row 1 holds
 # Fig. 2a (fig1b_record.py, 112 x 57 mm) and 2b, row 2 holds 2c (80 mm) and 2d (78 mm).
 # Axes are (left, top, width, height) in mm from the panel's top-left corner.
@@ -181,7 +180,7 @@ F2D_TITLE = "A third of the chains share their sequence with another entry"
 REPEAT_BINS = ((1, 1), (2, 2), (3, 5), (6, 10), (11, None))
 PANELS = {
     "a": Panel("fig1b_conditions", "b", (sp.FIG1_W["b"], F1B_H),
-               {"main": F1B_MAIN, "ax_bottom": F1B_AX_BOTTOM,
+               {"main": F1B_MAIN, "ax_bottom": sp.FIG1_AX_BOTTOM,
                 "title": "Tiers narrow the deposited conditions"}),
     "b": Panel("fig2c_properties", "c", (F2C_W, F2_ROW2_H), {"title": F2C_TITLE}),
     "c": Panel("fig2b_shifts", "b", (F2B_W, F2_ROW1_H), {"title": F2B_TITLE}),
@@ -212,20 +211,8 @@ def load_chains(refresh: bool = False) -> pd.DataFrame:
     df, _ = s4.load()
     df = deposited_flags(df, refresh=refresh)
     # "non-native state" row: a deposited physical state that the strict tier excludes,
-    # the pipeline's rule as in Supp. Fig. 6 (fig3b_conditions._strict_denied; ambiguous
-    # states count only with cosolvent evidence)
-    from trizod.bmrb.sample_state import (
-        PHYSICAL_STATE_STRICT_DENY,
-        denied_physical_states,
-    )
-
-    cor = df["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
-    df["nonnative"] = np.asarray(
-        denied_physical_states(
-            df["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor
-        ),
-        bool,
-    )
+    # the pipeline's rule as in Supp. Fig. 6 (sp.strict_denied_state)
+    df["nonnative"] = sp.strict_denied_state(df)
     df["no_ionic"] = df.ionic_strength_imputed
     return df
 
@@ -355,9 +342,7 @@ def draw_a(
 
     # the four steps as one key row above the plot (a colour bar until 10 Dec 2026)
     _density_key(fig, x0 + 3.4, top - 3.0)
-    sp.fig_label(fig, letter, x0, y0)
-    if title:
-        sp.panel_title(fig, title, x0 + 3.4, y0)
+    sp.panel_head(fig, letter, title, x0, y0)
     return ax
 
 
@@ -385,18 +370,6 @@ def _density_key(fig, x_mm: float, y_mm: float) -> None:
         x = put(x + side + 0.7, lab) + 2.0
 
 
-def _panel_mm_axes(fig, box):
-    """An invisible axes over the whole panel, in mm from its top-left corner."""
-    x0, y0, W_, H_ = box
-    ax = sp.axes_mm(fig, x0, y0, W_, H_)
-    ax.set_xlim(0, W_)
-    ax.set_ylim(H_, 0)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_axis_off()
-    return ax
-
-
 def share_text(v: float) -> str:
     """Cell text of panel b: the share in per cent, two significant digits at most."""
     if v == 0:
@@ -420,7 +393,7 @@ def draw_b(fig, box, tab, letter="b", title=None):
     the share printed in every cell and shaded by it. Text sits on baselines, so the
     digits are centred in their cells (layout of the approved mock, 10 Dec 2026)."""
     x0, y0, _w, _h = box
-    ax = _panel_mm_axes(fig, box)
+    ax = sp.canvas_mm(fig, box)
     lab_x = 23.0  # right edge of the row labels
     c0, cw, cg = 24.0, 12.6, 0.5  # first cell, cell width, gap
     top, rh = 14.2, 4.4  # first row top, row height
@@ -449,20 +422,8 @@ def draw_b(fig, box, tab, letter="b", title=None):
     if zeros != sorted(zeros):  # the row order assumes a staircase of zero cells
         print(f"fig2c: the zero cells per row, {zeros}, no longer form a staircase; "
               "reorder ANNOT_ROWS", file=sys.stderr)  # fmt: skip
-    sp.fig_label(fig, letter, x0, y0)
-    if title:
-        sp.panel_title(fig, title, x0 + 3.4, y0)
+    sp.panel_head(fig, letter, title, x0, y0)
     return ax
-
-
-# panel c (Fig. 2b): the seven scoring atom types (the shift table's is_backbone rows) and
-# all other atoms, grouped by nucleus; (row label, atom IDs or None for "all other atoms")
-ATOM_ROWS = {
-    "H": [("H", ("H",)), ("Hα", ("HA", "HA2", "HA3")),
-          ("Hβ", ("HB", "HB1", "HB2", "HB3")), ("other", None)],
-    "C": [("Cα", ("CA",)), ("Cβ", ("CB",)), ("C′", ("C",)), ("other", None)],
-    "N": [("N", ("N",)), ("other", None)],
-}  # fmt: skip
 
 
 def atom_type_table() -> pd.DataFrame:
@@ -475,7 +436,7 @@ def atom_type_table() -> pd.DataFrame:
     bb = sh[sh.is_backbone.astype(bool)].atom_id.astype(str).value_counts()
     other = sh[~sh.is_backbone.astype(bool)].atom_type.astype(str).value_counts()
     rows = []
-    for nuc, items in ATOM_ROWS.items():
+    for nuc, items in sp.ATOM_ROWS.items():
         for label, atoms in items:
             if atoms is None:
                 n, scoring = int(other.get(nuc, 0)), False
@@ -519,9 +480,7 @@ def draw_c(fig, box, at, letter="c", title=None, ax_box=F2B_AX):
     ax.set_xlim(0, v.max() * 1.04)
     ax.xaxis.set_major_locator(ticker.MultipleLocator(1))
     ax.set_xlabel("Shifts (millions)")
-    sp.fig_label(fig, letter, x0, y0)
-    if title:
-        sp.panel_title(fig, title.format(at.shifts.sum() / 1e6), x0 + 3.4, y0)
+    sp.panel_head(fig, letter, title and title.format(at.shifts.sum() / 1e6), x0, y0)
     return ax
 
 
@@ -576,9 +535,7 @@ def draw_d(fig, box, rh: rst.RepeatHistogram, stats: dict, letter="d", title=Non
     ax.plot([xa, xa, xb, xb], [yb - tick, yb, yb, yb - tick], color=sp.INK_SOFT, lw=0.5)
     ax.text((xa + xb) / 2, yb + 0.028 * ymax, f"{multi:,} chains ({100 * multi / total:.0f}%)",
             ha="center", va="bottom", fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, letter, x0, y0)
-    if title:
-        sp.panel_title(fig, title, x0 + 3.4, y0)
+    sp.panel_head(fig, letter, title, x0, y0)
     return ax
 
 

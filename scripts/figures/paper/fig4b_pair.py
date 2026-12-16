@@ -90,8 +90,7 @@ def profile_figure(width_mm: float, letter: str, title: str):
     statement title, and the plot axes at the shared margins."""
     fig = sp.figure(width_mm, PANEL_H)
     ax = sp.axes_mm(fig, PROF_LEFT, PROF_TOP, width_mm - PROF_LEFT - PROF_RIGHT, PROF_H)
-    sp.fig_label(fig, letter, 0.0, 0.0)
-    sp.panel_title(fig, title, 3.4, 0.0)
+    sp.panel_head(fig, letter, title)
     return fig, ax
 
 

@@ -180,6 +180,11 @@ CASES = (
 )  # fmt: skip
 
 
+def case(key: str) -> Case:
+    """The entry of ``CASES`` with this ``key``."""
+    return next(c for c in CASES if c.key == key)
+
+
 def uniprot_numbers(c: Case, L: int) -> np.ndarray:
     """UniProt number of each of the ``L`` chain residues; NaN outside ``c.span``."""
     i = np.arange(L)
@@ -937,6 +942,15 @@ def orient(cand: pd.DataFrame, seed: int = DIR_SEED) -> pd.DataFrame:
     return cand
 
 
+def perturbed_sample(df: pd.DataFrame) -> pd.Series:
+    """The terms of the non-native rule of :func:`pair_chains` besides the state and the
+    membrane mimetic: cosolvent evidence, pressure >= ``sp.HIGH_PRESSURE_BAR`` or a solid
+    sample (also the rule of ``supp_s23_bound_trend.otherwise_nonnative``)."""
+    return ((df.cosolvent_evidence == True)  # noqa: E712
+            | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)
+            | (df.sample_state_evidence == "solid"))  # fmt: skip
+
+
 def pair_chains(refresh: bool = False) -> pd.DataFrame:
     """The release chains the pairs of :func:`direction_pairs` are drawn from, with their
     partner class, a trivial-partner flag, the non-native flag (``NONNATIVE`` state,
@@ -951,9 +965,9 @@ def pair_chains(refresh: bool = False) -> pd.DataFrame:
     df = df.merge(tax[["id", "partner_class", "trivial"]], on="id", how="left")
     df.loc[df.is_bound == False, "partner_class"] = "free"  # noqa: E712
     df["trivial"] = df.trivial.fillna(False).astype(bool)
-    df["nonnative"] = (df.physical_state.isin(NONNATIVE) | (df.cosolvent_evidence == True)  # noqa: E712
-                       | (df.membrane_mimetic_sample == True) | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)  # noqa: E712
-                       | (df.sample_state_evidence == "solid"))  # fmt: skip
+    df["nonnative"] = (df.physical_state.isin(NONNATIVE)
+                       | (df.membrane_mimetic_sample == True)  # noqa: E712
+                       | perturbed_sample(df))  # fmt: skip
     # pH and temperature deposited by the chain's own condition list (the release holds a
     # default otherwise): the paper's one definition, as for the pairs of Fig. 4a
     dep = rs.chain_deposited(df.entry_id, df.st_id)
@@ -1194,17 +1208,16 @@ def _null_seed_sensitivity(
 # ----------------------------------------------------------------------------------
 # drawing
 # ----------------------------------------------------------------------------------
-def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict | None = None):
+def draw(Pr: pd.DataFrame):
     """Fig. 4c: G of 4E-BP1 free (solid) and bound to eIF4E (dashed) on UniProt numbers,
     in the profile look shared with Fig. 4b and 4d (``fig4b_pair.profile_panel``: grey
     between the curves, a dotted line at 0.35, zone words, a two-item key above).
 
     ``Pr`` from :func:`case_analysis`; only the span that matches UniProt in both chains
-    (``in_span``). ``T`` and ``direc`` (the other cases and the direction counts, drawn
-    until 10 Dec 2026) are no longer drawn; the arguments stay for the callers."""
+    (``in_span``). The other cases and the direction counts were drawn until 10 Dec 2026."""
     import fig4b_pair as fp  # the shared profile look (imported here: analyses only need sp)
 
-    c = next(c for c in CASES if c.key == DRAWN_CASE)
+    c = case(DRAWN_CASE)
     p = Pr[(Pr.case == c.key) & Pr.in_span]
     fig, ax = fp.profile_figure(W, LETTER, TITLE)
     fp.profile_panel(ax, p.uniprot_pos, p.G_free, p.G_bound,
@@ -1235,7 +1248,7 @@ def main(argv=None) -> None:
             "cases": R["cases"].to_dict(orient="records"), "fus": R["fus"],
             "direction": R["direction"]}  # fmt: skip
     (out / "fig4d_numbers.json").write_text(json.dumps(info, indent=1, default=float))
-    pdf = sp.save(draw(R["cases"], R["profiles"], R["direction"]), OUT_NAME)
+    pdf = sp.save(draw(R["profiles"]), OUT_NAME)
     print(f"wrote {pdf} and {out}")
 
 

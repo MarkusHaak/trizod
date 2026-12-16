@@ -74,7 +74,6 @@ bundle's ``MANIFEST.json`` records (the build's), or the script stops.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import shutil
 import sys
@@ -102,17 +101,11 @@ TEST_FASTAS = {
     "test_trizod": sp.BUNDLE / "test" / "TriZOD_test_set.fasta",
     "test_chezod117": sp.BUNDLE / "test" / "CheZOD117_test_set.fasta",
 }
-# marker areas 30 % smaller than on 11 Nov (figure review item 11: about 250 points
-# overplot at 30-45 % identity and 70-80 % coverage); drawn with alpha 0.8
-SET_STYLE = {  # label, colour, marker, marker area (pt^2)
-    "test_trizod": (sp.TRIZOD_TEST, sp.CAT["test"], "o", 6.3),
-    "test_chezod117": ("CheZOD117", sp.CAT["chezod117"], "^", 7.7),
-}
+# about 250 points overplot at 30-45 % identity and 70-80 % coverage (figure review item 11)
 SCATTER_ALPHA = 0.8
 # Fig. 1d since 10 Dec 2026: both test sets in one mark (colour, area in pt^2)
 ONE_STYLE = ("#4D4D4D", 6.3)
-# the excluded region is a removed item: light grey hatching (style_paper.ENTITY)
-REGION_FILL = sp.patch_kw("removed")
+# the excluded region of Fig. 1d: its outline and its solid tint
 REGION_LINE = "#7F7F7F"
 REGION_TINT = "#EDEDED"  # Fig. 1d removed region, solid (hatched until 9 Dec 2026)
 # ordered -> disordered; lightest 2.1:1 on white, white text on the middle one 5.0:1 (dataviz
@@ -172,7 +165,7 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
         print("mmseqs " + " ".join(cmd), file=sys.stderr)
         sp.pc.run_mmseqs(cmd, work / "mmseqs.log", exe)
         shutil.rmtree(tmp, ignore_errors=True)
-    H = pd.DataFrame([dataclasses.asdict(h) for h in mm.parse_leakage_hits(out)])
+    H = pd.DataFrame([vars(h) for h in mm.parse_leakage_hits(out)])  # flat fields
     H["ident"] = H["pident"] / 100.0
     return H, version
 
@@ -296,12 +289,10 @@ AX_Y0_AB, AX_H_AB = 9.5, 40.5  # bottom and height of both axes, mm
 Y_LIM_A = (17.5, 102.0)  # identity (%): no marker on an axis
 X_LIM_A = (-2.0, 102.0)  # coverage (%)
 EDGE = "white"  # thin white edge separates overlapping markers
-# Fig. 1d: identity (%) of the top of the rule label, below the 100 % row
-RULE_Y_A = 91.0
 MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 
-def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
+def draw_a(P: pd.DataFrame):
     """Fig. 1d: each held-out chain at its nearest training representative (highest bit
     score), with a one-entry key; the held-out chains without a training hit of at least the
     bit floor are counted in the caption (since 11 Dec 2026, ME-171).
@@ -316,7 +307,7 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     defines them). The excluded region is a solid tint (Nature: solid colours, not patterns),
     labelled inside, and the column has no frame (ME-116, ME-117).
     Only alignments at or above the bit floor are placed (23 Nov 2026): one in the region
-    would be a leak. ``letter``: the panel letter (None: no letter)."""
+    would be a leak."""
     import matplotlib.patches as mpatches
 
     W, H = sp.FIG1_W["d"], sp.FIG1_ROW_H
@@ -334,9 +325,7 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     # 2026: beside the region it read as a label of the points)
     ax.text((x0 + X_LIM_A[1]) / 2, (y0 + hi) / 2, "excluded from training", rotation=90,
             ha="center", va="center", color=sp.INK, fontsize=sp.FS_BODY)  # fmt: skip
-    shown = P.has_hit & (P.bits >= BITS_MIN)
-    test = P.set.isin(list(SET_STYLE))
-    pts = P[shown & test]
+    pts = P[P.drawn]
     ax.scatter(100 * pts.xcov, 100 * pts.ident, s=ONE_STYLE[1], marker="o",
                facecolor=ONE_STYLE[0], edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
                zorder=3)  # fmt: skip
@@ -351,8 +340,6 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     # mention in the figure caption"): a one-entry key above the axes, and the chains
     # without a hit of >= the bit floor counted in the caption (\nTestNoHitFigD) instead of
     # in a column of their own (9-11 Dec 2026, ME-92, ME-130)
-    from matplotlib.lines import Line2D
-
     key = Line2D([], [], ls="", marker="o", markersize=ONE_STYLE[1] ** 0.5,
                  markerfacecolor=ONE_STYLE[0], markeredgecolor=EDGE, markeredgewidth=0.3,
                  alpha=SCATTER_ALPHA)  # fmt: skip
@@ -361,20 +348,17 @@ def draw_a(P: pd.DataFrame, rule: str, letter: str | None = OUT_A[1]):
     ax.legend([key], ["test chain"], loc="lower left", bbox_to_anchor=(0.0, 1.0),
               frameon=False, borderaxespad=0.2, borderpad=0.0, handletextpad=0.2,
               handlelength=1.0, fontsize=sp.FS_BODY)  # fmt: skip
-    if letter:
-        sp.fig_label(fig, letter, 0.0, 0.0)
-        # 10 Dec 2026 (results-story review, author decision 9a): the title says what was
-        # done; "No test chain has a similar training chain" (9-10 Dec) read as no shared
-        # sequence at all, while shorter shared segments remain (R4). Two lines: one would
-        # need 80 mm.
-        # 11 Dec 2026 (author note ME-153: shorten): one line; the caption names the criterion
-        sp.panel_title(fig, "Similar training chains were removed")
+    # 10 Dec 2026 (results-story review, author decision 9a): the title says what was done;
+    # "No test chain has a similar training chain" (9-10 Dec) read as no shared sequence at
+    # all, while shorter shared segments remain (R4). Two lines: one would need 80 mm.
+    # 11 Dec 2026 (author note ME-153: shorten): one line; the caption names the criterion
+    sp.panel_head(fig, OUT_A[1], "Similar training chains were removed")
     return fig
 
 
-def draw_b(strip: list, letter: str | None = OUT_B[1]):
-    """Supplementary Fig. S25: chains of each set by their share of disordered residues
-    (``letter``: the panel letter, None for none)."""
+def draw_b(strip: list):
+    """Supplementary Fig. S25 (no panel letter): chains of each set by their share of
+    disordered residues."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -424,8 +408,8 @@ def draw_b(strip: list, letter: str | None = OUT_B[1]):
              va="center", fontsize=sp.FS_BODY)  # fmt: skip
     # class key above the axes, one row, preceded by its title
     y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    # after the panel letter; without one, flush with the "Training tier" header
-    t = fig.text((5.0 if letter else 0.6) / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:",
+    # flush with the "Training tier" header (S25 has no panel letter)
+    t = fig.text(0.6 / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:",
                  ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
     fig.canvas.draw()
     rnd = fig.canvas.get_renderer()
@@ -439,8 +423,6 @@ def draw_b(strip: list, letter: str | None = OUT_B[1]):
         )
         fig.canvas.draw()
         xk = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.4
-    if letter:
-        sp.fig_label(fig, letter, 0.0, 0.0)
     return fig
 
 
@@ -583,7 +565,7 @@ def main(argv=None) -> None:
         )
     strip = disorder_strip(test_ids, reps)
 
-    pdf = sp.save(draw_a(P, rule), OUT_A[0])
+    pdf = sp.save(draw_a(P), OUT_A[0])
     pdf_d = sp.save(draw_b(strip), OUT_B[0])
 
     # drawn (held_out) = what Fig. 1d shows: a chain's best alignment at or above the bit floor

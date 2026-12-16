@@ -41,12 +41,12 @@ from texmacros import I, Macros
 from trizod import paths
 from trizod.bmrb.xref_sources import verify_manifest
 from trizod.dataset import release_info as ri
+from trizod.dataset.class_balance import TEST_SPLITS
 
 PED_DIR = Path("data/external/ped/2026-12-07")
 #: Scored TriZOD residues inside a PED range to count a chain as overlapping.
 MIN_RES = 10
 GOOD_TIERS = {"moderate", "strict"}
-TEST_SPLITS = ["test_trizod", "test_chezod117"]
 
 METHODS = [  # first match wins; searched in the entry title
     (r"^AFX-IDPCG", "AlphaFlex (AFX-IDPCG)"),
@@ -294,6 +294,12 @@ def load_trizod(parquet: Path):
 
 
 # ---------------------------------------------------------------------------- matching
+def _in_range(g: pd.DataFrame, start, end) -> pd.DataFrame:
+    """The rows of ``g`` (sorted by ``pos``) with ``start <= pos <= end``."""
+    p = g.pos.to_numpy()
+    return g.iloc[np.searchsorted(p, start, "left") : np.searchsorted(p, end, "right")]
+
+
 def match_ranges(pr, ped, tz, res):
     """Per PED range, the TriZOD chains with >= MIN_RES scored residues inside it (``m``),
     and one row per entry-chain pair (``pairs``)."""
@@ -301,7 +307,8 @@ def match_ranges(pr, ped, tz, res):
     for cid, ids in zip(tz.id, tz.uniprot_ids):
         for a in ids if ids is not None else []:
             all_tz_accs[a].add(cid)
-    res_by_acc = dict(iter(res.groupby("acc")))
+    # per accession, sorted by position (stable: a position keeps its rows' order)
+    res_by_acc = {a: g.sort_values("pos", kind="stable") for a, g in res.groupby("acc")}
     chain_meta = tz.set_index("id")[
         [
             "entry_id",
@@ -336,7 +343,7 @@ def match_ranges(pr, ped, tz, res):
                 }
             )
             continue
-        sub = g[(g.pos >= r.start) & (g.pos <= r.end)]
+        sub = _in_range(g, r.start, r.end)
         per_chain = sub.groupby("chain").size()
         ok = per_chain[per_chain >= MIN_RES].index
         sub_ok = sub[sub.chain.isin(ok)]
@@ -418,7 +425,7 @@ def coverage(pr, ped, res, res_by_acc):
         g = res_by_acc.get(r.acc)
         if g is None:
             continue
-        sub = g[(g.pos >= r.start) & (g.pos <= r.end)]
+        sub = _in_range(g, r.start, r.end)
         keys = set(zip(sub.acc, sub.pos))
         covered |= keys
         covered_by_method[r.method] |= keys

@@ -3750,30 +3750,11 @@ def sec_results_b_revision(C):
     (7) High-pressure chains of the unfiltered tier, by the release's pressure_bar (the
         pipeline's unit conversion; 25704's '1013 bar' is read as hPa, 1 atm)."""
 
-    # (3) condition contrast without state differences (Fig. 3b1 definition otherwise)
-    from trizod.bmrb.sample_state import (
-        PHYSICAL_STATE_STRICT_DENY,
-        denied_physical_states,
-    )
-
+    # (3) condition contrast without state differences (Fig. 3b1 definition otherwise):
+    # the pairs whose chains share the four state annotations of
+    # fig3b_conditions.state_signature (strict-denied state, cosolvent, solid, membrane)
     fr = paper("fig3_replicates")
-    D = rep_data(C)
-    Cp = cond_pairs(C)
-    nb = D.nb.set_index("id")
-    cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
-    # membrane-mimetic sample (style_paper.membrane_sample; as fig3b_conditions.state_signature)
-    memb = paper("style_paper").membrane_sample(nb)
-    sig = pd.DataFrame(
-        {
-            "state": np.asarray(denied_physical_states(nb["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor.to_numpy()), bool),
-            "cosolvent": cor.to_numpy(),
-            "solid": (nb["sample_state_evidence"].astype(str) == "solid").to_numpy(),
-            "membrane": memb.to_numpy(),
-        },
-        index=nb.index,
-    )  # fmt: skip
-    diff_state = (sig.loc[Cp.a].to_numpy() != sig.loc[Cp.b].to_numpy()).any(axis=1)
-    clean = Cp[~diff_state].reset_index(drop=True)
+    clean = paper("fig3b_conditions").state_clean_pairs(rep_data(C), cond_pairs(C))
     mat_c = fr.boot_conditions(clean, matched=True)
     srcs = "scripts/figures/paper/fig3_replicates.py condition_pairs + boot_conditions (Fig. 3b1 definition), pairs whose chains differ in solid-state evidence, cosolvent evidence, a strict-denied physical state or a membrane mimetic removed"
     rr = mat_c["ratio_median_absdg"]
@@ -4075,9 +4056,7 @@ def sec_results_story(C):
     # (3) Fig. 4d: alpha-synuclein free and on lipid bicelles in one study, at one pH and
     # temperature (fig4_membrane: the checks and the selection rule are the panel's own)
     fm = paper("fig4_membrane")
-    A = fm.load()
-    fm.check_pair(A)
-    nm = fm.numbers(A, fm.profiles(A), fm.selection(A))
+    _, nm = fm.compute()
     src3 = "Parquet via scripts/figures/paper/fig4_membrane.py (numbers; rule in selection); Figures/paper/fig4_data/fig4d_membrane_numbers.json"
     f, m = nm["free"], nm["membrane"]
     assert (f["ph"], f["temperature"]) == (m["ph"], m["temperature"]), (f, m)
@@ -4104,9 +4083,8 @@ def sec_results_story(C):
     # best alignment to a training representative scores below the bit floor, or none)
     f3c = paper("fig3c_split")
     _, _, _, _, _, P4, _ = f3c.held_out()
-    test4 = P4.set.isin(list(f3c.SET_STYLE))
     src4 = "scripts/figures/paper/fig3c_split.py held_out (the search of Fig. 1d; drawn = best alignment >= the bit floor)"
-    R.add("nTestNoHitFigD", I(int((test4 & ~P4.drawn).sum())), f"held-out chains (TriZOD397 and CheZOD117) without an alignment of >= {f3c.BITS_MIN:g} bits to a training representative: the count beside the Fig. 1d scatter", src4, "r1")  # fmt: skip
+    R.add("nTestNoHitFigD", I(int((~P4.drawn).sum())), f"held-out chains (TriZOD397 and CheZOD117) without an alignment of >= {f3c.BITS_MIN:g} bits to a training representative: the count beside the Fig. 1d scatter", src4, "r1")  # fmt: skip
 
 
 if __name__ == "__main__":

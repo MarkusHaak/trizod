@@ -42,7 +42,7 @@ so the last tick is 1 and the decade ticks keep apart at 7 pt.
 
 Since the dataset-first layout (8 Dec 2026) the panel is Supplementary Fig. S24, a
 single panel without a letter, 78 x 58 mm (``S24.pdf``). The old Fig. 3c (52 x 52 mm,
-letter c, its row layout imported from ``fig2a_kpaired.py``) is still written
+letter c, its own row layout below) is still written
 (``OUTPUTS``).
 
 Run (code worktree root):
@@ -62,15 +62,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import style_paper as sp
-from fig2a_kpaired import (  # the row layout of the old Fig. 3b and 3c
-    A_W,
-    AX_H,
-    AX_TOP,
-    FIG_H,
-    XLABEL_Y_MM,
-)
 
 from trizod.figures.chezod import load_chezod, load_trizod, stats
+
+# the row layout of the old Fig. 3b and 3c (8 Dec 2026: a 106 x 52 mm beside a 52 x 52 mm
+# b), kept for fig3c_chezod.pdf (the old Fig. 3c, written but not placed)
+A_W, FIG_H = 52.0, 52.0  # the width of that row's 52 mm panel; the row height
+AX_TOP, AX_H = 6.0, 36.5  # axes top and height
+XLABEL_Y_MM = 1.4  # x-title bottom above the bottom edge
 
 # the CheZOD reproduction run (LACS off; paper_config.Build.chezod_ver)
 PO = sp.CHEZOD_VER / "trizod_potenci_only.json"

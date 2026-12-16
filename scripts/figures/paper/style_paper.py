@@ -182,6 +182,15 @@ G_ORD, G_DIS, G_CONF = pc.G_ORD, pc.G_DIS, pc.G_CONF
 # split values of the release Parquet: the two test sets, never training
 TEST_SPLITS = pc.TEST_SPLITS
 BACKBONE_ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
+# the seven scoring atom types (the shift table's is_backbone rows) and all other atoms,
+# grouped by nucleus: (row label, atom IDs or None for "all other atoms"). The rows of
+# Fig. 2b and Supplementary Fig. S26; the barcode of Fig. 2a draws the scoring rows.
+ATOM_ROWS = {
+    "H": [("H", ("H",)), ("Hα", ("HA", "HA2", "HA3")),
+          ("Hβ", ("HB", "HB1", "HB2", "HB3")), ("other", None)],
+    "C": [("Cα", ("CA",)), ("Cβ", ("CB",)), ("C′", ("C",)), ("other", None)],
+    "N": [("N", ("N",)), ("other", None)],
+}  # fmt: skip
 
 # "Perturbed" / "other sample" (Fig. 3a, Supplementary Fig. S8 and every analysis that sets
 # such chains apart): the sample is not a native protein in aqueous solution. ONE rule,
@@ -229,6 +238,24 @@ def is_perturbed(df, cosolvent=None, states: bool = True):
         | membrane_sample(df)
     )
     return out | state.isin(NON_NATIVE_STATES) if states else out
+
+
+def strict_denied_state(df) -> np.ndarray:
+    """Per chain: its deposited physical state is one the strict tier denies (the pipeline's
+    rule, ``trizod.bmrb.sample_state.denied_physical_states``; an ambiguous state counts
+    only with ``cosolvent_evidence``)."""
+    from trizod.bmrb.sample_state import (
+        PHYSICAL_STATE_STRICT_DENY,
+        denied_physical_states,
+    )
+
+    cor = df["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
+    return np.asarray(
+        denied_physical_states(
+            df["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor
+        ),
+        bool,
+    )
 
 
 # ----------------------------------------------------------------------------------
@@ -401,6 +428,9 @@ TIER_COLORS = {
     "strict": "#3E0A45",
 }
 TIER_MARKERS = {"unfiltered": "o", "tolerant": "s", "moderate": "D", "strict": "^"}
+TIER_EDGE = (
+    "#262626"  # tier-marker edge (Fig. 1c, S7): keeps the pale unfiltered tier visible
+)
 
 # Per-residue shift count k (1-21) is drawn with one sequential map everywhere (the colour
 # bar of Supplementary Fig. S2, the strips of Fig. 4b). Figures that bin chains by their
@@ -548,6 +578,19 @@ def axes_mm(fig, left: float, top: float, w: float, h: float, **kw):
     return fig.add_axes([left / W, 1 - (top + h) / H, w / W, h / H], **kw)
 
 
+def canvas_mm(fig, box):
+    """An invisible axes over the panel ``box`` = (left, top, width, height) in mm, its data
+    units mm from the panel's top-left corner (y down)."""
+    x0, y0, w, h = box
+    ax = axes_mm(fig, x0, y0, w, h)
+    ax.set_xlim(0, w)
+    ax.set_ylim(h, 0)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_axis_off()
+    return ax
+
+
 def panel_label(ax, letter: str, x: float = -0.18, y: float = 1.06, **kw) -> None:
     """Bold lower-case panel letter at the top-left of ``ax`` (axes fraction)."""
     ax.text(
@@ -577,13 +620,28 @@ def fig_label(fig, letter: str, x_mm: float, y_mm_from_top: float) -> None:
     )
 
 
-def panel_title(fig, text: str, x_mm: float = 3.4, y_mm_from_top: float = 0.0) -> None:
+TITLE_X = 3.4  # mm from the panel letter's left edge to its statement title
+
+
+def panel_title(
+    fig, text: str, x_mm: float = TITLE_X, y_mm_from_top: float = 0.0
+) -> None:
     """A one-line statement title beside the panel letter of :func:`fig_label` (same top
     edge; 7 pt, ink). Fig. 1 since 9 Dec 2026 (author review ME-97): readers look at and
     remember a title that states the take-away (Borkin et al. 2015)."""
     w, h = fig.get_size_inches() / MM
     fig.text(x_mm / w, 1 - (y_mm_from_top + 0.45) / h, text, fontsize=FS_BODY,
              va="top", ha="left", color=INK)  # fmt: skip
+
+
+def panel_head(
+    fig, letter: str, title: str | None, x_mm: float = 0.0, y_mm_from_top: float = 0.0
+) -> None:
+    """The panel letter at (``x_mm``, ``y_mm_from_top``) and, unless ``title`` is empty,
+    its statement title :data:`TITLE_X` to its right."""
+    fig_label(fig, letter, x_mm, y_mm_from_top)
+    if title:
+        panel_title(fig, title, x_mm + TITLE_X, y_mm_from_top)
 
 
 def direct_label(

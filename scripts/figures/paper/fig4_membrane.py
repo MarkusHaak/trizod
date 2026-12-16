@@ -307,17 +307,23 @@ def draw(Pr: pd.DataFrame):
     return fig
 
 
-def main(argv=None) -> None:
-    """Check the pair and the rule, write the profiles and numbers, draw the panel."""
-    sp.parse_args(sp.cli(__doc__), argv)
+def compute() -> tuple[pd.DataFrame, dict]:
+    """``(profiles, numbers)`` of the checked pair (:func:`check_pair`, :func:`selection`):
+    the panel's data, also read by ``scripts/manuscript/make_numbers.py``."""
     A = load()
     check_pair(A)
     sel = selection(A)
     Pr = profiles(A)
+    return Pr, numbers(A, Pr, sel)
+
+
+def main(argv=None) -> None:
+    """Check the pair and the rule, write the profiles and numbers, draw the panel."""
+    sp.parse_args(sp.cli(__doc__), argv)
+    Pr, nums = compute()
     src = sp.out_dir("source_data")
     src.mkdir(parents=True, exist_ok=True)
     Pr.to_csv(src / "fig4d_membrane.csv", index=False, float_format="%.4f")
-    nums = numbers(A, Pr, sel)
     out = sp.out_dir("fig4_data")
     out.mkdir(parents=True, exist_ok=True)
     (out / "fig4d_membrane_numbers.json").write_text(

@@ -249,8 +249,7 @@ def draw_calibration(fine: pd.DataFrame, cons: dict, cuts):
                 clip_on=False)  # fmt: skip
     fig.text((left + w / 2) / CAL_W, 1 - ROW_XLABEL_MM / CAL_H, "G-score", ha="center",
              va="baseline", fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, CAL_LETTER, 0.0, 0.0)
-    sp.panel_title(fig, CAL_TITLE, 3.4, 0.0)
+    sp.panel_head(fig, CAL_LETTER, CAL_TITLE)
     return fig
 
 

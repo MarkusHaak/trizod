@@ -128,11 +128,11 @@ XLABEL_MEDIAN = "Median |ΔG| of replicate pairs"
 # figure on 19 Nov 2026; condition_rows() still computes it for fig3b_numbers.json, and its
 # r is written to S7_condition_r.csv (supp_s7_replicates). All three blocks are still
 # computed and written to source_data/fig4a.csv (the macros read them).
-BLOCKS = [
-    ("all", "All pairs", sp.COND["same"], sp.COND["different"]),
-    ("within", "Pairs from\none study", sp.COND["same"], sp.COND["different"]),
-    ("across", "Pairs from\ndifferent studies", sp.COND["same"], sp.COND["different"]),
-]  # fmt: skip
+BLOCKS = {  # block -> its x label; every block draws sp.COND["same"] beside "different"
+    "all": "All pairs",
+    "within": "Pairs from\none study",
+    "across": "Pairs from\ndifferent studies",
+}
 # 10 Dec 2026 (results-story redesign, author decision): Fig. 4a draws two groups only, all
 # pairs and pairs from one study. The different-studies group and the bracket of the
 # same-condition medians across studies (x1.14, k-matched) left the drawing, and so did the
@@ -157,20 +157,6 @@ A_KEY_Y = (0.03, 0.012)  # data y of the two key markers
 A_KEY_DX = 2.0  # mm from the axes' right edge to the key markers
 
 
-def _strict_denied(physical_state: pd.Series, corroborated: np.ndarray):
-    """Per chain: its physical state is one the strict tier denies (the pipeline's rule,
-    ``trizod.bmrb.sample_state.denied_physical_states``; ``corroborated``: cosolvent
-    evidence)."""
-    from trizod.bmrb.sample_state import (
-        PHYSICAL_STATE_STRICT_DENY,
-        denied_physical_states,
-    )
-
-    return denied_physical_states(
-        physical_state, PHYSICAL_STATE_STRICT_DENY, corroborated=corroborated
-    )
-
-
 def state_signature(D: fr.Data) -> pd.DataFrame:
     """Per non-bound chain (index ``id``): the four sample-state annotations that make two
     chains of a pair differ in state (as ``make_numbers.py``, section (3) of the revision
@@ -180,7 +166,7 @@ def state_signature(D: fr.Data) -> pd.DataFrame:
     cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
     return pd.DataFrame(
         {
-            "state": np.asarray(_strict_denied(nb["physical_state"], cor.to_numpy()), bool),
+            "state": sp.strict_denied_state(nb),
             "cosolvent": cor.to_numpy(),
             "solid": (nb["sample_state_evidence"].astype(str) == "solid").to_numpy(),
             "membrane": sp.membrane_sample(nb).to_numpy(),
@@ -249,10 +235,9 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
     fig = sp.figure(W_, H_)
     ax = sp.axes_mm(fig, *A_AX)
     R = R.set_index(["block", "cond"])
-    styles = {bk: (lab, st_same, st_diff) for bk, lab, st_same, st_diff in BLOCKS}
     for xb, bk in enumerate(DRAWN_BLOCKS):
-        _, st_same, st_diff = styles[bk]
-        for cond, st, dx in (("same", st_same, -DODGE), ("different", st_diff, DODGE)):
+        for cond, dx in (("same", -DODGE), ("different", DODGE)):
+            st = sp.COND[cond]
             d = R.loc[(bk, cond)]
             ax.plot([xb + dx] * 2, [d.lo, d.hi], color=CI_COLOR, lw=0.8,
                     solid_capstyle="butt", zorder=2)  # fmt: skip
@@ -262,7 +247,7 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
                 fontsize=sp.FS_BODY)  # fmt: skip
     ax.set_xlim(*A_XLIM)
     ax.set_xticks(range(len(DRAWN_BLOCKS)))
-    ax.set_xticklabels([styles[bk][0] for bk in DRAWN_BLOCKS], linespacing=1.05)
+    ax.set_xticklabels([BLOCKS[bk] for bk in DRAWN_BLOCKS], linespacing=1.05)
     ax.tick_params(axis="x", length=0, pad=2.5)
     ax.set_ylim(*A_YLIM)
     ax.set_yticks(A_YT)
@@ -280,8 +265,7 @@ def draw_conditions(R: pd.DataFrame, ratios: dict):
         off = ScaledTranslation((A_KEY_DX + 1.8) * sp.MM, 0, fig.dpi_scale_trans)
         ax.text(1.0, y, lab, transform=tr + off, ha="left", va="center",
                 fontsize=sp.FS_BODY, linespacing=1.05, clip_on=False)  # fmt: skip
-    sp.fig_label(fig, A_LETTER, 0.0, 0.0)
-    sp.panel_title(fig, A_TITLE, 3.4, 0.0)
+    sp.panel_head(fig, A_LETTER, A_TITLE)
     return fig
 
 
@@ -291,7 +275,7 @@ def flag_table(D: fr.Data, L: pd.DataFrame) -> pd.DataFrame:
     u = L[(L.tier == "unfiltered") & (L.strictest == "unfiltered")].copy()
     m = D.nb.set_index("id").loc[u["id"]]
     cor = m["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
-    u["state"] = _strict_denied(m["physical_state"], cor)
+    u["state"] = sp.strict_denied_state(m)
     u["cosolvent"] = cor
     offs = np.abs(m[[off_sigma_col(a) for a in sp.BACKBONE_ATOMS]].to_numpy(float))
     u["offset"] = (np.nan_to_num(offs) > TOL_MAX_OFFSET_SIGMA).any(axis=1)
@@ -523,7 +507,7 @@ def main(argv=None) -> None:
     src.mkdir(parents=True, exist_ok=True)
     # source data: the three blocks of BLOCKS, two drawn since 10 Dec 2026 (the "clean"
     # block stays in fig3b_numbers.json)
-    R[R["block"].isin([bk for bk, *_ in BLOCKS])].assign(
+    R[R["block"].isin(list(BLOCKS))].assign(
         ratio_block=R["block"].map(lambda b: ratios[b]["est"]),
         ratio_block_lo=R["block"].map(lambda b: ratios[b]["lo"]),
         ratio_block_hi=R["block"].map(lambda b: ratios[b]["hi"]),
