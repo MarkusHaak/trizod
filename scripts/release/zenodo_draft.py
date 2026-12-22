@@ -227,7 +227,9 @@ def split_affiliations(creators: list[dict]) -> list[dict]:
                 parts = [a]
             else:
                 parts = [{"name": n.strip()} for n in a["name"].split(";") if n.strip()]
-            affs += [x for i, x in enumerate(parts) if x not in affs + parts[:i]]
+            for x in parts:
+                if x not in affs:
+                    affs.append(x)
         out.append({**c, "affiliations": affs})
     return out
 
@@ -243,7 +245,7 @@ def finish_record_draft(s, draft_id: int, preview: str | None = None) -> None:
     url = f"{API}/records/{draft_id}/draft"
     d = _call(lambda: s.get(url, headers=rdm), "read draft (records API)")
     if d.get("is_published"):
-        sys.exit("that record is published; its preview changes in a new version")
+        sys.exit("that record is published; change it in a new version")
     md = dict(d["metadata"])
     md["rights"] = [
         {"id": r["id"]} if "id" in r else {k: v for k, v in r.items() if k != "icon"}

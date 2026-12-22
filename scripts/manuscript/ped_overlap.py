@@ -189,6 +189,11 @@ def load_ped(ped_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                 for x in d.get("entry_cross_reference") or []
                 if x.get("db", "").lower() == "disprot"
             ]
+            det = ped_dir / "slim" / f"{eid}.json"  # checked by check_download
+            detail = read_json(det) if det.exists() else None
+            cv = set()
+            if detail is not None:
+                cv = {n.lower() for n in term_names(detail.get("ped_cv"))}
             entries.append(
                 {
                     "entry_id": eid,
@@ -197,29 +202,17 @@ def load_ped(ped_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "title": d["title"],
                     "bmrb_xrefs": ";".join(bmrb),
                     "disprot_xrefs": ";".join(disprot),
-                    "uses_chemical_shifts": any("chemical shift" in t for t in terms),
+                    "uses_chemical_shifts": any(
+                        "chemical shift" in t for t in terms | cv
+                    ),
                     "measurement_terms": ";".join(sorted(terms)),
-                    "pedcv_terms": "",  # set from the detail record, if any
-                    "has_detail": None,
+                    "pedcv_terms": ";".join(sorted(cv)),
+                    "has_detail": True if detail is not None else None,
                 }
             )
-            det = ped_dir / "slim" / f"{eid}.json"
-            detail = None
-            if det.exists():
-                try:
-                    detail = read_json(det)
-                except json.JSONDecodeError:
-                    detail = None
-            if detail is not None:
-                cv_names = {n.lower() for n in term_names(detail.get("ped_cv"))}
-                entries[-1]["uses_chemical_shifts"] |= any(
-                    "chemical shift" in n for n in cv_names
-                )
-                entries[-1]["pedcv_terms"] = ";".join(sorted(cv_names))
-                entries[-1]["has_detail"] = True
-            rr = ranges_from_detail(detail) if detail is not None else []
-            if not rr:
-                rr = ranges_from_search(rec)
+            rr = (ranges_from_detail(detail) if detail is not None else []) or (
+                ranges_from_search(rec)
+            )
             for acc, a, b, src in rr:
                 ranges.append(
                     {
@@ -304,14 +297,15 @@ def _in_range(g: pd.DataFrame, start, end) -> pd.DataFrame:
 
 def match_ranges(pr, ped, tz, res):
     """Per PED range, the TriZOD chains with >= MIN_RES scored residues inside it (``m``),
-    and one row per range and chain (``pairs``; an entry with several ranges on the
-    chain's accession can hold a chain more than once)."""
-    all_tz_accs = defaultdict(set)  # acc -> chain ids (any of uniprot_ids)
-    for cid, ids in zip(tz.id, tz.uniprot_ids):
-        for a in ids if ids is not None else []:
-            all_tz_accs[a].add(cid)
+    one row per range and chain (``pairs``; an entry with several ranges on the
+    chain's accession can hold a chain more than once), and per PED method the
+    (acc, pos) keys of the scored residues inside its ranges (``covered_by_method``)."""
+    tz_accs = {a for ids in tz.uniprot_ids if ids is not None for a in ids}
     # per accession, sorted by position (stable: a position keeps its rows' order)
     res_by_acc = {a: g.sort_values("pos", kind="stable") for a, g in res.groupby("acc")}
+    no_res = res.iloc[:0]
+    method = ped.method.to_dict()
+    covered_by_method = defaultdict(set)
     chain_meta = tz.set_index("id")[
         [
             "entry_id",
@@ -325,28 +319,16 @@ def match_ranges(pr, ped, tz, res):
     ].rename(columns={"entry_id": "bmrb_entry_id"})  # entry_id: the PED entry
     match_rows, pair_rows = [], []
     for r in pr.itertuples(index=False):
-        g = res_by_acc.get(r.acc)
         base = {
             "entry_id": r.entry_id,
             "acc": r.acc,
             "start": r.start,
             "end": r.end,
             "range_source": r.range_source,
-            "protein_in_trizod": r.acc in all_tz_accs,
+            "protein_in_trizod": r.acc in tz_accs,
         }
-        if g is None:
-            match_rows.append(
-                base
-                | {
-                    "n_chains": 0,
-                    "n_chains_good": 0,
-                    "uniq_res": 0,
-                    "uniq_res_good": 0,
-                    "uniq_res_disordered": 0,
-                }
-            )
-            continue
-        sub = _in_range(g, r.start, r.end)
+        sub = _in_range(res_by_acc.get(r.acc, no_res), r.start, r.end)
+        covered_by_method[method[r.entry_id]] |= set(zip(sub.acc, sub.pos))
         per_chain = sub.groupby("chain").size()
         ok = per_chain[per_chain >= MIN_RES].index
         sub_ok = sub[sub.chain.isin(ok)]
@@ -378,15 +360,22 @@ def match_ranges(pr, ped, tz, res):
         ped[["method"]], left_on="entry_id", right_index=True
     )
     pairs = pairs.merge(chain_meta, left_on="chain", right_index=True)
-    return m, pairs, res_by_acc
+    return m, pairs, covered_by_method
 
 
-def summarise(m, pairs, ped, method_mask_m, method_mask_p, label):
-    mm, pp = m[method_mask_m], pairs[method_mask_p]
-    e_total = {
-        "ALL": len(ped),
-        "ALL predicted": int((ped.method != "experimental").sum()),
-    }.get(label, int((ped.method == label).sum()))
+def _selects(label):
+    """The method filter of a per_method row: one method, all predicted, or all."""
+    if label == "ALL":
+        return lambda s: s.notna()
+    if label == "ALL predicted":
+        return lambda s: s != "experimental"
+    return lambda s: s == label
+
+
+def summarise(m, pairs, ped, label):
+    keep = _selects(label)
+    mm, pp = m[keep(m.method)], pairs[keep(pairs.method)]
+    e_total = int(keep(ped.method).sum())
     e_prot = mm[mm.protein_in_trizod].entry_id.nunique()
     e_res = mm[mm.n_chains > 0].entry_id.nunique()
     e_good = mm[mm.n_chains_good > 0].entry_id.nunique()
@@ -405,33 +394,16 @@ def summarise(m, pairs, ped, method_mask_m, method_mask_p, label):
 
 
 def per_method(m, pairs, ped) -> pd.DataFrame:
-    summ = [
-        summarise(m, pairs, ped, m.method == k, pairs.method == k, k)
-        for k in ORDER
-        if (ped.method == k).any()
-    ]
-    pred_m, pred_p = m.method != "experimental", pairs.method != "experimental"
-    summ.append(summarise(m, pairs, ped, pred_m, pred_p, "ALL predicted"))
-    summ.append(summarise(m, pairs, ped, m.method.notna(), pairs.method.notna(), "ALL"))
-    return pd.DataFrame(summ)
+    rows = [k for k in ORDER if (ped.method == k).any()] + ["ALL predicted", "ALL"]
+    return pd.DataFrame([summarise(m, pairs, ped, k) for k in rows])
 
 
 # ---------------------------------------------------------------------------- coverage
-def coverage(pr, ped, res, res_by_acc):
+def coverage(covered_by_method, res):
     """The (acc, pos) keys of TriZOD's scored residues inside any PED range, and the NMR
     order (mean G over benchmark-grade chains per UniProt residue) of those each PED
     source covers."""
-    covered = set()
-    covered_by_method = defaultdict(set)
-    pr_m = pr.merge(ped[["method"]], left_on="entry_id", right_index=True)
-    for r in pr_m.itertuples(index=False):
-        g = res_by_acc.get(r.acc)
-        if g is None:
-            continue
-        sub = _in_range(g, r.start, r.end)
-        keys = set(zip(sub.acc, sub.pos))
-        covered |= keys
-        covered_by_method[r.method] |= keys
+    covered = set().union(*covered_by_method.values())
     g_good_d = res[res.good].groupby(["acc", "pos"]).g.mean().to_dict()
     order_rows = []
     for k in [*ORDER, "ALL predicted"]:
@@ -484,9 +456,7 @@ def experimental_entries(ped, m, pairs, tz) -> pd.DataFrame:
     exp_m = exp_m[["accs", "protein_in_trizod", "n_chains", "n_chains_good", "uniq_res",
                    "range_source"]]  # fmt: skip
     exp = exp.join(exp_m)
-    all_terms = (
-        exp.measurement_terms.fillna("") + ";" + exp.pedcv_terms.fillna("")
-    ).str.lower()
+    all_terms = (exp.measurement_terms + ";" + exp.pedcv_terms).str.lower()
     exp["evidence"] = np.where(
         exp.uses_chemical_shifts,
         "chemical shifts used",
@@ -501,7 +471,7 @@ def experimental_entries(ped, m, pairs, tz) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------------- report
 def report(version, ped, pr, tz, res, summ, covered, order_df, exp) -> str:
-    """overlap_summary.md; adds the column ``bmrb_link_into_trizod`` to ``exp``."""
+    """overlap_summary.md."""
     tz_uniq = set(zip(res.acc, res.pos))
     tz_uniq_good = set(zip(res[res.good].acc, res[res.good].pos))
     lines = []
@@ -525,22 +495,22 @@ def report(version, ped, pr, tz, res, summ, covered, order_df, exp) -> str:
     P(summ.to_markdown(index=False))
     P("")
     P(
-        f"Distinct TriZOD scored UniProt residues inside any PED range: {len(covered & tz_uniq):,} of {len(tz_uniq):,} "
-        f"({len(covered & tz_uniq) / len(tz_uniq):.1%}); benchmark-grade: {len(covered & tz_uniq_good):,} of {len(tz_uniq_good):,}.\n"
+        f"Distinct TriZOD scored UniProt residues inside any PED range: {len(covered):,} of {len(tz_uniq):,} "
+        f"({len(covered) / len(tz_uniq):.1%}); benchmark-grade: {len(covered & tz_uniq_good):,} of {len(tz_uniq_good):,}.\n"
     )
     P(
         "NMR order (TriZOD G, benchmark-grade chains) of the residues each PED source covers:\n"
     )
     P(order_df.to_markdown(index=False))
     P("")
-    n_bmrb = (exp.bmrb_in_trizod.str.len() > 0).sum()
+    link = exp.bmrb_in_trizod != ""
+    n_bmrb = link.sum()
     P(
         f"Experimental PED entries: {len(exp)}; with a BMRB cross-reference: {(exp.bmrb_xrefs.str.len() > 0).sum()}; "
         f"whose BMRB entry is in TriZOD: {n_bmrb}; tagged 'chemical shift': {exp.uses_chemical_shifts.sum()}."
     )
-    exp["bmrb_link_into_trizod"] = exp.bmrb_in_trizod.fillna("") != ""
     ev = (
-        exp[exp.n_chains > 0]
+        exp.assign(bmrb_link_into_trizod=link)[exp.n_chains > 0]
         .groupby(["evidence", "bmrb_link_into_trizod"])
         .agg(
             entries=("title", "size"),
@@ -626,9 +596,9 @@ def main(argv=None) -> None:
     )
     version = pq.read_metadata(args.parquet).metadata[b"dataset_version"].decode()
 
-    m, pairs, res_by_acc = match_ranges(pr, ped, tz, res)
+    m, pairs, covered_by_method = match_ranges(pr, ped, tz, res)
     summ = per_method(m, pairs, ped)
-    covered, order_df = coverage(pr, ped, res, res_by_acc)
+    covered, order_df = coverage(covered_by_method, res)
     exp = experimental_entries(ped, m, pairs, tz)
 
     out = args.out_dir
