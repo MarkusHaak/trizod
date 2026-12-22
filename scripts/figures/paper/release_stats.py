@@ -3,7 +3,7 @@
 The BMRB holds many entries of the same protein. Counted over ALL chains of the release
 (bound ones included, one row per chain of ``trizod_dataset.parquet``), an *exact
 sequence* is measured in ``n_entries`` distinct BMRB entries. These counts feed Fig. 2d
-(the repeat histogram), R2 (\\nSeqsMultiEntry, \\nChainsMultiEntry, \\nEntriesMaxPerSeq) and
+(the repeat histogram; Fig. 2b until 10 Dec 2026), R2 (\\nSeqsMultiEntry, \\nChainsMultiEntry, \\nEntriesMaxPerSeq) and
 R7 (\\nChainsASynExact, \\nEntriesASynExact), all computed by
 ``scripts/manuscript/make_numbers.py`` with the functions below.
 
@@ -12,7 +12,7 @@ R7 (\\nChainsASynExact, \\nEntriesASynExact), all computed by
 * :func:`repeat_histogram` -- the Fig. 2d data: a tidy histogram (entries per sequence ->
   number of sequences and their chains) and the most-measured sequences with names.
 * :func:`repeat_stats` -- the scalar numbers the text quotes.
-* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example of Fig. 3a:
+* :func:`ubq_most_entries_ordered` -- the check behind the ubiquitin example (fig1a_ubiquitin.py):
   among sequences whose non-bound chains are mostly ordered (median chain-mean G below
   ``style_paper.G_ORD``; 0.2 until 17 Nov 2026), ubiquitin has the most non-bound entries.
 

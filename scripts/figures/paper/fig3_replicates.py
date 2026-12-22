@@ -85,7 +85,7 @@ MIN_LOO_RES = 5
 MIN_PAIR_RES = 10
 PAIR_CAP = 20
 K_BINS = [0, 12, 17, 21]
-K_LABELS = ["k ≤ 12", "k 13–17", "k 18–21"]
+K_LABELS = ["k ≤ 12", "k 12.5–17", "k 17.5–21"]
 SAME = {"dph": 0.2, "dT": 2.0}
 DIFF = {"dph": 1.0, "dT": 10.0}
 

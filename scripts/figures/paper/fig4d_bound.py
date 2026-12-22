@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
-"""Fig. 4d -- labels of bound chains follow the bound state.
+"""Fig. 4c -- 4E-BP1 folds on its partner; the binding analyses behind it.
 
-Left, per-residue G of one construct deposited free (solid) and bound (dashed), in UniProt
-numbering, for two systems known to fold on binding and a fuzzy control (``Case.panel``;
-RCAN1 and ACTR are computed for Supplementary Table 17 but not drawn: RCAN1 is perdeuterated,
-and free and bound ACTR come from two studies). Grey, the area between the two profiles; its
-signed mean is the Delta G printed above each profile:
+Fig. 4c (``fig4c_bound.pdf``) since the dataset-first layout of 8 Dec 2026; Fig. 4d
+(``fig4d_bound.pdf``) until then. 10 Dec 2026 (results-story redesign, author decision):
+the left cell of Fig. 4's second row (``W`` x ``fig4b_pair.PANEL_H`` = 80 x 47 mm; 160 x
+41 mm until then) under the statement title "Binding: 4E-BP1 folds on its partner". It
+draws 4E-BP1 alone (``DRAWN_CASE``): G of the free chain (solid) and of the chain bound to
+eIF4E (dashed), on UniProt numbers, in the profile look that Fig. 4b and 4d share
+(``fig4b_pair.profile_panel``: grey between the curves, one dotted line at 0.35, the
+zone words at the right, a two-item key above). Its labels are the release Parquet's
+``gscores`` (each chain's ``label_tier_source`` record; moderate for 4E-BP1), the label
+source of Fig. 4d too. NTAIL, ProTalpha (``Case.panel``, the three
+cases drawn from 8 to 10 Dec 2026) and the bars of the direction counts left the artwork for
+the Supplement and the text; every analysis below, its caches, tables and numbers are
+unchanged.
+
+The analyses. Per case, per-residue G of one construct deposited free and bound, in UniProt
+numbering (RCAN1 and ACTR are computed for Supplementary Table 17 but were never drawn:
+RCAN1 is perdeuterated, and free and bound ACTR come from two studies); the signed mean of
+the area between the two profiles is Delta G:
 
 * 4E-BP1 on eIF4E (BMRB 27003 / 26997), RCAN1 on calcineurin (27801 / 27997), ACTR on the
   CBP NCBD (15397 / 5228, two studies of one laboratory), measles NTAIL on XD (6566 / 6567)
@@ -25,7 +38,8 @@ signed mean is the Delta G printed above each profile:
   chains: the deposited shifts are re-scored with the TriZOD scoring code in a subprocess
   that never imports pyarrow (atom-matched, ``*_carbon`` columns).
 
-Right, the direction of confident label switches (``direction_analysis``). Pairs join chains
+The direction of confident label switches (``direction_analysis``; drawn as two bars
+right of the profiles until 10 Dec 2026, now a count in the text). Pairs join chains
 of identical sequence from different entries; re-depositions (>= 90 % of >= 20 shared
 backbone shifts within 0.005 ppm) and pairs with fewer than 10 co-scored residues are
 dropped. Bound-unbound pairs need a non-trivial partner (BMRB entity records), both samples
@@ -34,9 +48,9 @@ as in Fig. 4a: the release fills a missing value with a default) with |dpH| <= 0
 |dT| <= 5 K; a residue counts when its shift count k differs by at most 2 between the
 chains, and a pair without such a residue compares nothing and is dropped. A residue
 switches when G >= 0.70 in one chain and G < 0.15 in the other. Each sequence counts once,
-by the sign of its mean net switches over its pairs:
-the bars count the sequences with a net switch by its direction from the free to the bound
-chain; with no effect of binding the two directions would be equally frequent. Unbound replicate pairs oriented at random (one draw, seed
+by the sign of its mean net switches over its pairs: the counts are the sequences with a
+net switch by its direction from the free to the bound chain, and those with no net switch;
+with no effect of binding the two directions would be equally frequent. Unbound replicate pairs oriented at random (one draw, seed
 20261127) are even by construction, so they are computed (``null``, Supplementary Note 8) but
 not drawn. The Wilson interval of the share and the cluster bootstrap (MMseqs2 50 % clusters,
 4,000 replicates) are in ``fig4d_numbers.json``.
@@ -57,9 +71,10 @@ Run (code worktree root; another build than the build of record: README.md, "Sel
 build"):
     uv run --extra figures --with pyarrow python \
         scripts/figures/paper/fig4d_bound.py --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig4d_bound.pdf (named so it does not replace the draft's fig4d.pdf, the
-Supplementary flags figure until that include points at S19.pdf); <out-dir>/fig4_data/
-fig4d_*.csv and fig4d_numbers.json. A PNG preview only with TRIZOD_FIG_PREVIEW_DIR.
+Outputs: <out-dir>/fig4c_bound.pdf (80 x 47 mm, placed at 1:1); <out-dir>/fig4_data/
+fig4d_cases.csv, fig4d_profiles.csv, fig4d_direction_sequences.csv and fig4d_numbers.json
+(named by the old figure number; every case and the direction counts). A PNG preview only
+with TRIZOD_FIG_PREVIEW_DIR.
 """
 
 from __future__ import annotations
@@ -109,13 +124,13 @@ RAW_BMRB = Path(
 )
 MMSEQS = sp.pc.mmseqs_exe(sp.ROOT)
 
-INK, INK_SOFT = sp.INK, sp.INK_SOFT
-REGION = "#DADADA"  # the area between the free and the bound profile
-# switch counts in ink (dataviz review 2026-12: #7F7F7F read as the CheZOD1325 grey);
-# line style, not colour, tells free from bound
-BAR = sp.INK
-LINE = {"free": {"ls": "-", "lw": 0.9}, "bound": {"ls": (0, (2.6, 1.3)), "lw": 0.9}}
-W, H = sp.W_DOUBLE, 41.0  # mm
+OUT_NAME, LETTER = "fig4c_bound", "c"  # fig4d_bound.pdf, letter d, until 8 Dec 2026
+# 10 Dec 2026 (results-story redesign, author decision): the left cell of Fig. 4's second
+# row, 4E-BP1 alone in the profile look of fig4b_pair (line style, not colour, tells free
+# from bound); 160 x 41 mm with three cases and the switch counts until then
+W = 80.0  # mm; the height is fig4b_pair.PANEL_H (row 2: 80 + 80 mm of Fig. 4d = 160)
+DRAWN_CASE = "4EBP1"
+TITLE = "Binding: 4E-BP1 folds on its partner"
 
 
 @dataclass(frozen=True)
@@ -132,7 +147,7 @@ class Case:
     span: tuple  # (first, last) UniProt numbers matching UniProt in both chains
     regions: tuple  # ((first, last), ...) UniProt numbers ordered in the complex
     region_src: str
-    panel: bool  # drawn in Fig. 4d
+    panel: bool  # drawn in Fig. 4c from 8 to 10 Dec 2026 (since then DRAWN_CASE only)
 
 
 # UniProt numbering: placement of the chain on the UniProt sequence by the local alignment
@@ -163,6 +178,11 @@ CASES = (
     Case("XD", "XD", "measles XD", "NTAIL", "6568_1_1_1", "6569_1_1_1", "P03422",
          ((0, 456),), (457, 507), (), "folded partner (control)", False),
 )  # fmt: skip
+
+
+def case(key: str) -> Case:
+    """The entry of ``CASES`` with this ``key``."""
+    return next(c for c in CASES if c.key == key)
 
 
 def uniprot_numbers(c: Case, L: int) -> np.ndarray:
@@ -910,21 +930,31 @@ def candidate_pairs(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def orient(cand: pd.DataFrame, seed: int = DIR_SEED) -> pd.DataFrame:
-    """Set ``ref`` / ``oth``: for ``bf`` pairs ref = the unbound chain, oth = the bound one;
-    ``ff`` pairs are oriented at random (one draw per candidate, in candidate order)."""
+    """Set ``ref`` / ``oth``: ref = ``b`` and oth = ``a`` for every kind but ``ff`` (``bf``:
+    the unbound and the bound chain; ``mf`` of Supplementary Fig. S23: the chain without
+    and the chain with a membrane mimetic); ``ff`` pairs are oriented at random (one draw
+    per candidate, in candidate order)."""
     rng = np.random.default_rng(seed)
     cand["ff_flip"] = (cand.kind == "ff") & (rng.random(len(cand)) < 0.5)
-    cand["ref"] = np.where(
-        cand.kind == "bf", cand.b, np.where(cand.ff_flip, cand.b, cand.a)
-    )
-    cand["oth"] = np.where(
-        cand.kind == "bf", cand.a, np.where(cand.ff_flip, cand.a, cand.b)
-    )
+    fixed = cand.kind != "ff"
+    cand["ref"] = np.where(fixed, cand.b, np.where(cand.ff_flip, cand.b, cand.a))
+    cand["oth"] = np.where(fixed, cand.a, np.where(cand.ff_flip, cand.a, cand.b))
     return cand
 
 
-def direction_pairs(refresh: bool = False):
-    """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
+def perturbed_sample(df: pd.DataFrame) -> pd.Series:
+    """The terms of the non-native rule of :func:`pair_chains` besides the state and the
+    membrane mimetic: cosolvent evidence, pressure >= ``sp.HIGH_PRESSURE_BAR`` or a solid
+    sample (also the rule of ``supp_s23_bound_trend.otherwise_nonnative``)."""
+    return ((df.cosolvent_evidence == True)  # noqa: E712
+            | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)
+            | (df.sample_state_evidence == "solid"))  # fmt: skip
+
+
+def pair_chains(refresh: bool = False) -> pd.DataFrame:
+    """The release chains the pairs of :func:`direction_pairs` are drawn from, with their
+    partner class, a trivial-partner flag, the non-native flag (``NONNATIVE`` state,
+    cosolvent, membrane mimetic, high pressure or solid sample) and ``cond_deposited``."""
     cols = ["id", "entry_id", "st_id", "entity_id", "entity_name", "sequence", "gscores", "k", "mask",
             "ph", "temperature", "physical_state", "cosolvent_evidence",
             "membrane_mimetic_sample", "pressure_bar", "sample_state_evidence", "is_bound",
@@ -935,14 +965,28 @@ def direction_pairs(refresh: bool = False):
     df = df.merge(tax[["id", "partner_class", "trivial"]], on="id", how="left")
     df.loc[df.is_bound == False, "partner_class"] = "free"  # noqa: E712
     df["trivial"] = df.trivial.fillna(False).astype(bool)
-    df["nonnative"] = (df.physical_state.isin(NONNATIVE) | (df.cosolvent_evidence == True)  # noqa: E712
-                       | (df.membrane_mimetic_sample == True) | (df.pressure_bar >= sp.HIGH_PRESSURE_BAR)  # noqa: E712
-                       | (df.sample_state_evidence == "solid"))  # fmt: skip
+    df["nonnative"] = (df.physical_state.isin(NONNATIVE)
+                       | (df.membrane_mimetic_sample == True)  # noqa: E712
+                       | perturbed_sample(df))  # fmt: skip
     # pH and temperature deposited by the chain's own condition list (the release holds a
     # default otherwise): the paper's one definition, as for the pairs of Fig. 4a
     dep = rs.chain_deposited(df.entry_id, df.st_id)
     df["cond_deposited"] = [d["ph"] and d["temperature"] for d in dep]
-    cand = candidate_pairs(df)
+    return df
+
+
+def direction_pairs(refresh: bool = False):
+    """``(pairs, residues)`` of harden_C03/01_build.py (uncapped, re-depositions removed)."""
+    df = pair_chains(refresh)
+    return pair_residues(df, candidate_pairs(df))
+
+
+def pair_residues(df: pd.DataFrame, cand: pd.DataFrame, nonnative: str = "nonnative"):
+    """``(pairs, residues)`` of the candidate pairs ``cand`` (``sg, a, b, kind``) of the
+    chains ``df`` (:func:`pair_chains`). Re-depositions and pairs with fewer than
+    ``MIN_COSCORED`` co-scored residues are dropped; ``cond_ok`` and ``both_native`` (from
+    the ``df`` column ``nonnative``) are set per pair; one residue row per co-scored residue
+    of each pair, oriented by :func:`orient`."""
     sh = load_shifts(set(cand.a) | set(cand.b)).drop_duplicates(
         ["id", "seq_id", "atom_id"]
     )
@@ -952,6 +996,7 @@ def direction_pairs(refresh: bool = False):
     cand["redep"] = [
         is_redeposition(shd.get(a), shd.get(b))[0] for a, b in zip(cand.a, cand.b)
     ]
+    n_cand = cand.kind.value_counts().to_dict()
     n_redep = cand.groupby("kind").redep.sum().to_dict()
     cand = cand[~cand.redep].copy()
     G = {i: sp.arr(v) for i, v in zip(df.id, df.gscores)}
@@ -962,9 +1007,10 @@ def direction_pairs(refresh: bool = False):
     cand["pid"] = np.arange(len(cand))
     di = df.set_index("id")
     for s in "ab":
-        for c in ["entry_id", "ph", "temperature", "nonnative", "partner_class", "trivial",
+        for c in ["entry_id", "ph", "temperature", "partner_class", "trivial",
                   "citation_doi", "physical_state", "cond_deposited"]:  # fmt: skip
             cand[f"{s}_{c}"] = di.loc[cand[s], c].values
+        cand[f"{s}_nonnative"] = di.loc[cand[s], nonnative].values
     # an imputed pH or temperature is treated like a missing one: never "matched"
     cand["cond_ok"] = (
         cand.a_cond_deposited.astype(bool)
@@ -990,6 +1036,7 @@ def direction_pairs(refresh: bool = False):
             "natom_r": nr[idx], "natom_o": no[idx],
         }))  # fmt: skip
     res = pd.concat(rows, ignore_index=True)
+    cand.attrs["n_cand"] = {k: int(v) for k, v in n_cand.items()}
     cand.attrs["n_redep"] = {k: int(v) for k, v in n_redep.items()}
     return cand, res
 
@@ -1161,116 +1208,25 @@ def _null_seed_sensitivity(
 # ----------------------------------------------------------------------------------
 # drawing
 # ----------------------------------------------------------------------------------
-LEFT = 11.0  # left edge of the profile row, mm
-PW, COL_GAP = 32.0, 4.0  # width of one profile and the gap between two
-AX_Y0, AX_H = 8.6, 21.0
-DIR = (125.0, AX_Y0, 33.0, AX_H)  # direction axes, level with the profiles
+def draw(Pr: pd.DataFrame):
+    """Fig. 4c: G of 4E-BP1 free (solid) and bound to eIF4E (dashed) on UniProt numbers,
+    in the profile look shared with Fig. 4b and 4d (``fig4b_pair.profile_panel``: grey
+    between the curves, a dotted line at 0.35, zone words, a two-item key above).
 
+    ``Pr`` from :func:`case_analysis`; only the span that matches UniProt in both chains
+    (``in_span``). The other cases and the direction counts were drawn until 10 Dec 2026."""
+    import fig4b_pair as fp  # the shared profile look (imported here: analyses only need sp)
 
-def _ax(fig, x0, y0, w, h, **kw):
-    """Axes at ``(x0, y0)`` mm from the bottom-left corner, ``w`` x ``h`` mm."""
-    return fig.add_axes([x0 / W, y0 / H, w / W, h / H], **kw)
-
-
-def _fmt(x: float, nd: int = 2) -> str:
-    """``x`` to ``nd`` decimals with a typographic minus, never "-0.00"."""
-    s = f"{x:.{nd}f}"
-    if s.lstrip("-") == f"{0:.{nd}f}":
-        s = s.lstrip("-")
-    return s.replace("-", "\N{MINUS SIGN}")
-
-
-def draw(T: pd.DataFrame, Pr: pd.DataFrame, direc: dict):
-    """Fig. 4d: the drawn case profiles (``T`` and ``Pr`` of :func:`case_analysis`), their
-    key, and the direction counts (``direc`` of :func:`direction_analysis`)."""
-    fig = sp.figure(W, H)
-    _draw_profiles(fig, T, Pr)
-    _draw_key(fig)
-    _draw_direction(fig, direc)
-    sp.fig_label(fig, "d", 0.0, 0.0)
+    c = case(DRAWN_CASE)
+    p = Pr[(Pr.case == c.key) & Pr.in_span]
+    fig, ax = fp.profile_figure(W, LETTER, TITLE)
+    fp.profile_panel(ax, p.uniprot_pos, p.G_free, p.G_bound,
+                     labels=("free", f"bound to {c.partner}"), xlabel="Residue (UniProt)")  # fmt: skip
     return fig
 
 
-def _draw_profiles(fig, T: pd.DataFrame, Pr: pd.DataFrame) -> None:
-    """One axes per case with ``panel``: G of the free and the bound chain on UniProt
-    numbers, the area between them grey, mean Delta G in the title."""
-    from matplotlib.ticker import MaxNLocator
-
-    Ti = T.set_index("case")
-    for n, c in enumerate(c for c in CASES if c.panel):
-        ax = _ax(fig, LEFT + n * (PW + COL_GAP), AX_Y0, PW, AX_H)
-        p = Pr[(Pr.case == c.key) & Pr.in_span]
-        x = p.uniprot_pos.to_numpy()
-        # the area between the curves IS the quantity compared; its signed mean is Delta G
-        ax.fill_between(x, p.G_bound, p.G_free, color=REGION, lw=0, zorder=1)
-        ax.axhline(G_BIN, zorder=2, **sp.CUT_KW)
-        ax.plot(x, p.G_free, color=INK, zorder=3, **LINE["free"])
-        ax.plot(x, p.G_bound, color=INK, zorder=3, **LINE["bound"])
-        ax.set_xlim(x.min() - 0.5, x.max() + 0.5)
-        ax.set_ylim(0, 1.02)
-        ax.set_yticks([0, G_BIN, 1.0])
-        ax.set_yticklabels(["0", f"{G_BIN:.2f}", "1"] if n == 0 else [])
-        ax.xaxis.set_major_locator(
-            MaxNLocator(4, integer=True, steps=[1, 2, 2.5, 5, 10])
-        )
-        if n == 0:
-            ax.set_ylabel("G-score")
-        if n == 1:
-            ax.set_xlabel("UniProt residue number")
-        ax.set_title(
-            f"{c.protein} + {c.partner}\nmean ΔG {_fmt(Ti.loc[c.key].dG)}",
-            fontsize=sp.FS_TICK,
-            pad=2.0,
-            linespacing=1.1,
-        )
-
-
-def _draw_key(fig) -> None:
-    """The one-row key above the profiles, as in Fig. 4c."""
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
-
-    y, xk = (H - 1.6) / H, LEFT
-    for kind, lab, w in (
-        ("free", "free", 12.5),
-        ("bound", "bound", 15.5),
-        ("area", "difference ΔG (free − bound)".replace("−", "\N{MINUS SIGN}"), 0),
-    ):
-        if kind == "area":
-            fig.add_artist(Rectangle((xk / W, y - 1.1 / H), 5.0 / W, 2.2 / H,
-                                     transform=fig.transFigure, facecolor=REGION, lw=0))  # fmt: skip
-        else:
-            fig.add_artist(Line2D([xk / W, (xk + 5.0) / W], [y, y], color=INK,
-                                  transform=fig.transFigure, **LINE[kind]))  # fmt: skip
-        fig.text((xk + 6.0) / W, y, lab, ha="left", va="center", fontsize=sp.FS_TICK)
-        xk += w
-
-
-def _draw_direction(fig, direc: dict) -> None:
-    """Direction summary: sequences whose labels switch from the free to the bound chain."""
-    o = direc["primary"]
-    axd = _ax(fig, *DIR)
-    rows = (
-        ("disordered \N{RIGHTWARDS ARROW} ordered", o["seq_fwd"]),
-        ("ordered \N{RIGHTWARDS ARROW} disordered", o["seq_rev"]),
-    )
-    for i, (lab, v) in enumerate(rows):
-        axd.barh(-i, v, height=0.36, color=BAR, lw=0, zorder=2)
-        axd.text(1.0, -i + 0.23, lab, ha="left", va="bottom", fontsize=sp.FS_TICK)
-        axd.text(v + 1.0, -i, f"{v}", ha="left", va="center", fontsize=sp.FS_TICK)
-    axd.text(1.0, -1.72, f"no net switch: {o['seq_tie']}", ha="left", va="center",
-             fontsize=sp.FS_TICK, color=INK_SOFT)  # fmt: skip
-    axd.set_xlim(0, 58)
-    axd.set_ylim(-2.0, 0.75)
-    axd.set_xticks([0, 20, 40])
-    axd.set_yticks([])
-    axd.set_xlabel("Sequences")
-    axd.set_title(f"Free to bound,\n{o['n_seq']} sequences", fontsize=sp.FS_TICK,
-                  pad=2.0, linespacing=1.1)  # fmt: skip
-
-
 def compute(refresh: bool = False) -> dict:
-    """Everything Fig. 4d draws (``bound_numbers.py`` calls this too)."""
+    """Everything Fig. 4c draws (``bound_numbers.py`` calls this too)."""
     T, Pr = case_analysis(refresh)
     direc, seqtab = direction_analysis(refresh)
     return {"cases": T, "profiles": Pr, "fus": fus_analysis(), "direction": direc,
@@ -1278,7 +1234,7 @@ def compute(refresh: bool = False) -> dict:
 
 
 def main(argv=None) -> None:
-    """Run the Fig. 4d analyses, write their tables and numbers and draw the panel."""
+    """Run the Fig. 4c analyses, write their tables and numbers and draw the panel."""
     ap = sp.cli(__doc__)
     ap.add_argument("--refresh", action="store_true", help="recompute the caches")
     args = sp.parse_args(ap, argv)
@@ -1292,8 +1248,7 @@ def main(argv=None) -> None:
             "cases": R["cases"].to_dict(orient="records"), "fus": R["fus"],
             "direction": R["direction"]}  # fmt: skip
     (out / "fig4d_numbers.json").write_text(json.dumps(info, indent=1, default=float))
-    # fig4d_bound, not fig4d: the draft's Figures/paper/fig4d.pdf is still the flags figure
-    pdf = sp.save(draw(R["cases"], R["profiles"], R["direction"]), "fig4d_bound")
+    pdf = sp.save(draw(R["profiles"]), OUT_NAME)
     print(f"wrote {pdf} and {out}")
 
 

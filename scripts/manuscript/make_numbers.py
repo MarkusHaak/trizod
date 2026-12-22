@@ -2028,6 +2028,21 @@ def sec_replicates(C):
             srcK,
             "r2",
         )
+    # Fig. 3a since 10 Dec 2026 (results-story redesign): both scores on one axis, each as a
+    # percentage of its own gap between ordered and confidently disordered residues
+    f2a = paper("fig2a_kpaired")
+    gap = f2a.gaps(KP)
+    srcP = f"{srcK}; fig2a_kpaired.gaps / pct_of_gap (Fig. 3a axis)"
+    R.add("kpairGapZ", F(gap["Z"], 2), "Z gap: median Z of ordered minus confidently disordered residue pairs (pair mean at each residue; the 100 % of Fig. 3a)", srcP, "r2")  # fmt: skip
+    R.add("kpairGapG", F(gap["G"], 3), "G gap: median G of confidently disordered minus ordered residue pairs (the 100 % of Fig. 3a)", srcP, "r2")  # fmt: skip
+    pct = f2a.pct_of_gap(f2a.summarise(KP), gap)
+    pct = pct[pct.state == "ordered"].set_index("dk_bin")
+    for b_ in o.index:
+        B, row = KBIN[b_], pct.loc[b_]
+        for unit in ("Z", "G"):
+            R.add(f"kpairPct{unit}Ordered{B}", F(row[f"d{unit}_median_pct"], 0), f"median d{unit} as % of the {unit} gap, ordered consensus, dk bin {B} (Fig. 3a)", srcP, "r2")  # fmt: skip
+            R.add(f"kpairPct{unit}Ordered{B}Lo", F(row[f"d{unit}_q1_pct"], 0), "first quartile of that percentage (Fig. 3a bar)", srcP, "r2")  # fmt: skip
+            R.add(f"kpairPct{unit}Ordered{B}Hi", F(row[f"d{unit}_q3_pct"], 0), "third quartile of that percentage (Fig. 3a bar)", srcP, "r2")  # fmt: skip
     # consensus split of the within-residue pairs (Fig. 2a legend: intermediate pairs not plotted)
     R.add(
         "nKPairsOrderedAll",
@@ -2729,7 +2744,7 @@ def sec_baselines(C):
     preds = s10_preds(C)
     out = {}
     for t_ in TIERS:
-        for n, test in (("TriZOD", "TriZOD test"), ("CheZOD", "CheZOD117")):
+        for n, test in zip(("TriZOD", "CheZOD"), s10.TESTS.values()):
             aa = preds[(t_, "per-amino-acid mean", test)]["chains"]
             ri = preds[(t_, "one-hot ridge", test)]["chains"]
             yt = np.concatenate([y for y, _ in ri])
@@ -3355,7 +3370,7 @@ def main(argv=None):
              sec_panav, sec_shifts, sec_chezod, sec_clusters_and_leakage, sec_ubiquitin, sec_replicates,
              sec_fig3_replicates, sec_failures, sec_discussion_revision, sec_conditions_chain, sec_results_b_revision,
              sec_front_revision, sec_methods_b_revision, sec_review_supp_text, sec_supp_figs_revision,
-             sec_baselines, sec_params, sec_rev_results_a, sec_methods_a_revision, sec_story_blueprint, sec_review_science]  # fmt: skip
+             sec_baselines, sec_params, sec_rev_results_a, sec_n_offset_disorder, sec_methods_a_revision, sec_story_blueprint, sec_review_science, sec_results_story]  # fmt: skip
     for fn in steps:
         t = time.time()
         fn(C)
@@ -3549,7 +3564,7 @@ def sec_review_supp_text(C):
     s10 = paper("supp_s10_baselines")
     preds = s10_preds(C)
     src_f = "scripts/figures/paper/supp_s10_baselines.py predictions: per-amino-acid mean G of the training representatives of each cumulative tier (test chains held out), pooled Spearman rho over the scored test residues"
-    for n, test in (("TriZOD", "TriZOD test"), ("CheZOD", "CheZOD117")):
+    for n, test in zip(("TriZOD", "CheZOD"), s10.TESTS.values()):
         v = []
         for t_ in TIERS:
             ch = preds[(t_, "per-amino-acid mean", test)]["chains"]
@@ -3654,6 +3669,76 @@ def sec_rev_results_a(C):
               f"share of chains with {cls} that carry a non-zero residual POTENCI/AIC offset on any atom", srcR, "r2")  # fmt: skip
 
 
+def sec_n_offset_disorder(C):
+    """The 15N offsets depend on disorder (results_a.tex, sections 2 and 3).
+
+    Mostly disordered chains (mean G >= G_DIS) get a larger LACS 15N offset than mostly
+    ordered ones (mean G < G_ORD), and PANAV shows the same gap. The residual 15N offset
+    cancels most of it, so the strict max-offset drops mostly disordered chains more often.
+    Only chains with a LACS 15N offset count (lacs_off_N_ppm != 0: a list LACS cannot fit
+    gets 0). Residual offsets come from the unfiltered run, where nothing is rejected (in
+    the Parquet an offset above the label tier's max-offset is null)."""
+    df = C.df
+    lac = df[lacs_off_ppm_col("N")].astype(float)
+    has = (lac.notna() & (lac != 0)).to_numpy()
+    dis = has & (df.meanG >= G_DIS).to_numpy()
+    ordd = has & (df.meanG < G_ORD).to_numpy()
+    cls_txt = f"mostly disordered (mean G >= {G_DIS_TXT}) minus mostly ordered (mean G < {G_ORD_TXT}) chains"
+    R.add(
+        "ppmLacsNDisorderGap",
+        F(lac[dis].median() - lac[ordd].median(), 1),
+        f"median LACS 15N offset (ppm), {cls_txt} with a LACS 15N offset "
+        f"(medians {lac[dis].median():+.2f} and {lac[ordd].median():+.2f} ppm; n = {dis.sum()} and {ordd.sum()})",
+        "Parquet lacs_off_N_ppm (!= 0), gscores (chain mean over scored residues)",
+        "r2",
+    )
+    # the class sizes, the denominators above and of pctOffNAboveStrict* (Methods, 14 Dec 2026)
+    for name, mk, cls in (
+        ("nOffNChainsDisordered", dis, f"mean G >= {G_DIS_TXT}"),
+        ("nOffNChainsOrdered", ordd, f"mean G < {G_ORD_TXT}"),
+    ):
+        R.add(
+            name,
+            I(int(mk.sum())),
+            f"chains with {cls} and a LACS 15N offset (the denominators of "
+            "ppmLacsNDisorderGap and pctOffNAboveStrict*)",
+            "Parquet lacs_off_N_ppm (!= 0), gscores (chain mean over scored residues)",
+            "r2",
+        )
+    # PANAV on the lists of Fig. 2b (its corrections negated to offsets), classed by the
+    # mean G of the chain that represents each list
+    _pan, M, _st = panav_matched(C)
+    mg = M["chain"].map(df.set_index("id").meanG)
+    x = M["neg_panav_N"].astype(float)
+    pd_ = x[np.isfinite(x) & (mg >= G_DIS)]
+    po_ = x[np.isfinite(x) & (mg < G_ORD)]
+    R.add(
+        "ppmPanavNDisorderGap",
+        F(pd_.median() - po_.median(), 1),
+        f"median PANAV 15N offset (negated correction, ppm), {cls_txt} "
+        f"(medians {pd_.median():+.2f} and {po_.median():+.2f} ppm; n = {len(pd_)} and {len(po_)} lists)",
+        rel(PATHS.panav)
+        + " x Parquet gscores, matched by (entry_id, st_id) as Fig. 2b",
+        "r2",
+    )
+    lim = cfg.filter_defaults(["max-offset"])["strict"]["max-offset"]
+    oN = residual_offsets(C)["N"].abs().to_numpy()
+    srcR = ("residual offsets of scores/unfiltered/scores.json (max-offset = inf, nothing rejected) x Parquet "
+            "lacs_off_N_ppm (!= 0), gscores; strict max-offset of trizod/trizod.py filter_defaults")  # fmt: skip
+    for cls, mk, Cl in (
+        (f"mean G >= {G_DIS_TXT}", dis, "Disordered"),
+        (f"mean G < {G_ORD_TXT}", ordd, "Ordered"),
+    ):
+        R.add(
+            f"pctOffNAboveStrict{Cl}",
+            P(100 * (oN[mk] > lim).mean()),
+            f"share of chains with {cls} and a LACS 15N offset whose residual 15N offset exceeds the "
+            f"strict max-offset ({lim:g} sigma; n = {mk.sum()})",
+            srcR,
+            "r4",
+        )
+
+
 def sec_results_b_revision(C):
     """Numbers added in the results_b.tex revision (31 Oct; reviewers 'numbers', 'ml_expert',
     'nmr_expert', 'audit_consistency').
@@ -3665,30 +3750,11 @@ def sec_results_b_revision(C):
     (7) High-pressure chains of the unfiltered tier, by the release's pressure_bar (the
         pipeline's unit conversion; 25704's '1013 bar' is read as hPa, 1 atm)."""
 
-    # (3) condition contrast without state differences (Fig. 3b1 definition otherwise)
-    from trizod.bmrb.sample_state import (
-        PHYSICAL_STATE_STRICT_DENY,
-        denied_physical_states,
-    )
-
+    # (3) condition contrast without state differences (Fig. 3b1 definition otherwise):
+    # the pairs whose chains share the four state annotations of
+    # fig3b_conditions.state_signature (strict-denied state, cosolvent, solid, membrane)
     fr = paper("fig3_replicates")
-    D = rep_data(C)
-    Cp = cond_pairs(C)
-    nb = D.nb.set_index("id")
-    cor = nb["cosolvent_evidence"].fillna(False).astype(bool)
-    # membrane-mimetic sample (style_paper.membrane_sample; as fig3b_conditions.state_signature)
-    memb = paper("style_paper").membrane_sample(nb)
-    sig = pd.DataFrame(
-        {
-            "state": np.asarray(denied_physical_states(nb["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor.to_numpy()), bool),
-            "cosolvent": cor.to_numpy(),
-            "solid": (nb["sample_state_evidence"].astype(str) == "solid").to_numpy(),
-            "membrane": memb.to_numpy(),
-        },
-        index=nb.index,
-    )  # fmt: skip
-    diff_state = (sig.loc[Cp.a].to_numpy() != sig.loc[Cp.b].to_numpy()).any(axis=1)
-    clean = Cp[~diff_state].reset_index(drop=True)
+    clean = paper("fig3b_conditions").state_clean_pairs(rep_data(C), cond_pairs(C))
     mat_c = fr.boot_conditions(clean, matched=True)
     srcs = "scripts/figures/paper/fig3_replicates.py condition_pairs + boot_conditions (Fig. 3b1 definition), pairs whose chains differ in solid-state evidence, cosolvent evidence, a strict-denied physical state or a membrane mimetic removed"
     rr = mat_c["ratio_median_absdg"]
@@ -3700,7 +3766,7 @@ def sec_results_b_revision(C):
     s10 = paper("supp_s10_baselines")
     TC = s10.test_ceilings(s10_frame(C), pairs=test_pairs(C)).set_index("test_set")
     src10 = "scripts/figures/paper/supp_s10_baselines.py test_ceilings (test chain vs non-bound identical-sequence chains of other entries outside the test sets, <= 20 per test chain, seed 0)"
-    for name, T in (("TriZOD test", "TriZOD"), ("CheZOD117", "CheZOD")):
+    for name, T in zip(s10.TESTS.values(), ("TriZOD", "CheZOD")):
         r_ = TC.loc[name]
         R.add(f"rhoRepTest{T}", F(r_.rho_res, 3), f"residue-level Spearman rho between {name} chains and their own replicates (Supplementary Fig. S10)", src10, "r5")  # fmt: skip
         R.add(f"rhoSqrtRepTest{T}", F(math.sqrt(r_.rho_res), 3), f"square root of \\rhoRepTest{T}: the approximate ceiling of a predictor's Spearman rho with one measurement, {name} (Fig. 5c)", src10, "r5")  # fmt: skip
@@ -3837,10 +3903,32 @@ def sec_story_blueprint(C):
     top = fr.top_one_factor_pair(Pp)
     if top is None:
         raise SystemExit("fig3_replicates.top_one_factor_pair: no pair ranks")
+    # results_b.tex and the macros below read the top pair as a temperature pair whose run
+    # is disordered at the lower temperature (chain a) and ordered at the higher (chain b)
+    if top.factor != "temperature" or top.disordered_in != top.a:
+        raise SystemExit(
+            "make_numbers: the top one-factor pair is not a temperature pair disordered "
+            f"in its first chain (factor {top.factor}, disordered in {top.disordered_in}, "
+            f"a = {top.a}); results_b.tex and the run macros assume it"
+        )
     R.add("tempOneFactorTopA", _num_or_int(top.temperature_a), "temperature (K) of the first chain of the top-ranked one-factor pair", src4, "r4")  # fmt: skip
     R.add("tempOneFactorTopB", _num_or_int(top.temperature_b), "temperature (K) of the second chain of the top-ranked one-factor pair", src4, "r4")  # fmt: skip
     R.add("resOneFactorTopRunStart", I(top.cross_start), "first residue (sequence position) of that run", src4, "r4")  # fmt: skip
     R.add("resOneFactorTopRunEnd", I(top.cross_end), "last residue (sequence position) of that run", src4, "r4")  # fmt: skip
+    # the longest well-measured run that crosses the other way (author review ME-79, 14 Dec 2026)
+    ga, gb = D.G_unf[top.a], D.G_unf[top.b]
+    ka, kb = np.asarray(D.K_unf[top.a], float), np.asarray(D.K_unf[top.b], float)
+    cross_a, cross_b = fr.crossing_masks(ga, gb)
+    other = cross_b if top.disordered_in == top.a else cross_a
+    with np.errstate(invalid="ignore"):
+        runs = fr._runs(other & (ka >= fr.RANK_K_MIN) & (kb >= fr.RANK_K_MIN))
+    if not runs:
+        raise SystemExit(
+            "make_numbers: the top one-factor pair has no run crossing the other way"
+        )
+    s_rev, e_rev = max(runs, key=lambda r: (r[1] - r[0], -r[0]))
+    R.add("resOneFactorTopRevRunStart", I(s_rev + 1), "first residue of the longest run that crosses the other way in the top-ranked one-factor pair (disordered at the second temperature, ordered at the first)", src4, "r4")  # fmt: skip
+    R.add("resOneFactorTopRevRunEnd", I(e_rev + 1), "last residue of that run", src4, "r4")  # fmt: skip
     R.add("absDGOneFactorTop", F(top.mean_absdg, 3), "per-pair mean |dG| of the top-ranked pair", src4, "r4")  # fmt: skip
 
 
@@ -3929,13 +4017,82 @@ def sec_review_science(C):
     src4 = ("scripts/figures/paper/supp_s10_baselines.py predictions + test_ceiling_pairs; ridge rho on the residue pairs behind the ceiling "
             "(replicate_rows, unrounded); 95 % bound: homology components of the test sets resampled with all their test chains' "
             "pairs (resample_units, boot_rho; the ceiling's seed and draws)")  # fmt: skip
-    for name, T in (("TriZOD test", "TriZOD"), ("CheZOD117", "CheZOD")):
+    for name, T in zip(s10.TESTS.values(), ("TriZOD", "CheZOD")):
         rep = rows[(rows.test_set == name) & (rows.kind == s10.REP_KIND)]
         gap = rows[(rows.test_set == name) & (rows.kind == s10.GAP_KIND)]
         assert len(rep) == len(gap) == len(TIERS), (name, len(rep), len(gap))
         R.add(f"baseRidgeRhoOnRepMin{T}", F(rep.rho.min(), 3), f"{name}: lowest Spearman rho of the ridge baseline across the four training tiers, on exactly the residue pairs behind the replicate ceiling \\rhoSqrtRepTest{T} (like-for-like)", src4, "r5")  # fmt: skip
         R.add(f"baseRidgeRhoOnRepMax{T}", F(rep.rho.max(), 3), f"{name}: highest such rho across the four training tiers", src4, "r5")  # fmt: skip
         R.add(f"ceilGapOnRepLo{T}", F(gap.lo.min(), 3), f"{name}: lowest (over tiers) lower 95 % bound of ceiling minus ridge rho on the same residue pairs and bootstrap draws, homology components resampled (> 0: the ceiling lies above the baseline)", src4, "r5")  # fmt: skip
+        # the bracket of Fig. 3c since 10 Dec 2026 (results-story redesign): the gap of the
+        # drawn training tier, with its own interval (the macros above span all four tiers)
+        gm = gap[gap.train_tier == s10.DRAWN_TIER]
+        assert len(gm) == 1, (name, len(gm))
+        gm = gm.iloc[0]
+        tier = s10.DRAWN_TIER
+        R.add(f"ceilGapModerate{T}", F(gm.rho, 2), f"{name}: ceiling minus ridge rho on the ceiling's residue pairs, ridge trained on the {tier} tier (the bracket of Fig. 3c)", src4, "r5")  # fmt: skip
+        R.add(f"ceilGapModerateLo{T}", F(gm.lo, 2), f"{name}: lower 95 % bound of that {tier}-tier gap (homology components resampled)", src4, "r5")  # fmt: skip
+        R.add(f"ceilGapModerateHi{T}", F(gm.hi, 2), f"{name}: upper 95 % bound of that {tier}-tier gap", src4, "r5")  # fmt: skip
+
+
+def sec_results_story(C):
+    """Numbers of the Results and figure redesign of 10 Dec 2026 (results-story review,
+    publication/notes/results-story-2026-12-10/REPORT.md; author decisions 1a-9a).
+
+    (1) Fig. 2d: chains whose exact sequence was measured in two or more BMRB entries
+        (release_stats.repeat_stats, all chains, bound included; the bracket of the panel).
+    (2) R6 and Fig. 4a: the condition tolerances of the replicate comparison
+        (fig3_replicates.SAME, DIFF), so the text defines "same" and "different"
+        conditions with the code's values.
+    (3) Fig. 4d: the alpha-synuclein pair, free and on lipid bicelles in one study
+        (fig4_membrane.py; its checks fail loudly if the pair stops qualifying).
+    (4) Fig. 1d: the held-out chains without a training alignment at the bit floor, the
+        count beside the scatter (fig3c_split.held_out; 11 Dec 2026, author note C1)."""
+    rs_ = paper("release_stats")
+    st = rs_.repeat_stats(C.df)
+    src1 = "Parquet sequence, entry_id (all chains); scripts/figures/paper/release_stats.py repeat_stats (Fig. 2d bracket)"
+    R.add("nChainsMultiEntry", I(st["n_chains_multi_entry"]), "chains whose exact sequence was measured in two or more BMRB entries (all chains of the release, bound included)", src1, "r1")  # fmt: skip
+    R.add("pctChainsMultiEntry", P(100 * st["n_chains_multi_entry"] / st["n_chains"], 0), "share of all chains whose exact sequence was measured in two or more BMRB entries", src1, "r1")  # fmt: skip
+
+    fr = paper("fig3_replicates")
+    src2 = "scripts/figures/paper/fig3_replicates.py SAME / DIFF (condition_pairs)"
+    R.add("thrSameCondDpH", F(fr.SAME["dph"], 1), "replicate pairs at the same conditions: deposited pH within this many units", src2, "r4")  # fmt: skip
+    R.add("thrSameCondDT", _num_or_int(fr.SAME["dT"]), "replicate pairs at the same conditions: deposited temperature within this many K", src2, "r4")  # fmt: skip
+    R.add("thrDiffCondDpH", _num_or_int(fr.DIFF["dph"]), "replicate pairs at different conditions: deposited pH at least this many units apart (or the temperature below)", src2, "r4")  # fmt: skip
+    R.add("thrDiffCondDT", _num_or_int(fr.DIFF["dT"]), "replicate pairs at different conditions: deposited temperature at least this many K apart (or the pH above)", src2, "r4")  # fmt: skip
+
+    # (3) Fig. 4d: alpha-synuclein free and on lipid bicelles in one study, at one pH and
+    # temperature (fig4_membrane: the checks and the selection rule are the panel's own)
+    fm = paper("fig4_membrane")
+    _, nm = fm.compute()
+    src3 = "Parquet via scripts/figures/paper/fig4_membrane.py (numbers; rule in selection); Figures/paper/fig4_data/fig4d_membrane_numbers.json"
+    f, m = nm["free"], nm["membrane"]
+    assert (f["ph"], f["temperature"]) == (m["ph"], m["temperature"]), (f, m)
+    lo, hi = fm.N_REGION
+    nreg, tail = f"res_{lo}_{hi}", f"res_{fm.TAIL[0]}_{fm.TAIL[1]}"
+    R.add("asynPairFreeEntry", S(f["bmrb"]), "BMRB entry of the free alpha-synuclein chain of Fig. 4d", src3, "r4")  # fmt: skip
+    R.add("asynPairBicelleEntry", S(m["bmrb"]), "BMRB entry of the alpha-synuclein chain on DHPC/DMPG/PIP2 bicelles of Fig. 4d (same study)", src3, "r4")  # fmt: skip
+    R.add("asynPairPH", F(f["ph"], 1), "deposited pH of both Fig. 4d chains", src3, "r4")  # fmt: skip
+    R.add("asynPairT", _num_or_int(f["temperature"]), "deposited temperature (K) of both Fig. 4d chains", src3, "r4")  # fmt: skip
+    R.add("asynRegionEnd", I(hi), "last residue of the N-terminal region summarised for Fig. 4d (residues 1 to this)", src3, "r4")  # fmt: skip
+    R.add("asynTailStart", I(fm.TAIL[0]), "first residue of the C-terminal tail summarised for Fig. 4d", src3, "r4")  # fmt: skip
+    for tag, c in (("Free", f), ("Bicelle", m)):
+        R.add(f"asynMeanGRegion{tag}", F(c[nreg]["mean_G"], 2), f"mean G over residues {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynOrderedRegion{tag}", I(c[nreg]["n_ordered"]), f"residues {lo}-{hi} with G < {G_DIS_TXT} (the binary cut, the one line of Fig. 4b-d since 11 Dec 2026), {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynLabelledRegion{tag}", I(c[nreg]["n_labelled"]), f"labelled residues among {lo}-{hi}, {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+        R.add(f"asynMeanGTail{tag}", F(c[tail]["mean_G"], 2), f"mean G over the tail (residues {fm.TAIL[0]}-{fm.TAIL[1]}), {tag.lower()} chain of Fig. 4d", src3, "r4")  # fmt: skip
+    ex = nm["exact_sequence_chains"]
+    R.add("nChainsASynMembrane", I(ex["all"]["true"]), "exact-sequence alpha-synuclein chains from membrane-mimetic samples (all chains)", src3, "r4")  # fmt: skip
+    R.add("nChainsASynMembraneTolerant", I(ex["by_tier"]["tolerant"]["true"]), "of these, chains in the tolerant tier (none in moderate or strict)", src3, "r4")  # fmt: skip
+    assert ex["by_tier"]["moderate"]["true"] == ex["by_tier"]["strict"]["true"] == 0, ex
+    R.add("nChainsASynExcluded", I(ex["split"].get("excluded", 0)), "exact-sequence alpha-synuclein chains in split excluded (all but the CheZOD117 test chain)", src3, "r4")  # fmt: skip
+
+    # (4) Fig. 1d: the count right of the scatter (fig3c_split.draw_a: held-out chains whose
+    # best alignment to a training representative scores below the bit floor, or none)
+    f3c = paper("fig3c_split")
+    _, _, _, _, _, P4, _ = f3c.held_out()
+    src4 = "scripts/figures/paper/fig3c_split.py held_out (the search of Fig. 1d; drawn = best alignment >= the bit floor)"
+    R.add("nTestNoHitFigD", I(int((~P4.drawn).sum())), f"held-out chains (TriZOD397 and CheZOD117) without an alignment of >= {f3c.BITS_MIN:g} bits to a training representative: the count beside the Fig. 1d scatter", src4, "r1")  # fmt: skip
 
 
 if __name__ == "__main__":

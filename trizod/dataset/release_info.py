@@ -37,7 +37,9 @@ REPOSITORY = "https://github.com/MarkusHaak/trizod"
 #: version since which the list is unchanged. It never shrinks silently: a chain
 #: that no longer qualifies stops the build, and a change to the list is a new
 #: pin, stated in the CHANGELOG of the dataset version that makes it
-#: (``trizod.dataset.testset``).
+#: (``trizod.dataset.testset``). Its short name counts its chains, as
+#: CheZOD117's does (:func:`testset_short_name`, ``TriZOD397``); the deposit
+#: calls it "the TriZOD test set (TriZOD397)" (:func:`testset_label`).
 TEST_SET_NAME = "TriZOD test set"
 TEST_SET_SINCE = "0.4.3"
 #: The test-set policy, as the Parquet metadata ``test_set`` states it.
@@ -161,9 +163,17 @@ def cut_label(c: float) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def testset_short_name(n_test: int) -> str:
+    """The test set's short name, after its size as CheZOD117's: ``TriZOD397``.
+
+    The paper names it the same way (``\\TriZODTest``); the paper figures take it
+    from here (``scripts/figures/paper/style_paper.py``)."""
+    return f"TriZOD{n_test}"
+
+
 def testset_label(n_test: int) -> str:
-    """The test-set label, e.g. ``TriZOD test set (n = 400)``."""
-    return f"{TEST_SET_NAME} (n = {n_test})"
+    """The test-set label, e.g. ``TriZOD test set (TriZOD397)``."""
+    return f"{TEST_SET_NAME} ({testset_short_name(n_test)})"
 
 
 def testset_block(splits) -> dict:
@@ -172,6 +182,7 @@ def testset_block(splits) -> dict:
     n_test = splits.count("test_trizod")
     return {
         "name": TEST_SET_NAME,
+        "short_name": testset_short_name(n_test),
         "label": testset_label(n_test),
         "unchanged_since": TEST_SET_SINCE,
         "split": "test_trizod",

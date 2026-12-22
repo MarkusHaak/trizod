@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fig. 3b (Fig. 2b on 11 Nov 2026, Fig. 2a before) -- same residue, different shift count.
+"""Fig. 3a (Fig. 3b until 8 Dec 2026, Fig. 2b on 11 Nov, Fig. 2a before) -- same residue,
+different shift count.
 
 For every sequence carried by non-bound chains from at least two BMRB entries,
 draw up to 30 chain pairs (seeded), drop same-entry pairs and identical-data
@@ -18,26 +19,34 @@ macros in ``numbers.tex``, which ``scripts/manuscript/make_numbers.py``
 recomputes with the same code): same pair sampling (``random.Random(0)`` over
 ``groupby('sequence')`` order), same bins; the consensus classes use the shared cuts.
 
-The two y axes are scaled to the same fraction of each score's own
-ordered-to-disordered difference (median score of ordered- vs disordered-
-consensus residues in the pairs), so a shift of equal visual height is an equal
-share of the label's dynamic range. Ordered residues (the message) are filled
-circles, disordered residues (the control) open squares, both in ink
-(``style_paper.CONTRAST``); the two series are labelled directly in the Z-score
-axes, not in a legend. The per-bin pair counts are in the Source Data, not in the
-artwork.
+The gap of each score is its median difference between ordered and confidently
+disordered residues in the pairs: gap_Z = median Zmean (ordered) - median Zmean
+(disordered) and gap_G = median Gmean (disordered) - median Gmean (ordered), where Zmean
+and Gmean are the mean of the two chains' scores at the residue (:func:`gaps`; 10.17 and
+0.786 on the build of record). The panel draws each score's dZ or dG as a percentage of its
+own gap (:func:`pct_of_gap`), so Z and G share one y axis and an equal height is an equal
+share of each label's range.
 
-Story-blueprint redesign (12 Nov 2026): the panel is 106 mm wide (was 100 mm), so
-that Fig. 3c (52 mm, ``fig2c_chezod.py``) and this panel fill the 160 mm text
-width with a 2 mm gap; the shared y title now sits clear of the tick labels.
+10 Dec 2026 (results-story redesign, author decision): one axes instead of two, ordered
+residues only. Z as open squares and G as filled circles (``style_paper.CONTRAST``, both in
+ink), medians with interquartile bars against the dk bins, each named by a direct label at
+its line end, no key; a one-line statement title beside the letter. The disordered control
+left the artwork; its numbers stay in the Source Data and in the printed output (the text
+cites them through the ``\\kpairDGDisordered*`` macros, which ``make_numbers.py``
+computes from :func:`residue_pairs`). The panel is 72 mm wide, beside the 86 mm Fig.
+3b. Until then: two axes (Z left, G right) each scaled to the same share of its gap,
+106 x 52 mm (story-blueprint redesign of 12 Nov 2026), with the open-square disordered
+control beside the ordered residues.
 
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig2a_kpaired.py \\
         --out-dir <draft>/Figures/paper
-Outputs: <out-dir>/fig3b_kpaired.pdf (106 x 52 mm, placed at 1:1) and
-<out-dir>/source_data/fig3b_kpaired.csv; prints the plotted numbers.
-``fig2c_chezod.py`` imports the row layout (height, axes top and height, x-label
-baseline) from here, so the two panels of the row align.
+Outputs: <out-dir>/fig3a_kpaired.pdf (72 x 53 mm, placed at 1:1) and
+<out-dir>/source_data/fig3b_kpaired.csv (named by the old figure number; per state and dk
+bin the medians and quartiles of dZ and dG, the gaps, and the plotted percentages);
+prints the plotted numbers. ``supp_s20_threshold.py`` (Fig. 3b) imports the row layout
+(height, axes top and height, x-title baseline) from here, so the axes of the row align;
+``fig2c_chezod.py`` imports the row layout of 8 Dec 2026 for ``fig3c_chezod.pdf``.
 """
 
 from __future__ import annotations
@@ -61,7 +70,9 @@ ORDERED_MAX = sp.G_ORD  # replicate-consensus G below this: ordered
 DISORDERED_MIN = sp.G_CONF  # replicate-consensus G at or above this: disordered
 BIN_EDGES = [-0.5, 0.5, 3, 6, 9, 21]
 BIN_LABELS = ["0", "1–3", "4–6", "7–9", "≥10"]
-OUT_NAME = "fig3b_kpaired"  # Fig. 3b (fig2b_kpaired.pdf on 11 Nov, fig2a.pdf before)
+# Fig. 3a (fig3b_kpaired.pdf until 8 Dec 2026, fig2b_kpaired.pdf on 11 Nov, fig2a.pdf before)
+PDF_NAME, LETTER = "fig3a_kpaired", "a"
+DATA_NAME = "fig3b_kpaired"  # source_data/fig3b_kpaired.csv (the old number)
 
 
 def residue_pairs(parquet: Path) -> pd.DataFrame:
@@ -125,133 +136,100 @@ def summarise(R: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# Fig. 3, second row: b (this file) and c (fig2c_chezod.py) side by side, together the
-# 160 mm text width (W_DOUBLE), placed at 1:1 (b at FIG_W, c at A_W of the 160 mm
-# \textwidth).
-A_W = 52.0  # width of Fig. 3c (fig2c_chezod.py)
-ROW_GAP = 2.0  # between b and c
-FIG_W, FIG_H = sp.W_DOUBLE - A_W - ROW_GAP, 52.0  # 106 x 52 mm
-AX_TOP, AX_H = 6.0, 36.5  # shared by b and c, so the axes of the row align
-XLABEL_Y_MM = 1.4  # x-label baseline above the bottom edge; same in fig2c_chezod.py
-# left edge of the shared, two-line y title (clear of the tick labels)
-YLABEL_X_MM = 2.2
-LEFT, RIGHT = 12.0, 1.5  # Z axes start; right margin after the G axes
-AX_GAP = 9.0  # between the Z and G axes: holds the G-score tick labels
-AX_W = (FIG_W - LEFT - RIGHT - AX_GAP) / 2  # 41.75 mm each
-# axes boxes in mm: (left, top, width, height)
-BOX = {
-    "Z": (LEFT, AX_TOP, AX_W, AX_H),
-    "G": (LEFT + AX_W + AX_GAP, AX_TOP, AX_W, AX_H),
-}
+def gaps(R: pd.DataFrame) -> dict:
+    """Each score's gap in the :func:`residue_pairs` ``R``: its median difference between
+    ordered and (confidently) disordered residues, from the mean of the two chains' scores
+    at each residue (Z falls and G rises with disorder, so both gaps are positive)."""
+    o = R[R.state == "ordered"]
+    d = R[R.state == "disordered"]
+    return {
+        "Z": float(o.Zmean.median() - d.Zmean.median()),
+        "G": float(d.Gmean.median() - o.Gmean.median()),
+    }
+
+
+def pct_of_gap(S: pd.DataFrame, gap: dict) -> pd.DataFrame:
+    """The :func:`summarise` table ``S`` with the plotted values: the median and quartiles
+    of dZ and dG as a percentage of the score's own gap (:func:`gaps`), in the columns
+    ``dZ_median_pct``, ``dZ_q1_pct``, ... ``dG_q3_pct``."""
+    out = S.copy()
+    for unit in ("Z", "G"):
+        for stat in ("median", "q1", "q3"):
+            out[f"d{unit}_{stat}_pct"] = 100 * S[f"d{unit}_{stat}"] / gap[unit]
+    return out
+
+
+# Fig. 3, first row (10 Dec 2026, results-story redesign): a (this file) and b
+# (supp_s20_threshold.py, the calibration panel) side by side, each its own PDF placed at
+# 1:1; with ROW_GAP between them they fill the 160 mm text width (W_DOUBLE). Both panels
+# share the height, the axes top and height and the x-title baseline, so the axes of the
+# row align; the space above the axes holds the statement titles and the zone names of b.
+ROW_GAP = 2.0  # between a and b
+FIG_W = 72.0  # Fig. 3a
+B_FIG_W = sp.W_DOUBLE - FIG_W - ROW_GAP  # 86 mm, Fig. 3b
+ROW_H = 53.0  # height of both panels
+ROW_AX_TOP, ROW_AX_H = 11.5, 33.0  # axes top (from the top edge) and height
+ROW_XLABEL_MM = 51.0  # baseline of the x titles, from the top edge
+LEFT, RIGHT = 13.5, 12.0  # axes left edge; right margin for the direct labels
+TITLE = r"Z-score grows with $\Delta k$ in ordered residues, G-score does not"
 STYLES = {
-    # ordered: the series that carries the message, filled; disordered: the control, open
-    # squares in the same ink (style_paper.CONTRAST; grey is CheZOD1325)
-    "ordered": {**sp.CONTRAST["focus"], "dx": -0.11},
-    "disordered": {**sp.CONTRAST["control"], "dx": 0.11},
+    # ordered residues only, both scores in ink (style_paper.CONTRAST; grey is CheZOD1325):
+    # G, the release's label, filled and on top; Z open squares
+    "G": {**sp.CONTRAST["focus"], "dx": 0.09, "label": "G-score", "zorder": 3},
+    "Z": {**sp.CONTRAST["control"], "dx": -0.09, "label": "Z-score", "zorder": 2},
 }
-# Both y axes span the same fraction of each score's gap. LO_FRAC leaves room under the
-# disordered whiskers (lowest: dk 1-3 on the Z side, Q1 = -1.89 = -0.19 of the Z gap) for
-# the direct label "Disordered residues".
-# LO_FRAC -0.41 (was -0.36, 12 Nov 2026 review item 15) brings a negative tick into both
-# axes (Z gap 9.96 -> -4.08; G gap 0.778 -> -0.32), so the lower limit carries a tick and
-# the shared span is visible.
-LO_FRAC, HI_FRAC = -0.41, 0.82
-YTICKS = {"Z": [-4, 0, 4, 8], "G": [-0.3, 0, 0.3, 0.6]}
+Y_LIM = (-12.0, 72.0)  # % of the gap; widened by plot() if a quartile reaches beyond
+Y_STEP = 20  # y ticks every 20 %
 MS = 3.6  # marker size (pt)
 
 
-def _label_series(ax, S: pd.DataFrame, x: np.ndarray, gap: float) -> None:
-    """Direct labels in the Z-score axes: one name beside each series, no legend.
-
-    "Ordered residues" sits left of the last ordered point (dk >= 10), above the rising
-    line; "Disordered residues" sits under the flat open-square series, right-aligned to
-    the last bin, below the lowest whisker it spans.
-    """
-    o = S[S.state == "ordered"].set_index("dk_bin").loc[BIN_LABELS]
-    d = S[S.state == "disordered"].set_index("dk_bin").loc[BIN_LABELS]
-    x_end = x[-1] + STYLES["ordered"]["dx"]
-    sp.direct_label(
-        ax, x_end, o.dZ_median.iloc[-1], "Ordered residues", dx_mm=-2.4, ha="right"
-    )
-    # under the disordered whiskers of the last three bins
-    y_low = float(d.dZ_q1.iloc[2:].min())
-    sp.direct_label(
-        ax,
-        x[-1] + STYLES["disordered"]["dx"],
-        y_low,
-        "Disordered residues",
-        dx_mm=1.2,
-        dy_mm=-1.0,
-        ha="right",
-        va="top",
-    )
-
-
-def plot(S: pd.DataFrame, gaps: dict, out_pdf: Path) -> None:
-    """Fig. 3b from the :func:`summarise` table ``S``: dZ (left) and dG (right) by dk bin,
-    each y axis scaled to its score's ordered-to-disordered gap (``gaps``)."""
-    fig = sp.figure(FIG_W, FIG_H)
+def plot(S: pd.DataFrame, gap: dict, out_pdf: Path) -> None:
+    """Fig. 3a from the :func:`summarise` table ``S``: for ordered residues, dZ and dG by
+    dk bin as a percentage of each score's gap (``gap``, :func:`gaps`), on one axes."""
+    fig = sp.figure(FIG_W, ROW_H)
+    o = pct_of_gap(S, gap)
+    o = o[o.state == "ordered"].set_index("dk_bin").loc[BIN_LABELS]
     x = np.arange(len(BIN_LABELS))
-    titles = {"Z": "Z-score", "G": "G-score"}
-    for unit in ("Z", "G"):
-        left, top, w, h = BOX[unit]
-        ax = sp.axes_mm(fig, left, top, w, h)
-        score, gap = f"d{unit}", gaps[unit]
-        ax.axhline(0, color=sp.CAT["light"], lw=0.5, zorder=0)
-        for state, st in STYLES.items():
-            s = S[S.state == state].set_index("dk_bin").loc[BIN_LABELS]
-            ax.errorbar(
-                x + st["dx"],
-                s[f"{score}_median"],
-                yerr=[
-                    s[f"{score}_median"] - s[f"{score}_q1"],
-                    s[f"{score}_q3"] - s[f"{score}_median"],
-                ],
-                color=st["color"],
-                marker=st["marker"],
-                mfc=st["mfc"],
-                mec=st["color"],
-                mew=0.8,
-                ms=MS,
-                lw=1.0,
-                elinewidth=0.7,
-                capsize=1.6,
-                capthick=0.7,
-                zorder=3 if state == "ordered" else 2,
-            )
-        ax.set_ylim(LO_FRAC * gap, HI_FRAC * gap)
-        ax.set_xlim(-0.5, len(BIN_LABELS) - 0.5)
-        ax.set_yticks(
-            YTICKS[unit], [f"{t:g}".replace("-", "\u2212") for t in YTICKS[unit]]
-        )
-        ax.set_xticks(x, BIN_LABELS)
-        ax.set_title(titles[unit], loc="left", fontsize=sp.FS_BODY, pad=3)
-        if unit == "Z":
-            _label_series(ax, S, x, gap)
-    # one y title for both axes, at a fixed distance from the left edge (two lines, so it
-    # stays shorter than the axes); one x title, centred under the pair
-    fig.text(
-        YLABEL_X_MM / FIG_W,
-        1 - (AX_TOP + AX_H / 2) / FIG_H,
-        "Score difference\n(more \u2212 fewer shifts)",
-        rotation=90,
-        ha="left",
-        va="center",
-        ma="center",
-        linespacing=1.15,
-        fontsize=sp.FS_BODY,
+    w = FIG_W - LEFT - RIGHT
+    ax = sp.axes_mm(fig, LEFT, ROW_AX_TOP, w, ROW_AX_H)
+    ax.axhline(0, color=sp.CAT["light"], lw=0.5, zorder=0)
+    for unit, st in STYLES.items():
+        med, q1, q3 = (o[f"d{unit}_{s}_pct"] for s in ("median", "q1", "q3"))
+        ax.errorbar(x + st["dx"], med, yerr=[med - q1, q3 - med], color=st["color"],
+                    marker=st["marker"], mfc=st["mfc"], mec=st["color"], mew=0.8, ms=MS,
+                    lw=1.0, elinewidth=0.7, capsize=1.4, capthick=0.7,
+                    zorder=st["zorder"])  # fmt: skip
+        # the score's name at its line end, no key
+        sp.direct_label(ax, x[-1] + st["dx"], float(med.iloc[-1]), st["label"],
+                        dx_mm=2.2, ha="left")  # fmt: skip
+    q = o[[f"d{u}_{s}_pct" for u in STYLES for s in ("q1", "q3")]].to_numpy()
+    lo, hi = min(Y_LIM[0], np.nanmin(q) - 3.0), max(Y_LIM[1], np.nanmax(q) + 3.0)
+    ax.set_ylim(lo, hi)
+    ticks = range(Y_STEP * int(np.ceil(lo / Y_STEP)), int(hi) + 1, Y_STEP)
+    ax.set_yticks(ticks, [f"{t}".replace("-", "\u2212") for t in ticks])
+    ax.set_xlim(-0.45, len(BIN_LABELS) - 0.55)
+    ax.set_xticks(x, BIN_LABELS)
+    ax.set_ylabel(
+        "Score difference\n(% of ordered\u2013disordered gap)", linespacing=1.1
     )
-    xc = (BOX["Z"][0] + BOX["G"][0] + BOX["G"][2]) / 2 / FIG_W
-    fig.text(
-        xc,
-        XLABEL_Y_MM / FIG_H,
-        r"Difference in shift count $\Delta\mathit{k}$",
-        ha="center",
-        va="bottom",
-        fontsize=sp.FS_BODY,
-    )
-    sp.fig_label(fig, "b", 0.0, 0.0)
+    fig.text((LEFT + w / 2) / FIG_W, 1 - ROW_XLABEL_MM / ROW_H,
+             r"Difference in shift count, $\Delta\mathit{k}$", ha="center",
+             va="baseline", fontsize=sp.FS_BODY)  # fmt: skip
+    sp.panel_head(fig, LETTER, TITLE)
     sp.save(fig, out_pdf.stem)
+
+
+def print_plotted(S: pd.DataFrame, gap: dict) -> None:
+    """Print the plotted percentages (ordered residues) and, for the text, those of the
+    disordered control that left the artwork."""
+    P = pct_of_gap(S, gap)
+    for state in ("ordered", "disordered"):
+        print(f"{state} residues, % of each score's gap (median [IQR]):")
+        s = P[P.state == state].set_index("dk_bin").loc[BIN_LABELS]
+        for lab, r in s.iterrows():
+            print(f"  dk {lab:>3}: Z {r.dZ_median_pct:5.1f} [{r.dZ_q1_pct:5.1f}, "
+                  f"{r.dZ_q3_pct:5.1f}]   G {r.dG_median_pct:5.1f} [{r.dG_q1_pct:5.1f}, "
+                  f"{r.dG_q3_pct:5.1f}]   n = {int(r.n_pairs):,}")  # fmt: skip
 
 
 def main() -> None:
@@ -265,23 +243,18 @@ def main() -> None:
     args = sp.parse_args(ap)
     if args.replot:
         S = pd.read_csv(
-            args.out_dir / "source_data" / f"{OUT_NAME}.csv", dtype={"dk_bin": str}
+            args.out_dir / "source_data" / f"{DATA_NAME}.csv", dtype={"dk_bin": str}
         )
-        plot(
-            S,
-            {"Z": S.gap_Z.iloc[0], "G": S.gap_G.iloc[0]},
-            args.out_dir / f"{OUT_NAME}.pdf",
-        )
+        gap = {"Z": float(S.gap_Z.iloc[0]), "G": float(S.gap_G.iloc[0])}
+        print_plotted(S, gap)
+        plot(S, gap, args.out_dir / f"{PDF_NAME}.pdf")
         return
 
     R = residue_pairs(args.parquet)
     S = summarise(R)
+    gap = gaps(R)
     o = R[R.state == "ordered"]
     d = R[R.state == "disordered"]
-    gaps = {
-        "Z": float(o.Zmean.median() - d.Zmean.median()),
-        "G": float(d.Gmean.median() - o.Gmean.median()),
-    }
     # OLS slope of dZ / dG on dk over ordered residues with dk > 0 (context only)
     oo = o[o.dk > 0]
     slope_z = float(np.polyfit(oo.dk, oo.dZ, 1)[0])
@@ -291,20 +264,21 @@ def main() -> None:
     print(
         f"ordered: {len(o):,}  disordered: {len(d):,}  intermediate: {(R.state == 'intermediate').sum():,}"
     )
-    print(f"gaps (ordered vs disordered medians): Z {gaps['Z']:.2f}  G {gaps['G']:.3f}")
+    print(f"gaps (ordered vs disordered medians): Z {gap['Z']:.2f}  G {gap['G']:.3f}")
     print(
         f"OLS slope (ordered, dk>0): dZ {slope_z:+.3f}/shift, dG {slope_g:+.4f}/shift"
     )
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         print(S.round(3).to_string(index=False))
+    print_plotted(S, gap)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "source_data").mkdir(exist_ok=True)
-    S.assign(gap_Z=gaps["Z"], gap_G=gaps["G"]).to_csv(
-        args.out_dir / "source_data" / f"{OUT_NAME}.csv", index=False
+    pct_of_gap(S.assign(gap_Z=gap["Z"], gap_G=gap["G"]), gap).to_csv(
+        args.out_dir / "source_data" / f"{DATA_NAME}.csv", index=False
     )
-    plot(S, gaps, args.out_dir / f"{OUT_NAME}.pdf")
-    print(f"wrote {args.out_dir / (OUT_NAME + '.pdf')}")
+    plot(S, gap, args.out_dir / f"{PDF_NAME}.pdf")
+    print(f"wrote {args.out_dir / (PDF_NAME + '.pdf')}")
 
 
 if __name__ == "__main__":

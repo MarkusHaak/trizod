@@ -73,6 +73,7 @@ from matplotlib import ticker as mticker
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paper_config as pc
 
+from trizod.dataset import release_info
 from trizod.io.fasta import read_fasta  # noqa: F401 (re-exported: sp.read_fasta)
 
 REPO = pc.REPO  # the code checkout: scripts/, docs/, trizod/
@@ -93,6 +94,16 @@ PKL_DIR = B.pkl
 _MANIFEST = pc.read_manifest(B)
 RELEASE = _MANIFEST.get("version", "2026-11")  # release label, e.g. "2026-11"
 PIPELINE = _MANIFEST.get("pipeline_version", pc.BUILD_OF_RECORD)
+# The TriZOD test set's name in every figure: its short name, "TriZOD397", built from the
+# bundle's count of test chains, as the draft's \TriZODTest is from \nTestTriZOD
+# (make_numbers.py counts the same test/TriZOD_test_set.fasta). Without a readable
+# MANIFEST (a test run with no build) it is the plain "TriZOD test set".
+_N_TEST_TRIZOD = _MANIFEST.get("test_sets", {}).get("TriZOD_test")
+TRIZOD_TEST = (
+    release_info.testset_short_name(_N_TEST_TRIZOD)
+    if _N_TEST_TRIZOD
+    else release_info.TEST_SET_NAME
+)
 CHEZOD_VER = B.chezod_ver  # the CheZOD reproduction run ($TRIZOD_CHEZOD_VER)
 CHEZOD = _L.ext_chezod
 CHEZOD_1325 = _L.ext_chezod_1325
@@ -171,6 +182,15 @@ G_ORD, G_DIS, G_CONF = pc.G_ORD, pc.G_DIS, pc.G_CONF
 # split values of the release Parquet: the two test sets, never training
 TEST_SPLITS = pc.TEST_SPLITS
 BACKBONE_ATOMS = ["C", "CA", "CB", "H", "HA", "HB", "N"]
+# the seven scoring atom types (the shift table's is_backbone rows) and all other atoms,
+# grouped by nucleus: (row label, atom IDs or None for "all other atoms"). The rows of
+# Fig. 2b and Supplementary Fig. S26; the barcode of Fig. 2a draws the scoring rows.
+ATOM_ROWS = {
+    "H": [("H", ("H",)), ("Hα", ("HA", "HA2", "HA3")),
+          ("Hβ", ("HB", "HB1", "HB2", "HB3")), ("other", None)],
+    "C": [("Cα", ("CA",)), ("Cβ", ("CB",)), ("C′", ("C",)), ("other", None)],
+    "N": [("N", ("N",)), ("other", None)],
+}  # fmt: skip
 
 # "Perturbed" / "other sample" (Fig. 3a, Supplementary Fig. S8 and every analysis that sets
 # such chains apart): the sample is not a native protein in aqueous solution. ONE rule,
@@ -218,6 +238,24 @@ def is_perturbed(df, cosolvent=None, states: bool = True):
         | membrane_sample(df)
     )
     return out | state.isin(NON_NATIVE_STATES) if states else out
+
+
+def strict_denied_state(df) -> np.ndarray:
+    """Per chain: its deposited physical state is one the strict tier denies (the pipeline's
+    rule, ``trizod.bmrb.sample_state.denied_physical_states``; an ambiguous state counts
+    only with ``cosolvent_evidence``)."""
+    from trizod.bmrb.sample_state import (
+        PHYSICAL_STATE_STRICT_DENY,
+        denied_physical_states,
+    )
+
+    cor = df["cosolvent_evidence"].fillna(False).astype(bool).to_numpy()
+    return np.asarray(
+        denied_physical_states(
+            df["physical_state"], PHYSICAL_STATE_STRICT_DENY, corroborated=cor
+        ),
+        bool,
+    )
 
 
 # ----------------------------------------------------------------------------------
@@ -289,7 +327,7 @@ ENTITY = {
         "marker": "o",
         "mfc": CAT["test"],
         "ls": "-",
-        "label": "TriZOD test set",
+        "label": TRIZOD_TEST,
     },
     "train": {
         "color": CAT["train"],
@@ -390,6 +428,9 @@ TIER_COLORS = {
     "strict": "#3E0A45",
 }
 TIER_MARKERS = {"unfiltered": "o", "tolerant": "s", "moderate": "D", "strict": "^"}
+TIER_EDGE = (
+    "#262626"  # tier-marker edge (Fig. 1c, S7): keeps the pale unfiltered tier visible
+)
 
 # Per-residue shift count k (1-21) is drawn with one sequential map everywhere (the colour
 # bar of Supplementary Fig. S2, the strips of Fig. 4b). Figures that bin chains by their
@@ -440,6 +481,19 @@ MM = 1 / 25.4
 # drawn at that width and placed at 1:1 (half width: 78 mm, placed at 0.4875\textwidth).
 # Both fit Nature's 180 mm / 88 mm limits.
 W_SINGLE = 78.0
+# Fig. 1 since 9 Dec 2026 (author review ME-97): panel a across the full width, then b, c
+# and d in one row of this height and these widths (mm; 158 mm in all, inside the 160-mm
+# text width)
+FIG1_ROW_H = 54.0
+FIG1_W = {
+    "b": 60.0,
+    "c": 44.0,
+    "d": 54.0,
+}  # b 57, d 57 until 10 Dec 2026 (b's density grew)
+# plot areas of Fig. 1's second row, mm below each panel's top: the same top edge, close under
+# the title (10 Dec 2026, author review ME-103: titles of b and c sat far above their plots)
+FIG1_AX_TOP = 7.75
+FIG1_AX_BOTTOM = 43.5
 W_DOUBLE = 160.0
 
 # Text sizes. Nature sets figure text at 5-7 pt at final size; the paper uses the top of
@@ -524,6 +578,19 @@ def axes_mm(fig, left: float, top: float, w: float, h: float, **kw):
     return fig.add_axes([left / W, 1 - (top + h) / H, w / W, h / H], **kw)
 
 
+def canvas_mm(fig, box):
+    """An invisible axes over the panel ``box`` = (left, top, width, height) in mm, its data
+    units mm from the panel's top-left corner (y down)."""
+    x0, y0, w, h = box
+    ax = axes_mm(fig, x0, y0, w, h)
+    ax.set_xlim(0, w)
+    ax.set_ylim(h, 0)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_axis_off()
+    return ax
+
+
 def panel_label(ax, letter: str, x: float = -0.18, y: float = 1.06, **kw) -> None:
     """Bold lower-case panel letter at the top-left of ``ax`` (axes fraction)."""
     ax.text(
@@ -551,6 +618,30 @@ def fig_label(fig, letter: str, x_mm: float, y_mm_from_top: float) -> None:
         va="top",
         ha="left",
     )
+
+
+TITLE_X = 3.4  # mm from the panel letter's left edge to its statement title
+
+
+def panel_title(
+    fig, text: str, x_mm: float = TITLE_X, y_mm_from_top: float = 0.0
+) -> None:
+    """A one-line statement title beside the panel letter of :func:`fig_label` (same top
+    edge; 7 pt, ink). Fig. 1 since 9 Dec 2026 (author review ME-97): readers look at and
+    remember a title that states the take-away (Borkin et al. 2015)."""
+    w, h = fig.get_size_inches() / MM
+    fig.text(x_mm / w, 1 - (y_mm_from_top + 0.45) / h, text, fontsize=FS_BODY,
+             va="top", ha="left", color=INK)  # fmt: skip
+
+
+def panel_head(
+    fig, letter: str, title: str | None, x_mm: float = 0.0, y_mm_from_top: float = 0.0
+) -> None:
+    """The panel letter at (``x_mm``, ``y_mm_from_top``) and, unless ``title`` is empty,
+    its statement title :data:`TITLE_X` to its right."""
+    fig_label(fig, letter, x_mm, y_mm_from_top)
+    if title:
+        panel_title(fig, title, x_mm + TITLE_X, y_mm_from_top)
 
 
 def direct_label(

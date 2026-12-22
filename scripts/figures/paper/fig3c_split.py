@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Fig. 5a and 5b -- the held-out sets against training: similarity (a) and disorder (b).
+"""Fig. 1d and Supplementary Fig. S25 -- the held-out sets against training: similarity
+and disorder.
 
-(The file keeps its old name until the scripts are renumbered at layout freeze; it made
-Fig. 3c and 3d of the 11 Nov draft.)
+Since the dataset-first layout (8 Dec 2026) the similarity panel (a below) is Fig. 1d
+(``fig1d_split.pdf``, letter d) and the disorder panel (b below) is Supplementary Fig. S25
+(``S25.pdf``, a single panel without a letter); they were Fig. 5a and 5b
+(``fig5a_split.pdf``, ``fig5b_disorder.pdf``) until then. (The file keeps its old name; it
+made Fig. 3c and 3d of the 11 Nov draft.)
 
 a. For each held-out chain (TriZOD test + CheZOD117), its nearest training
 representative, i.e. its alignment with the highest bit score: identity against
@@ -44,7 +48,7 @@ for the TriZOD test set, CheZOD117 and the training representatives of every tie
 with its own tier's labels (``scores/<tier>/scores.json``). The test sets use their
 released Parquet labels: the unfiltered labels, except for the CheZOD117 chains whose
 release label is the tolerant one (\nTolerantLabelDiffTestCheZOD); these are also the
-labels Fig. 5c evaluates.
+labels Fig. 3c evaluates.
 
 Encodings (``style_paper`` entities): TriZOD test = blue circles, CheZOD117 = vermillion
 triangles (row markers in b too); training tiers
@@ -59,9 +63,10 @@ near-redundant-representative macros, so it stays unchanged.
 Run (code worktree root):
     uv run --extra figures --with pyarrow python scripts/figures/paper/fig3c_split.py \
         --out-dir <draft>/Figures/paper [--work-dir <scratch>/fig3]
-Outputs: <out-dir>/fig5a_split.pdf and fig5b_disorder.pdf (each W_SINGLE x 58 mm, set
-side by side at 1:1 in Fig. 5, sections/fig5.tex); <out-dir>/fig5_data/fig5a_points.csv,
-fig5b_disorder_classes.csv and fig5ab_numbers.json. The mmseqs hits are cached in ``--work-dir``
+Outputs: <out-dir>/fig1d_split.pdf and S25.pdf (each W_SINGLE x 58 mm, placed at 1:1;
+Fig. 1d beside Fig. 1e, fig1c_scale.py); <out-dir>/fig5_data/fig5a_points.csv,
+fig5b_disorder_classes.csv and fig5ab_numbers.json (named by the old figure numbers). The
+mmseqs hits are cached in ``--work-dir``
 (default ``fig3c_split`` in the cache directory), keyed by the inputs, the options and the
 MMseqs2 version; MMseqs2 is ``paper_config.mmseqs_exe`` and must be the version the
 bundle's ``MANIFEST.json`` records (the build's), or the script stops.
@@ -69,7 +74,6 @@ bundle's ``MANIFEST.json`` records (the build's), or the script stops.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import shutil
 import sys
@@ -97,16 +101,13 @@ TEST_FASTAS = {
     "test_trizod": sp.BUNDLE / "test" / "TriZOD_test_set.fasta",
     "test_chezod117": sp.BUNDLE / "test" / "CheZOD117_test_set.fasta",
 }
-# marker areas 30 % smaller than on 11 Nov (figure review item 11: about 250 points
-# overplot at 30-45 % identity and 70-80 % coverage); drawn with alpha 0.8
-SET_STYLE = {  # label, colour, marker, marker area (pt^2)
-    "test_trizod": ("TriZOD test", sp.CAT["test"], "o", 6.3),
-    "test_chezod117": ("CheZOD117", sp.CAT["chezod117"], "^", 7.7),
-}
+# about 250 points overplot at 30-45 % identity and 70-80 % coverage (figure review item 11)
 SCATTER_ALPHA = 0.8
-# the excluded region is a removed item: light grey hatching (style_paper.ENTITY)
-REGION_FILL = sp.patch_kw("removed")
+# Fig. 1d since 10 Dec 2026: both test sets in one mark (colour, area in pt^2)
+ONE_STYLE = ("#4D4D4D", 6.3)
+# the excluded region of Fig. 1d: its outline and its solid tint
 REGION_LINE = "#7F7F7F"
+REGION_TINT = "#EDEDED"  # Fig. 1d removed region, solid (hatched until 9 Dec 2026)
 # ordered -> disordered; lightest 2.1:1 on white, white text on the middle one 5.0:1 (dataviz
 # review 2026-12: #DADADA was 1.4:1 and white on #969696 3.0:1)
 CLASS_COLORS = ["#B4B4B4", "#707070", "#333333"]
@@ -164,7 +165,7 @@ def run_search(work: Path, refresh: bool) -> tuple[pd.DataFrame, str]:
         print("mmseqs " + " ".join(cmd), file=sys.stderr)
         sp.pc.run_mmseqs(cmd, work / "mmseqs.log", exe)
         shutil.rmtree(tmp, ignore_errors=True)
-    H = pd.DataFrame([dataclasses.asdict(h) for h in mm.parse_leakage_hits(out)])
+    H = pd.DataFrame([vars(h) for h in mm.parse_leakage_hits(out)])  # flat fields
     H["ident"] = H["pident"] / 100.0
     return H, version
 
@@ -229,7 +230,7 @@ def analyse(hits: pd.DataFrame, set_of: dict, reps: dict, rep_tier: dict, rule: 
 
 
 def disorder_strip(test_ids: dict, reps: dict):
-    """Rows of Fig. 5b: the test sets with their released labels (the Parquet's), the
+    """Rows of Supplementary Fig. S25: the test sets with their released labels (the Parquet's), the
     training representatives of each tier with that tier's labels (``scores.json``)."""
     df = sp.load_main(["id", "gscores"])
     g_rel = dict(zip(df["id"], df["gscores"]))
@@ -245,8 +246,8 @@ def disorder_strip(test_ids: dict, reps: dict):
         a = a[np.isfinite(a)]
         return float(100 * (a >= sp.G_DIS).mean())
 
-    sets = [  # the order of the rows in Fig. 5b
-        ("TriZOD test", [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
+    sets = [  # the order of the rows in Supplementary Fig. S25
+        (sp.TRIZOD_TEST, [g_rel[i] for i in test_ids["test_trizod"]], sp.CAT["test"]),
         (
             "CheZOD117",
             [g_rel[i] for i in test_ids["test_chezod117"]],
@@ -278,93 +279,86 @@ def disorder_strip(test_ids: dict, reps: dict):
     return strip
 
 
-# Fig. 5a and 5b are half-width cells (W_SINGLE) set side by side at 1:1, above Fig. 5c
-# (supp_s10_baselines.draw_main). Both share the axes' bottom and top, so they align.
+# Both panels are half-width cells (W_SINGLE) placed at 1:1 and share the axes' bottom and
+# top. Since 8 Dec 2026 panel a is Fig. 1d, beside Fig. 1e (fig1c_scale.py, its x axis on
+# the same line), and panel b is Supplementary Fig. S25, alone. (file name, letter or None)
+OUT_A = ("fig1d_split", "d")  # fig5a_split.pdf, letter a, until 8 Dec 2026
+OUT_B = ("S25", None)  # fig5b_disorder.pdf, letter b, until 8 Dec 2026
 H_AB = 58.0  # mm, height of both
 AX_Y0_AB, AX_H_AB = 9.5, 40.5  # bottom and height of both axes, mm
 Y_LIM_A = (17.5, 102.0)  # identity (%): no marker on an axis
 X_LIM_A = (-2.0, 102.0)  # coverage (%)
 EDGE = "white"  # thin white edge separates overlapping markers
-# Fig. 5a: identity (%) of the top of the rule label, below the 100 % row
-RULE_Y_A = 91.0
-MARK_X, LABEL_X = 1.8, 3.6  # Fig. 5b row labels: marker centre and text start, mm
+MARK_X, LABEL_X = 1.8, 3.6  # S25 row labels: marker centre and text start, mm
 
 
-def draw_a(P: pd.DataFrame, rule: str):
-    """Fig. 5a: each held-out chain at its nearest training representative (highest bit score).
+def draw_a(P: pd.DataFrame):
+    """Fig. 1d: each held-out chain at its nearest training representative (highest bit
+    score), with a one-entry key; the held-out chains without a training hit of at least the
+    bit floor are counted in the caption (since 11 Dec 2026, ME-171).
 
-    Hatched, the identity and coverage part of the leakage rule; the label beside it gives
-    the full rule, bit floor included (19 Nov 2026, author review: test chains seemed to sit
-    in the removed region). Only alignments at or above the bit floor are drawn (23 Nov
-    2026): one in the region would be a leak. Two key lines above the axes: the sets with
-    the chains drawn of all chains (top) and what is drawn, with the count in the region
-    (on the key baseline shared with Fig. 5b)."""
+    Since 9 Dec 2026 (author review ME-92, "can't we make a no hit section?", and ME-97) every
+    held-out chain is drawn: those without a hit of >= the floor sit in the "no hit" column,
+    one mark per chain (missing items drawn apart, as naniar does; Song & Szafir 2019); since
+    11 Dec 2026 (ME-130) the column gives their count instead of the marks. Since
+    10 Dec 2026 (author review ME-112, ME-113: simpler to parse) both test sets share one
+    mark, so the panel needs no key (the message holds for every test chain), the column is
+    labelled in words instead of by the bit floor, and the axis titles are short (the caption
+    defines them). The excluded region is a solid tint (Nature: solid colours, not patterns),
+    labelled inside, and the column has no frame (ME-116, ME-117).
+    Only alignments at or above the bit floor are placed (23 Nov 2026): one in the region
+    would be a leak."""
     import matplotlib.patches as mpatches
 
-    W, H = sp.W_SINGLE, H_AB
+    W, H = sp.FIG1_W["d"], sp.FIG1_ROW_H
     fig = sp.figure(W, H)
-    ax = fig.add_axes([13.0 / W, AX_Y0_AB / H, 63.0 / W, AX_H_AB / H])
+    left = 10.0
+    top, ax_h = sp.FIG1_AX_TOP, sp.FIG1_AX_BOTTOM - sp.FIG1_AX_TOP
+    ax_w = W - left - 3.0
+    ax = sp.axes_mm(fig, left, top, ax_w, ax_h)
     hi = Y_LIM_A[1]
     x0, y0 = 100 * COV_MIN, 100 * ID_MIN
     ax.add_patch(mpatches.Rectangle((x0, y0), X_LIM_A[1] - x0, hi - y0,
-                                    **REGION_FILL, zorder=0))  # fmt: skip
-    ax.plot(
-        [x0, x0, X_LIM_A[1]], [hi, y0, y0], **sp.line_kw("removed", lw=0.7), zorder=1
-    )
-    # the full rule, right-aligned against the region's left edge, in the gap between the
-    # chains at 100 % identity and the cloud below
-    ax.text(x0 - 1.5, RULE_Y_A,
-            f"Removed from training:\n≥{100 * ID_MIN:.0f}% identity over ≥{100 * COV_MIN:.0f}% of\n"
-            f"{'either chain' if rule == 'either' else 'the test chain'} and ≥{BITS_MIN:g} bits",
-            ha="right", va="top", color=sp.INK, fontsize=sp.FS_BODY,
-            linespacing=1.15)  # fmt: skip
-    # only alignments at or above the bit floor (23 Nov 2026, author review: open sub-floor
-    # markers inside the hatched region read as leaks); chains without one are not drawn
-    shown = P.has_hit & (P.bits >= BITS_MIN)
-    pts = P[shown]
-    for s in ("test_trizod", "test_chezod117"):
-        lab, col, marker, size = SET_STYLE[s]
-        sub = pts[pts.set == s]
-        ax.scatter(100 * sub.xcov, 100 * sub.ident, s=size, marker=marker,
-                   facecolor=col, edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
-                   zorder=3)  # fmt: skip
+                                    facecolor=REGION_TINT, edgecolor="none", zorder=0))  # fmt: skip
+    ax.plot([x0, x0, X_LIM_A[1]], [hi, y0, y0], color=REGION_LINE, lw=0.6, zorder=1)
+    # the label inside the region it names, along its height (author review ME-116, 10 Dec
+    # 2026: beside the region it read as a label of the points)
+    ax.text((x0 + X_LIM_A[1]) / 2, (y0 + hi) / 2, "excluded from training", rotation=90,
+            ha="center", va="center", color=sp.INK, fontsize=sp.FS_BODY)  # fmt: skip
+    pts = P[P.drawn]
+    ax.scatter(100 * pts.xcov, 100 * pts.ident, s=ONE_STYLE[1], marker="o",
+               facecolor=ONE_STYLE[0], edgecolor=EDGE, linewidths=0.3, alpha=SCATTER_ALPHA,
+               zorder=3)  # fmt: skip
     ax.set_xlim(*X_LIM_A)
     ax.set_ylim(*Y_LIM_A)
-    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticks([0, 50, 100])
     ax.set_yticks([20, 40, 60, 80, 100])
-    ax.set_xlabel("Coverage of the better-covered chain (%)" if rule == "either"
-                  else "Coverage of the held-out chain (%)")  # fmt: skip
-    ax.set_ylabel("Identity to the closest\ntraining representative (%)")
-    # key above the axes, top line: marker, set, chains drawn of all chains
-    y_key = (AX_Y0_AB + AX_H_AB + 5.8) / H
-    t = fig.text(5.0 / W, y_key, "Shown:", ha="left", va="center", fontsize=sp.FS_BODY)
-    fig.canvas.draw()
-    xk = t.get_window_extent(fig.canvas.get_renderer()).x1 / fig.dpi / sp.MM + 1.6
-    for s in ("test_trizod", "test_chezod117"):
-        lab, col, marker, size = SET_STYLE[s]
-        n_all = int((P.set == s).sum())
-        n_drawn = int(((P.set == s) & shown).sum())
-        mk = sp.marker_kw("test" if s == "test_trizod" else "chezod117", ms=3.6)
-        fig.add_artist(
-            Line2D([(xk + 1.0) / W], [y_key], transform=fig.transFigure, **mk)
-        )
-        t = fig.text((xk + 2.4) / W, y_key, f"{lab} ({n_drawn} of {n_all})", ha="left",
-                     va="center", fontsize=sp.FS_BODY)  # fmt: skip
-        fig.canvas.draw()
-        bb = t.get_window_extent(fig.canvas.get_renderer())
-        xk = bb.x1 / fig.dpi / sp.MM + 3.5
-    # second line, on the key baseline shared with Fig. 5b: what "shown" means
-    y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    fig.text(5.0 / W, y_key,
-             f"test chains with a training hit of ≥ {BITS_MIN:g} bits "
-             f"({int((pts.in_region).sum())} in the hatched region)",
-             ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
-    sp.fig_label(fig, "a", 0.0, 0.0)
+    ax.set_xlabel("Coverage (%)")
+    ax.set_ylabel("Sequence identity (%)")
+    # 11 Dec 2026 (author note ME-171: "we are missing a legend explaining what a point in
+    # the plot represents"; the no-hit column took too much space, "or simply drop and only
+    # mention in the figure caption"): a one-entry key above the axes, and the chains
+    # without a hit of >= the bit floor counted in the caption (\nTestNoHitFigD) instead of
+    # in a column of their own (9-11 Dec 2026, ME-92, ME-130)
+    key = Line2D([], [], ls="", marker="o", markersize=ONE_STYLE[1] ** 0.5,
+                 markerfacecolor=ONE_STYLE[0], markeredgecolor=EDGE, markeredgewidth=0.3,
+                 alpha=SCATTER_ALPHA)  # fmt: skip
+    # 12 Dec 2026 (author note ME-4: "why do we need the word 'one'? and should we put the
+    # legend to the left of the plot?"): "test chain", above the axes at the left
+    ax.legend([key], ["test chain"], loc="lower left", bbox_to_anchor=(0.0, 1.0),
+              frameon=False, borderaxespad=0.2, borderpad=0.0, handletextpad=0.2,
+              handlelength=1.0, fontsize=sp.FS_BODY)  # fmt: skip
+    # 10 Dec 2026 (results-story review, author decision 9a): the title says what was done;
+    # "No test chain has a similar training chain" (9-10 Dec) read as no shared sequence at
+    # all, while shorter shared segments remain (R4). Two lines: one would need 80 mm.
+    # 11 Dec 2026 (author note ME-153: shorten): one line; the caption names the criterion
+    sp.panel_head(fig, OUT_A[1], "Similar training chains were removed")
     return fig
 
 
 def draw_b(strip: list):
-    """Fig. 5b: chains of each set by their share of disordered residues."""
+    """Supplementary Fig. S25 (no panel letter): chains of each set by their share of
+    disordered residues."""
     import matplotlib.patches as mpatches
 
     W, H = sp.W_SINGLE, H_AB
@@ -405,7 +399,7 @@ def draw_b(strip: list):
             mk = sp.marker_kw(keys[k], ms=3.6)
         else:
             # tier rows: a square swatch in the tier colour, not the tier marker, so that in
-            # Fig. 5 circles and triangles mean only the two test sets (figure review item 5)
+            # Figs. 1d and S25 circles and triangles mean only the two test sets (review item 5)
             mk = {"ls": "", "marker": "s", "color": sp.TIER_COLORS[name],
                   "mfc": sp.TIER_COLORS[name], "mec": sp.TIER_COLORS[name], "ms": 3.4}  # fmt: skip
         fig.add_artist(Line2D([MARK_X / W], [fy], transform=fig.transFigure, **mk))
@@ -414,8 +408,9 @@ def draw_b(strip: list):
              va="center", fontsize=sp.FS_BODY)  # fmt: skip
     # class key above the axes, one row, preceded by its title
     y_key = (AX_Y0_AB + AX_H_AB + 2.6) / H
-    t = fig.text(5.0 / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:", ha="left", va="center",
-                 fontsize=sp.FS_BODY)  # fmt: skip
+    # flush with the "Training tier" header (S25 has no panel letter)
+    t = fig.text(0.6 / W, y_key, f"Residues with G ≥ {sp.G_DIS:.2f}:",
+                 ha="left", va="center", fontsize=sp.FS_BODY)  # fmt: skip
     fig.canvas.draw()
     rnd = fig.canvas.get_renderer()
     xk = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.0
@@ -428,12 +423,11 @@ def draw_b(strip: list):
         )
         fig.canvas.draw()
         xk = t.get_window_extent(rnd).x1 / fig.dpi / sp.MM + 2.4
-    sp.fig_label(fig, "b", 0.0, 0.0)
     return fig
 
 
 def _plotted_points(P: pd.DataFrame) -> dict:
-    """Per held-out set: the chains, those drawn in Fig. 5a, with and without a hit, in
+    """Per held-out set: the chains, those drawn in Fig. 1d, with and without a hit, in
     the hatched region (below and at or above the bit floor) and the drawn bits and
     identity."""
     return {
@@ -472,7 +466,8 @@ def _numbers(
     strip: list,
 ) -> dict:
     """``fig5ab_numbers.json``: the definitions, the counts by tier and rule, the drawn
-    points, the alignments in the region and the disorder classes of Fig. 5b."""
+    points, the alignments in the region and the disorder classes of Supplementary Fig.
+    S25."""
     return {
         "definition": {
             "release": sp.RELEASE,
@@ -527,12 +522,12 @@ def _numbers(
     }
 
 
-def main(argv=None) -> None:
-    ap = sp.cli(__doc__)
-    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
-    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
-    args = sp.parse_args(ap, argv)
-
+def held_out(work_dir: Path = sp.TMP / "fig3c_split", refresh: bool = False):
+    """``(test_ids, reps, rule, mm_version, H, P, counts)``: the held-out chains, the
+    training representatives per tier, the leakage rule and the search behind Fig. 1d, with
+    ``P["drawn"]`` (a chain's best alignment at or above the bit floor, what the scatter
+    shows; the others are the count beside it). Also read by
+    ``scripts/manuscript/make_numbers.py`` for that count (11 Dec 2026)."""
     test_ids = {s: list(sp.read_fasta(p)) for s, p in TEST_FASTAS.items()}
     set_of = {i: s for s, ids in test_ids.items() for i in ids}
     reps = {
@@ -546,9 +541,21 @@ def main(argv=None) -> None:
         for i in reps[t]:
             rep_tier[i] = t
     rule = leakage_rule()
-
-    hits, mm_version = run_search(args.work_dir, args.refresh)
+    hits, mm_version = run_search(work_dir, refresh)
     H, P, counts = analyse(hits, set_of, reps, rep_tier, rule)
+    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
+    return test_ids, reps, rule, mm_version, H, P, counts
+
+
+def main(argv=None) -> None:
+    ap = sp.cli(__doc__)
+    ap.add_argument("--work-dir", type=Path, default=sp.TMP / "fig3c_split")
+    ap.add_argument("--refresh", action="store_true", help="re-run the mmseqs search")
+    args = sp.parse_args(ap, argv)
+
+    test_ids, reps, rule, mm_version, H, P, counts = held_out(
+        args.work_dir, args.refresh
+    )
     n_in, n_leak = int(P.in_region.sum()), int(H.leak.sum())
     print(f"{n_in} held-out chains drawn in the hatched region; alignments there reaching "
           f"{BITS_MIN:g} bits (leaks): {n_leak}", file=sys.stderr)  # fmt: skip
@@ -558,11 +565,10 @@ def main(argv=None) -> None:
         )
     strip = disorder_strip(test_ids, reps)
 
-    pdf = sp.save(draw_a(P, rule), "fig5a_split")
-    pdf_d = sp.save(draw_b(strip), "fig5b_disorder")
+    pdf = sp.save(draw_a(P), OUT_A[0])
+    pdf_d = sp.save(draw_b(strip), OUT_B[0])
 
-    # drawn = what Fig. 5a shows: a chain's best alignment at or above the bit floor (draw_a)
-    P["drawn"] = P.has_hit & (P.bits >= BITS_MIN)
+    # drawn (held_out) = what Fig. 1d shows: a chain's best alignment at or above the bit floor
     plotted = _plotted_points(P)
     out = _numbers(rule, mm_version, counts, plotted, H, P, strip)
     data_dir = sp.out_dir("fig5_data")

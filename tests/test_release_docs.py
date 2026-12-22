@@ -16,6 +16,8 @@ from trizod import paths
 from trizod.cli.main import app
 from trizod.dataset import finalize
 from trizod.dataset import release_info as ri
+from trizod.dataset.paths import PINNED_TESTSET
+from trizod.io.fasta import count_fasta
 
 ROOT = paths.ROOT
 DOCS = ROOT / "docs" / "dataset"
@@ -89,14 +91,27 @@ def test_a_change_to_the_test_set_list_is_stated_in_the_changelog():
     """A version that changes the list (TEST_SET_SINCE == DATASET_VERSION)
     names every chain its pin dropped in the CHANGELOG template; the pin's
     provenance records the same version."""
-    pin = ROOT / "trizod" / "dataset" / "pinned" / "TriZOD_test_set.fasta"
-    prov = json.loads(pin.with_suffix(".provenance.json").read_text())
+    prov = json.loads(PINNED_TESTSET.with_suffix(".provenance.json").read_text())
     assert prov["test_set_since"] == ri.TEST_SET_SINCE
     if ri.TEST_SET_SINCE != ri.DATASET_VERSION:
         pytest.skip("the test set list is unchanged in this version")
     changelog = (DOCS / "CHANGELOG.md").read_text()
     for chain in prov["dropped"]:
         assert f"`{chain}`" in changelog, chain
+
+
+def test_record_metadata_names_the_test_set_by_its_pinned_size():
+    """``.zenodo.json``, ``CITATION.cff`` and the README type the test set's
+    label, and other documents its short name (``TriZOD397``); both must count
+    the chains of the pin."""
+    n = count_fasta(PINNED_TESTSET)
+    label = ri.testset_label(n)
+    assert label in json.loads((ROOT / ".zenodo.json").read_text())["description"]
+    for name in ("CITATION.cff", "README.md"):
+        assert label in " ".join((ROOT / name).read_text().split()), name
+    for path in WORDING_SCOPE:
+        for hit in set(re.findall(r"TriZOD\d+", path.read_text())):
+            assert hit == ri.testset_short_name(n), f"{path.name}: {hit}"
 
 
 def test_construction_note_states_version_licence_and_test_set():
@@ -148,6 +163,8 @@ def test_citation_cff_matches_zenodo_and_lists_every_version_doi():
     assert "the code in this repository" not in text
     for creator in zen["creators"]:
         assert f'affiliation: "{creator["affiliation"]}"' in text, creator["name"]
+    cff_order = re.findall(r"(?m)^  - family-names: (.+)$", text)
+    assert cff_order == [c["name"].split(",")[0] for c in zen["creators"]]
     assert finalize.version_doi(text, "0.2.0") == "10.5281/zenodo.21309964"
     assert finalize.version_doi(text, "0.3.0") == "10.5281/zenodo.21381698"
     assert finalize.version_doi(text, "0.4.0") == "10.5281/zenodo.24346183"

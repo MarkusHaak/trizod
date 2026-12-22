@@ -156,7 +156,7 @@ def _panel_histograms(fig, t: pd.DataFrame, summ: dict) -> tuple[np.ndarray, dic
         ax.text(
             0.98,
             0.97,
-            f"cut-off {K[a]:g}\n{100 * ab['flagged'] / ab['assessed']:.2f}% flagged",
+            f"threshold {K[a]:g}\n{100 * ab['flagged'] / ab['assessed']:.2f}% flagged",
             transform=ax.transAxes,
             ha="right",
             va="top",

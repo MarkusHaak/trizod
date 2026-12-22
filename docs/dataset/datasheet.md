@@ -16,10 +16,10 @@ and held-out test sets, for sequence-based predictors.
 ## 2. Composition
 
 - {{n_rows}} protein chains with per-residue G, Z, `k` and `mask`, sample
-  conditions, flags, offsets, composition, UniProt/PDB links, tier and split
-  (test sets: the {{test_set_name}} and CheZOD117); {{n_shifts}} shifts in
-  `trizod_shifts.parquet`. Class balance per split:
-  `provenance/class_balance.tsv`.
+  conditions, flags, offsets, composition, UniProt/PDB links, tier and split;
+  the test sets are the {{test_set_name}} ({{test_set_short_name}}) and
+  CheZOD117. {{n_shifts}} shifts in `trizod_shifts.parquet`. Class balance
+  per split: `provenance/class_balance.tsv`.
 - **Is anything confidential or about people?** No.
 
 ## 3. Collection
@@ -65,5 +65,5 @@ Zenodo, concept DOI {{concept_doi}}. Data {{data_license}}, code {{code_license}
 
 ## 8. Maintenance
 
-Every version is a new Zenodo record. The test set is a fixed list
-({{test_set_label}}); the CHANGELOG states any change.
+Every version is a new Zenodo record. The {{test_set_label}} is a fixed list
+of chains; the CHANGELOG states any change.

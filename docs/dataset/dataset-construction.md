@@ -150,6 +150,10 @@ and why; of the pin the v0.4.0 edit started from, it keeps only the count,
 date and mode.
 The deposit ships how the pin resolved (`TriZOD_test_set_labels.tsv`), not the
 provenance file.
+Like CheZOD117, the set is named after its size: TriZOD397
+(`testset_short_name()`); from the version after 0.4.3 the deposit calls it
+"the TriZOD test set (TriZOD397)" (`testset_label()`), and the paper figures
+take the same name.
 
 The step matches each pinned sequence against the current strict pool
 (`--resolve-tier`, default `strict`). When the pinned entry no longer
